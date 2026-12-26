@@ -80,18 +80,18 @@ fn awaitLost(shared: *Disk.Shared, from: u32) !u32 {
     return error.TestUnexpectedResult;
 }
 
-/// Wait until the socket's drive is present from another disk than `was`: the stick that
-/// was there has been let go and the one there now mounted.
-fn awaitAnotherDisk(shared: *Disk.Shared, socket: Socket, was: u64) !volume.Name {
+/// Wait until the socket's drive is present from another plugging than `was`: the stick
+/// that was there has been let go and the one there now mounted.
+fn awaitAnotherPlug(shared: *Disk.Shared, socket: Socket, was: u32) !volume.Name {
     const until = os.sys.monotonicNs() + 30 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
         if (said(shared, socket)) |state| switch (state) {
-            .present => |name| if (name.seq != was) return name,
+            .present => |name| if (name.plug != was) return name,
             else => {},
         };
         far.sleepMs(5);
     }
-    std.debug.print("socket {s}: its drive is still of disk {d}, or none is present\n", .{ socket.device(), was });
+    std.debug.print("socket {s}: its drive is still of plugging {d}, or none is present\n", .{ socket.device(), was });
     return error.TestUnexpectedResult;
 }
 
@@ -107,8 +107,12 @@ test "device events dropped by the kernel: a stick pulled and one plugged during
     const shared = &running.shared;
     far.stickPlug(.usb_1);
     const before = try awaitState(shared, .usb_1, .present);
-    // the kernel says which disk the drive is of
-    try testing.expect(before.present.seq != 0);
+    // the kernel says which plugging the drive is of
+    try testing.expect(before.present.plug != 0);
+
+    // in so little room the plug's own events may have been dropped, and made up
+    const at_plug = shared.events_made_up.load(.monotonic);
+    const lost_at_plug = shared.events_lost.load(.monotonic);
 
     var stop: std.atomic.Value(bool) = .init(false);
     const flooder = try std.Thread.spawn(.{}, flood, .{&stop});
@@ -119,15 +123,15 @@ test "device events dropped by the kernel: a stick pulled and one plugged during
     };
     // events are being dropped while the drive stands: it stays the drive, mounted, and a
     // look tells it nothing
-    _ = try awaitLost(shared, try awaitLost(shared, 0));
+    _ = try awaitLost(shared, try awaitLost(shared, lost_at_plug));
     const still = try awaitState(shared, .usb_1, .present);
     try testing.expectEqualStrings(before.present.slice(), still.present.slice());
-    try testing.expectEqual(before.present.seq, still.present.seq);
+    try testing.expectEqual(before.present.plug, still.present.plug);
     try testing.expect(mountedAt("/run/stick/1"));
-    try testing.expectEqual(@as(u32, 0), shared.events_made_up.load(.monotonic));
+    try testing.expectEqual(at_plug, shared.events_made_up.load(.monotonic));
 
-    // pulled and plugged during the burst, until a look has told a removal that was not
-    // heard and an addition that was not heard: after each the socket is as it is
+    // pulled and plugged during the burst, until a look has told a removal and an addition
+    // before any event did: after each the socket is as it is
     var removal_told = false;
     var addition_told = false;
     var rounds: u32 = 0;
@@ -149,13 +153,13 @@ test "device events dropped by the kernel: a stick pulled and one plugged during
         if (shared.events_made_up.load(.monotonic) != told) addition_told = true;
     }
 
-    // pulled and plugged with no wait between: the names are the same and the disk is
+    // pulled and plugged with no wait between: the names are the same and the plugging is
     // another, so the old mount is let go and the stick there now is the drive
     const old = (try awaitState(shared, .usb_1, .present)).present;
     far.stickPull(.usb_1);
     far.stickPlug(.usb_1);
-    const new = try awaitAnotherDisk(shared, .usb_1, old.seq);
-    try testing.expect(new.seq > old.seq);
+    const new = try awaitAnotherPlug(shared, .usb_1, old.plug);
+    try testing.expect(new.plug != 0);
     try testing.expect(mountedAt("/run/stick/1"));
 
     stop.store(true, .monotonic);

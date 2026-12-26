@@ -29,11 +29,11 @@ pub const Name = struct {
 
     bytes: [max]u8 = undefined,
     len: u8 = 0,
-    /// Which disk bore the name, as the kernel counts them (an event's `DISKSEQ`): one more
-    /// for every disk that appears and every card put into a reader, the same for a disk
-    /// and its partitions. 0 when it is not known. It is no part of the name: `eql` passes
-    /// over it.
-    seq: u64 = 0,
+    /// Which plugging of its socket the device came with: the number the kernel gave the
+    /// USB device there when it was plugged (its `devnum`), another at every plug, the same
+    /// for a disk and its partitions and whatever card is in a reader. 0 when it is not
+    /// known. It is no part of the name: `eql` passes over it.
+    plug: u32 = 0,
 
     /// Null when the text is no name the kernel gives: empty, or longer than it allows.
     pub fn of(text: []const u8) ?Name {
@@ -51,16 +51,16 @@ pub const Name = struct {
         return std.mem.eql(u8, a.slice(), b.slice());
     }
 
-    /// The same name of the same disk, as far as is known: a name borne again by another
-    /// disk is not the same.
+    /// The same name of the same plugging, as far as is known: a name borne again by what
+    /// was plugged after is not the same.
     pub fn same(a: Name, b: Name) bool {
-        return a.eql(b) and (a.seq == b.seq or a.seq == 0 or b.seq == 0);
+        return a.eql(b) and (a.plug == b.plug or a.plug == 0 or b.plug == 0);
     }
 
-    pub fn at(name: Name, seq: u64) Name {
-        var of_disk = name;
-        of_disk.seq = seq;
-        return of_disk;
+    pub fn at(name: Name, plug: u32) Name {
+        var plugged = name;
+        plugged.plug = plug;
+        return plugged;
     }
 };
 
@@ -239,8 +239,8 @@ pub const Drive = struct {
             .checking => |held| held,
             else => return,
         };
-        // an answer for a device since gone
-        if (!held.eql(name)) return;
+        // an answer for a device since gone, or for one of the same name plugged before
+        if (!held.same(name)) return;
         switch (holds orelse {
             self.state = .{ .refused = .{ .name = held, .why = .unreadable } };
             return;
@@ -325,7 +325,7 @@ pub const Drive = struct {
     pub const there_most = known_most + afresh_most;
 
     /// What `afresh` tells: a removal for each device known of, an addition for each there.
-    pub const Afresh = [known_most + there_most]Event;
+    pub const Afresh = [known_most + there_most + 1]Event;
 
     /// The devices the drive knows of: the one in hand, then those waiting.
     pub fn known(self: *const Drive, out: *[known_most]Name) []const Name {
@@ -343,14 +343,16 @@ pub const Drive = struct {
 
     /// After device events were lost: what this socket's drive is to be told so that it
     /// stands as if it had heard them. `there` is every device of `known` that is still in
-    /// the socket, each with the disk that bears its name now, and then the others in the
-    /// socket, `there_most` at most. A device it knows of that is not there, or whose name
-    /// another disk bears, was removed. Once it has been told that, a device there that it
+    /// the socket, each with the plugging it is of now, and then the others in the socket,
+    /// `there_most` at most. A device it knows of that is not there, or whose name is now
+    /// of another plugging, was removed. Once it has been told that, a device there that it
     /// does not know of was added, where an addition means something to the state it is
     /// then in: a drive that is mounted, being mounted or let go and still in looks at
     /// nothing beside it, and a stick that would not unmount and is still in has its own
     /// disk and partitions beside it, which told as added would be taken for a new stick
-    /// and the old one detached under its files. Feed each to `on`, in order.
+    /// and the old one detached under its files. A device refused and still there is said
+    /// again, as a reader says of itself when a card is put in: it is asked once more.
+    /// Feed each to `on`, in order.
     pub fn afresh(self: *const Drive, there: []const Name, out: *Afresh) []const Event {
         std.debug.assert(there.len <= there_most);
         var after = self.*;
@@ -375,6 +377,13 @@ pub const Drive = struct {
             out[len] = .{ .added = name };
             len += 1;
         };
+        switch (after.state) {
+            .refused => |refused| {
+                out[len] = .{ .added = refused.name };
+                len += 1;
+            },
+            else => {},
+        }
         return out[0..len];
     }
 
@@ -396,7 +405,11 @@ pub const Drive = struct {
     }
 
     fn wait(self: *Drive, name: Name) void {
-        for (self.waiting[0..self.waiting_len]) |have| if (have.eql(name)) return;
+        for (self.waiting[0..self.waiting_len]) |*have| if (have.eql(name)) {
+            // said again: it is of the plugging last said
+            have.* = name;
+            return;
+        };
         if (self.waiting_len == waiting_most) {
             self.overlooked += 1;
             return;
@@ -756,32 +769,50 @@ test "events lost: a mounted stick pulled unseen and another plugged is let go, 
     try expectEffects(&.{.{ .check = sdb }}, e.on(next[1]));
 }
 
-test "events lost: a name borne by another disk is a stick pulled and another plugged" {
-    // mounted from disk 7; the same names are there, of disk 9
+test "events lost: a name of another plugging is a stick pulled and another plugged" {
+    // mounted at plugging 7; the same names are there, of plugging 9
     var d: Drive = .{};
     _ = d.on(.{ .added = sda1.at(7) });
-    _ = d.on(.{ .checked = .{ .name = sda1, .holds = .exfat } });
+    _ = d.on(.{ .checked = .{ .name = sda1.at(7), .holds = .exfat } });
     _ = d.on(.{ .mounted = true });
-    try testing.expectEqual(@as(u64, 7), d.state.present.seq);
+    try testing.expectEqual(@as(u32, 7), d.state.present.plug);
     var events: Drive.Afresh = undefined;
-    // still disk 7, or a disk not known: nothing
+    // still plugging 7, or one not known: nothing
     try expectEvents(&.{}, d.afresh(&.{ sda.at(7), sda1.at(7) }, &events));
     try expectEvents(&.{}, d.afresh(&.{sda1}, &events));
     const told = d.afresh(&.{ sda1.at(9), sda.at(9) }, &events);
     try expectEvents(&.{ .{ .removed = sda1 }, .{ .added = sda1 }, .{ .added = sda } }, told);
-    try testing.expectEqual(@as(u64, 9), told[1].added.seq);
+    try testing.expectEqual(@as(u32, 9), told[1].added.plug);
     try expectEffects(&.{.detach}, d.on(told[0]));
+}
 
-    // a card changed unseen in a reader that was refused: asked again
+test "events lost: a device refused and still there is asked once more" {
     var r: Drive = .{};
     _ = r.on(.{ .added = sda.at(7) });
-    _ = r.on(.{ .checked = .{ .name = sda, .holds = null } });
+    _ = r.on(.{ .checked = .{ .name = sda.at(7), .holds = null } });
     try testing.expectEqual(Refusal.unreadable, r.state.refused.why);
-    const again = r.afresh(&.{sda.at(8)}, &events);
-    try expectEvents(&.{ .{ .removed = sda }, .{ .added = sda } }, again);
-    try expectEffects(&.{}, r.on(again[0]));
-    try expectEffects(&.{.{ .check = sda }}, r.on(again[1]));
-    try testing.expectEqual(@as(u64, 8), r.state.checking.seq);
+    var events: Drive.Afresh = undefined;
+    const again = r.afresh(&.{sda.at(7)}, &events);
+    try expectEvents(&.{.{ .added = sda }}, again);
+    try expectEffects(&.{.{ .check = sda }}, r.on(again[0]));
+    // with a partition beside it that was never heard of: that first, as it would have been
+    var q: Drive = .{};
+    _ = q.on(.{ .added = sda });
+    _ = q.on(.{ .checked = .{ .name = sda, .holds = .other } });
+    const more = q.afresh(&.{ sda, sda1 }, &events);
+    try expectEvents(&.{ .{ .added = sda1 }, .{ .added = sda } }, more);
+    try expectEffects(&.{.{ .check = sda1 }}, q.on(more[0]));
+}
+
+test "a first sector's answer for a device of the same name plugged before is not this one's" {
+    var d: Drive = .{};
+    _ = d.on(.{ .added = sda1.at(7) });
+    // pulled and another plugged before the answer: the read of the first is still out
+    _ = d.on(.{ .removed = sda1 });
+    try expectEffects(&.{.{ .check = sda1 }}, d.on(.{ .added = sda1.at(9) }));
+    try expectEffects(&.{}, d.on(.{ .checked = .{ .name = sda1.at(7), .holds = null } }));
+    try testing.expectEqual(@as(u32, 9), d.state.checking.plug);
+    try expectEffects(&.{.{ .mount = sda1 }}, d.on(.{ .checked = .{ .name = sda1.at(9), .holds = .exfat } }));
 }
 
 test "a stick pulled while its mount is made and another plugged: the other waits, and is asked once the mount is undone" {

@@ -7,9 +7,6 @@ const linux = std.os.linux;
 
 const Dir = @This();
 
-/// The kernel's limit on one entry's name (NAME_MAX).
-pub const name_max = 255;
-
 /// The bytes of the kernel's records taken at a time: a few dozen entries.
 pub const records_max = 2048;
 

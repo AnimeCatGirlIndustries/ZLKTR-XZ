@@ -74,9 +74,9 @@ answered: i32,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.disk.helper_stack_bytes }),
 
 comptime {
-    // a request and an answer are small: a name, its disk and a socket; a descriptor and
-    // a socket
-    std.debug.assert(@sizeOf(Request) <= 56);
+    // a request and an answer are small: a name, its plugging and a socket; a descriptor
+    // and a socket
+    std.debug.assert(@sizeOf(Request) <= 48);
     std.debug.assert(@sizeOf(Answer) <= 16);
 }
 

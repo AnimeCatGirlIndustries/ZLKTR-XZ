@@ -168,6 +168,8 @@ passed_over: u32 = 0,
 /// Device events were lost and the sockets are still to be looked at afresh: set at the
 /// loss, and kept while the devices there cannot be listed whole.
 look_owed: bool = false,
+/// The last look could not list them, and said so: not said again until one can.
+look_failed: bool = false,
 /// What each drive was last said to be, so that a state is logged when it is come to.
 said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
 /// The settings kept on a drive.
@@ -716,7 +718,7 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
         const device = (volume.Name.of(event.devname) orelse {
             self.passed_over += 1;
             continue;
-        }).at(event.diskseq);
+        }).at(plugOf(socket));
         const happened: volume.Event = switch (event.action) {
             // a card put into a reader that was already in is a device to ask, as one added
             .add, .change => .{ .added = device },
@@ -732,6 +734,19 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
     }
 }
 
+/// Which plugging the socket holds: the number the kernel gave the USB device in it
+/// (`volume.Name.plug`); 0 when nothing is in it or it cannot be read.
+fn plugOf(socket: Socket) u32 {
+    var text: [16]u8 = undefined;
+    const read = switch (socket) {
+        inline else => |s| os.sys.readFile("/sys/bus/usb/devices/" ++ comptime s.device() ++ "/devnum", &text),
+    };
+    return switch (read) {
+        .whole => |digits| std.fmt.parseInt(u32, std.mem.trim(u8, digits, " \n"), 10) catch 0,
+        .too_long, .err => 0,
+    };
+}
+
 /// Device events were lost: tell each socket's drive what it missed, from the block
 /// devices that are there now (`volume.Drive.afresh`). Each device a drive knows of is
 /// asked for by its name, so no length of list can leave one out and have it taken for
@@ -741,7 +756,8 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
 /// read again at the next turn.
 fn lookAfresh(self: *Disk, all: *Files) !void {
     var present = os.uevent.Present.open("/sys/class/block") orelse {
-        log.err("the block devices there could not be listed: looked at again shortly", .{});
+        if (!self.look_failed) log.err("the block devices there could not be listed: looked at again until they can", .{});
+        self.look_failed = true;
         return;
     };
     defer present.close();
@@ -756,7 +772,7 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
             @memcpy(text[0..had.len], had.slice());
             const now = switch (present.find(text[0..had.len :0])) {
                 // in another socket now, the name is another stick's
-                .there => |device| if (board.usb.socketOf(device.devpath) == socket) had.at(device.diskseq) else continue,
+                .there => |device| if (board.usb.socketOf(device.devpath) == socket) had.at(plugOf(socket)) else continue,
                 .gone => continue,
                 // nothing says it went: it stands as it was
                 .unread => had,
@@ -772,7 +788,7 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
         const block = (volume.Name.of(device.name) orelse {
             self.passed_over += 1;
             continue;
-        }).at(device.diskseq);
+        }).at(plugOf(socket));
         const s = @backingInt(socket);
         // one the drive knows of was asked for by name
         var names: [volume.Drive.known_most]volume.Name = undefined;
@@ -789,14 +805,22 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
     }
     if (left_out != 0) log.warn("{d} block devices beside those a look afresh holds were not looked at", .{left_out});
     self.look_owed = present.cutShort();
-    if (self.look_owed) log.err("the block devices there were not all listed: looked at again shortly", .{});
+    if (self.look_owed and !self.look_failed) log.err("the block devices there were not all listed: looked at again until they are", .{});
+    self.look_failed = self.look_owed;
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
         var events: volume.Drive.Afresh = undefined;
         // the list is made before any of it is fed: feeding changes what the drive knows
         const missed = self.drives[s].afresh(there[s][0..count[s]], &events);
         if (missed.len != 0) _ = self.shared.events_made_up.fetchAdd(@intCast(missed.len), .monotonic);
-        for (missed) |event| try self.apply(all, socket, self.drives[s].on(event));
+        for (missed) |event| {
+            switch (event) {
+                .added => |block| log.info("USB {d}: {s} was added unheard", .{ socket.label(), block.slice() }),
+                .removed => |block| log.info("USB {d}: {s} was removed unheard", .{ socket.label(), block.slice() }),
+                else => unreachable,
+            }
+            try self.apply(all, socket, self.drives[s].on(event));
+        }
     }
 }
 
