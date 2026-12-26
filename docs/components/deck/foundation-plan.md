@@ -23,7 +23,7 @@ to [the board](../../board.md) and the specs as each stage lands.
 | Block, report, points, counts, trace | This program's `engine/` and `threads/deck.zig`. About 1,900 portable lines here. The turn is composed four times: the deck thread, the jog replay, Core's test render and this program's test render |
 | Transport | PLAY and CUE reach the model only inside a jog reply. A target without a jog has no transport |
 | Tempo | The deck holds its range, one of three, shown by the jog display and kept in settings. No master tempo anywhere |
-| Controls | Nine deck keys have no row in `control_map.zig`: REVERSE, MASTER, BEAT SYNC, MASTER TEMPO, SEARCH and TRACK SEARCH both ways, USB STOP |
+| Controls | Eight deck keys have no row in `control_map.zig`: MASTER, BEAT SYNC, MASTER TEMPO, SEARCH and TRACK SEARCH both ways, USB STOP |
 | Lights | Only the jog's four key lights are driven. The power controller's light block is never written, so the pads, pad mode keys and deck keys show stock's last frame whatever the deck does |
 | Desktop | No playback: no audio output, deck, decoder or tempo. It shares Core's network and listing modules only |
 | Unit | Runs deck build `8a878cf`, before Core's deck model, cues, loops and slip |
@@ -218,7 +218,7 @@ library plan; this plan takes deck, jog, control, audio and tempo.
 | `read.pagesOf`, `layout.for_tests`, and `pub` on `catchup.reaches`, `Resampler.begins`, `Arena.beginOn`, `deck_phase.stop_blocks` | No caller outside tests |
 | Five deck tests here that repeat Core's model tests, with their duplicated hand helpers | Same behavior asserted twice |
 | Three block tests here that repeat Core's resampler tests | Same behavior asserted twice |
-| Tests of an internal struct's size or field order: the deck's 232 bytes, the report's 96, the command's 12 and its field order, the phase's block count | They restate a compile-time assert of the implementation |
+| Tests of an internal struct's size or field order: the deck's 240 bytes, the report's 96, the command's 12 and its field order, the phase's block count | They restate a compile-time assert of the implementation |
 | The spec statements listed below | They contradict the code |
 
 A size or field order that is a wire, ioctl or file layout is a contract

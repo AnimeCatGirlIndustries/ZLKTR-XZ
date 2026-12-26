@@ -121,7 +121,8 @@ no stream of bad records holds a turn.
 | 9, `0x01` | `reloop` left | RELOOP/EXIT, 1 while down | as 6 |
 | 9, `0x02` | `slip` left | SLIP, 1 while down | as 6 |
 | 8, `0x08` | `tempo_range` left | TEMPO RANGE, 1 while down | as 6 |
-| 9, `0x04`, `0x10`, `0x20`, `0x40` | known, bound to nothing | REVERSE, MASTER, BEAT SYNC and MASTER TEMPO, 1 while down | as 6 |
+| 9, `0x04` | `reverse` left, from analysis | REV, 1 while down: the left deck's, and byte 21's the right's. To be seen in a reply off the unit | as 6 |
+| 9, `0x10`, `0x20`, `0x40` | known, bound to nothing | MASTER, BEAT SYNC and MASTER TEMPO, 1 while down | as 6 |
 | 10, `0x01`, `0x02` | known, bound to nothing | SEARCH forward and back, 1 while down | as 6 |
 | 10, `0x04`, `0x08` | known, bound to nothing | TRACK SEARCH forward and back, 1 while down | as 6 |
 | 10, `0x10` | known, bound to nothing | USB STOP, 1 while down | published: the stock host's table, not pressed at the sitting |

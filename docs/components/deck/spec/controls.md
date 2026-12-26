@@ -374,6 +374,7 @@ keys' lights are [links.md](links.md)'s.
 | Control | Where | The controls do |
 |---|---|---|
 | HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press sends that deck `pad_mode` with the key's mode. The mode is the deck's own (core's `docs/spec/deck.md`, "The pads"), HOT CUE at a start, said in its report (`Report.pads`), which the screen's band shows. The controls keep nothing of it. The thread says each deck's SLIP, and QUANTIZE, in `Controls.Said` (`slip`, `quantize`), as the decks' reports say them |
+| REV | byte 9, bit 2 (from analysis of the firmware; not yet seen in a reply off the unit) | a press sends that deck `reverse` and the let-go `reverse_up`; a level read after a gap sends neither. The deck reads the press against its own SHIFT: up, it turns its direction over; down, it begins a censor that the let-go ends (core's `docs/spec/deck.md`, "Reverse" and "Censor"). The controls hold no direction; the report says it (`Report.view.reverse`) |
 | SLIP | byte 9, bit 1 | a press sends that deck `slip`: the deck turns its own SLIP over, one a deck, off at every start and kept nowhere. The controls hold no SLIP: the thread reads each deck's from its report at its tick (`Report.view.slip_on`) for each frame of the deck's jog's display, and the screen reads it from the same report ([jog-display.md](jog-display.md)). What a deck does while it is on is core's `docs/spec/deck.md`, "Slip": a hand on the platter, a loop or a held hot cue's pad has the deck elsewhere while its motor's place goes on, and the deck is back there when they end |
 | The pads, 1 to 8 | byte 7, bits 0 to 7 | going down sends `pad`, coming up `pad_up`, each with the pad's number from 0 (the pad printed 1 is 0). What the pad does is the deck's mode's, below |
 | 4 BEAT | byte 8, bit 2 | going down sends `four_beat`, coming up `four_beat_up`. Held `deck.loop_hold_ms` (700) from a press on a deck that was not looping, the deck doubles the loop itself, once: eight beats; a deck that left that loop meanwhile doubles nothing, though it plays another |
@@ -589,7 +590,7 @@ Unbuilt, or a stand-in:
   [deck state audit](../state-audit.md) lists it and the order of its remedy.
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
 - A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame: the pads', the mode keys', SLIP's, 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
-- SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REVERSE is read by no row: reverse is not built.
+- SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REV's light is not sent.
 - `deck.loop_hold_ms` (700) is a first value, never tried at the unit.
 - CDJ mode does not exist.
 - Check BEAT and beat fraction controls with and without a tagged grid.

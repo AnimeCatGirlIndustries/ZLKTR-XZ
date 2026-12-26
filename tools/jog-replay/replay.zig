@@ -403,7 +403,7 @@ comptime {
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slide, .tempo_range, .tempo_range_kept, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released => false,
+        .load, .unload, .tempo_reset, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slide, .tempo_range, .tempo_range_kept, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released, .reverse, .reverse_up => false,
         .loop_in, .loop_out, .reloop => quantize,
         .pad, .four_beat, .loop_store, .loop_call, .loop_delete => true,
     };
@@ -421,7 +421,7 @@ fn sent(c: report.TraceCommand) !engine.Command {
         .tempo_range_kept => .{ .tempo_range_kept = std.math.cast(u8, c.value) orelse return error.Overflow },
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
-        inline .unload, .tempo_reset, .tempo_range, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete => |k| @unionInit(engine.Command, @tagName(k), {}),
+        inline .unload, .tempo_reset, .tempo_range, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete, .reverse, .reverse_up => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
 

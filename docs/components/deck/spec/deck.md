@@ -51,6 +51,7 @@ events"). A command holds no pointer. The program's stop is not a command: it is
 | `tempo_range_kept` | the deck's tempo range as the settings have it, its place in core's `control.tempo.ranges_ppm` | when a drive's settings are applied; one dropped then is sent with the deck's levels once its ring has room, unless TEMPO RANGE was pressed meanwhile: the deck's range is set to it |
 | `brake_ms`, `start_ms`, `lift_ms` | the brake's time, the start's, or the lift ramp's, in ms: each the time to change the speed by one | that time moved, one event a time. Until it is sent one the deck's is its row's default in core's settings table (`lift_ms` 100) |
 | `slip` | | SLIP pressed: the deck turns its own SLIP over. While it is on and a hand holds the platter, a loop plays or a hot cue's pad is held on a playing deck, the deck's motor's place goes on underneath and the deck is back there when they end (core's `docs/spec/deck.md`, "Slip") |
+| `reverse`, `reverse_up` | | REV pressed and let go. With SHIFT up, as the deck holds it, the press turns the deck's direction over and the let-go does nothing; with SHIFT down on a playing deck the press begins a censor, which the let-go ends (core's `docs/spec/deck.md`, "Reverse" and "Censor"). The SHIFT that decides is the level the step sent this deck in its own stream of commands (`shift`), so the press is read against the SHIFT that stood when it was sent; `Deck.shift` is the deck's copy of that level and nothing else writes it. After an overflow the step sends the level again with `released`, which ends a censor |
 | `quantize` | | QUANTIZE pressed, one key for both decks, sent to each: the deck turns its own QUANTIZE over. While it is on a point set is on the nearest beat and a jump is taken on the beat, where the track's grid has every beat's place (core's `docs/spec/deck.md`, "Quantize") |
 | `quantize_kept` | QUANTIZE as the settings have it | when a drive's settings are applied, and with the levels sent after events were dropped ("A full ring"): the deck's QUANTIZE is set to it. A deck begins with the settings' default (core's settings table, row `quantize`) |
 
@@ -105,7 +106,7 @@ thread hands them to every event and writes nothing in them itself.
 
 ## A deck's state
 
-`deck.Deck`, at most 232 bytes, held by the deck's thread alone; the jog tracker and the
+`deck.Deck`, at most 240 bytes, held by the deck's thread alone; the jog tracker and the
 track's marks are held beside it, not in it. Others read the report.
 
 | Part | Is |
@@ -113,8 +114,8 @@ track's marks are held beside it, not in it. Others read the report.
 | `tempo` | `ppm`, the deck's one tempo in parts a million; `range`, its range's place in core's `control.tempo.ranges_ppm`; `locked`; `caught`, whether the slider writes it; `slider`, the last place seen |
 | `settings` | `brake_ms`, `start_ms`, `lift_ms`, each set by its event |
 | `shift` | SHIFT held, set by `shift` |
-| `keys` | LOOP IN and LOOP OUT down, and the holds of LOOP IN and 4 BEAT that wait their time (`Keys`): the deck's own, set by the keys' events going down and coming up, let go by `released` |
-| `quantize`, `slip` | QUANTIZE and SLIP on: turned over by `quantize` and `slip`; QUANTIZE set by `quantize_kept` |
+| `holds` | what is held down or stands for a time, one slot each (`Holds`): CUE's preview, the hand, a loop or a pad that has the deck away in slip, LOOP IN and LOOP OUT down, the holds of LOOP IN and 4 BEAT that wait their time, and a censor. The deck's own, set by the keys' events going down and coming up, let go by `released` (core's `docs/spec/deck.md`, "Holds") |
+| `quantize`, `slip`, `reverse` | QUANTIZE, SLIP and the direction: turned over by `quantize`, `slip` and `reverse`; QUANTIZE set by `quantize_kept`. A load makes the direction forward |
 | `platter` | the platter's state, a union: `free`, `nudge`, `held`, `spin`, `scrub`, each with what it keeps ([controls.md](controls.md), "The states") |
 | `track` | `empty`, or `loaded`: the track's load of its lane (`arena.Loaded`), its length, `at` (where the next block starts), `transport` (`stopped` or `playing`), `motor`, `step` (the step the last block ended at), `slid`, `made_as` (the platter's state the last block was made in) |
 
@@ -145,6 +146,8 @@ What every input does in every platter state is the gating table of
 | `shift`, a vinyl time | the deck's field set, from the next block; SHIFT let go ends a scrub | |
 | `slide`, `tempo_range`, `tempo_range_kept` | a new reading, or the range changed: the tempo's rule, below | |
 | `slip`, `quantize`, `quantize_kept` | the deck's SLIP or QUANTIZE turned over, or QUANTIZE set | |
+| `reverse`, SHIFT up | the direction turned over: the motor goes through rest, down over the brake's time and up over the start's | |
+| `reverse`, SHIFT down, a playing deck | a censor begun: the deck sounds backwards while its motor's place goes on underneath; `reverse_up` or `released` ends it and the deck is at that place | `slip`, at its end |
 | a reply's touch edge | `platter.touched` | |
 | a reply's counts moved | `platter.turned` | `jump`, for each block a scrub moved the playhead |
 | CUE pressed | nothing | |
@@ -446,7 +449,7 @@ Unbuilt, or a stand-in:
 - Stems: one stereo file a deck. Stems are the second alpha's; `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
 - Nothing shows the tempo's lock or whether the slider has caught the tempo: the deck keeps both (`Tempo.locked`, `caught`), and the report carries neither until a reader asks.
 - Of the track's marks the deck publishes its hot cues, its stored loops and the beats of the loop it plays ([deck-thread.md](deck-thread.md#the-points)): the screen draws them, with the file's grid from the lane's marks, and the loader keeps a streamed track's pages round each ([files.md](files.md), "The points"). The jog's display is written the track's tempo and the hot cues, not the stored loops ([jog-display.md](jog-display.md), "The hot cues (`3f`)" and Open).
-- Slip: reverse and a pause in slip are not built, and what is felt of slip is first choices for physical verification (core's `docs/spec/deck.md`, Open, "Slip, what is not built"). A trace's `s` line does not say a deck is held away: a replay begun from one in the middle of a slip does not know of it.
+- Slip: a pause in slip is not built, and what is felt of slip is first choices for physical verification (core's `docs/spec/deck.md`, Open, "Slip, what is not built"). A trace's `s` line does not say a deck is held away: a replay begun from one in the middle of a slip does not know of it.
 - No machine test presses a pad at the links' far end on a deck whose track has marks: the drive area's case sends the deck's thread the pads' events as the controls would, and the far area presses the keys with no deck's thread.
 
 Never measured on the unit:

@@ -294,6 +294,12 @@ pub fn step(state: *State, input: Input) Effects {
                 .slip => |deck| if (!change.level and change.value != 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .slip } });
                 },
+                // REV pressed and let go: the deck's own to read. With SHIFT up, as the deck
+                // holds it from its `shift` level, the press turns its direction over; with
+                // SHIFT down it begins a censor that the let-go ends.
+                .reverse => |deck| if (!change.level) {
+                    effects.add(.{ .deck = .{ .deck = deck, .command = if (change.value != 0) .reverse else .reverse_up } });
+                },
                 // A pad mode key pressed, a pad going down and a pad coming up are each the
                 // deck's event: what a pad does is the deck's mode's, and which pads it
                 // holds the deck's to know. A key or a pad found down is no press; a pad
@@ -1506,6 +1512,15 @@ test "a pad mode key pressed is its deck's event, the mode the deck's own: no pa
     try expectNothing(step(&state, level(modeKey(.left, .slip_loop), 1)));
     try expectNothing(step(&state, level(modeKey(.left, .slip_loop), 0)));
     try testing.expectEqual(before, state);
+}
+
+test "REV pressed and REV let go are each its deck's event: the deck turns its direction over or, with SHIFT as the deck holds it, begins a censor the let-go ends; found down, nothing" {
+    var state: State = .{};
+    try expectNothing(step(&state, level(.{ .reverse = .right }, 1)));
+    try expectCommand(.right, .reverse, step(&state, changed(.{ .reverse = .right }, 1)));
+    try expectCommand(.right, .reverse_up, step(&state, changed(.{ .reverse = .right }, 0)));
+    try expectCommand(.left, .reverse, step(&state, changed(.{ .reverse = .left }, 1)));
+    try testing.expectEqual(@as(u32, 0), state.changed);
 }
 
 test "SLIP pressed is its deck's event, the deck's own to turn over; found down, or let go, nothing; nothing to keep on a drive" {

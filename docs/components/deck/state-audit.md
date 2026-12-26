@@ -212,7 +212,7 @@ renders cannot hold different marks after the same events. The file's marks
 are taken once a load and leave every point the deck set or cleared as the
 deck left it. The replay holds no marks: a trace has none, and it replays no
 event that reads them. The
-marks stay beside the deck, not inside its 232 bytes: they are about 3 KiB
+marks stay beside the deck, not inside its 240 bytes: they are about 3 KiB
 and a deck is copied at every event.
 
 Built: step 5. The pad mode is the deck's (Core's `Deck.pads`), said in

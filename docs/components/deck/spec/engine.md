@@ -144,7 +144,7 @@ specify, the keys bound by the controls; the block plays the loop; the report ca
 cue and the loop. A track's stored points and its grid are those in its file's tags
 ([files.md](files.md), "A track's marks at a load"); a track with none has the points set on
 the deck and no beat's length, so every key that needs one is refused and counted. Not
-built: what the plan's table below says of each step; reverse.
+built: what the plan's table below says of each step.
 
 ### The plan from here
 
