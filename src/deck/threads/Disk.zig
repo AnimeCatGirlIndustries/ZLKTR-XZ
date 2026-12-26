@@ -718,10 +718,10 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
         const device = (volume.Name.of(event.devname) orelse {
             self.passed_over += 1;
             continue;
-        }).at(plugOf(socket));
+        });
         const happened: volume.Event = switch (event.action) {
             // a card put into a reader that was already in is a device to ask, as one added
-            .add, .change => .{ .added = device },
+            .add, .change => .{ .added = device.at(plugOf(socket)) },
             .remove => .{ .removed = device },
             .other => continue,
         };
@@ -763,7 +763,9 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
     defer present.close();
     var there: [sockets][volume.Drive.there_most]volume.Name = undefined;
     var count: [sockets]usize = @splat(0);
-    var known: [sockets]usize = @splat(0);
+    // each socket's plugging read once, so that one look is of one plugging
+    var plugs: [sockets]u32 = undefined;
+    for (std.enums.values(Socket)) |socket| plugs[@backingInt(socket)] = plugOf(socket);
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
         var names: [volume.Drive.known_most]volume.Name = undefined;
@@ -772,7 +774,7 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
             @memcpy(text[0..had.len], had.slice());
             const now = switch (present.find(text[0..had.len :0])) {
                 // in another socket now, the name is another stick's
-                .there => |device| if (board.usb.socketOf(device.devpath) == socket) had.at(plugOf(socket)) else continue,
+                .there => |device| if (board.usb.socketOf(device.devpath) == socket) had.at(plugs[s]) else continue,
                 .gone => continue,
                 // nothing says it went: it stands as it was
                 .unread => had,
@@ -780,16 +782,15 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
             there[s][count[s]] = now;
             count[s] += 1;
         }
-        known[s] = count[s];
     }
     var left_out: u32 = 0;
     while (present.next()) |device| {
         const socket = board.usb.socketOf(device.devpath) orelse continue;
+        const s = @backingInt(socket);
         const block = (volume.Name.of(device.name) orelse {
             self.passed_over += 1;
             continue;
-        }).at(plugOf(socket));
-        const s = @backingInt(socket);
+        }).at(plugs[s]);
         // one the drive knows of was asked for by name
         var names: [volume.Drive.known_most]volume.Name = undefined;
         for (self.drives[s].known(&names)) |had| {
