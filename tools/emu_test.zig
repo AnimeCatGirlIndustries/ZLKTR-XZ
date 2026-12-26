@@ -301,14 +301,19 @@ const Clock = struct {
             return .{ .before = readings };
         }
 
+        /// Mark the moment if none is marked: a moment seen on every later turn is the first.
+        fn markOnce(self: *Since, readings: u32) void {
+            if (self.before == null) self.* = .mark(readings);
+        }
+
         /// Keep the clock's last reading if it is the first after the moment.
         fn take(self: *Since, clock: *const Clock) void {
             const before = self.before orelse return;
             if (self.ns == null and clock.count > before) self.ns = clock.ns;
         }
 
-        /// The machine's time from the kept reading to the clock's last; null until one is
-        /// kept.
+        /// The machine's time from the kept reading to the clock's last, 0 for a clock read
+        /// below it; null until one is kept.
         fn elapsed(self: Since, clock: *const Clock) ?u64 {
             return clock.ns -| (self.ns orelse return null);
         }
@@ -339,9 +344,19 @@ test "the reading kept for a moment is the first counted after it, and time is c
     since.take(&clock);
     try testing.expectEqual(100, since.ns);
     try testing.expectEqual(150, since.elapsed(&clock));
-    // a moment marked again starts again
+    // a clock read below the kept reading counts nothing
+    clock.count = 6;
+    clock.ns = 40;
+    try testing.expectEqual(0, since.elapsed(&clock));
+    // a moment already marked is not marked again by a later sight of it
+    since.markOnce(clock.count);
+    try testing.expectEqual(100, since.ns);
+    // a moment marked again starts again, and one marked once is marked when none is
     since = .mark(clock.count);
     try testing.expectEqual(null, since.elapsed(&clock));
+    since = .{};
+    since.markOnce(clock.count);
+    try testing.expectEqual(6, since.before);
 }
 
 test "a guarded time is the host's on a machine on the host's clock, and the machine's own on a counted one, where the host's is only a bound for a machine that has stopped" {
@@ -912,12 +927,9 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     const guard: Guard = .{ .counted = args.counted };
     // the clock that ran a guarded time out
     var out_by: Guard.By = .host;
-    // the machine's clock at the first reading asked after the machine was done, which the
-    // wait for the power-off is counted from: a base no earlier than the moment, so that
-    // wait is not early by more than a reading is behind the machine
+    // the machine's being done, which the wait for the power-off is counted from
     var done: Clock.Since = .{};
-    // the machine's clock at the first reading asked after its first program was seen
-    // started: what a counted start's boot costs of its own time, to what a reading is behind
+    // its first program's being seen started: what a counted start's boot costs of its own time
     var first: Clock.Since = .{};
     // a counted machine's own clock, what the guarded times are counted on (`Guard`)
     var clock: Clock = .{};
@@ -1131,7 +1143,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             }
         }
         if (waiter.gone.load(.acquire)) break .gone;
-        if (first.before == null and std.mem.indexOf(u8, console, args.first_program) != null) first = .mark(readings_before);
+        if (std.mem.indexOf(u8, console, args.first_program) != null) first.markOnce(readings_before);
         first.take(&clock);
         if (guard.out(args.limit, @intCast(started.untilNow(io, .awake).nanoseconds), machine_ns)) |by| {
             out_by = by;
