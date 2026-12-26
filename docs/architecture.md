@@ -414,15 +414,19 @@ Both run on the host, in a Linux container. A machine test (`tests/machine/<area
 the whole machine and runs on the emulator only. The catalog is `zbuild/tests.zig`: 19 test
 binaries. `zig build test` also runs the build tools' own tests and checks the decoders
 against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
-32-bit machine under the emulator's lease, each start a timed run ([unit.md](unit.md#the-emulator)). The whole set is six starts of the
+32-bit machine under the emulator's lease, each start a timed run ([unit.md](unit.md#the-emulator)). The whole set is ten starts of the
 machine, one after another:
 
 1. The tests: every test binary, run by an init that ends any still running at its budget.
 2. The boot: the supervisor as the first program, with the deck program, to a switch-off.
-3. The restart by the switch: the power switch moved back on while the program stops.
-4. The restart by SIGTERM, the switch never moved.
-5. The root: the utility root image, with an address by DHCP and questions asked over SSH.
-6. The recovery: the recovery root image on the kernel's `recovery` variant.
+3. The boot with a deck program that hangs: started again, then ended at the stop's deadline.
+4. The restart by the switch: the power switch moved back on while the program stops.
+5. The restart from standby by the key.
+6. The restart by SIGTERM, the switch never moved.
+7. The root: the utility root image, with an address by DHCP and questions asked over SSH.
+8. The recovery: the recovery root image on the kernel's `recovery` variant.
+9. The release's volumes laid out, on the `recovery` variant.
+10. The release: the system volume as the root, on the kernel's `release` variant.
 
 `-Dtest-area` narrows a run to named areas and `-Dtest-filter` to named cases. The emulator
 is not the unit: the links' microcontrollers are a test's own frames, the graphics core

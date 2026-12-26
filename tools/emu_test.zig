@@ -274,7 +274,7 @@ const Host = struct {
 
 /// Whether a start that did not pass says nothing of what it tested: a timed start that ran
 /// out of a time this program guards (a binary's budget, the start's limit, the wait for its
-/// first program) and found nothing else, on a host whose load once the machine was stopped
+/// first program or for the power-off) with no binary's own finding, on a host whose load once the machine was stopped
 /// was over the lease's limit. Its times were not the machine's own, so it is to be run again and is never counted as a failure.
 /// Anything else that failed has failed, whatever the load: docs/unit.md has the rule whole.
 fn isVoid(timed: bool, timed_out: bool, load_end: ?f64, limit: ?f64) bool {
@@ -534,7 +534,7 @@ const Facts = struct {
     load_end: ?f64 = null,
     load_limit: ?f64 = null,
     /// A time this program guards ran out: a binary's budget, the start's limit, or the wait
-    /// for the first program.
+    /// for the first program or for the power-off.
     timed_out: bool = false,
     /// A binary ended with a finding of its own, not at its budget.
     found: bool = false,

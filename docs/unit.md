@@ -61,7 +61,7 @@ start's report (`load_start`, `load_end`, `load_limit`, a line each) and in a pa
 `load_start` is the runner's own reading as the machine appears; the reading the lease
 admitted the run on is in the lease's journal. A timed start is void when a time the runner
 guards ran out (a binary ended at its budget, the start's limit, the wait for the first
-program), no binary ended with a finding of its own, and `load_end` is over the limit: the time was not the machine's own, so it is
+program or for the power-off), no binary ended with a finding of its own, and `load_end` is over the limit: the time was not the machine's own, so it is
 reported as void, its directory kept, and it is run again. A start with no such time run
 out has failed whatever the load, a time a test itself asserts included, since the runner
 cannot tell such a case from another: under a load over the limit it is run again by whoever

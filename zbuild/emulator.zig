@@ -2,16 +2,18 @@
 //! 32-bit ARM system on our own kernel. Run only when asked for (zig build test-deck): it
 //! takes a place of the emulator's lease and tens of seconds.
 //!
-//! Six starts of the machine, each on the kernel kernel.lock names and an initramfs made
-//! here. The tests' start is also given a stick's image when the area `drive` is run
+//! Ten starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
+//! names and an initramfs made here. The tests' start is also given a stick's image when
+//! one of the areas `drive`, `files` and `stream` is run
 //! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
 //! it; a start that fails does not keep the next from running, so one round says everything
 //! that is wrong.
 //!
-//! The whole set is every test binary, the boot, the restart, the root and the recovery.
+//! The whole set is every test binary, the boot, the restart, the root, the recovery and
+//! the release.
 //! With -Dtest-area the run is narrowed to the areas named (zbuild/tests.zig, `Area`): the
-//! tests' start packs only those areas' binaries, and the boot, the restart, the root and
-//! the recovery each run only when named. It is the same step, runner and init either way,
+//! tests' start packs only those areas' binaries, and the boot, the restart, the root, the
+//! recovery and the release each run only when named. It is the same step, runner and init either way,
 //! and a narrowed run says in its pass line that it is one.
 //!
 //! Each start's run directory is made beside the projects, in `.run/zlktr-xz/`: on the

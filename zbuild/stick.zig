@@ -8,7 +8,7 @@
 //! tools' own formatter, `mkfs.exfat`, run in a container (Docker) from Alpine's package,
 //! which is pinned to a version and to its file's SHA-256 and given from the store of
 //! pinned files or fetched the first time (zbuild/apk.zig). The tests'
-//! start on the emulator makes it when the area `drive` is among those run
+//! start on the emulator makes it when one of the areas `drive`, `files` and `stream` is among those run
 //! (zbuild/emulator.zig).
 //!
 //! Two steps. The formatter makes the volume on a plain file in a container, with its
