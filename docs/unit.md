@@ -72,9 +72,10 @@ wrong picture, a line the console may not hold) is printed and counts when it is
 With `-Dcounted=true` the runner asks the emulator for a machine on its counted clock
 (`zlktr-emu direct --counted`): the guest's clock comes from the instructions it runs, so a
 time a binary measures between two of its own steps is on the machine's clock under any
-host load. It is the same from run to run only for work that leaves the other processors
-idle: where they spin waiting for one, the clock is charged their turns, and how long a
-turn lasts moves with the host (the boot, below). The start is not a timed run and is never void. What stays on the host's clock: the
+host load. It is the same from run to run for work that leaves the other processors idle.
+Where they spin waiting for one, the clock is charged their turns, each at most a quarter
+of the emulator's round of 20 us, and a turn can still be ended early by something of the
+host's (a question of the monitor, the runner's included). The start is not a timed run and is never void. What stays on the host's clock: the
 far ends, SSH and the boot server, which wake an idle guest by it, and each graphics core's
 work, so how long the guest waits for a core's event still moves with the host's load.
 
@@ -93,26 +94,20 @@ pass's line carries the machine's clock at its last reading and at the first rea
 after its first program was seen started; a failed counted start's line to run it again
 carries the option.
 
-A counted boot costs the machine's clock far more than a boot costs the host's: 18 to 41 s
-to the first program, against about 4 s of a quiet host's time, so a counted start's limit
-holds 80 s for each boot where another holds 30, the recovery's start, which boots twice, for two. The
-same start's boot differs between runs: of two starts of the tests' machine in one run, one
-reached `/init` at 15.3 s of the kernel's own time and the other at 38.1 s, alike to 9 ms
-until 1.6 s and alike again after `/init`. The time goes in the kernel's two passes at the
-end of its boot that set its memory's permissions with the other processors held spinning:
-a counted machine charges its clock every processor's instructions, the spinning ones'
-too, a turn at a time, and a turn ends at the next timer or at something of the host's (a
-question of the monitor, the runner's included). Read by the kernel project on its own
-test machine, the same kernel and emulator, 2026-12-26: from the last driver's line to
-`/init`, 0.14 s on the host's clock and 22.9, 36.8 and 36.9 s over three counted boots, with
-one processor flushing mappings and the other three spinning in 136 of 160 samples of the
-processors taken in those two windows. Read on the owner's workstation on 2026-12-26,
-XZ e7931ee with the counted guards, emulator v20261226-1 at its shift of 1, the utility
-kernel, other machines on the host for part of it: the whole set passed in 1,110 s of the
-host's time on one lease place, its ten starts ending at 27.6 to 234.9 s of the machine's
-clock, the longest the 20 test binaries' start and the recovery's at 60.0 s.
-A start took at most 2.1 s of the host's time for each of the machine's. Not measured: each of the
-storage areas alone, and a start under a host load over the lease's limit.
+A counted boot takes 2.0 to 4.7 s of the machine's clock to the first program, about what
+a boot takes of a quiet host's time, so a counted start's limit is the same number as
+another's. The same root's boot read 3.60 to 3.69 s over five starts. Read on the owner's
+workstation on 2026-12-26, XZ 43c8494 with the lock moved, emulator v20261226-2 at its
+shift of 1 and round of 20 us, the utility kernel, other machines on the host for part of
+it: the whole set passed in 1,043 s of the host's time on one lease place, its ten starts
+ending at 6.4 to 213.1 s of the machine's clock, the longest the 20 test binaries' start.
+A start took about 2 s of the host's time for each of the machine's. Without the round's
+bound (emulator v20261226-1) the same boots read 18 to 41 s and differed between runs of
+one start: the kernel's two passes at the end of its boot that set its memory's
+permissions hold the other processors spinning, and their turns were charged whole
+(the umbrella's `DEVELOPMENT.md`, "Emulator time", the paragraph "The counted boot's
+spread, measured"). Not measured: each of the storage areas alone, and a start under a host load
+over the lease's limit.
 
 Not run and void are the runner's status 75, with a last line that says nothing was a
 failure. `zig build` reports the step as failed with its own status, so a caller that is to

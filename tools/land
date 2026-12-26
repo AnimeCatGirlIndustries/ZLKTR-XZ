@@ -88,6 +88,7 @@ fi
 
 changed=$(git diff --name-only main...HEAD)
 if /usr/bin/grep -qvE '(^docs/|\.md$)' <<< "$changed"; then
+    echo "land: checks: zig build fmt, zig build, zig build test${areas[*]:+, test-deck ${areas[*]}}"
     zig build fmt
     zig build
     zig build test
