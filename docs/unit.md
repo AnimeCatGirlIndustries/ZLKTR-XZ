@@ -70,23 +70,38 @@ reads it. In a start that is void, what else it found beside the time and the bi
 wrong picture, a line the console may not hold) is printed and counts when it is run again.
 
 With `-Dcounted=true` the runner asks the emulator for a machine on its counted clock
-(`zlktr-emu direct --counted`): the guest's clock comes from the instructions it runs, so the
-times a binary measures are the machine's own under any host load, and the start is not a
-timed run and is never void. The runner reads that clock from the monitor (`/machine`,
-`clock-ns`) once a second of host time and counts the start's limit and the wait for the
-power-off on it. The reading is never ahead of the machine, so a guard cannot run out early.
-A machine whose clock has stopped is ended once the host's clock passes 20 times the limit.
-A pass's line carries the machine's clock at its end and at the reading in which its first
-program was first seen started.
+(`zlktr-emu direct --counted`): the guest's clock comes from the instructions it runs, so a
+time a binary measures between two of its own steps is the machine's own under any host
+load. The start is not a timed run and is never void. What stays on the host's clock: the
+far ends, SSH and the boot server, which wake an idle guest by it, and each graphics core's
+work, so how long the guest waits for a core's event still moves with the host's load.
 
-A counted boot costs the machine's clock far more than a boot costs the host's: 21 to 41 s
+The runner reads the machine's clock from the monitor (`/machine`, `clock-ns`) twice a
+second of host time, between its other questions (the monitor takes one client), each
+answer given 5 s of the host's time, and counts three times on it: the start's
+limit, the wait for the power-off and the wait for the SSH server. A reading is never ahead
+of the machine and the power-off's wait is counted from a reading asked after the machine
+was done, so no guard runs out early. A machine whose clock stands (in standby, halted) or
+whose monitor no longer answers is ended once the host's clock passes 20 times the limit,
+and the line that says a time ran out names the clock it ran out on. An SSH connection is
+given the host's bound to be made and is kept through 2 minutes of unanswered probes. A
+pass's line carries the machine's clock at its last reading and at the first reading asked
+after its first program was seen started; a failed counted start's line to run it again
+carries the option.
+
+A counted boot costs the machine's clock far more than a boot costs the host's: 18 to 41 s
 to the first program, against about 4 s of a quiet host's time, so a counted start's limit
-holds 80 s for the boot where another holds 30. Read on the owner's workstation on
-2026-12-26, XZ e7931ee with the counted guards, emulator v20261226-1 at its shift of 1, the
-utility kernel, other sessions' machines beside it: the whole set passed in 990 s of the
-host's time on one lease place, its ten starts ending at 24.7 to 231.7 s of the machine's
-clock, the longest the 20 test binaries' start. Not measured: why the same boot reads 26 s in
-one start and 40 s in another, and the storage areas alone.
+holds 80 s for each boot where another holds 30, the recovery's two starts for two. The
+same start's boot differs between runs: of two starts of the tests' machine in one run, one
+reached `/init` at 15.3 s of the kernel's own time and the other at 38.1 s, alike to 9 ms
+until 1.6 s and alike again after `/init`. Read on the owner's workstation on 2026-12-26,
+XZ e7931ee with the counted guards, emulator v20261226-1 at its shift of 1, the utility
+kernel, other machines on the host for part of it: the whole set passed in 1,110 s of the
+host's time on one lease place, its ten starts ending at 27.6 to 234.9 s of the machine's
+clock, the longest the 20 test binaries' start and the recovery's two at 60.0 and 31.1 s.
+A start took at most 2.1 s of the host's time for each of the machine's. Not measured: what
+the kernel waits for in the boot's two windows that differ, each of the storage areas
+alone, and a start under a host load over the lease's limit.
 
 Not run and void are the runner's status 75, with a last line that says nothing was a
 failure. `zig build` reports the step as failed with its own status, so a caller that is to

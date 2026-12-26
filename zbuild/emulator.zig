@@ -473,11 +473,16 @@ const recovery_s = 180;
 /// several times that when both of the lease's places are busy.
 const boot_s = 30;
 /// The same on the emulator's counted clock, where each instruction the guest runs costs
-/// its clock and the kernel's unpacking of itself and of its root is most of it: 26 s of the
-/// machine's clock to the first program with the smallest of the tests' roots and 40 s with
-/// the largest, read on emulator v20261226-1. Twice the larger: the guard means a start that
-/// hung, never a slow one.
+/// its clock: 18 to 41 s of the machine's clock to the first program, read over the ten
+/// starts on emulator v20261226-1 (docs/unit.md, "The emulator"). About twice the longest:
+/// the guard means a start that hung, never a slow one.
 const boot_counted_s = 80;
+
+/// What `boots` boots add to a counted start's limit over the same start's on the host's
+/// clock; nothing to a start that is not counted.
+fn countedBoots(b: *std.Build, boots: u32) u32 {
+    return if (counted(b)) boots * (boot_counted_s - boot_s) else 0;
+}
 
 /// Seconds a start whose first program is the supervisor may take to the last line it is to
 /// say: the boot, the supervisor's two restarts of a service (1.5 s) and, for the restart, the
@@ -674,7 +679,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     // the recovery: the recovery image on the kernel's recovery variant, with the same key
     if (s.areas.contains(.recovery)) {
         const image = root.image(b, recovery.description(b, s.recovery), public);
-        start(b, run, &groups, recovery.kernel_variant, image, s.wait, recovery_s, "the area recovery");
+        start(b, run, &groups, recovery.kernel_variant, image, s.wait, recovery_s + countedBoots(b, 1), "the area recovery");
         run.addArgs(&.{ "--area", "recovery" });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (recovery_restarted_says) |text| run.addArgs(&.{ "--restarted-says", text });
@@ -693,7 +698,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     if (s.areas.contains(.release)) {
         const volume = system.image(b, root.image(b, root.utility(b, s.supervisor, s.deck), public));
         const layout = root.image(b, recovery.description(b, s.recovery), public);
-        start(b, run, &groups, recovery.kernel_variant, layout, s.wait, recovery_s, "the area release, its volumes laid out");
+        start(b, run, &groups, recovery.kernel_variant, layout, s.wait, recovery_s + countedBoots(b, 1), "the area release, its volumes laid out");
         run.addArgs(&.{ "--area", "release", "--nand", releaseChip(b), "--nand-blank", b.fmt("{d}", .{flash.chip_file_bytes}) });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -791,8 +796,9 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
     run.addArgs(&.{ "--timed", if (timed(b) and !counted(b)) "yes" else "no" });
     run.addArgs(&.{ "--counted", if (counted(b)) "yes" else "no" });
-    // every start's limit holds one boot: a counted start's holds the counted boot in its place
-    run.addArgs(&.{ "--limit", b.fmt("{d}", .{if (counted(b)) limit_s + (boot_counted_s - boot_s) else limit_s}) });
+    // every start's limit holds a boot: a counted start's holds the counted boot in its place.
+    // A start with a second boot adds that one where it gives its limit
+    run.addArgs(&.{ "--limit", b.fmt("{d}", .{limit_s + countedBoots(b, 1)}) });
     run.addArgs(&.{ "--covers", covers });
 }
 
