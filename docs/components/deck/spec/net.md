@@ -5,7 +5,7 @@ supervisor brings up:
 
 | Role | Thread | Does |
 |---|---|---|
-| 9P server | `deck-net` | serves the deck's own tree (`/` and `device`) on TCP port 564 to a desktop that pairs by the code the deck shows, or comes back with the key that pairing gave |
+| 9P server | `deck-net` | serves the deck's own tree (`/` and `device`) on TCP port 5640 to a desktop that pairs by the code the deck shows, or comes back with the key that pairing gave |
 | mDNS responder and browser | `deck-net` | announces the deck as a `_zlktr._tcp` service and keeps the devices that announce one |
 | 9P client | `deck-disk` | connects to the first desktop found that has paired to the deck, resumes with the kept key, and reads its files for the file navigator and LOAD |
 
@@ -41,7 +41,7 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 
 | Entry | Value | Is |
 |---|---|---|
-| `net.port` | 564 | the TCP port served, on every address |
+| `net.port` | 5640 | the TCP port served, on every address: zlktr-core's `constants.ninep.port`, the same for a deck and a desktop |
 | `net.identity_record` | `/run/deck.identity` | the supervisor's record the uid is made from |
 | `net.connections` | 2 | connections served at once |
 | `net.backlog` | 4 | connections waiting to be accepted |
@@ -78,7 +78,7 @@ receive, the kernel's word that the network changed, and one timer.
 | When | What happens |
 |---|---|
 | The program starts | `lifecycle.run` reads `net.identity_record` and makes the uid. With no uid (the record unreadable, `missing <why>`, or with no `mac` line; its `serial` line is not read: the uid is from the address alone) the thread is not started and nothing is served, announced or connected to: `the unit has no uid (...): the deck serves nothing` |
-| The thread starts | after the disk thread, before the decks. It binds `net.port`, opens the mDNS socket, publishes an idle `Pairing`, and only then says it is in place: `serving 9P on port 564`. The program waits 5 s for that |
+| The thread starts | after the disk thread, before the decks. It binds `net.port`, opens the mDNS socket, publishes an idle `Pairing`, and only then says it is in place: `serving 9P on port 5640`. The program waits 5 s for that |
 | The start fails | a port or a socket that cannot be had ends the thread; nothing is published, so the screen says PAIR NOT SERVING and the controls ask nothing. The program plays on |
 | The thread ends by itself | the program's beat sees it ended, joins it and starts it again at once, keeping the session keys it kept (a desktop that paired comes back with its key; a code that was shown is gone). A PAIR asked meanwhile waits on the thread's ring for the thread that comes back. One that cannot be started again leaves the deck serving nothing, and PAIR looking live (Open). The log says the first three times and every sixtieth after |
 | The program stops | after the draw thread, before the disk thread: one goodbye is sent, every socket is shut down, and what is in flight is waited for |
@@ -149,7 +149,7 @@ Keys are in the thread's memory only and are gone when the program ends.
 | The interface | the board's Ethernet, the one its driver runs (`os.net.find`, as the info screen finds it), when it is up and running, with the address the kernel's route to the group leaves it from (`os.net.sourceTo`: the DHCP lease while there is one, else the link-local address; the image's scripts set the route) on a row of that interface. Its address and its index are what is joined; a change of either is a rejoin. Not running, or no route to the group by it: none, and the group is left. Looked at when the thread starts and when the kernel says an interface's link, an IPv4 address or an IPv4 route changed (`os.net.watch`, a netlink socket on the thread's ring; the message itself is not read, and its loss, `NOBUFS`, says the same). A look the kernel refuses keeps what is joined and is tried again after `net.retry_ms`, as a join it refuses is. Nothing polls. A watch whose receive fails other than by losing messages is said in the log and not received from again |
 | A join | the old group is left, the sending interface set and the membership added. Only a join the kernel accepted is remembered; a failed one is logged, counted and tried again at the next look |
 | A rejoin, or the interface lost | discovery is told the deck has no address, then the one joined: the peers kept are let go and published, the datagram pending is dropped, the timers start again. Keys and 9P connections are untouched |
-| What is announced | one datagram of four records: PTR `_zlktr._tcp.local` to the instance `DECK-<uid>._zlktr._tcp.local` (TTL 4,500 s); SRV to port 564 at the host `deck-<uid>.local` (120 s); TXT `uid=<16 hex digits>`, `kind=deck`, `name=DECK` (4,500 s); A, the host's address (120 s). The last three carry the cache-flush bit. Sent twice, a second apart, at each join |
+| What is announced | one datagram of four records: PTR `_zlktr._tcp.local` to the instance `DECK-<uid>._zlktr._tcp.local` (TTL 4,500 s); SRV to port 5640 at the host `deck-<uid>.local` (120 s); TXT `uid=<16 hex digits>`, `kind=deck`, `name=DECK` (4,500 s); A, the host's address (120 s). The last three carry the cache-flush bit. Sent twice, a second apart, at each join |
 | What is asked | a PTR question for the service: at each join, a second later, then every `net.browse_every_s` |
 | A question heard | for the service (PTR), the instance (SRV, TXT) or the host (A, AAAA), or ANY of one: answered at once with the announcement, to the group |
 | An answer heard | only one that arrived on the joined interface and was sent to the group or to the deck's address, as the kernel says with each datagram (`IP_PKTINFO`); anything else is not the link's and is not decoded. Its IP TTL is not looked at. Then decoded into storage core's `Discovery` holds; a malformed datagram gives nothing. Records of class IN in the answer and additional sections are used |
@@ -322,7 +322,7 @@ forwarding. The DHCP and `zcip` scripts stay IPv4's.
 
 | Part | With IPv6 |
 |---|---|
-| The 9P listener | a second socket beside IPv4's: `[::]:564`, IPv6 only (`IPV6_V6ONLY` set, not left to the system's default), and an accept on the ring for each. One socket a family is the rule here and on the desktop, for the listener and for discovery alike: a mapped address would blur which family and interface a connection came by |
+| The 9P listener | a second socket beside IPv4's: `[::]:5640`, IPv6 only (`IPV6_V6ONLY` set, not left to the system's default), and an accept on the ring for each. One socket a family is the rule here and on the desktop, for the listener and for discovery alike: a mapped address would blur which family and interface a connection came by |
 | The outgoing connection | to the peer's IPv4 address when it announced one, then to its IPv6 address on a failed connect, before the wait of `net.reconnect_ms`; to its IPv6 address when that is all it announced, as on a cable before IPv4 has an address. A link-local address is connected to with the interface's index as its scope. IPv4 first is the desktop's order too, until IPv6 with a scope is shown on the unit |
 | What is published of it (`Outgoing`) | the address connected to, of either family |
 | The seal, pairing, the uid check | unchanged: none of them knows an address |

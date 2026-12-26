@@ -589,7 +589,7 @@ test "INFO's PEER: the last desktop paired by its name, none, unnamed, or not se
 }
 
 test "NETWORK shows the outgoing authenticated connection, clears stale endpoint fields, and FILES is a row to touch" {
-    var connection: Outgoing = .{ .state = .present, .name_len = 6, .port = 564, .address = .{ 192, 0, 2, 1 } };
+    var connection: Outgoing = .{ .state = .present, .name_len = 6, .port = 5640, .address = .{ 192, 0, 2, 1 } };
     // The address is synthetic, in the documentation range.
     @memcpy(connection.name[0..6], "STUDIO");
     var rows: Rows = .{};
@@ -597,7 +597,7 @@ test "NETWORK shows the outgoing authenticated connection, clears stale endpoint
     try testing.expectEqualStrings("CONNECTED", got[0].value.?);
     try testing.expectEqualStrings("STUDIO", got[1].value.?);
     try testing.expectEqualStrings("192.0.2.1", got[2].value.?);
-    try testing.expectEqualStrings("564", got[3].value.?);
+    try testing.expectEqualStrings("5640", got[3].value.?);
     try testing.expect(got[4].touch and !got[3].touch);
     connection.state = .none;
     var buf: [value_chars]u8 = undefined;
