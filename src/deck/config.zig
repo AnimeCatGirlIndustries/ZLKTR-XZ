@@ -689,8 +689,9 @@ pub const browser = struct {
     /// Choices for the first file navigator: one bounded page, scanned a message at a
     /// time. More entries are reached through NEXT and PREVIOUS, never discarded.
     pub const entries = 32;
-    /// A volume-relative path, including nested directories. Names retain Files' limit.
-    pub const path_bytes = 4096;
+    /// A volume-relative path, including nested directories: the one cap every device
+    /// holds, Core's (`constants.files`). Names retain Files' limit, which is Core's too.
+    pub const path_bytes = @import("zlktr_core").constants.files.path_bytes;
 };
 
 /// A DJ's settings kept on a drive's `deck.conf` (src/deck/disk/preferences.zig).

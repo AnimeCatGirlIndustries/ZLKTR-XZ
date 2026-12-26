@@ -77,7 +77,9 @@ pub const Path = struct {
     len: u16 = 0,
 
     pub fn of(text: []const u8) ?Path {
-        if (text.len > config.browser.path_bytes or !files.op.wellFormed(text)) return null;
+        // the rule holds a path to Core's cap, which is the buffer's length
+        comptime std.debug.assert(config.browser.path_bytes == files.op.path_bytes);
+        if (!files.op.wellFormed(text)) return null;
         var out: Path = .{ .len = @intCast(text.len) };
         @memcpy(out.bytes[0..text.len], text);
         out.bytes[text.len] = 0;
@@ -300,7 +302,7 @@ pub const Browser = struct {
         while (try core.listing.next(bytes, &at)) |stat| {
             if (!validName(stat.name)) return error.InvalidName;
             // hidden: a Mac's `._name` files, `.Trashes`, `.zlktr` and the like
-            if (stat.name[0] == '.') continue;
+            if (core.listing.hidden(stat.name)) continue;
             if (!self.page.take(stat)) return error.InvalidName;
         }
     }
@@ -423,6 +425,18 @@ test "a source that leaves while it is entered sends the browser back to the fir
     b.sources(.{ .drives = .{ false, false }, .peer = true });
     try testing.expectEqual(@as(?Source, null), b.view.place);
     try testing.expect(!b.view.rows[rowOf(.{ .drive = .usb_1 })].directory);
+}
+
+test "a path is held to the one cap: one of exactly its length is taken, a byte more is not" {
+    try testing.expectEqual(4096, config.browser.path_bytes);
+    var text: [config.browser.path_bytes + 1]u8 = undefined;
+    for (&text, 0..) |*c, i| c.* = if (i % 5 == 4 and i != text.len - 1) '/' else 'a';
+    try testing.expect(Path.of(&text) == null);
+    text[config.browser.path_bytes - 1] = 'a';
+    const most = Path.of(text[0..config.browser.path_bytes]).?;
+    try testing.expectEqual(config.browser.path_bytes, most.len);
+    // a child that would pass the cap is refused: the parent is at it already
+    try testing.expect(most.child("a") == null);
 }
 
 test "names beginning with a dot are not listed" {

@@ -65,7 +65,7 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 | `files.peer_files`, `files.peer_in_flight` | 4, 4 | files open and requests in flight on the outgoing session |
 | `load.read_within_ms` | 10,000 | the deadline of a navigator's op, and of the flush of a request given up |
 | `load.listing_bytes` | 16,384 | the buffer a directory is listed into, as many times as its entries take: the navigator's and plain LOAD's |
-| `browser.entries`, `browser.path_bytes` | 32, 4,096 | rows a page, and the longest path under `lib` |
+| `browser.entries`, `browser.path_bytes` | 32, 4,096 | rows a page, and the longest path under `lib`: Core's `constants.files.path_bytes`, not the deck's own number |
 | core `ninep.pairing.code_digits`, `code_life_ns`, `code_tries` | 6, 60 s, 3 | the code |
 | core `mdns.group`, `mdns.port`, `mdns.datagram_bytes` | 224.0.0.251, 5353, 9,000 | the mDNS group and the datagram buffers |
 
@@ -251,7 +251,7 @@ holder, another deck playing its stick, is further off (Open).
 |---|---|
 | It is asked `played` with a deck and its load's number | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: makes the play (8 random bytes for its uid) and keeps it, with what the lane kept at the load: the device's uid, the library as its directory names it, the file's qid version as its open gave it, and the path under `audio/`. A stick's file makes nothing: the deck writes no library to a drive. A play whose line core's grammar would refuse (a name beginning with a dot, a library's name that is no uid) is not kept, and the log says so |
 | The list (`net/plays.zig`) | `net.plays` entries, oldest first, in memory only. Full, the oldest gives way and the log counts it. A restart of the program loses them |
-| The ask | when the device reached is a play's holder, its oldest play is asked, one at a time: `ctl` opened for writing, the line `played <library> <play> file <version> <path>` written at offset 0 in one message, the file closed. Three ops on the peer's volume, each with the navigator's deadline (`load.read_within_ms`), asked after the loader's and the navigator's ops of the same turn |
+| The ask | when the device reached is a play's holder, its oldest play is asked, one at a time: `ctl` opened for writing, the line `played <library> <play> file <version> <path>`, made by Core's writer (`ctl.writePlayed`: uids in lower case, and no line for a play its reader would refuse, which is then not kept), written at offset 0 in one message, the file closed. Three ops on the peer's volume, each with the navigator's deadline (`load.read_within_ms`), asked after the loader's and the navigator's ops of the same turn |
 | The holder took the whole line | the play is forgotten: it is counted there |
 | The holder said no: `not_kept`, `no_such_library`, `unknown_item`, `read_only`, `malformed`, or it has no `ctl` | forgotten and logged: asking again changes nothing |
 | The holder said `busy`, took part of the line, or the op was late | kept, and asked again after `net.reconnect_ms` |

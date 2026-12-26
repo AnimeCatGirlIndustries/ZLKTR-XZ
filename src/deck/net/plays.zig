@@ -18,14 +18,14 @@ const Uid = core.ids.Uid;
 pub const path_most = config.browser.path_bytes;
 
 /// The longest line: `played`, two uids, `file`, a version and the path, with its newline.
-pub const line_most = "played ".len + 16 + 1 + 16 + " file ".len + 10 + 1 + path_most + 1;
+pub const line_most = "played ".len + Uid.text_bytes + 1 + Uid.text_bytes + " file ".len + 10 + 1 + path_most + 1;
 
 /// A play that counted, of a file read from `holder`.
 pub const Play = struct {
     /// The device the file was read from: the play is asked of it and of no other.
     holder: Uid,
     /// The library the file is in, as its directory names it.
-    library: [16]u8,
+    library: [Uid.text_bytes]u8,
     /// The play's own uid: asked again, the holder counts it once.
     uid: u64,
     /// The file's version as its open gave it.
@@ -35,7 +35,7 @@ pub const Play = struct {
 
     /// A play of the file at `path` under the library's `audio/`; null for a path longer
     /// than one kept.
-    pub fn of(holder: Uid, library: *const [16]u8, uid: u64, version: u32, path: []const u8) ?Play {
+    pub fn of(holder: Uid, library: *const [Uid.text_bytes]u8, uid: u64, version: u32, path: []const u8) ?Play {
         if (path.len > path_most) return null;
         var play: Play = .{ .holder = holder, .library = library.*, .uid = uid, .version = version, .path_len = @intCast(path.len) };
         @memcpy(play.path[0..path.len], path);
@@ -46,9 +46,13 @@ pub const Play = struct {
         return self.path[0..self.path_len];
     }
 
-    /// The line the holder's `ctl` is written, into `out`.
-    pub fn line(self: *const Play, out: *[line_most]u8) []const u8 {
-        return std.fmt.bufPrint(out, "played {s} {x:0>16} file {d} {s}\n", .{ &self.library, self.uid, self.version, self.pathText() }) catch unreachable; // `line_most` holds the longest
+    /// The line the holder's `ctl` is written, into `out`: zlktr-core's writer makes it
+    /// (`core.ctl.writePlayed`), so it is one its reader takes. Null for a play that has no
+    /// such line: a library's name that is no uid, a path the grammar refuses.
+    pub fn line(self: *const Play, out: *[line_most]u8) ?[]const u8 {
+        const library = Uid.parse(&self.library) orelse return null;
+        // `line_most` holds the longest, so the writer's only refusal is the grammar's
+        return core.ctl.writePlayed(out, .{ .library = library, .play = .from(self.uid), .what = .{ .file = .{ .version = self.version, .path = self.pathText() } } }) catch null;
     }
 };
 
@@ -94,7 +98,7 @@ pub fn Plays(comptime most: u8) type {
         /// such a play is not kept: false. With every place held the oldest gives way.
         pub fn add(self: *Self, play: *const Play) bool {
             var out: [line_most]u8 = undefined;
-            _ = core.ctl.parsePlayed(play.line(&out)) catch return false;
+            _ = play.line(&out) orelse return false;
             if (self.count == most) {
                 std.mem.copyForwards(Play, self.list[0 .. most - 1], self.list[1..most]);
                 self.count -= 1;
@@ -134,7 +138,7 @@ pub fn Plays(comptime most: u8) type {
                 const i = self.first() orelse return null;
                 const play = &self.list[i];
                 self.asking = play.uid;
-                self.text_len = play.line(&self.text).len;
+                self.text_len = play.line(&self.text).?.len; // `add` kept none without a line
                 self.wrote = .none;
                 self.file = null;
                 self.stage = .open;
@@ -245,17 +249,21 @@ fn ask(p: *P, now_ns: u64, write: files.Done) !Outcome {
 test "a play's line is the one zlktr-core's grammar reads back: the library, the play, the file's version and its path" {
     var out: [line_most]u8 = undefined;
     const made = heard(desktop, 0x0123_4567_89AB_CDEF, "House/a tone.wav");
-    const text = made.line(&out);
+    const text = made.line(&out).?;
     try testing.expectEqualStrings("played aaaabbbbccccdddd 0123456789abcdef file 7 House/a tone.wav\n", text);
     const read = try core.ctl.parsePlayed(text);
     try testing.expectEqual(Uid.from(0xaaaa_bbbb_cccc_dddd), read.library);
     try testing.expectEqual(Uid.from(0x0123_4567_89AB_CDEF), read.play);
     try testing.expectEqual(@as(u32, 7), read.what.file.version);
     try testing.expectEqualStrings("House/a tone.wav", read.what.file.path);
-    // the longest path fits the line
-    var long: [path_most]u8 = @splat('a');
-    long[0] = 'b';
-    try testing.expectEqual(line_most - (10 - 1), heard(desktop, 1, &long).line(&out).len);
+    // the longest path fits the line: names of four bytes, since one name is at most 765
+    var long: [path_most]u8 = undefined;
+    for (&long, 0..) |*c, i| c.* = if (i % 5 == 4 and i != long.len - 1) '/' else 'a';
+    try testing.expectEqual(line_most - (10 - 1), heard(desktop, 1, &long).line(&out).?.len);
+    // a library's directory named in upper case is the same library: written as Core writes a uid
+    var upper = made;
+    upper.library = "AAAABBBBCCCCDDDD".*;
+    try testing.expectEqualStrings(text, upper.line(&out).?);
 }
 
 test "a play is asked of its holder when that device is reached: ctl opened for writing, the line written whole at offset 0, the file closed; counted, it is forgotten" {
