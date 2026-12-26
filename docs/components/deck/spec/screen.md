@@ -2,7 +2,7 @@
 
 What the deck program draws on the unit's panel, and how a touch or a key reaches it. The
 screen is a list of draw commands built from published values by zlktr-core's `scene` (core's
-`docs/spec/scene.md`, plan step 36), at the deck's layout (`src/deck/screen.zig`), drawn by
+`docs/spec/scene.md`), at the deck's layout (`src/deck/screen.zig`), drawn by
 the target's display (`src/deck/display/xdj_xz/`) on the draw thread
 (`src/deck/threads/Draw.zig`). The drawing library is zlktr-core's `draw` (core's
 `docs/spec/draw.md`) and knows neither.
@@ -41,7 +41,7 @@ is in [net.md](net.md).
 
 ## The drawing library
 
-zlktr-core's `draw` (`zlktr_core.draw`; core's `docs/spec/draw.md`, plan step 35), taken at
+zlktr-core's `draw` (`zlktr_core.draw`; core's `docs/spec/draw.md`), taken at
 the commit `build.zig.zon` names: a frame as a list of commands (`fill`, `glyphs`, `wave_whole`,
 `wave_up`; operation 4 retired) in an ink, a palette's index, at a cover of 255; text placed
 from UTF-8 against a face; the waveform's arithmetic; a frame's pacing; and what a display
@@ -642,10 +642,10 @@ the library's lists in place of the folders, when the disk line's library is bui
 Develop portable drawing and layout on the desktop. Confirm integration on the emulator
 and check physical appearance at the panel.
 
-- The drawing library is core's `draw`, moved as it was (core's plan step 35).
+- The drawing library is core's `draw`, moved as it was.
 - The scene takes a screen model: plain fields, or types that are core's, filled by the
   draw thread from what it reads (`threads/screen_model.zig`, the program's side). The
-  scene is core's (`zlktr_core.scene`, core's plan step 36, moved from here): a machine's
+  scene is core's (`zlktr_core.scene`, moved from here): a machine's
   numbers reach it as one compile-time value, `Scene(layout)` (core's `Layout`: integers,
   the deck enum type, times in nanoseconds), which the deck makes once from `config`
   (`src/deck/screen.zig`). Its parts' tests are core's, at the XDJ-XZ's layout. The desktop
@@ -658,7 +658,7 @@ and check physical appearance at the panel.
   | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (core's `src/scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
   | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | built: rows of text (`menu.Row`: a label, its value or none for a heading, whether it is dim, whether a touch acts on it). What each row says of the program (`screen_model.menuRows`, `value`, `networkValue`, the MIXER and DECK words) is the program's side, with its tests; the scene draws tabs and rows and imports nothing of the program |
   | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | built: the scene imports core's `control.vinyl` (`Vinyl`, `Knob`, `Preset`); the overlay's times are the scene's own (`overlay_times.Times`) |
-  | `disk/browser.zig` (`View`, `Source`: the browser) | built: a `browser.Page` of the scene's own (the generation, the state, the path or none for the first page, UP, PREV and NEXT, and rows each a name, what it is and whether OPEN enters it), made by `screen_model.browserPage`; what a first page's row is (`EJECT`, `EMPTY`, `PRESENT`) is the program's side. The rows become core's `listing.Page` once core has it |
+  | `disk/browser.zig` (`View`, `Source`: the browser) | built: a `browser.Page` of the scene's own (the generation, the state, the path or none for the first page, UP, PREV and NEXT, and rows each a name, what it is and whether OPEN enters it), made by `screen_model.browserPage`; what a first page's row is (`EJECT`, `EMPTY`, `PRESENT`) is the program's side. The disk thread's page behind it is core's `listing.Page` (`disk/browser.zig`) |
   | `config.zig`'s `panel` and `screen` | the scene's numbers, carried with it to core, or given it as compile-time parameters there |
 
 - A display on the desktop would meet `draw.display`'s contract with the desktop's own
