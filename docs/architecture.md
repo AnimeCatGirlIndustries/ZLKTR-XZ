@@ -411,7 +411,7 @@ The image steps need Docker, the network and the keys' file, and are run only wh
 A test is one of three kinds, decided by where its file is. A pure test sits beside its code
 and needs nothing of the kernel. A system test (`tests/system/<area>/`) calls the kernel.
 Both run on the host, in a Linux container. A machine test (`tests/machine/<area>/`) needs
-the whole machine and runs on the emulator only. The catalog is `zbuild/tests.zig`: 19 test
+the whole machine and runs on the emulator only. The catalog is `zbuild/tests.zig`: 20 test
 binaries. `zig build test` also runs the build tools' own tests and checks the decoders
 against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
 32-bit machine under the emulator's lease, each start a timed run ([unit.md](unit.md#the-emulator)). The whole set is ten starts of the
