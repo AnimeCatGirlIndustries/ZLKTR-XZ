@@ -65,7 +65,7 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 | `files.peer_files`, `files.peer_in_flight` | 4, 4 | files open and requests in flight on the outgoing session |
 | `load.read_within_ms` | 10,000 | the deadline of a navigator's op, and of the flush of a request given up |
 | `load.listing_bytes` | 16,384 | the buffer a directory is listed into, as many times as its entries take: the navigator's and plain LOAD's |
-| `browser.entries`, `browser.path_bytes` | 32, 4,096 | rows a page, and the longest path under `lib`: Core's `constants.files.path_bytes`, not the deck's own number |
+| `browser.entries`, `browser.path_bytes` | 32, 4,096 | rows a page, and the longest path from a volume's root, a peer's beginning `lib`: Core's `constants.files.path_bytes`, not the deck's own number |
 | core `ninep.pairing.code_digits`, `code_life_ns`, `code_tries` | 6, 60 s, 3 | the code |
 | core `mdns.group`, `mdns.port`, `mdns.datagram_bytes` | 224.0.0.251, 5353, 9,000 | the mDNS group and the datagram buffers |
 

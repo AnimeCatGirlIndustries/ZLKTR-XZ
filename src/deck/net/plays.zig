@@ -263,7 +263,7 @@ test "a play's line is the one zlktr-core's grammar reads back: the library, the
     // a library's directory named in upper case is the same library: written as Core writes a uid
     var upper = made;
     upper.library = "AAAABBBBCCCCDDDD".*;
-    try testing.expectEqualStrings(text, upper.line(&out).?);
+    try testing.expectEqualStrings("played aaaabbbbccccdddd 0123456789abcdef file 7 House/a tone.wav\n", upper.line(&out).?);
 }
 
 test "a play is asked of its holder when that device is reached: ctl opened for writing, the line written whole at offset 0, the file closed; counted, it is forgotten" {
@@ -388,5 +388,9 @@ test "a full list gives up its oldest play and counts it; a play given up while 
     var odd = heard(desktop, 6, "a.wav");
     odd.library = "not sixteen hex!".*;
     try testing.expect(!p.add(&odd));
+    // nor does a name longer than a drive holds, which Core's writer refuses
+    const name: [files.op.name_bytes + 1]u8 = @splat('n');
+    try testing.expect(!p.add(&heard(desktop, 7, &name)));
+    try testing.expect(p.add(&heard(desktop, 7, name[0..files.op.name_bytes])));
     try testing.expectEqual(@as(u8, 3), p.count);
 }

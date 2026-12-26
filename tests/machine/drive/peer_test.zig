@@ -573,7 +573,7 @@ fn desktopAnnounces(out: []u8) ![]const u8 {
     const instance: mdns.Name = try .of(&.{ "Studio", "_zlktr", "_tcp", "local" });
     const host: mdns.Name = try .of(&.{ "studio", "local" });
     var uid_pair: [20]u8 = undefined;
-    const uid_text = try std.fmt.bufPrint(&uid_pair, "uid={x:0>16}", .{theirs.value()});
+    const uid_text = try std.fmt.bufPrint(&uid_pair, "uid={s}", .{&theirs.text()});
     var w: mdns.Writer(16) = try .init(out, 0, mdns.response_flags);
     try w.record(&.{ .name = service, .type = .ptr, .ttl = 4500, .data = .{ .ptr = instance } });
     try w.record(&.{ .name = instance, .type = .srv, .flush = true, .ttl = 120, .data = .{ .srv = .{ .port = port, .target = host } } });

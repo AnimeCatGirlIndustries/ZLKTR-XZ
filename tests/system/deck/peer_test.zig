@@ -298,7 +298,6 @@ test "on a peer: a name it does not hold is not found, a file asked as a directo
     for (&path, 0..) |*c, i| c.* = if (i % 5 == 4 and i != path.len - 1) '/' else 'a';
     path[path.len] = 0;
     try testing.expectEqual(Files.Submit{ .refused = .refused }, try bench.all.submit(.{ .open = .{ .volume = volume, .path = &path, .access = .read } }, 0, never));
-    path[path.len - 2] = 'a';
     path[path.len - 1] = 0;
     try testing.expectEqual(Done{ .failed = .not_found }, try bench.do(.{ .open = .{ .volume = volume, .path = path[0 .. path.len - 1 :0], .access = .read } }));
 }

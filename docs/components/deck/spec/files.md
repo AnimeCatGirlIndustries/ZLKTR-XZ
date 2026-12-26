@@ -32,7 +32,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 |---|---|
 | Volume | an index into the volumes' table. The disk thread's: 0 USB 1, 1 USB 2, 2 `/dev` (`io.nodes`), 3 the peer (`io.peer`) |
 | File | a file held open: a slot of the files' table and the count it was opened under, so a handle to a file since closed reaches nothing |
-| Path | names separated by `/`, from the volume's root; the empty path is the root. Well formed when no name is empty, `.` or `..`, holds a zero byte, or is longer than `op.name_bytes` (765: exFAT's 255 UTF-16 units). zlktr-core's 9P client holds a path to the same rule |
+| Path | names separated by `/`, from the volume's root; the empty path is the root. Well formed when no name is empty, `.` or `..`, holds a zero byte, or is longer than `op.name_bytes` (765: exFAT's 255 UTF-16 units), and the whole is at most `op.path_bytes` (4,096). The rule and both numbers are zlktr-core's (`files.op.wellFormed`, `constants.files`); its 9P client holds a path to the same rule and to UTF-8 |
 | Op, Done | what is asked, and its one result. An op's memory (path, bytes written, buffer read into) is the asker's and stays untouched from `submit` to its result |
 | Who | the asker, by which a result is routed. `io.Who`: `check` (a socket's first sector), `lane` (a load's op, `open` or `read`, with the lane's epoch), `preferences`, `browser`, `closed` |
 | Source | where a track or a folder is read from: a socket's drive or the peer (`io.Source`); `Source.all` lists them, each socket's drive, then the peer |

@@ -517,7 +517,7 @@ pub fn left(self: *Loader, source: Source) void {
 /// What a play of a deck's track is reported with, when its file is another device's: the
 /// device, the library as its directory names it, the file's version and its path under
 /// the library's `audio/`. A view of the lane, valid until its next load.
-pub const Played = struct { holder: core.ids.Uid, library: *const [16]u8, version: u32, path: []const u8 };
+pub const Played = struct { holder: core.ids.Uid, library: *const [core.ids.Uid.text_bytes]u8, version: u32, path: []const u8 };
 
 /// The play of the track `deck` holds, while it is the one `request_id` named and its file
 /// was opened on another device, in a library's audio. Null for a stick's file: the deck
@@ -533,8 +533,8 @@ pub fn played(self: *const Loader, deck: board.Deck, request_id: u32) ?Played {
     if (!std.mem.eql(u8, names.next() orelse return null, "audio")) return null;
     const under = names.rest();
     // a library is named by its uid's sixteen digits; one named otherwise has no line
-    if (library.len != 16 or under.len == 0) return null;
-    return .{ .holder = holder, .library = library[0..16], .version = lane.held_version, .path = under };
+    if (library.len != core.ids.Uid.text_bytes or under.len == 0) return null;
+    return .{ .holder = holder, .library = library[0..core.ids.Uid.text_bytes], .version = lane.held_version, .path = under };
 }
 
 /// The peer's files may be read now, or may not: the disk thread says. Going, what was

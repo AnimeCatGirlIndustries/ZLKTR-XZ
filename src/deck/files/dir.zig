@@ -77,10 +77,10 @@ fn seek(fd: i32, offset: i64, whence: u32) union(enum) { at: i64, failed: linux.
 }
 
 /// A name's entry: its kind, length and time, asked of the directory without following a
-/// link. Null for `.` and `..`, a name too long, and what is neither a file nor a directory.
+/// link. Null for a name no path may hold (`op.wellFormed`: `.` and `..`, a name too long),
+/// and what is neither a file nor a directory.
 fn entryOf(fd: i32, name: [:0]const u8) ?core.listing.Entry {
-    if (name.len == 0 or name.len > op.name_bytes) return null;
-    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return null;
+    if (name.len == 0 or !op.wellFormed(name)) return null;
     var facts: linux.Statx = undefined;
     const rc = linux.statx(fd, name.ptr, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .SIZE = true, .MTIME = true }, &facts);
     if (linux.errno(rc) != .SUCCESS) return null;

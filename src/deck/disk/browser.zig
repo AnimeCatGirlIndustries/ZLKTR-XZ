@@ -78,7 +78,6 @@ pub const Path = struct {
 
     pub fn of(text: []const u8) ?Path {
         // the rule holds a path to Core's cap, which is the buffer's length
-        comptime std.debug.assert(config.browser.path_bytes == files.op.path_bytes);
         if (!files.op.wellFormed(text)) return null;
         var out: Path = .{ .len = @intCast(text.len) };
         @memcpy(out.bytes[0..text.len], text);
@@ -428,11 +427,9 @@ test "a source that leaves while it is entered sends the browser back to the fir
 }
 
 test "a path is held to the one cap: one of exactly its length is taken, a byte more is not" {
-    try testing.expectEqual(4096, config.browser.path_bytes);
     var text: [config.browser.path_bytes + 1]u8 = undefined;
     for (&text, 0..) |*c, i| c.* = if (i % 5 == 4 and i != text.len - 1) '/' else 'a';
     try testing.expect(Path.of(&text) == null);
-    text[config.browser.path_bytes - 1] = 'a';
     const most = Path.of(text[0..config.browser.path_bytes]).?;
     try testing.expectEqual(config.browser.path_bytes, most.len);
     // a child that would pass the cap is refused: the parent is at it already
