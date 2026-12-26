@@ -28,23 +28,23 @@ browser below.
 
 ## Reading the library
 
-Through core's `library` module ([schema.md](../../../../../zlktr-core/docs/spec/schema.md)),
+**Proposed; nothing of it is built.** Through core's `library` module ([schema.md](../../../../../zlktr-core/docs/spec/schema.md)),
 which core builds; the deck calls it and holds none of its code.
 
 | | |
 |---|---|
 | The thread | the disk thread, the one thing that touches a stick; SQLite built single-threaded, one connection a drive at most, so two at most |
-| Memory | one buffer reserved at the program's start and handed to SQLite (`memsys5`), its size in `config.library`; no allocation after; never memory-mapped, so a pull is never `SIGBUS`. Rows cross to other threads only as core's capped copies (`model.library.Listing` with fixed caps), never as slices |
+| Memory | one buffer reserved at the program's start and handed to SQLite (`memsys5`), its size a constant to come in `config.zig`; no allocation after; never memory-mapped, so a pull is never `SIGBUS`. Rows cross to other threads only as core's capped copies (`model.library.Listing` with fixed caps), never as slices |
 | Its I/O | at first SQLite's own file calls on the disk thread, which wait on the stick: bounded by core's rule that a step costs at most one index descent and one table lookup, cold. Then, with no change of core's API, a VFS that routes its reads through the ring (core's VFS name is the seam) |
 | Open | at a drive's coming, after the settings' read: `application_id` and `user_version` checked; another version is `unknown_schema` and the stick plays from its files; a WAL file is refused by name; a hot journal on a read-only stick is a refusal |
-| A screen | a keyset query the disk thread steps one row a turn, between page reads, into a capped `Listing`, `config.library.screen` rows; a short screen gives the last key examined and whether the range ended |
+| A screen | a keyset query the disk thread steps one row a turn, between page reads, into a capped `Listing` of a screen's rows; a short screen gives the last key examined and whether the range ended |
 | What it gives the deck | the lists (folders, playlists, filter views), a list's tracks sorted by an indexed key, a track's row (its path, its points, its artwork asset), and its waveform if the container holds one |
 | LOAD from the library | by the track's row: its path on that drive, then the loader as for any file; the row's points and artwork go with the load |
 | The search | a typed prefix folded by core's sort key; refused `unknown_fold` when the file's fold version is not the build's. Typing on the deck is not specified |
 
 ## Writing the library
 
-What the deck writes, and only these (core's tables.md, "What the deck writes while a set
+**Proposed; nothing of it is built.** What the deck writes, and only these (core's tables.md, "What the deck writes while a set
 plays"): a play begun or ended (`play` rows, a `session` row at its first play), later a
 point set or cleared, and an overview or detail it made at a load for a track with none
 (below, "Waveforms and artwork"). Never a schema change, a migration, `VACUUM`, a scan's
@@ -52,7 +52,7 @@ rows or a track's counts: those are the desktop's.
 
 | Rule | |
 |---|---|
-| When | in small batches every few seconds and at eject, each one core write batch. Not while a load reads that drive, as the settings' write already waits. A loaded track is whole in the arena, so playing lanes do not hold a write back |
+| When | in small batches every few seconds and at eject, each one core write batch. Not while a load reads that drive, as the settings' write already waits. A track loaded whole plays from the arena and holds no write back. A streamed one reads its drive as it plays ([files.md](files.md)), so a write there is ordered with its refills on the disk thread |
 | A failed write | the batch is kept and tried again at the next; a drive full or read-only plays and is written nothing, and the screen says so |
 | Creating a library | not on the deck in the first build: a stick with none plays from its files, and the desktop prepares one. Decide whether a deck ever makes one |
 
@@ -75,7 +75,7 @@ generation and the choice are the same.
 | | |
 |---|---|
 | Eject | **built** for the settings (the plays wait on the library): a touch on `EJECT`, at the right end of a present stick's row on the browser's first page. The disk thread writes what is owed it (the settings, at once, not after their wait), closes its files, unmounts, and says `ejected`: the row says `EJECTED`, and the stick may be pulled. A track whole in the arena plays on; one still loading from it is gone, as at a pull |
-| A pull | as today: what is in flight fails `gone`, the drive is let go; a library open on it is closed with nothing written; tracks whole in the arena play on, a track still loading is `gone` |
+| A pull | as today: what is in flight fails `gone`, the drive is let go; a library open on it is closed with nothing written; tracks whole in the arena play on, a track still loading is `gone`, a streamed one as [files.md](files.md) says |
 | Space | a drive's free space read at mount and after each write, through the helper (`statfs`), and published with the drive's state; a write that would not fit is not begun |
 | Read-only | a drive the kernel mounted read-only, or turned read-only on an error, plays and is written nothing; said on the screen |
 | A drive's health | exFAT's dirty mark read at mount and published; the deck repairs nothing, and the screen says to check the stick on a computer |
@@ -97,10 +97,10 @@ generation and the choice are the same.
 
 | From | What | State |
 |---|---|---|
-| zlktr-core | the `library` module: create, open, the fixed statements, the capped `Listing`, the write batch, the SQLite build and its declarations, cross-compiled for the deck | begun on core's main: the SQLite build and a schema in code (create, open a drive's or a local library, a file that is not a library refused), its tables proposed; the statements, the `Listing` and the batch wait on schema approval |
-| zlktr-core | the sort key's fold, small enough for the deck | drafted, not built |
+| zlktr-core | the `library` module: create, open, the fixed statements, the capped `Listing`, the write batch, the SQLite build and its declarations, cross-compiled for the deck | built in core: the SQLite build and a schema in code (create, open a drive's or a local library, a file that is not a library refused), its tables proposed. The statements and the batch are not built; the deck does not link the module |
+| zlktr-core | the sort key's fold, small enough for the deck | built in core (`sortkey`); the deck does not call it |
 | zlktr-core | the container's code (`Entry.decode`, `check`, `encode`, the grid's decode) | proposed ([container.md](../../../../../zlktr-core/docs/spec/container.md)) |
-| zlktr-core | the moved pieces: the formats' header readers first, then waveforms, then the decoders ([files.md](files.md#portability-what-moves-to-core)) | the header readers built on core's branch `audio`, with core for review; the rest planned |
+| zlktr-core | the moved pieces: the formats' header readers first, then waveforms, then the decoders ([files.md](files.md#portability-what-moves-to-core)) | built in core and used by the deck: the header readers, the waveforms, the decoders |
 | the desktop | a library writer for a drive: `.zlktr/library.db` at the schema's version, rows naming the audio by path, sort keys, artwork in the jog's form, waveforms | not built |
 | the desktop | serving a library over 9P (`lib/<uid>/library.db`, `query`, core's tree.md), for the deck's browser of a peer's library | not built |
 
@@ -110,4 +110,4 @@ generation and the choice are the same.
 - Confirm Core's schema and container layout before implementing persistent writes.
 - Check at the unit: the file browser, LOAD with it closed, and `EJECT`, as built; whether a deck ever creates a library; what the screen shows for a full, read-only or dirty drive.
 - Not measured on the unit: a library query's step behind playing lanes; the SQLite buffer's size; a write batch's cost on the deck's stick with the arena whole; a pack entry's read and write on the stick.
-- Waits on core: the `library` module's statements and batch, the container's code, the fold.
+- Waits on core: the `library` module's statements and batch, and the container's code.
