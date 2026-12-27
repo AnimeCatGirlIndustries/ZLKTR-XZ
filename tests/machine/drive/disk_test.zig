@@ -185,7 +185,7 @@ fn awaitAnotherPlug(shared: *Disk.Shared, socket: Socket, was: u32) !volume.Name
     return error.TestUnexpectedResult;
 }
 
-/// Take a failed case's stick out and wait until the kernel has no block device in the
+/// Take a failed case's stick out and wait, at most 15 s, until the kernel has no block device in the
 /// socket, so that the next case's thread does not meet it.
 fn takeOut(socket: Socket) void {
     far.stickPull(socket);
