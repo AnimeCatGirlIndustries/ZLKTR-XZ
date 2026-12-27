@@ -23,7 +23,9 @@ image build already reads its pinned packages from the store first
 `zig build test-deck` starts the kernel named by `kernel.lock` on the emulator's 32-bit machine,
 the build of the emulator `emulator.lock` names (out of `$ZLKTR_BUILD_DIR/emulator/TAG`,
 where the emulator's project keeps each tagged build),
-holding the `emulator` lease for the run: both of its places, as a timed run (below), or one of the two with `-Dtimed=false`. The whole set is ten starts:
+each start on the emulator's counted clock and holding one place of the `emulator` lease;
+with `-Dcounted=false` on the host's clock, as a timed run that holds every place (both
+below). The whole set is ten starts:
 every test binary; the boot (the supervisor as the first program, with the deck program, to
 its switch-off) and the boot with a program that hangs; the restart by the switch, standby
 and the key's start, and the restart by SIGTERM; the root image; the recovery root image, on
@@ -42,14 +44,13 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 | `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `files`, `stream`, `display`, `recovery`, `boot`, `restart`, `root`, `release` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
-| `-Dtimed=false` | the starts are not timed runs (they are by default): for a host with nothing else on it, as `origin`'s runners are |
-| `-Dcounted=true` | the starts are on the emulator's counted clock (below), not timed runs: one lease place each, whatever the host's load |
+| `-Dcounted=false` | the starts are on the host's clock, as timed runs (below): every place of the lease, on a quiet host. By default they are on the emulator's counted clock: one place each, whatever the host's load. There is no third: a machine on the host's clock never runs beside another |
 | `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries |
 | `-Dzlktr-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged |
 
-Every start is a timed run: each binary is ended at a budget and each first program's start at
-a limit, both measured on a quiet host. The runner asks the emulator for one
-(`zlktr-emu direct --timed`), which the lease gives alone and only once the host's 1-minute
+Each binary is ended at a budget and each first program's start at a limit. With
+`-Dcounted=false` those times are the host's and every start is a timed run: the runner
+asks the emulator for one (`zlktr-emu direct --timed`), which the lease gives alone and only once the host's 1-minute
 load is under its limit and any wide build has stopped; the limit and the lease's wait are
 ZLKTR-Services' and are read with `xs lease load --json`, never restated here. A setup whose
 `xs` gives no such reading cannot make a timed start, and that is a failure, said before
@@ -69,7 +70,7 @@ cannot tell such a case from another: under a load over the limit it is run agai
 reads it. In a start that is void, what else it found beside the time and the binaries (a
 wrong picture, a line the console may not hold) is printed and counts when it is run again.
 
-With `-Dcounted=true` the runner asks the emulator for a machine on its counted clock
+By default the runner asks the emulator for a machine on its counted clock
 (`zlktr-emu direct --counted`): the guest's clock comes from the instructions it runs, so a
 time a binary measures between two of its own steps is on the machine's clock under any
 host load. It is the same from run to run for work that leaves the other processors idle.
@@ -90,8 +91,8 @@ limit; the runner's other questions of the monitor wait for their answers withou
 and the line that says a time ran out names the clock it ran out on. An SSH connection is
 given the limit in the host's seconds at each try and is kept through 2 minutes of unanswered probes. A
 pass's line carries the machine's clock at its last reading and at the first reading asked
-after its first program was seen started; a failed counted start's line to run it again
-carries the option.
+after its first program was seen started. A failed start's line to run it again is on the
+clock it ran on: one on the host's carries `-Dcounted=false`.
 
 A counted boot takes 2.0 to 4.7 s of the machine's clock to the first program, about what
 a boot takes of a quiet host's time, so a counted start's limit is the same number as

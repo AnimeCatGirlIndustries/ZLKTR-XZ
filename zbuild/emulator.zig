@@ -784,8 +784,7 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
         run.addFileArg(ram_root);
     }
     run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
-    run.addArgs(&.{ "--timed", if (timed(b) and !counted(b)) "yes" else "no" });
-    run.addArgs(&.{ "--counted", if (counted(b)) "yes" else "no" });
+    run.addArgs(&.{ "--clock", if (counted(b)) "counted" else "host" });
     run.addArgs(&.{ "--limit", b.fmt("{d}", .{limit_s}) });
     run.addArgs(&.{ "--covers", covers });
 }
@@ -811,33 +810,20 @@ fn linkHoldUs(b: *std.Build) u32 {
     return link_hold_us;
 }
 
-/// Whether the starts are timed runs: the option `-Dtimed`, true by default (docs/unit.md,
-/// "The emulator", says what a timed run is and what is void). `-Dtimed=false` is for a host
-/// with nothing else on it and no build to stop, as origin's runners are: the starts then
-/// take one place of the lease and the load is only recorded.
-var timed_asked = false;
-var timed_runs = true;
-
-/// Whether the starts are on the emulator's counted clock: the option `-Dcounted`, false by
-/// default (docs/unit.md, "The emulator"). A counted start is not a timed run: its times are
-/// the machine's own, whatever the host's load, so it takes one place of the lease.
+/// Whether the starts are on the emulator's counted clock: the option `-Dcounted`, true by
+/// default (docs/unit.md, "The emulator"). A counted start's times are the machine's own,
+/// whatever the host's load, so it takes one place of the lease. `-Dcounted=false` starts them
+/// on the host's clock, always as timed runs, which take every place on a quiet host: no
+/// option starts a machine on the host's clock beside others.
 var counted_asked = false;
-var counted_runs = false;
+var counted_runs = true;
 
 fn counted(b: *std.Build) bool {
     if (!counted_asked) {
-        counted_runs = b.option(bool, "counted", "Start test-deck's machines on the emulator's counted clock: the guest's clock from the instructions it runs, the guarded times counted on it (false)") orelse false;
+        counted_runs = b.option(bool, "counted", "Start test-deck's machines on the emulator's counted clock, one lease place each (true); false starts them on the host's clock as timed runs: the emulator alone, on a quiet host, a time run out under load void") orelse true;
         counted_asked = true;
     }
     return counted_runs;
-}
-
-fn timed(b: *std.Build) bool {
-    if (!timed_asked) {
-        timed_runs = b.option(bool, "timed", "Start test-deck's machines as timed runs: the emulator alone, on a quiet host, a failure under load void (true; false on a host with nothing else on it)") orelse true;
-        timed_asked = true;
-    }
-    return timed_runs;
 }
 
 /// Another build of the emulator than the one `emulator.lock` names, when one is asked for:
