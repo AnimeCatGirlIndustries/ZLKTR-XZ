@@ -183,7 +183,7 @@ are opened, read and closed. One file is written: the holder's `ctl`, with a pla
 |---|---|
 | The file navigator (`disk/browser.zig`) | directories from `lib` down, never above it. One directory is listed to its end (`files.Op.list`), `load.listing_bytes` at a time; a sorted page of `browser.entries` rows is kept, and NEXT and PREVIOUS read the directory again from the page's last or first name. A row is named by the page's generation, so a stale row names nothing |
 | LOAD with a row chosen | that file, by its full path under `lib`. A failure never falls through to another file |
-| LOAD with no navigator open | a stick first (USB 1, then USB 2). With none present: the first directory of the peer's `lib/` by name, then the first file of `lib/<library>/audio/` after the one last tried, each directory listed to its end |
+| LOAD with no navigator open | nothing: it opens the navigator on the source last used ([library.md](library.md)) |
 
 An op has a deadline (`load.read_within_ms` for the navigator's). Past it, or when its
 asker wants it no more (a load let go with an op in flight: `Files.abandon`), the request
