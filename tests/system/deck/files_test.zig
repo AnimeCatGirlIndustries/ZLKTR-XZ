@@ -337,7 +337,7 @@ fn listNow(bench: *Bench) !Done {
     return bench.all.take().?.done.done;
 }
 
-test "a drive's directory is listed a buffer at a time to its end: every file and directory once, a link and a dot entry never; a file is not listed and a directory is not read" {
+test "a drive's directory is listed a buffer at a time to its end: every file and directory once, a link and a dot entry never; a name no listing carries as an entry of none; a file is not listed and a directory is not read" {
     var bench: Bench = undefined;
     try bench.begin();
     const count = 40;
@@ -348,7 +348,11 @@ test "a drive's directory is listed a buffer at a time to its end: every file an
     }
     try testing.expect(!os.sys.failed(linux.mkdirat(bench.dir, "crate", 0o700)));
     try testing.expect(!os.sys.failed(linux.symlinkat("track-00.wav", bench.dir, "a link")));
+    // names that are not UTF-8, one of them hidden
+    const bad = [_][:0]const u8{ "tone\xff.wav", "._tone\xff.wav" };
+    for (bad) |name| try bench.put(name, "x");
     defer {
+        for (bad) |name| _ = linux.unlinkat(bench.dir, name, 0);
         for (&names) |*name| _ = linux.unlinkat(bench.dir, name, 0);
         _ = linux.unlinkat(bench.dir, "a link", 0);
         _ = linux.unlinkat(bench.dir, "crate", linux.AT.REMOVEDIR);
@@ -360,6 +364,7 @@ test "a drive's directory is listed a buffer at a time to its end: every file an
     var into: [files.op.list_least + 200]u8 = undefined;
     var seen: [count]bool = @splat(false);
     var crate = false;
+    var nameless: usize = 0;
     var lists: usize = 0;
     while (true) : (lists += 1) {
         try bench.ask(.{ .list = .{ .file = root.file, .into = &into } }, 3);
@@ -372,6 +377,10 @@ test "a drive's directory is listed a buffer at a time to its end: every file an
                 crate = true;
                 continue;
             }
+            if (entry.name.len == 0) {
+                nameless += 1;
+                continue;
+            }
             const i = try std.fmt.parseInt(usize, entry.name["track-".len..][0..2], 10);
             try testing.expectEqualStrings(std.mem.sliceTo(&names[i], 0), entry.name);
             try testing.expect(!entry.directory and !seen[i]);
@@ -382,6 +391,7 @@ test "a drive's directory is listed a buffer at a time to its end: every file an
     // forty-one entries of about sixty bytes each, a thousand bytes a list
     try testing.expect(lists >= 3);
     try testing.expect(crate);
+    try testing.expectEqual(@as(usize, 1), nameless);
     for (seen) |was| try testing.expect(was);
     // at its end it stays at its end
     try bench.ask(.{ .list = .{ .file = root.file, .into = &into } }, 3);

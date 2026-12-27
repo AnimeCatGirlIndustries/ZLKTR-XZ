@@ -121,17 +121,17 @@ pub const Chosen = struct { source: Source, path: Path };
 const Window = core.listing.Window(config.browser.window);
 
 pub const Browser = struct {
-    view: View = .{},
-    present: Present = .{},
+    view: View,
+    present: Present,
     /// Whether the sources have been told once: the first page is made then.
-    told: bool = false,
+    told: bool,
     /// The source entered, none on the first page; and the folder of it listed.
-    place: ?Source = null,
-    path: Path = .{},
-    window: Window = .{},
+    place: ?Source,
+    path: Path,
+    window: Window,
     /// The page's first row in the window, and the names of this listing passed over.
-    first: u16 = 0,
-    passed_over: u16 = 0,
+    first: u16,
+    passed_over: u16,
     // The job owns the path and buffer lent to Files until the completion, and the volume
     // it asked. Navigating changes the desired path, never the one an outstanding open borrowed.
     job: ?struct {
@@ -140,9 +140,23 @@ pub const Browser = struct {
         stage: enum { open, list, close },
         flying: bool = false,
         file: ?files.File = null,
-    } = null,
-    job_path: Path = undefined,
-    buffer: [config.load.listing_bytes]u8 = undefined,
+    },
+    job_path: Path,
+    buffer: [config.load.listing_bytes]u8,
+
+    /// Made in place, field by field: a value of the whole would be the window's size again
+    /// in the program's image, to be copied from.
+    pub fn init(self: *Browser) void {
+        self.view = .{};
+        self.present = .{};
+        self.told = false;
+        self.place = null;
+        self.path = .{};
+        std.debug.assert(self.window.begin("", false));
+        self.first = 0;
+        self.passed_over = 0;
+        self.job = null;
+    }
 
     /// Which sources are there now. A source that leaves while it is entered sends the
     /// browser back to the first page; the first page is made again whenever one comes or
@@ -320,11 +334,14 @@ pub const Browser = struct {
             .list => if (result == .listed) {
                 const n = result.listed;
                 if (n == 0) {
+                    job.stage = .close;
+                    // nothing beyond the window's edge: the folder has changed since it was
+                    // listed, and is shown from its start
+                    if (self.window.count == 0 and self.window.boundary.len != 0) return self.restart();
                     self.view.state = .ready;
                     // the page nearest the boundary
                     const names = self.window.count;
                     if (self.window.backwards) self.show(names -| config.browser.entries, names) else self.show(0, @min(config.browser.entries, names));
-                    job.stage = .close;
                 } else self.listed(self.buffer[0..n]) catch self.fail(.refused);
             } else self.fail(if (result == .failed) result.failed else .failing),
             .close => unreachable,
@@ -367,7 +384,8 @@ fn rowOf(source: Source) u8 {
 
 /// A browser with every source present, entered at `source`.
 fn enteredAt(source: Source) Browser {
-    var b: Browser = .{};
+    var b: Browser = undefined;
+    b.init();
     b.sources(.{ .drives = @splat(true), .peer = true });
     b.ask(.{ .enter = .{ .generation = b.view.generation, .row = rowOf(source) } });
     return b;
@@ -398,7 +416,8 @@ fn endPage(browser: *Browser) !void {
 }
 
 test "the first page is the sources, each a folder when it is there; entering one lists its root, on its own volume" {
-    var b: Browser = .{};
+    var b: Browser = undefined;
+    b.init();
     try testing.expectEqual(@as(?Source, null), b.view.place);
     // told that nothing is there, it is the first page all the same
     b.sources(.{});
@@ -512,17 +531,28 @@ test "a navigator reads every directory message through EOF and sorts the names;
     try testing.expect(b.chosen(.{ .generation = old, .row = 0 }) == null);
 }
 
-/// The folder the browser asks for listed whole: names `000.wav` up, last first, a message
-/// as full as it can be.
-fn giveNumbered(browser: *Browser, total: usize) !void {
+/// The i-th name of a generated folder, `padding` bytes longer than its number.
+const Numbered = struct {
+    padding: usize = 4,
+
+    fn name(self: Numbered, buf: *[128]u8, i: usize) []const u8 {
+        const digits = std.fmt.bufPrint(buf, "{d:0>5}", .{i}) catch unreachable;
+        @memset(buf[digits.len..][0..self.padding], 'w');
+        return buf[0 .. digits.len + self.padding];
+    }
+};
+
+/// The folder the browser asks for listed whole: the names from `from` to `total`, last
+/// first, a message as full as it can be.
+fn giveNumbered(browser: *Browser, n: Numbered, from: usize, total: usize) !void {
     try startPage(browser);
     var left = total;
-    while (left != 0) {
+    while (left != from) {
         const op = browser.next().?;
         var wrote: usize = 0;
-        while (left != 0) : (left -= 1) {
-            var buf: [16]u8 = undefined;
-            const name = try std.fmt.bufPrint(&buf, "{d:0>5}.wav", .{left - 1});
+        while (left != from) : (left -= 1) {
+            var buf: [128]u8 = undefined;
+            const name = n.name(&buf, left - 1);
             wrote += (try core.listing.put(op.list.into[wrote..], .{ .name = name, .directory = false, .bytes = 100, .version = 1 })) orelse break;
         }
         browser.asked();
@@ -532,12 +562,12 @@ fn giveNumbered(browser: *Browser, total: usize) !void {
 }
 
 /// The view's rows are the folder's names from `first`.
-fn expectNumbered(browser: *const Browser, first: usize, total: usize) !void {
+fn expectNumbered(browser: *const Browser, n: Numbered, first: usize, total: usize) !void {
     try testing.expectEqual(.ready, std.meta.activeTag(browser.view.state));
     try testing.expectEqual(@min(config.browser.entries, total - first), browser.view.count);
     for (browser.view.rows[0..browser.view.count], first..) |*row, i| {
-        var buf: [16]u8 = undefined;
-        try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "{d:0>5}.wav", .{i}), row.name.slice());
+        var buf: [128]u8 = undefined;
+        try testing.expectEqualStrings(lane.Name.of(n.name(&buf, i)).slice(), row.name.slice());
     }
     try testing.expectEqual(first != 0, browser.view.before);
     try testing.expectEqual(first + browser.view.count < total, browser.view.after);
@@ -546,8 +576,8 @@ fn expectNumbered(browser: *const Browser, first: usize, total: usize) !void {
 test "a folder is listed once however it is paged: each turn a new generation, its place in the folder said, a choice the row shown" {
     var b = enteredAt(.peer);
     const total = 2 * config.browser.entries + 3;
-    try giveNumbered(&b, total);
-    try expectNumbered(&b, 0, total);
+    try giveNumbered(&b, .{}, 0, total);
+    try expectNumbered(&b, .{}, 0, total);
     const actions: []const Action = &.{ .next, .next, .next, .previous, .previous, .previous };
     const firsts = [_]u16{ 32, 64, 64, 32, 0, 0 };
     var at: u16 = 0;
@@ -559,48 +589,87 @@ test "a folder is listed once however it is paged: each turn a new generation, i
         // past the folder's ends nothing moves
         try testing.expectEqual(old +% @intFromBool(first != at), b.view.generation);
         at = first;
-        try expectNumbered(&b, first, total);
+        try expectNumbered(&b, .{}, first, total);
         try testing.expectEqual(Stands{ .first = first, .total = total }, b.view.stands.?);
         if (old != b.view.generation) try testing.expect(b.chosen(.{ .generation = old, .row = 0 }) == null);
-        var buf: [16]u8 = undefined;
-        try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "lib/{d:0>5}.wav", .{first + 1}), b.chosen(.{ .generation = b.view.generation, .row = 1 }).?.path.slice());
+        var buf: [128]u8 = undefined;
+        try testing.expectEqualStrings((Numbered{}).name(&buf, first + 1), b.chosen(.{ .generation = b.view.generation, .row = 1 }).?.path.slice()["lib/".len..]);
     }
     // refresh lists it again, from its start
     b.ask(.refresh);
     try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
-    try giveNumbered(&b, total + 1);
-    try expectNumbered(&b, 0, total + 1);
+    try giveNumbered(&b, .{}, 0, total + 1);
+    try expectNumbered(&b, .{}, 0, total + 1);
 }
 
-test "a folder larger than the window is listed again at the window's edge and nowhere else, forwards and back, no name missed; its place is not said" {
+test "a folder larger than the window is listed again at the window's edge and nowhere else, forwards and back, every page full and no name missed; its place is not said" {
+    // the names held the limit, whose edge is a page's; then their text, whose edge is not
+    const names = config.browser.window.entries;
+    for ([_]struct { Numbered, usize, usize }{ .{ .{}, 2 * @as(usize, names) + 3, 5 }, .{ .{ .padding = 110 }, 5000, 7 } }) |case| {
+        const n, const total, const listings_most = case;
+        var b = enteredAt(.peer);
+        try giveNumbered(&b, n, 0, total);
+        try testing.expect(b.window.count == names or b.window.count % config.browser.entries != 0);
+        var listings: usize = 1;
+        var first: usize = 0;
+        while (b.view.after) {
+            try expectNumbered(&b, n, first, total);
+            try testing.expectEqual(@as(?Stands, null), b.view.stands);
+            first += config.browser.entries;
+            b.ask(.next);
+            if (b.waiting()) {
+                listings += 1;
+                try giveNumbered(&b, n, 0, total);
+            }
+        }
+        try expectNumbered(&b, n, first, total);
+        while (b.view.before) {
+            first -= config.browser.entries;
+            b.ask(.previous);
+            if (b.waiting()) {
+                listings += 1;
+                try giveNumbered(&b, n, 0, total);
+            }
+            try expectNumbered(&b, n, first, total);
+        }
+        try testing.expectEqual(@as(usize, 0), first);
+        try testing.expect(listings > 2 and listings <= listings_most);
+    }
+}
+
+test "a folder that shrank is shown from its start when nothing is left beyond the window's edge, and its buttons stay good" {
+    const n: Numbered = .{};
+    const names: usize = config.browser.window.entries;
+    const total = names + 40;
     var b = enteredAt(.peer);
-    const total = 2 * @as(usize, config.browser.window.entries) + 3;
-    try giveNumbered(&b, total);
-    var listings: usize = 1;
-    var first: usize = 0;
-    while (b.view.after) {
-        try expectNumbered(&b, first, total);
-        try testing.expectEqual(@as(?Stands, null), b.view.stands);
-        first += config.browser.entries;
-        b.ask(.next);
-        if (b.waiting()) {
-            listings += 1;
-            try giveNumbered(&b, total);
-        }
-    }
-    try testing.expectEqual(@as(usize, 3), listings);
-    try expectNumbered(&b, first, total);
-    while (b.view.before) {
-        first -= config.browser.entries;
-        b.ask(.previous);
-        if (b.waiting()) {
-            listings += 1;
-            try giveNumbered(&b, total);
-        }
-        try expectNumbered(&b, first, total);
-    }
-    try testing.expectEqual(@as(usize, 0), first);
-    try testing.expectEqual(@as(usize, 5), listings);
+    try giveNumbered(&b, n, 0, total);
+    while (!b.waiting()) b.ask(.next);
+    // those after the edge gone
+    try giveNumbered(&b, n, 0, names);
+    try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
+    try giveNumbered(&b, n, 0, names);
+    try expectNumbered(&b, n, 0, names);
+    // and those before it, going back
+    b.ask(.refresh);
+    try giveNumbered(&b, n, 0, total);
+    while (!b.waiting()) b.ask(.next);
+    try giveNumbered(&b, n, 0, total);
+    try expectNumbered(&b, n, names, total);
+    b.ask(.previous);
+    try giveNumbered(&b, n, names, total);
+    try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
+    try giveNumbered(&b, n, names, total);
+    try testing.expectEqual(Stands{ .first = 0, .total = 40 }, b.view.stands.?);
+    b.ask(.next);
+    try testing.expectEqual(@as(u8, 8), b.view.count);
+    // a folder emptied is empty, with nowhere to turn
+    b.ask(.refresh);
+    try giveNumbered(&b, n, 0, 0);
+    try testing.expectEqual(.ready, std.meta.activeTag(b.view.state));
+    try testing.expect(b.view.count == 0 and !b.view.before and !b.view.after);
+    b.ask(.next);
+    b.ask(.previous);
+    try testing.expect(!b.waiting());
 }
 
 test "a navigator preserves an outstanding open's borrowed path and volume through navigation and a source leaving, and closes its stale result" {

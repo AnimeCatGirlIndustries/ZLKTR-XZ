@@ -17,8 +17,9 @@ pub const Listed = union(enum) {
 
 /// The next entries of the directory `fd`, from where its last listing ended: whole
 /// entries, as many as fit `into`, which holds at least `op.list_least`. A file and a
-/// directory are entries; a link, a device and a name longer than the program asks for are
-/// passed over. The directory's place is left after the last entry written, so the next
+/// directory are entries; a link and a device are passed over. A name no listing carries (one
+/// too long, or not UTF-8) is an entry of an empty name, so that what shows the directory can
+/// say there is one; a hidden one is passed over. The directory's place is left after the last entry written, so the next
 /// call goes on from it.
 pub fn list(fd: i32, into: []u8) Listed {
     std.debug.assert(into.len >= op.list_least);
@@ -46,10 +47,12 @@ pub fn list(fd: i32, into: []u8) Listed {
                 place = after;
                 continue;
             };
-            const wrote = core.listing.put(into[put..], entry) catch {
-                // a name 9P's text cannot carry is no entry of a listing
-                place = after;
-                continue;
+            const wrote = core.listing.put(into[put..], entry) catch nameless: {
+                if (core.listing.hidden(name)) {
+                    place = after;
+                    continue;
+                }
+                break :nameless core.listing.put(into[put..], no_name) catch unreachable;
             } orelse {
                 // no room: the directory goes back to before this entry
                 return switch (seek(fd, place, linux.SEEK.SET)) {
@@ -62,6 +65,9 @@ pub fn list(fd: i32, into: []u8) Listed {
         }
     }
 }
+
+/// What stands for a file whose name no listing carries.
+const no_name: core.listing.Entry = .{ .name = "", .directory = false, .bytes = 0, .version = 0 };
 
 /// The file's place moved, on the deck's 32-bit kernel interface and a 64-bit one alike.
 fn seek(fd: i32, offset: i64, whence: u32) union(enum) { at: i64, failed: linux.E } {
@@ -77,10 +83,10 @@ fn seek(fd: i32, offset: i64, whence: u32) union(enum) { at: i64, failed: linux.
 }
 
 /// A name's entry: its kind, length and time, asked of the directory without following a
-/// link. Null for a name no path may hold (`op.wellFormed`: `.` and `..`, a name too long),
-/// and what is neither a file nor a directory.
+/// link. Null for `.` and `..`, and what is neither a file nor a directory; `no_name` for a
+/// name too long for a path (`op.wellFormed`).
 fn entryOf(fd: i32, name: [:0]const u8) ?core.listing.Entry {
-    if (name.len == 0 or !op.wellFormed(name)) return null;
+    if (!op.wellFormed(name)) return if (core.listing.hidden(name)) null else no_name;
     var facts: linux.Statx = undefined;
     const rc = linux.statx(fd, name.ptr, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .SIZE = true, .MTIME = true }, &facts);
     if (linux.errno(rc) != .SUCCESS) return null;

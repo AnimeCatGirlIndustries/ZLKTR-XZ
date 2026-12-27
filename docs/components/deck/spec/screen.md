@@ -479,7 +479,7 @@ A message takes the first row's place, dim, and no rows are drawn:
 | `NO ANSWER IN TIME - PRESS REFRESH TO TRY AGAIN` | `late` |
 | `FOLDER NOT FOUND - PRESS UP` | `not_found` |
 | `NOT A FOLDER - PRESS UP` | `not_a_file` |
-| `FOLDER CANNOT BE OPENED - PRESS UP` | `refused` |
+| `FOLDER CANNOT BE OPENED - PRESS REFRESH OR UP` | `refused`: `REFRESH` shows the folder again where a folder in it has too long a path |
 | `READ FAILED - PRESS REFRESH TO TRY AGAIN` | `failing` |
 
 Core has a line for `no_space` and `read_only` too, which no read of a folder gives.
@@ -671,7 +671,7 @@ and check physical appearance at the panel.
   | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (core's `src/scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
   | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | built: rows of text (`menu.Row`: a label, its value or none for a heading, whether it is dim, whether a touch acts on it). What each row says of the program (`screen_model.menuRows`, `value`, `networkValue`, the MIXER and DECK words) is the program's side, with its tests; the scene draws tabs and rows and imports nothing of the program |
   | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | built: the scene imports core's `control.vinyl` (`Vinyl`, `Knob`, `Preset`); the overlay's times are the scene's own (`overlay_times.Times`) |
-  | `disk/browser.zig` (`View`, `Source`: the browser) | built: a `browser.Page` of the scene's own (the generation, the state, the path or none for the first page, UP, PREV and NEXT, and rows each a name, what it is and whether OPEN enters it), made by `screen_model.browserPage`; what a first page's row is (`EJECT`, `EMPTY`, `PRESENT`) is the program's side. The disk thread's page behind it is core's `listing.Page` (`disk/browser.zig`) |
+  | `disk/browser.zig` (`View`, `Source`: the browser) | built: a `browser.Page` of the scene's own (the generation, the state, the path or none for the first page, UP, PREV and NEXT, rows each a name, what it is and whether OPEN enters it, where the page stands and the names not shown), made by `screen_model.browserPage`; what a first page's row is (`EJECT`, `EMPTY`, `PRESENT`) is the program's side. The disk thread's names behind it are core's `listing.Window` (`disk/browser.zig`) |
   | `config.zig`'s `panel` and `screen` | the scene's numbers, carried with it to core, or given it as compile-time parameters there |
 
 - A display on the desktop would meet `draw.display`'s contract with the desktop's own

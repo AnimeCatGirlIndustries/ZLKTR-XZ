@@ -192,7 +192,7 @@ peer_by_ns: u64 = 0,
 peer_given_up: bool = false,
 /// A list the helper had no room for: handed over at a later turn.
 lists_owed: bool = false,
-browser: navigator.Browser = .{},
+browser: navigator.Browser = undefined,
 /// Plays of other devices' files, until the device that holds each has answered.
 plays: reporting.Plays(config.net.plays) = .{},
 /// How many plays had given way in a full list when the log last said so.
@@ -206,6 +206,7 @@ browser_said: ?struct { generation: u32, state: navigator.State } = null,
 /// mapped by the program. Nothing runs until `start`.
 pub fn init(self: *Disk, shared: *Shared, tracks: *arena.Deck, region: []u8) void {
     self.* = .{ .shared = shared, .tracks = tracks, .region = region };
+    self.browser.init();
 }
 
 pub fn start(self: *Disk) std.Thread.SpawnError!void {

@@ -67,6 +67,8 @@ const Far = struct {
     hold: std.atomic.Value(bool) = .init(false),
     /// Such a read is being held.
     holding: std.atomic.Value(bool) = .init(false),
+    /// While set, `b chosen.wav` is gone: another program of the desktop's removed it.
+    gone: std.atomic.Value(bool) = .init(false),
     attached: std.atomic.Value(bool) = .init(false),
     walks: std.atomic.Value(u32) = .init(0),
     /// The last line written to `ctl`, and how many were: the count is stored after the
@@ -142,7 +144,7 @@ const Far = struct {
         var at = from;
         for (names, 0..) |name, i| {
             const next = for (children(at)) |c| {
-                if (std.mem.eql(u8, nameOf(c), name)) break c;
+                if (std.mem.eql(u8, nameOf(c), name) and !(c == chosen_wav and self.gone.load(.acquire))) break c;
             } else return if (i == 0) .{ .refused = .no_such_file } else .{ .done = .{ .count = @intCast(i), .node = at } };
             at = next;
             qids[i] = qid(at);
@@ -466,6 +468,17 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 30, .choice = .{ .generation = page.generation, .row = 0 } } }));
     os.sys.signal(shared.wake);
     try testing.expectEqual(@as(u32, 30), (try awaitLane(shared, lane.of(.right), .refused)).asked.refused.request);
+
+    // A file gone since its folder was listed is refused when it is chosen, no other taken.
+    far_end.far.gone.store(true, .release);
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 32, .choice = choice } }));
+    os.sys.signal(shared.wake);
+    const gone_by = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    var gone = try awaitLane(shared, lane.of(.right), .refused);
+    while (gone.asked.refused.request != 32 and os.sys.monotonicNs() < gone_by) : (far.sleepMs(5)) gone = try awaitLane(shared, lane.of(.right), .refused);
+    try testing.expectEqual(@as(u32, 32), gone.asked.refused.request);
+    try testing.expectEqual(deck.core.Refusal.open_failed, gone.asked.refused.why);
+    far_end.far.gone.store(false, .release);
 
     // A refresh makes the old row stale. It cannot replace the existing left cache.
     page = try browse(shared, .refresh, page.generation);
