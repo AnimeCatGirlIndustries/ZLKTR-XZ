@@ -287,9 +287,7 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     try bench.putFile("/run/stick/1/a long tone.wav", makeWav(&file_bytes, 44_100, long_frames));
     // read from the stick, not from what the kernel kept of the writing; and the stick slow:
     // 200,000 bytes a second, 12 of this file's pages
-    try bench.forgetFiles();
-    far.stickSlow(.usb_1, 200_000, 0);
-    far.sleepMs(500);
+    try bench.slowStick(.usb_1, "/run/stick/1/a long tone.wav", 200_000);
 
     try bench.loadNamed(shared, .left, 9, .{ .drive = .usb_1 }, "a long tone.wav");
     const ready = (try awaitLane(shared, left, .ready, 9)).held.ready;
@@ -384,16 +382,17 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
     try bench.putFile(path, makeWav(&file_bytes, 44_100, long_frames));
     const at_70 = try sectorOf(drive.slice(), path, pageAt(70));
 
-    // read from the stick, slowly, so that page 70 is far from read when it is ready
-    try bench.forgetFiles();
-    far.stickSlow(.usb_2, 200_000, 0);
-    far.sleepMs(500);
+    // read from the stick, slowly, so that page 70 is far from read when it is ready: ready
+    // is said on the first pages, so at the stick's own speed page 70 is not resident then
+    // either, but is read before a failure can be armed
+    try bench.slowStick(.usb_2, path, 200_000);
     try bench.loadNamed(shared, .right, 11, .{ .drive = .usb_2 }, "a long tone.wav");
     const ready = (try awaitLane(shared, right, .ready, 11)).held.ready;
     try testing.expect(!resident(arena, ready.loaded, 70));
 
     // the playhead moved to page 70, whose first sector fails enough reads for its read to
     // fail once and not twice: it is asked again, and the track follows to its end
+    const none_failed = try bench.failedCommands(drive.slice());
     far.stickFail(.usb_2, at_70, one_failure);
     // the runner acts on a mark in its own time, and says nothing back
     far.sleepMs(500);
@@ -405,14 +404,16 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, @intCast(page * 4096), heard[0..1]));
         try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(page * 4096)) * 256)) * deck.arena.sample.scale, heard[0][0]);
     }
+    // and it did follow a read that failed, not a load that met no failure
+    const once_failed = try bench.failedCommands(drive.slice());
+    try testing.expect(once_failed != none_failed);
 
     // loaded again, slowly; then page 70's first sector fails every read the loader's tries
     // make: the lane says its track is gone, and what was resident still reads
-    try bench.forgetFiles();
-    far.stickSlow(.usb_2, 200_000, 0);
-    far.sleepMs(500);
+    try bench.slowStick(.usb_2, path, 200_000);
     try bench.loadNamed(shared, .right, 12, .{ .drive = .usb_2 }, "a long tone.wav");
     const again = (try awaitLane(shared, right, .ready, 12)).held.ready;
+    try testing.expect(!resident(arena, again.loaded, 70));
     far.stickFail(.usb_2, at_70, 64);
     far.sleepMs(500);
     running.reports[1].publish(&reportAt(again.loaded, long_frames, 70 * 4096));
@@ -988,9 +989,7 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     try bench.takeFile("/run/stick/1/a tone.wav");
     try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes, tone_frames, 768 * 1024));
     const view = try bench.browseTo(shared, .{ .drive = .usb_1 });
-    try bench.forgetFiles();
-    far.stickSlow(.usb_1, 200_000, 0);
-    far.sleepMs(500);
+    try bench.slowStick(.usb_1, "/run/stick/1/a tone.wav", 200_000);
     const row: u8 = for (view.rows[0..view.count], 0..) |r, i| {
         if (std.mem.eql(u8, r.name.slice(), "a tone.wav")) break @intCast(i);
     } else return error.TestUnexpectedResult;

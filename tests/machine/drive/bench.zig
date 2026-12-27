@@ -197,6 +197,63 @@ pub fn takeFile(comptime path: [*:0]const u8) !void {
     linux.sync();
 }
 
+/// How much of a file is read to see whether its stick is slow: several of the kernel's
+/// requests of a stick, since the first ones pass a limit at the stick's own speed.
+const probe_bytes = 512 * 1024;
+
+/// Have a socket's stick read no faster than `bytes_a_second`, and return once it does. The
+/// runner acts on a mark in its own time and says nothing back, so the slowing is seen in the
+/// stick: `path`, a file on it of `probe_bytes` or more, is read afresh until that takes an
+/// eighth of the time the limit makes it. An eighth, because the limit is kept on the host's
+/// clock and a counted machine's goes slower; a stick at its own speed is far under it. The
+/// kernel holds nothing of the file afterwards.
+pub fn slowStick(socket: Socket, comptime path: [*:0]const u8, bytes_a_second: u64) !void {
+    far.stickSlow(socket, bytes_a_second, 0);
+    const slow_ns = probe_bytes * std.time.ns_per_s / bytes_a_second / 8;
+    const until = os.sys.monotonicNs() + within_ns;
+    var took: u64 = 0;
+    var probes: u32 = 0;
+    while (os.sys.monotonicNs() < until) {
+        try forgetFiles();
+        const began = os.sys.monotonicNs();
+        try readStart(path, probe_bytes);
+        took = os.sys.monotonicNs() - began;
+        probes += 1;
+        if (took >= slow_ns) {
+            std.debug.print("{s}: slow at probe {d}: {d} ms, {d} ms is slow\n", .{ socket.device(), probes, took / std.time.ns_per_ms, slow_ns / std.time.ns_per_ms });
+            return forgetFiles();
+        }
+    }
+    std.debug.print("{s}: not slow after {d} probes: the last took {d} ms, {d} ms is slow\n", .{ socket.device(), probes, took / std.time.ns_per_ms, slow_ns / std.time.ns_per_ms });
+    return error.TestUnexpectedResult;
+}
+
+/// Read a file's first `bytes` and keep none of them.
+fn readStart(comptime path: [*:0]const u8, bytes: usize) !void {
+    const fd = os.sys.open(path, .{ .ACCMODE = .RDONLY }, 0) orelse return error.TestUnexpectedResult;
+    defer os.sys.close(fd);
+    var buf: [16 * 1024]u8 = undefined;
+    var got: usize = 0;
+    while (got < bytes) switch (os.sys.read(fd, &buf)) {
+        .bytes => |read| if (read.len == 0) return error.TestUnexpectedResult else {
+            got += read.len;
+        },
+        .err => return error.TestUnexpectedResult,
+    };
+}
+
+/// How many commands a mounted drive's disk has answered with an error since it was plugged,
+/// by the kernel's count of them.
+pub fn failedCommands(partition: []const u8) !u32 {
+    var where: [96]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&where, "/sys/class/block/{s}/../device/ioerr_cnt", .{partition}, 0);
+    var text: [32]u8 = undefined;
+    return switch (os.sys.readFile(path, &text)) {
+        .whole => |whole| std.fmt.parseInt(u32, std.mem.trim(u8, whole, "\n"), 0),
+        else => error.TestUnexpectedResult,
+    };
+}
+
 /// Have the kernel forget what it holds of every file: the next read of one is the stick's.
 pub fn forgetFiles() !void {
     const fd = os.sys.open("/proc/sys/vm/drop_caches", .{ .ACCMODE = .WRONLY }, 0) orelse return error.TestUnexpectedResult;
