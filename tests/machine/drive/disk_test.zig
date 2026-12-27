@@ -83,6 +83,10 @@ const Held = struct {
         try testing.expect(!os.sys.failed(linux.sigaction(signal, &act, null)));
         wanted.store(1, .release);
         errdefer release();
+        // not held as the owner of the lock every print takes: a case that failed while
+        // the thread was held would wait for it for good
+        _ = std.debug.lockStderr(&.{});
+        defer std.debug.unlockStderr();
         try testing.expect(!os.sys.failed(linux.tgkill(linux.getpid(), running.disk.thread.handle.getHandle(), signal)));
         try become(1);
     }
@@ -148,7 +152,7 @@ fn fillRoom(events: i32) !void {
             },
         };
         try testing.expect((os.uevent.replay("/sys/class/tty") orelse 0) != 0);
-        if (try dropped() != before) return;
+        if (try dropped() > before) return;
     }
     std.debug.print("no device event was dropped in {d} times every terminal\n", .{says_most});
     return error.TestUnexpectedResult;
@@ -181,6 +185,25 @@ fn awaitAnotherPlug(shared: *Disk.Shared, socket: Socket, was: u32) !volume.Name
     return error.TestUnexpectedResult;
 }
 
+/// Take a failed case's stick out and wait until the kernel has no block device in the
+/// socket, so that the next case's thread does not meet it.
+fn takeOut(socket: Socket) void {
+    far.stickPull(socket);
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until and holdsBlock(socket)) far.sleepMs(5);
+    far.stickClean(socket);
+}
+
+/// Whether the kernel has a block device in the socket.
+fn holdsBlock(socket: Socket) bool {
+    var present = os.uevent.Present.open("/sys/class/block") orelse return false;
+    defer present.close();
+    while (present.next()) |device| {
+        if (board.usb.socketOf(device.devpath) == socket) return true;
+    }
+    return false;
+}
+
 test "device events dropped by the kernel: a stick pulled, one plugged, and one changed for another are each as the socket is, by what a look afresh told" {
     // opened before the thread's: the kernel gives an event to the socket opened last
     // first, so one read here was already dropped for the thread
@@ -191,11 +214,9 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     try running.beginWith(.{ .events_room = 1 });
     defer running.end();
     defer Held.release();
+    // whether the runner has the stick in: it ends the whole run at a pull of none
     var in = false;
-    errdefer if (in) {
-        far.stickPull(.usb_1);
-        far.stickClean(.usb_1);
-    };
+    errdefer if (in) takeOut(.usb_1);
     const shared = &running.shared;
 
     in = true;
@@ -223,8 +244,8 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     // pulled unheard
     try Held.take(&running);
     try fillRoom(events);
-    try bench.pulled(events, .usb_1, &first);
     in = false;
+    try bench.pulled(events, .usb_1, &first);
     told = shared.events_made_up.load(.monotonic);
     Held.release();
     _ = try awaitState(shared, .usb_1, .absent);
@@ -246,15 +267,19 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     // the stick there now is the drive
     try Held.take(&running);
     try fillRoom(events);
+    in = false;
     try bench.pulled(events, .usb_1, &second);
+    in = true;
     _ = try bench.plugged(events, .usb_1);
+    told = shared.events_made_up.load(.monotonic);
     Held.release();
     const new = try awaitAnotherPlug(shared, .usb_1, old.plug);
     try testing.expect(new.plug != 0);
     try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expect(shared.events_made_up.load(.monotonic) != told);
 
-    far.stickPull(.usb_1);
     in = false;
+    far.stickPull(.usb_1);
     _ = try awaitState(shared, .usb_1, .absent);
     far.stickClean(.usb_1);
     try testing.expectEqual(deck.Thread.State.in_place, running.disk.thread.current());
