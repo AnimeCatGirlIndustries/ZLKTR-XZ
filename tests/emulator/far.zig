@@ -140,7 +140,8 @@ pub fn displayCount() void {
 }
 
 /// The run fails unless the display's flips since the last count, over its frames, are
-/// from `low` to `high` thousandths: the panel's rate is near a thousand.
+/// from `low` to `high` thousandths: the panel's rate is near a thousand. Judged on the host's
+/// clock with the links unheld (-Dcounted=false -Dlink-hold-us=0); said on any other start.
 pub fn displayRate(low: u16, high: u16) void {
     say("display rate {d} {d}", .{ low, high });
 }

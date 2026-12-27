@@ -136,8 +136,10 @@ count, at the program's end too; INFO does not show it.
 It keeps the panel's rate: a frame given at each frame's end, so the display takes a flip
 at nearly every one. The display area's case holds it to that on the emulator, by the
 display's own counts over two seconds of a playing deck (at least 800 flips a thousand
-frames), on a run with the links unheld; `origin`'s runners, the links held, cannot paint a
-frame inside a period, and there the rate is said and not judged.
+frames), on a run on the host's clock with the links unheld (`-Dcounted=false
+-Dlink-hold-us=0`). On any other run the rate is said and not judged: on the counted clock,
+the default, it moves with the host's load, and with the links held, as on `origin`'s
+runners, the machine cannot paint a frame inside a period.
 
 ## The frame
 

@@ -45,7 +45,7 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 | `-Dcounted=false` | the starts are on the host's clock, as timed runs (below): every place of the lease, on a quiet host. By default they are on the emulator's counted clock: one place each, whatever the host's load. There is no third: a machine on the host's clock never runs beside another |
-| `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries |
+| `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries; with `-Dcounted=false` it is the timing check, and the display's rate is judged |
 | `-Dzlktr-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged |
 
 Each binary is ended at a budget and each first program's start at a limit. With
@@ -141,13 +141,10 @@ Not run and void are the runner's status 75, with a last line that says nothing 
 failure. `zig build` reports the step as failed with its own status, so a caller that is to
 tell 75 from a failure reads that line.
 
-Not measured: the load one machine alone leaves at its end, so whether a binary that spins
-to its budget on an otherwise quiet host can itself carry the reading over the limit and be
-called void each time; a machine has four of this host's eight processors. Nor how far under the limit the slowest binaries keep their budgets. Read on the
-owner's workstation (8 processors) on 2026-12-25, XZ 104e55d (the three failures and the
-351.7 s pass) and ab79a3c (the 413.2 s pass), emulator v20261222-1, not timed runs, a second machine and a container host beside them: the drive
-area's first binary ran past its 200 s budget three times when the load ended at 11.8 to
-12.5, and the area passed in 351.7 s and 413.2 s when it ended at 5.2 and 7.0.
+Not measured, of a start on the host's clock: the load one machine alone leaves at its end,
+so whether a binary that spins to its budget on an otherwise quiet host can itself carry the
+reading over the limit and be called void each time; a machine has four of the workstation's
+eight processors.
 
 A failure names its kind. A finding (a status, a signal, a timeout, a line never said, a
 panic) is ours and is not retried. A machine that was not there to test (the emulator did

@@ -469,10 +469,9 @@ fn recoveryAsks(b: *std.Build) []const Asked {
 /// more questions, a block erased, written and read back several times, and a second boot.
 const recovery_s = 180;
 
-/// Seconds the machine may take to boot to its first program: about 4 on a quiet host, and
-/// several times that when both of the lease's places are busy. On the emulator's counted
-/// clock, 2.0 to 4.7 s of the machine's own (docs/unit.md, "The emulator"), so a counted
-/// start's limit is the same number.
+/// Seconds the machine may take to boot to its first program: 2.0 to 4.7 of the machine's own
+/// on the emulator's counted clock (docs/unit.md, "The emulator"), and about 4 on the host's,
+/// which a start has a quiet host for.
 const boot_s = 30;
 /// Seconds a start whose first program is the supervisor may take to the last line it is to
 /// say: the boot, the supervisor's two restarts of a service (1.5 s) and, for the restart, the

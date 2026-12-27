@@ -661,6 +661,22 @@ fn fellOverLine(arena: std.mem.Allocator, epoch_seconds: u64, why: []const u8, h
     });
 }
 
+/// Whether a display's rate is judged on such a start: only on the host's clock with the links
+/// unheld. A counted machine's graphics cores work on the host's clock while its frames are
+/// counted on its own, so there the rate moves with the host's load. With the links held, as on
+/// `origin`'s runners, the machine cannot paint a frame inside a period whatever the program
+/// does.
+fn judgesRate(counted: bool, link_hold_us: []const u8) bool {
+    return !counted and std.mem.eql(u8, link_hold_us, "0");
+}
+
+test "a display's rate is judged on the host's clock with the links unheld, and on no other start" {
+    try testing.expect(judgesRate(false, "0"));
+    try testing.expect(!judgesRate(true, "0"));
+    try testing.expect(!judgesRate(false, "20000"));
+    try testing.expect(!judgesRate(true, "20000"));
+}
+
 /// What the emulator is asked for by a start's clock (`Args.counted`).
 fn clockFlag(counted: bool) []const u8 {
     return if (counted) "--counted" else "--timed";
@@ -961,7 +977,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         sound = &sound_end;
     }
     // the machine's picture, as a test asked for it
-    var picture: Picture = .{ .judge_rate = std.mem.eql(u8, args.link_hold_us, "0") };
+    var picture: Picture = .{ .judge_rate = judgesRate(args.counted, args.link_hold_us) };
     var on_again = false;
     // a start that ends in standby: how far its far end's keys have come
     var keys: enum { rest, shift, both, stood_by, let_go, woken } = .rest;
@@ -1571,8 +1587,9 @@ fn powerKeys(down: struct { shift: bool = false, second: bool = false }) [links.
 ///                                    over its frames, are from LOW to HIGH thousandths:
 ///                                    a program that flips at the panel's rate is near a
 ///                                    thousand, one at half the rate near five hundred.
-///                                    Judged only with the links unheld (--link-hold-us 0);
-///                                    held, the rate is said and not judged
+///                                    Judged only on the host's clock with the links unheld
+///                                    (--clock host --link-hold-us 0); otherwise the rate
+///                                    is said and not judged
 ///
 /// A line that begins with the mark and is anything else fails the run: a test that asked
 /// for something this program did not do has shown nothing.
@@ -2050,10 +2067,7 @@ const Picture = struct {
     /// Each rate a test asked of the display, as it was, said at the run's end whether it
     /// held or not.
     rates: std.ArrayList([]const u8) = .empty,
-    /// Whether a rate is judged: only on a machine whose links are not held. Held, as on
-    /// `origin`'s runners, the machine cannot paint a frame inside a period whatever the
-    /// program does, as it cannot run the links at the unit's rate, and the rate is said
-    /// and not judged.
+    /// Whether a rate is judged (`judgesRate`), or only said.
     judge_rate: bool = true,
 
     const Act = union(enum) {
@@ -2132,7 +2146,7 @@ const Picture = struct {
                 const flips = now.flips -| from.flips;
                 if (frames == 0) return "the display ended no frame since the count";
                 const thousandths = flips * 1000 / frames;
-                const said = try std.fmt.allocPrint(arena, "the display took {d} flips in {d} frames, {d} thousandths, where {d} to {d} were to be{s}", .{ flips, frames, thousandths, rate.low, rate.high, if (self.judge_rate) "" else " (said, not judged: the links are held)" });
+                const said = try std.fmt.allocPrint(arena, "the display took {d} flips in {d} frames, {d} thousandths, where {d} to {d} were to be{s}", .{ flips, frames, thousandths, rate.low, rate.high, if (self.judge_rate) "" else " (said, not judged: that takes the host's clock and the links unheld)" });
                 try self.rates.append(arena, said);
                 if (self.judge_rate and (thousandths < rate.low or thousandths > rate.high)) try self.wrong.append(arena, said);
                 return null;

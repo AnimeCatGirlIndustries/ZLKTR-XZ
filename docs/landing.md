@@ -64,8 +64,8 @@ umbrella (the single quotes leave the figure to the inner shell), or the umbrell
 and a failing check locally; CI runs it with the lock's and the as-is cases.
 
 The machine tests a landing adds are run by the build directly, and anything but a pass
-stops the landing: a start that was not run or is void ([unit.md](unit.md#the-emulator))
-is run again before landing.
+stops the landing: a start that was not run ([unit.md](unit.md#the-emulator)) is run again
+before landing. They are on the emulator's counted clock, so none is void.
 
 ## One landing command
 
