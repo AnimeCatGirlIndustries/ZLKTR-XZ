@@ -109,13 +109,15 @@ pub fn browserPage(view: *const listing.View, into: *BrowserRows) scene.browser.
         .state = switch (view.state) {
             .reading => .reading,
             .ready => .ready,
-            .failed => .{ .failed = view.fault.? },
+            .failed => |fault| .{ .failed = fault },
         },
         .path = if (view.place == null) null else view.path.slice(),
         .up = view.up,
         .before = view.before,
         .after = view.after,
         .rows = into[0..view.count],
+        .stands = if (view.stands) |s| .{ .first = s.first, .total = s.total } else null,
+        .passed_over = view.passed_over,
     };
 }
 
@@ -668,10 +670,14 @@ test "the browser's first page names each source and what it is; a folder's rows
     page = browserPage(&folder, &rows);
     try testing.expectEqualStrings("DESKTOP/lib", page.path.?);
     try testing.expectEqual(scene.browser.Page.State.reading, page.state);
-    folder.state = .failed;
-    folder.fault = .late;
+    try testing.expect(page.stands == null and page.passed_over == 0);
+    folder.state = .{ .failed = .late };
+    folder.stands = .{ .first = 32, .total = 34 };
+    folder.passed_over = 3;
     page = browserPage(&folder, &rows);
     try testing.expectEqual(scene.browser.Page.State{ .failed = .late }, page.state);
+    try testing.expectEqual(scene.browser.Page.Stands{ .first = 32, .total = 34 }, page.stands.?);
+    try testing.expectEqual(@as(u16, 3), page.passed_over);
     try testing.expect(page.up and page.after and !page.before);
     try testing.expectEqual(scene.browser.Kind.folder, page.rows[0].kind);
     try testing.expectEqual(scene.browser.Kind.file, page.rows[1].kind);

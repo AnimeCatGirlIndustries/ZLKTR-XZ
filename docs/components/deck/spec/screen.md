@@ -462,7 +462,8 @@ beginning `.` never shown (`disk/browser.zig`).
 | Part | Place |
 |---|---|
 | The toolbar | six cells 84 by 40 at y 64, placed as the tabs are (`targets.topCell`): `UP` x 128, `OPEN` x 220, `PREV` x 312, `NEXT` x 404, `REFRESH` x 496, `CLOSE` x 588; a label is dim when its button does nothing now |
-| The path | one dim line at y 112: `SOURCES` on the first page, else the source's name and the folders below its root (`USB 1/a folder`, `DESKTOP/a library/audio`), cut to 544 pixels, 64 characters at most (a run's most, `draw.text.run_most`) |
+| The path | one dim line at y 112: `SOURCES` on the first page, else the source's name and the folders below its root (`USB 1/a folder`, `DESKTOP/a library/audio`), cut to 544 pixels, 64 characters at most (a run's most, `draw.text.run_most`), and two characters short of what stands beside it |
+| Beside the path | at the line's right end, dim, on a page that is ready: `33-64 OF 900`, the page's rows in the folder, where the deck holds all of the folder's names; `2 NOT SHOWN`, the names that are no names |
 | The rows | eight at once (`targets.browser_rows_fit`), each 544 by 40 (`config.screen.overlay_row`) from y 136, placed as a tab's rows are (`targets.rowAt`) |
 | A row | a `cell`; the name, from a character in, 52 characters at most, ending a character short of the row's end; across the middle of the row's end, 108 wide (`config.screen.browser_row_end`, `targets.browserRowEnd`), dim, `DIR` or `FILE`; on the first page a present stick's `EJECT` in the label's ink on panel grey, an ejected one's `EJECTED`, else `EMPTY`; the desktop `PRESENT` or `NO SERVER` |
 | The row chosen | the mark along its foot (`cell.mark`), as a chosen cell of the overlay or the menu has; its name in `chosen` |
@@ -472,13 +473,16 @@ A message takes the first row's place, dim, and no rows are drawn:
 | Message | When |
 |---|---|
 | `READING FILES` | a request is on its way, or the page is being read |
+| `EMPTY FOLDER` | the page is ready and the folder has nothing to show |
+| `NAMES CANNOT BE SHOWN - RENAME THEM ON A COMPUTER` | the page is ready and the folder has only names that are no names |
 | `NO LONGER THERE - CHECK THE DRIVE OR THE DESKTOP` | the read failed: `gone` |
 | `NO ANSWER IN TIME - PRESS REFRESH TO TRY AGAIN` | `late` |
 | `FOLDER NOT FOUND - PRESS UP` | `not_found` |
 | `NOT A FOLDER - PRESS UP` | `not_a_file` |
-| `FOLDER CANNOT BE OPENED - PRESS REFRESH OR UP` | `refused` |
+| `FOLDER CANNOT BE OPENED - PRESS UP` | `refused` |
 | `READ FAILED - PRESS REFRESH TO TRY AGAIN` | `failing` |
-| `EMPTY FOLDER` | the page is ready and holds nothing |
+
+Core has a line for `no_space` and `read_only` too, which no read of a folder gives.
 
 Core has a line for `no_space` and `read_only` too, which no read of a folder gives.
 

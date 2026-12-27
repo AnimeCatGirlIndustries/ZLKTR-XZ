@@ -685,9 +685,19 @@ pub const load = struct {
 
 /// The server's file navigator (src/deck/disk/browser.zig).
 pub const browser = struct {
-    /// Choices for the first file navigator: one bounded page, scanned a message at a
-    /// time. More entries are reached through NEXT and PREVIOUS, never discarded.
+    /// A choice: the rows of a page. More are reached through NEXT and PREVIOUS.
     pub const entries = 32;
+    /// Choices: what is kept of the folder shown (Core's `listing.Window`), 327 KiB. The
+    /// names, and the bytes they share: 4,096 names of 64 bytes. A batch is more than the
+    /// 327 entries of a one-byte name that fill `load.listing_bytes`, and the slack that
+    /// buffer's bytes, so a buffer is merged once and the text closed up at most once.
+    pub const window: @import("zlktr_core").listing.Shape = .{
+        .entries = 4096,
+        .text = 256 * 1024,
+        .batch = 336,
+        .slack = load.listing_bytes,
+        .name_bytes = @import("zlktr_core").files.op.name_bytes,
+    };
     /// A volume-relative path, including nested directories: the one cap every device
     /// holds, Core's (`constants.files`). Names retain Files' limit, which is Core's too.
     pub const path_bytes = @import("zlktr_core").constants.files.path_bytes;

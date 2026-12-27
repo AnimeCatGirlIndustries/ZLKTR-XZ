@@ -199,7 +199,7 @@ plays: reporting.Plays(config.net.plays) = .{},
 plays_dropped: u32 = 0,
 /// The navigator's page as last published: published again when either moves. None before
 /// the first.
-browser_said: ?struct { generation: u32, state: @FieldType(navigator.View, "state") } = null,
+browser_said: ?struct { generation: u32, state: navigator.State } = null,
 
 /// Make the thread's value, in place: `tracks` is the arena, placed by the program and
 /// this thread's alone to write; `region` the load region (`config.load.region_bytes`),
@@ -479,7 +479,7 @@ fn browse(self: *Disk, all: *Files) !void {
         .refused => |fault| self.browser.done(.{ .failed = fault }),
     };
     const view = &self.browser.view;
-    const moved = if (self.browser_said) |said| said.generation != view.generation or said.state != view.state else true;
+    const moved = if (self.browser_said) |said| said.generation != view.generation or !std.meta.eql(said.state, view.state) else true;
     if (moved) {
         self.shared.browser.publish(view);
         self.browser_said = .{ .generation = view.generation, .state = view.state };

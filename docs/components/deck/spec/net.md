@@ -31,7 +31,7 @@ sockets, the threads and the tree.
 | `src/deck/net/plays.zig` | `Plays`: plays not yet answered by the device that holds their files, and the ask of one on its `ctl`. Pure |
 | `src/deck/threads/Disk.zig` (`reach`, `connected`, `told`, `browse`) | the client: the connect, the resume, the uid check, the navigator's ops |
 | `src/deck/files/Files.zig` (`attachPeer`, `pump`, `lateOnPeer`, `abandon`, `peerEnded`) | the peer as a volume: one outgoing session, zlktr-core's client link (`ninep.link.Client`: its opening, then its client machine, over bytes the thread sends and receives), its socket on the disk thread's ring, an op's deadline, the session's end |
-| `src/deck/disk/browser.zig` | the file navigator: one directory read to its end, one sorted page kept |
+| `src/deck/disk/browser.zig` | the file navigator: one directory read to its end, a window of its names kept, its pages read from there |
 | `src/deck/disk/Loader.zig` (`listed`, `loadPath`) | LOAD from a peer |
 | `src/deck/app/lifecycle.zig` | reads the identity record, starts and stops the thread, wires the threads together |
 
@@ -181,7 +181,7 @@ are opened, read and closed. One file is written: the holder's `ctl`, with a pla
 
 | Reader | Reads |
 |---|---|
-| The file navigator (`disk/browser.zig`) | directories from `lib` down, never above it. One directory is listed to its end (`files.Op.list`), `load.listing_bytes` at a time; a sorted page of `browser.entries` rows is kept, and NEXT and PREVIOUS read the directory again from the page's last or first name. A row is named by the page's generation, so a stale row names nothing |
+| The file navigator (`disk/browser.zig`) | directories from `lib` down, never above it. One directory is listed to its end (`files.Op.list`), `load.listing_bytes` at a time; a window of its names in order is kept, and a page of `browser.entries` rows is read from it: NEXT and PREVIOUS read the directory again only past the window's edge ([files](files.md#the-navigator)). A row is named by the page's generation, so a stale row names nothing |
 | LOAD with a row chosen | that file, by its full path under `lib`. A failure never falls through to another file |
 | LOAD with no navigator open | nothing: it opens the navigator on the source last used ([library.md](library.md)) |
 

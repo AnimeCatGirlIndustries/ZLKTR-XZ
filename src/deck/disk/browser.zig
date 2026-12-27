@@ -2,8 +2,10 @@
 //! entered, a source's folders are listed from its root: a drive's own root, the peer's
 //! `lib`. The disk thread asks its ops on the same Files as a load, and of a volume as of
 //! any other: a directory is opened and listed (`files.Op.list`), whatever holds it. One
-//! directory is listed a buffer at a time, to its end, keeping a bounded sorted page; a name
-//! beginning `.` is not kept (a Mac's `._name` files among them). A request names the
+//! directory is listed a buffer at a time, to its end, into a window of its names in order
+//! (`core.listing.Window`), and its pages are read from there: it is listed again only for
+//! names the window had no room for. A name beginning `.` is not kept (a Mac's `._name`
+//! files among them); one that is no name is passed over and counted. A request names the
 //! generation the user saw: stale rows never name another file.
 const std = @import("std");
 const board = @import("board");
@@ -36,9 +38,15 @@ pub const Present = struct {
     }
 };
 
+/// The page being read, there, or not to be had and why.
+pub const State = union(enum) { reading, ready, failed: files.Fault };
+
+/// Where a page stands: its first row's index in the folder, and the folder's names.
+pub const Stands = struct { first: u16, total: u16 };
+
 pub const View = struct {
     generation: u32 = 0,
-    state: enum { reading, ready, failed } = .ready,
+    state: State = .ready,
     /// Where the rows are: a source's folder, or none for the first page, whose rows are the
     /// sources in `Source.all`'s order, a present one a folder that may be entered.
     place: ?Source = null,
@@ -50,7 +58,11 @@ pub const View = struct {
     after: bool = false,
     count: u8 = 0,
     rows: [config.browser.entries]Row = undefined,
-    fault: ?files.Fault = null,
+    /// None for a folder with more names than the window holds: those before the page are
+    /// not counted.
+    stands: ?Stands = null,
+    /// The folder's names that are no names, so not among its rows.
+    passed_over: u16 = 0,
 };
 
 /// A source's name, as the first page and the path show it.
@@ -104,9 +116,9 @@ pub const Path = struct {
 /// A file chosen, as the loader is handed it: its source and its path there.
 pub const Chosen = struct { source: Source, path: Path };
 
-/// The page of a folder being listed: zlktr-core's, sorted and bounded, after or before a
+/// The names of the folder shown: zlktr-core's, in order and bounded, after or before a
 /// name, from the folder's entries in whatever order they come.
-const Page = core.listing.Page(config.browser.entries, files.op.name_bytes);
+const Window = core.listing.Window(config.browser.window);
 
 pub const Browser = struct {
     view: View = .{},
@@ -116,7 +128,10 @@ pub const Browser = struct {
     /// The source entered, none on the first page; and the folder of it listed.
     place: ?Source = null,
     path: Path = .{},
-    page: Page = .{},
+    window: Window = .{},
+    /// The page's first row in the window, and the names of this listing passed over.
+    first: u16 = 0,
+    passed_over: u16 = 0,
     // The job owns the path and buffer lent to Files until the completion, and the volume
     // it asked. Navigating changes the desired path, never the one an outstanding open borrowed.
     job: ?struct {
@@ -165,25 +180,31 @@ pub const Browser = struct {
                 } else {
                     const entry = self.selected(selection) orelse return;
                     if (!entry.directory) return;
-                    self.path = self.path.child(entry.name.slice()) orelse {
+                    self.path = self.path.child(entry.name) orelse {
                         self.restart();
-                        self.view.state = .failed;
-                        self.view.fault = .refused;
+                        self.view.state = .{ .failed = .refused };
                         return;
                     };
                 }
             },
-            .previous, .next => {
-                if (self.view.state != .ready or self.page.count == 0) return;
-                const back = action == .previous;
-                if (if (back) !self.view.before else !self.view.after) return;
-                const edge = self.page.row[if (back) 0 else self.page.count - 1].name;
-                self.page = Page.begin(edge.slice(), back).?;
-                self.restart();
-                return;
+            .previous => {
+                if (self.view.state != .ready or !self.view.before) return;
+                // a page the window's start would cut short is listed for, where names were left out
+                if (self.first >= config.browser.entries or !self.window.before(0)) {
+                    const end = self.first;
+                    return self.turnTo(end -| config.browser.entries, end);
+                }
+                return self.list(self.window.row(self.first).name, true);
+            },
+            .next => {
+                if (self.view.state != .ready or !self.view.after) return;
+                const from = self.first + self.view.count;
+                const end = from + config.browser.entries;
+                if (end <= self.window.count or !self.window.after(self.window.count))
+                    return self.turnTo(from, @min(end, self.window.count));
+                return self.list(self.window.row(from - 1).name, false);
             },
         }
-        self.page = Page.begin("", false).?;
         self.restart();
     }
 
@@ -193,25 +214,30 @@ pub const Browser = struct {
         const place = self.place orelse return null;
         const entry = self.selected(selection) orelse return null;
         if (entry.directory) return null;
-        return .{ .source = place, .path = self.path.child(entry.name.slice()) orelse return null };
+        return .{ .source = place, .path = self.path.child(entry.name) orelse return null };
     }
 
-    fn selected(self: *const Browser, selection: Selection) ?*const Page.Row {
-        if (self.place == null or self.view.state != .ready or selection.generation != self.view.generation or selection.row >= self.page.count) return null;
-        return &self.page.row[selection.row];
+    fn selected(self: *const Browser, selection: Selection) ?Window.Row {
+        if (self.place == null or self.view.state != .ready or selection.generation != self.view.generation or selection.row >= self.view.count) return null;
+        return self.window.row(self.first + selection.row);
     }
 
+    /// The folder listed anew, from its first name; or the first page made.
     fn restart(self: *Browser) void {
+        self.list("", false);
+    }
+
+    /// The folder listed for the names after `boundary`, or before it: one the window holds,
+    /// or the empty name.
+    fn list(self: *Browser, boundary: []const u8, backwards: bool) void {
+        std.debug.assert(self.window.begin(boundary, backwards));
+        self.passed_over = 0;
         self.view = .{
             .generation = self.view.generation +% 1,
             .place = self.place,
             .present = self.present,
             .up = self.place != null,
         };
-        // the page begun again from its boundary, its rows to be listed anew
-        const boundary = self.page.boundary;
-        const backwards = self.page.backwards;
-        self.page = Page.begin(boundary.slice(), backwards).?;
         const place = self.place orelse {
             // the first page: the sources, each a folder when it may be entered
             for (Source.all, 0..) |source, i| self.view.rows[i] = .{ .name = .of(label(source)), .directory = self.present.of(source) };
@@ -227,6 +253,26 @@ pub const Browser = struct {
         const tail = @min(folders.len, shown.len - head.len);
         @memcpy(shown[head.len..][0..tail], folders[0..tail]);
         self.view.path = .of(shown[0 .. head.len + tail]);
+    }
+
+    /// Another page of the window, under the next generation. Nothing is asked.
+    fn turnTo(self: *Browser, first: u16, end: u16) void {
+        self.view.generation +%= 1;
+        self.show(first, end);
+    }
+
+    /// The window's names from `first` to `end` as the view's rows.
+    fn show(self: *Browser, first: u16, end: u16) void {
+        self.first = first;
+        self.view.count = @intCast(end - first);
+        for (self.view.rows[0..self.view.count], first..) |*row, i| {
+            const entry = self.window.row(i);
+            row.* = .{ .name = .of(entry.name), .directory = entry.directory };
+        }
+        self.view.before = self.window.before(first);
+        self.view.after = self.window.after(end);
+        self.view.stands = if (self.window.whole()) .{ .first = first, .total = self.window.count } else null;
+        self.view.passed_over = self.passed_over;
     }
 
     pub fn waiting(self: *const Browser) bool {
@@ -275,13 +321,9 @@ pub const Browser = struct {
                 const n = result.listed;
                 if (n == 0) {
                     self.view.state = .ready;
-                    self.view.count = self.page.count;
-                    self.view.before = self.page.before();
-                    self.view.after = self.page.after();
-                    for (self.page.rowsSlice(), self.view.rows[0..self.page.count]) |*entry, *row| row.* = .{
-                        .name = .of(entry.name.slice()),
-                        .directory = entry.directory,
-                    };
+                    // the page nearest the boundary
+                    const names = self.window.count;
+                    if (self.window.backwards) self.show(names -| config.browser.entries, names) else self.show(0, @min(config.browser.entries, names));
                     job.stage = .close;
                 } else self.listed(self.buffer[0..n]) catch self.fail(.refused);
             } else self.fail(if (result == .failed) result.failed else .failing),
@@ -290,19 +332,23 @@ pub const Browser = struct {
     }
 
     fn fail(self: *Browser, why: files.Fault) void {
-        self.view.state = .failed;
-        self.view.fault = why;
+        self.view.state = .{ .failed = why };
         if (self.job.?.file != null) self.job.?.stage = .close else self.job = null;
     }
 
-    fn listed(self: *Browser, bytes: []const u8) !void {
+    fn listed(self: *Browser, bytes: []const u8) core.listing.Error!void {
         var at: usize = 0;
         while (try core.listing.next(bytes, &at)) |stat| {
-            if (!validName(stat.name)) return error.InvalidName;
+            if (!validName(stat.name)) {
+                self.passed_over +|= 1;
+                continue;
+            }
             // hidden: a Mac's `._name` files, `.Trashes`, `.zlktr` and the like
             if (core.listing.hidden(stat.name)) continue;
-            if (!self.page.take(stat)) return error.InvalidName;
+            // a name the rule takes is no longer than the window's
+            std.debug.assert(self.window.add(stat));
         }
+        self.window.merge();
     }
 };
 
@@ -359,7 +405,7 @@ test "the first page is the sources, each a folder when it is there; entering on
     try testing.expectEqual(@as(u8, Source.all.len), b.view.count);
     try testing.expect(!b.view.rows[rowOf(.peer)].directory);
     b.sources(.{ .drives = .{ true, false }, .peer = true });
-    try testing.expectEqual(.ready, b.view.state);
+    try testing.expectEqual(.ready, std.meta.activeTag(b.view.state));
     try testing.expectEqual(@as(u8, Source.all.len), b.view.count);
     try testing.expectEqualStrings("USB 1", b.view.rows[0].name.slice());
     try testing.expect(b.view.rows[rowOf(.{ .drive = .usb_1 })].directory);
@@ -451,7 +497,7 @@ test "a navigator reads every directory message through EOF and sorts the names;
     try startPage(&b);
     try giveEntry(&b, "second", true);
     try giveEntry(&b, "first", true);
-    try testing.expectEqual(.reading, b.view.state);
+    try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
     try endPage(&b);
     try testing.expectEqualStrings("first", b.view.rows[0].name.slice());
     const old = b.view.generation;
@@ -466,29 +512,95 @@ test "a navigator reads every directory message through EOF and sorts the names;
     try testing.expect(b.chosen(.{ .generation = old, .row = 0 }) == null);
 }
 
-test "a navigator pages in both directions without losing entries or assuming the server sorted them" {
-    var b = enteredAt(.peer);
-    // Three pages, with entries delivered in reverse order, one message each.
-    const total = 2 * config.browser.entries + 3;
-    const actions: []const Action = &.{ .refresh, .next, .next, .previous, .previous };
-    const firsts = [_]usize{ 0, config.browser.entries, 2 * config.browser.entries, config.browser.entries, 0 };
-    for (actions, firsts) |action, first| {
-        b.ask(action);
-        try startPage(&b);
-        for (0..total) |i| {
+/// The folder the browser asks for listed whole: names `000.wav` up, last first, a message
+/// as full as it can be.
+fn giveNumbered(browser: *Browser, total: usize) !void {
+    try startPage(browser);
+    var left = total;
+    while (left != 0) {
+        const op = browser.next().?;
+        var wrote: usize = 0;
+        while (left != 0) : (left -= 1) {
             var buf: [16]u8 = undefined;
-            const name = try std.fmt.bufPrint(&buf, "{d:0>3}.wav", .{total - 1 - i});
-            try giveEntry(&b, name, false);
+            const name = try std.fmt.bufPrint(&buf, "{d:0>5}.wav", .{left - 1});
+            wrote += (try core.listing.put(op.list.into[wrote..], .{ .name = name, .directory = false, .bytes = 100, .version = 1 })) orelse break;
         }
-        try endPage(&b);
-        try testing.expectEqual(@min(config.browser.entries, total - first), b.view.count);
-        for (b.view.rows[0..b.view.count], first..) |*row, i| {
-            var buf: [16]u8 = undefined;
-            try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "{d:0>3}.wav", .{i}), row.name.slice());
-        }
-        try testing.expectEqual(first != 0, b.view.before);
-        try testing.expectEqual(first + b.view.count < total, b.view.after);
+        browser.asked();
+        browser.done(.{ .listed = @intCast(wrote) });
     }
+    try endPage(browser);
+}
+
+/// The view's rows are the folder's names from `first`.
+fn expectNumbered(browser: *const Browser, first: usize, total: usize) !void {
+    try testing.expectEqual(.ready, std.meta.activeTag(browser.view.state));
+    try testing.expectEqual(@min(config.browser.entries, total - first), browser.view.count);
+    for (browser.view.rows[0..browser.view.count], first..) |*row, i| {
+        var buf: [16]u8 = undefined;
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "{d:0>5}.wav", .{i}), row.name.slice());
+    }
+    try testing.expectEqual(first != 0, browser.view.before);
+    try testing.expectEqual(first + browser.view.count < total, browser.view.after);
+}
+
+test "a folder is listed once however it is paged: each turn a new generation, its place in the folder said, a choice the row shown" {
+    var b = enteredAt(.peer);
+    const total = 2 * config.browser.entries + 3;
+    try giveNumbered(&b, total);
+    try expectNumbered(&b, 0, total);
+    const actions: []const Action = &.{ .next, .next, .next, .previous, .previous, .previous };
+    const firsts = [_]u16{ 32, 64, 64, 32, 0, 0 };
+    var at: u16 = 0;
+    for (actions, firsts) |action, first| {
+        const old = b.view.generation;
+        b.ask(action);
+        try testing.expect(b.next() == null);
+        try testing.expect(!b.waiting());
+        // past the folder's ends nothing moves
+        try testing.expectEqual(old +% @intFromBool(first != at), b.view.generation);
+        at = first;
+        try expectNumbered(&b, first, total);
+        try testing.expectEqual(Stands{ .first = first, .total = total }, b.view.stands.?);
+        if (old != b.view.generation) try testing.expect(b.chosen(.{ .generation = old, .row = 0 }) == null);
+        var buf: [16]u8 = undefined;
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "lib/{d:0>5}.wav", .{first + 1}), b.chosen(.{ .generation = b.view.generation, .row = 1 }).?.path.slice());
+    }
+    // refresh lists it again, from its start
+    b.ask(.refresh);
+    try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
+    try giveNumbered(&b, total + 1);
+    try expectNumbered(&b, 0, total + 1);
+}
+
+test "a folder larger than the window is listed again at the window's edge and nowhere else, forwards and back, no name missed; its place is not said" {
+    var b = enteredAt(.peer);
+    const total = 2 * @as(usize, config.browser.window.entries) + 3;
+    try giveNumbered(&b, total);
+    var listings: usize = 1;
+    var first: usize = 0;
+    while (b.view.after) {
+        try expectNumbered(&b, first, total);
+        try testing.expectEqual(@as(?Stands, null), b.view.stands);
+        first += config.browser.entries;
+        b.ask(.next);
+        if (b.waiting()) {
+            listings += 1;
+            try giveNumbered(&b, total);
+        }
+    }
+    try testing.expectEqual(@as(usize, 3), listings);
+    try expectNumbered(&b, first, total);
+    while (b.view.before) {
+        first -= config.browser.entries;
+        b.ask(.previous);
+        if (b.waiting()) {
+            listings += 1;
+            try giveNumbered(&b, total);
+        }
+        try expectNumbered(&b, first, total);
+    }
+    try testing.expectEqual(@as(usize, 0), first);
+    try testing.expectEqual(@as(usize, 5), listings);
 }
 
 test "a navigator preserves an outstanding open's borrowed path and volume through navigation and a source leaving, and closes its stale result" {
@@ -515,12 +627,37 @@ test "a navigator preserves an outstanding open's borrowed path and volume throu
     try testing.expectEqualStrings("lib", b.next().?.open.path);
 }
 
-test "a navigator fails a malformed directory page and closes it; a source gone leaves nothing to load" {
+test "a name that is no name is passed over and counted, and the folder's others shown; a listing after it counts anew" {
     var b = enteredAt(.{ .drive = .usb_1 });
     try startPage(&b);
     try giveEntry(&b, "../outside.wav", false);
-    try testing.expectEqual(.failed, b.view.state);
-    try testing.expectEqual(files.Fault.refused, b.view.fault.?);
+    try giveEntry(&b, "tone.wav", false);
+    try giveEntry(&b, "", false);
+    try giveEntry(&b, ".hidden", false);
+    try testing.expectEqual(@as(u16, 0), b.view.passed_over);
+    try endPage(&b);
+    try testing.expectEqual(.ready, std.meta.activeTag(b.view.state));
+    try testing.expectEqual(@as(u8, 1), b.view.count);
+    try testing.expectEqualStrings("tone.wav", b.view.rows[0].name.slice());
+    try testing.expectEqual(@as(u16, 2), b.view.passed_over);
+    try testing.expectEqual(Stands{ .first = 0, .total = 1 }, b.view.stands.?);
+    b.ask(.refresh);
+    try testing.expectEqual(@as(u16, 0), b.view.passed_over);
+    try startPage(&b);
+    try giveEntry(&b, "a/b", false);
+    try endPage(&b);
+    try testing.expectEqual(@as(u8, 0), b.view.count);
+    try testing.expectEqual(@as(u16, 1), b.view.passed_over);
+}
+
+test "a navigator fails a listing whose bytes are no entry and closes it; a source gone leaves nothing to load" {
+    var b = enteredAt(.{ .drive = .usb_1 });
+    try startPage(&b);
+    const op = b.next().?;
+    @memset(op.list.into[0..7], 0xff);
+    b.asked();
+    b.done(.{ .listed = 7 });
+    try testing.expectEqual(State{ .failed = .refused }, b.view.state);
     try testing.expectEqual(fake_file, b.next().?.close);
     b.asked();
     b.done(.ok);
@@ -545,12 +682,11 @@ test "a navigator refuses an overlong child path visibly and can still go up" {
     const generation = b.view.generation;
     const length = b.path.len;
     b.ask(.{ .enter = .{ .generation = generation, .row = 0 } });
-    try testing.expectEqual(.failed, b.view.state);
-    try testing.expectEqual(files.Fault.refused, b.view.fault.?);
+    try testing.expectEqual(State{ .failed = .refused }, b.view.state);
     try testing.expectEqual(generation +% 1, b.view.generation);
     try testing.expectEqual(length, b.path.len);
     try testing.expect(!b.waiting());
     b.ask(.up);
-    try testing.expectEqual(.reading, b.view.state);
+    try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
     try testing.expectEqual(length - name.len - 1, b.path.len);
 }
