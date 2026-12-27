@@ -645,7 +645,7 @@ test "SYSTEM's PAIR and DECK's JOG DISPLAY: rows to touch, saying what they do o
 
 test "the browser's first page names each source and what it is; a folder's rows a folder or a file; OPEN enters a directory" {
     var view: listing.View = .{ .generation = 3, .state = .ready, .count = listing.Source.all.len };
-    for (listing.Source.all, view.rows[0..listing.Source.all.len]) |source, *row| row.* = .{ .name = .of(listing.label(source)), .directory = source == .peer, .bytes = 0 };
+    for (listing.Source.all, view.rows[0..listing.Source.all.len]) |source, *row| row.* = .{ .name = .of(listing.label(source)), .directory = source == .peer };
     view.present.peer = true;
     var rows: BrowserRows = undefined;
     var page = browserPage(&view, &rows);
@@ -661,8 +661,8 @@ test "the browser's first page names each source and what it is; a folder's rows
     try testing.expectEqual(scene.browser.Kind.ejected, page.rows[1].kind);
     // a folder: the path, and its rows by what they are
     var folder: listing.View = .{ .generation = 4, .state = .reading, .place = .peer, .path = .of("DESKTOP/lib"), .up = true, .after = true, .count = 2 };
-    folder.rows[0] = .{ .name = .of("a folder"), .directory = true, .bytes = 0 };
-    folder.rows[1] = .{ .name = .of("a.wav"), .directory = false, .bytes = 10 };
+    folder.rows[0] = .{ .name = .of("a folder"), .directory = true };
+    folder.rows[1] = .{ .name = .of("a.wav"), .directory = false };
     page = browserPage(&folder, &rows);
     try testing.expectEqualStrings("DESKTOP/lib", page.path.?);
     try testing.expectEqual(scene.browser.Page.State.reading, page.state);

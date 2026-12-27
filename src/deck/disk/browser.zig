@@ -19,7 +19,7 @@ pub const Source = io.Source;
 
 pub const Selection = struct { generation: u32, row: u8 };
 pub const Action = union(enum) { up, refresh, previous, next, enter: Selection };
-pub const Row = struct { name: lane.Name, directory: bool, bytes: u64 };
+pub const Row = struct { name: lane.Name, directory: bool };
 
 /// Which sources may be entered now: each socket's drive present, the peer reached; and
 /// each socket's drive ejected, let go and still in its socket.
@@ -214,7 +214,7 @@ pub const Browser = struct {
         self.page = Page.begin(boundary.slice(), backwards).?;
         const place = self.place orelse {
             // the first page: the sources, each a folder when it may be entered
-            for (Source.all, 0..) |source, i| self.view.rows[i] = .{ .name = .of(label(source)), .directory = self.present.of(source), .bytes = 0 };
+            for (Source.all, 0..) |source, i| self.view.rows[i] = .{ .name = .of(label(source)), .directory = self.present.of(source) };
             self.view.count = Source.all.len;
             return;
         };
@@ -281,7 +281,6 @@ pub const Browser = struct {
                     for (self.page.rowsSlice(), self.view.rows[0..self.page.count]) |*entry, *row| row.* = .{
                         .name = .of(entry.name.slice()),
                         .directory = entry.directory,
-                        .bytes = entry.bytes,
                     };
                     job.stage = .close;
                 } else self.listed(self.buffer[0..n]) catch self.fail(.refused);

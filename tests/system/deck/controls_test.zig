@@ -65,8 +65,8 @@ test "the navigator publication reaches controls and the chosen row reaches disk
     try made.begin();
     defer made.end();
     var page: deck.disk.browser.View = .{ .generation = 9, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 2 };
-    page.rows[0] = .{ .name = .of("folder"), .directory = true, .bytes = 0 };
-    page.rows[1] = .{ .name = .of("chosen.wav"), .directory = false, .bytes = 100 };
+    page.rows[0] = .{ .name = .of("folder"), .directory = true };
+    page.rows[1] = .{ .name = .of("chosen.wav"), .directory = false };
     made.browser.publish(&page);
     made.controls.look();
     made.controls.feed(changed(.browse_open, 1));
@@ -124,7 +124,7 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     defer made.end();
     const controls = &made.controls;
     var page: deck.disk.browser.View = .{ .generation = 4, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };
-    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false, .bytes = 100 };
+    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false };
     made.browser.publish(&page);
     controls.look();
 
@@ -171,7 +171,7 @@ test "a request the disk thread's ring has no room for is counted and wakes nobo
     const controls = &made.controls;
     // the browser open on a file, so that each LOAD asks the disk thread for a load
     var page: deck.disk.browser.View = .{ .generation = 6, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };
-    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false, .bytes = 100 };
+    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false };
     made.browser.publish(&page);
     controls.look();
     controls.feed(changed(.browse_open, 1));

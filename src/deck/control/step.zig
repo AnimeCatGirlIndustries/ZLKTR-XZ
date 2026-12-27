@@ -804,7 +804,7 @@ test "the browse count is kept while no view is open, without another action" {
 
 fn listedPage(generation: u32) disk.browser.View {
     var page: disk.browser.View = .{ .generation = generation, .state = .ready, .place = .{ .drive = .usb_1 }, .count = config.browser.entries };
-    for (&page.rows) |*row| row.* = .{ .name = .of("track.wav"), .directory = false, .bytes = 100 };
+    for (&page.rows) |*row| row.* = .{ .name = .of("track.wav"), .directory = false };
     return page;
 }
 

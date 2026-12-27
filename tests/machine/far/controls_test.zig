@@ -401,7 +401,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
     var running: Running = .{};
     // a page of files for the browser to open on
     var page: deck.disk.browser.View = .{ .generation = 6, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };
-    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false, .bytes = 100 };
+    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false };
     running.browser.publish(&page);
     try running.begin();
     defer {
@@ -848,7 +848,7 @@ fn awaitSelection(running: *Running, row: u8) !void {
 test "MENU and BROWSE at the mixer open their screens; selector and pressure-bearing touch select the file that LOAD asks for" {
     var running: Running = .{};
     var page: deck.disk.browser.View = .{ .generation = 17, .state = .ready, .place = .peer, .count = 3 };
-    for (page.rows[0..page.count]) |*row| row.* = .{ .name = .of("track.wav"), .directory = false, .bytes = 100 };
+    for (page.rows[0..page.count]) |*row| row.* = .{ .name = .of("track.wav"), .directory = false };
     running.browser.publish(&page);
     try running.begin();
     defer {
