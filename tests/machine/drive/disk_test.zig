@@ -61,23 +61,99 @@ test "a stick already in when the thread starts is met as one plugged later; at 
     far.stickClean(.usb_2);
 }
 
-/// Have the kernel say every terminal again, over and over, until `stop`: a burst of events
-/// larger than a small room holds, none of them a block device's, so that what the thread
-/// hears of a stick is only what the kernel said of it once.
-fn flood(stop: *std.atomic.Value(bool)) void {
-    while (!stop.load(.monotonic)) _ = os.uevent.replay("/sys/class/tty");
+/// The disk thread held where it stands, reading nothing, from `take` until `release`: a
+/// signal's handler, run on that thread, waits there. What the case does meanwhile is
+/// ordered by what the kernel says and by nothing's speed.
+const Held = struct {
+    const signal: linux.SIG = .USR2;
+    const Word = std.atomic.Value(u32);
+    var wanted: Word = .init(0);
+    var standing: Word = .init(0);
+
+    fn stand(_: linux.SIG) callconv(.c) void {
+        standing.store(1, .release);
+        os.futex.wake(&standing);
+        while (wanted.load(.acquire) == 1) os.futex.wait(&wanted, 1, std.time.ns_per_s);
+        standing.store(0, .release);
+        os.futex.wake(&standing);
+    }
+
+    fn take(running: *Running) !void {
+        const act: linux.Sigaction = .{ .handler = .{ .handler = stand }, .mask = linux.sigemptyset(), .flags = linux.SA.RESTART };
+        try testing.expect(!os.sys.failed(linux.sigaction(signal, &act, null)));
+        wanted.store(1, .release);
+        errdefer release();
+        try testing.expect(!os.sys.failed(linux.tgkill(linux.getpid(), running.disk.thread.handle.getHandle(), signal)));
+        try become(1);
+    }
+
+    /// Let the thread go on; nothing when it is not held.
+    fn release() void {
+        wanted.store(0, .release);
+        os.futex.wake(&wanted);
+        become(0) catch {};
+    }
+
+    fn become(want: u32) !void {
+        const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+        while (standing.load(.acquire) != want) {
+            if (os.sys.monotonicNs() >= until) {
+                std.debug.print("the disk thread was not {s}\n", .{if (want == 1) "held" else "let go"});
+                return error.TestUnexpectedResult;
+            }
+            os.futex.wait(&standing, 1 - want, std.time.ns_per_s);
+        }
+    }
+};
+
+/// How many device events the kernel has dropped for want of room, over every socket that
+/// hears them (/proc/net/netlink, `Drops`).
+fn dropped() !u32 {
+    var text: [16384]u8 = undefined;
+    const table = switch (os.sys.readFile("/proc/net/netlink", &text)) {
+        .whole => |whole| whole,
+        .too_long, .err => return error.TestUnexpectedResult,
+    };
+    var sum: u32 = 0;
+    var lines = std.mem.tokenizeScalar(u8, table, '\n');
+    _ = lines.next();
+    while (lines.next()) |line| {
+        var words = std.mem.tokenizeScalar(u8, line, ' ');
+        _ = words.next();
+        const protocol = try std.fmt.parseInt(u32, words.next() orelse return error.TestUnexpectedResult, 10);
+        if (protocol != linux.NETLINK.KOBJECT_UEVENT) continue;
+        for (0..6) |_| _ = words.next();
+        sum += try std.fmt.parseInt(u32, words.next() orelse return error.TestUnexpectedResult, 10);
+    }
+    return sum;
 }
 
-/// Wait until the thread has been told at least once more that events were dropped.
-fn awaitLost(shared: *Disk.Shared, from: u32) !u32 {
-    const until = os.sys.monotonicNs() + 30 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
-        const now = shared.events_lost.load(.monotonic);
-        if (now > from) return now;
+/// The times every terminal is said again before the case gives up on a drop.
+const says_most = 16;
+
+/// With the thread held, have the kernel say events, none of them a block device's, until
+/// it drops one. From then it drops every event for the thread until the thread has read
+/// all that waits, so what happens before `release` is never told to it.
+fn fillRoom() !void {
+    const before = try dropped();
+    for (0..says_most) |_| {
+        try testing.expect((os.uevent.replay("/sys/class/tty") orelse 0) != 0);
+        if (try dropped() != before) return;
+    }
+    std.debug.print("no device event was dropped in {d} times every terminal\n", .{says_most});
+    return error.TestUnexpectedResult;
+}
+
+/// Wait until the thread has been told once more that events were dropped.
+fn awaitLost(shared: *Disk.Shared, from: u32) !void {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (shared.events_lost.load(.monotonic) == from) {
+        if (os.sys.monotonicNs() >= until) {
+            std.debug.print("the thread was not told that events were dropped\n", .{});
+            return error.TestUnexpectedResult;
+        }
         far.sleepMs(5);
     }
-    std.debug.print("no device event was dropped: the room is not small enough for the burst\n", .{});
-    return error.TestUnexpectedResult;
 }
 
 /// Wait until the socket's drive is present from another plugging than `was`: the stick
@@ -95,77 +171,80 @@ fn awaitAnotherPlug(shared: *Disk.Shared, socket: Socket, was: u32) !volume.Name
     return error.TestUnexpectedResult;
 }
 
-/// The pulls and plugs made during the burst before the case gives up on a removal and an
-/// addition each being told from a look and not heard.
-const rounds_most = 24;
-
-test "device events dropped by the kernel: a stick pulled and one plugged during the burst are each as the socket is, by what a look afresh told" {
+test "device events dropped by the kernel: a stick pulled, one plugged, and one changed for another are each as the socket is, by what a look afresh told" {
+    // opened before the thread's: the kernel gives an event to the socket opened last
+    // first, so one read here was already dropped for the thread
+    const events = try os.uevent.open(null);
+    defer os.sys.close(events);
     var running: Running = undefined;
     // the kernel's least room
     try running.beginWith(.{ .events_room = 1 });
     defer running.end();
-    const shared = &running.shared;
-    far.stickPlug(.usb_1);
-    const before = try awaitState(shared, .usb_1, .present);
-    // the kernel says which plugging the drive is of
-    try testing.expect(before.present.plug != 0);
-
-    // in so little room the plug's own events may have been dropped, and made up
-    const at_plug = shared.events_made_up.load(.monotonic);
-    const lost_at_plug = shared.events_lost.load(.monotonic);
-
-    var stop: std.atomic.Value(bool) = .init(false);
-    const flooder = try std.Thread.spawn(.{}, flood, .{&stop});
-    var ended = false;
-    defer if (!ended) {
-        stop.store(true, .monotonic);
-        flooder.join();
-    };
-    // events are being dropped while the drive stands: it stays the drive, mounted, and a
-    // look tells it nothing
-    _ = try awaitLost(shared, try awaitLost(shared, lost_at_plug));
-    const still = try awaitState(shared, .usb_1, .present);
-    try testing.expectEqualStrings(before.present.slice(), still.present.slice());
-    try testing.expectEqual(before.present.plug, still.present.plug);
-    try testing.expect(mountedAt("/run/stick/1"));
-    try testing.expectEqual(at_plug, shared.events_made_up.load(.monotonic));
-
-    // pulled and plugged during the burst, until a look has told a removal and an addition
-    // before any event did: after each the socket is as it is
-    var removal_told = false;
-    var addition_told = false;
-    var rounds: u32 = 0;
-    while (!removal_told or !addition_told) : (rounds += 1) {
-        if (rounds == rounds_most) {
-            std.debug.print("in {d} pulls and plugs during the burst: removal told from a look {}, addition {}\n", .{ rounds, removal_told, addition_told });
-            return error.TestUnexpectedResult;
-        }
-        var told = shared.events_made_up.load(.monotonic);
+    defer Held.release();
+    var in = false;
+    errdefer if (in) {
         far.stickPull(.usb_1);
-        _ = try awaitState(shared, .usb_1, .absent);
-        try testing.expect(!mountedAt("/run/stick/1"));
-        if (shared.events_made_up.load(.monotonic) != told) removal_told = true;
+        far.stickClean(.usb_1);
+    };
+    const shared = &running.shared;
 
-        told = shared.events_made_up.load(.monotonic);
-        far.stickPlug(.usb_1);
-        _ = try awaitState(shared, .usb_1, .present);
-        try testing.expect(mountedAt("/run/stick/1"));
-        if (shared.events_made_up.load(.monotonic) != told) addition_told = true;
+    in = true;
+    const first = try bench.plugged(events, .usb_1);
+    const before = (try awaitState(shared, .usb_1, .present)).present;
+    // the kernel says which plugging the drive is of
+    try testing.expect(before.plug != 0);
+
+    // events dropped while the drive stands: it stays the drive, mounted, and a look tells
+    // it nothing. Twice: the second loss is told after the first look has ended
+    var told = shared.events_made_up.load(.monotonic);
+    for (0..2) |_| {
+        try Held.take(&running);
+        const lost = shared.events_lost.load(.monotonic);
+        try fillRoom();
+        Held.release();
+        try awaitLost(shared, lost);
     }
+    const still = (try awaitState(shared, .usb_1, .present)).present;
+    try testing.expectEqualStrings(before.slice(), still.slice());
+    try testing.expectEqual(before.plug, still.plug);
+    try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expectEqual(told, shared.events_made_up.load(.monotonic));
 
-    // pulled and plugged with no wait between: the names are the same and the plugging is
-    // another, so the old mount is let go and the stick there now is the drive
+    // pulled unheard
+    try Held.take(&running);
+    try fillRoom();
+    try bench.pulled(events, .usb_1, &first);
+    in = false;
+    told = shared.events_made_up.load(.monotonic);
+    Held.release();
+    _ = try awaitState(shared, .usb_1, .absent);
+    try testing.expect(!mountedAt("/run/stick/1"));
+    try testing.expect(shared.events_made_up.load(.monotonic) != told);
+
+    // plugged unheard
+    try Held.take(&running);
+    try fillRoom();
+    in = true;
+    const second = try bench.plugged(events, .usb_1);
+    told = shared.events_made_up.load(.monotonic);
+    Held.release();
     const old = (try awaitState(shared, .usb_1, .present)).present;
-    far.stickPull(.usb_1);
-    far.stickPlug(.usb_1);
+    try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expect(shared.events_made_up.load(.monotonic) != told);
+
+    // pulled and plugged unheard: the plugging is another, so the old mount is let go and
+    // the stick there now is the drive
+    try Held.take(&running);
+    try fillRoom();
+    try bench.pulled(events, .usb_1, &second);
+    _ = try bench.plugged(events, .usb_1);
+    Held.release();
     const new = try awaitAnotherPlug(shared, .usb_1, old.plug);
     try testing.expect(new.plug != 0);
     try testing.expect(mountedAt("/run/stick/1"));
 
-    stop.store(true, .monotonic);
-    flooder.join();
-    ended = true;
     far.stickPull(.usb_1);
+    in = false;
     _ = try awaitState(shared, .usb_1, .absent);
     far.stickClean(.usb_1);
     try testing.expectEqual(deck.Thread.State.in_place, running.disk.thread.current());

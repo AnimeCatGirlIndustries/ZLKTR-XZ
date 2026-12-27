@@ -461,7 +461,7 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned, a session's flushes gone with it | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
-| The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped under a burst, with a pull, a plug and a pull and plug with no wait between; `deck.conf` written after the wait and at the stop, and a pull's leavings repaired | `tests/machine/drive/disk_test.zig` |
+| The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped while the thread is held, with nothing changed, a pull, a plug, and a pull and plug in one hold; `deck.conf` written after the wait and at the stop, and a pull's leavings repaired | `tests/machine/drive/disk_test.zig` |
 | exFAT under the ring, a file written whole and read back after a pull, a pull under an open file | `tests/machine/drive/stick_test.zig` |
 | A file written whole, cut at every step and read back after each | zlktr-core's `src/files/whole.zig` |
 | The keeper | `disk/preferences.zig` |
