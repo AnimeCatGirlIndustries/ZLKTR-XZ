@@ -306,8 +306,9 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a tone to play.wav", makeTone());
-    // read from the stick at 400,000 bytes a second: a little over twice what the track
-    // plays at, so the deck plays while its pages go on arriving
+    // read from the stick at 400,000 bytes a second of the host's time: at least a little
+    // over twice what the track plays at, since the machine's clock has not been read
+    // faster than the host's, so the deck plays while its pages go on arriving
     try bench.slowStick(.usb_1, "/run/stick/1/a tone to play.wav", 400_000);
 
     // LOAD, as the controls thread asks it; the deck sent its load once its lane is ready

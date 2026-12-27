@@ -470,7 +470,8 @@ The build, in two parts.
    the menu's `MixerRow` gain the rows, after the seven, twelve in all, which fit the tab
    unscrolled (fifteen do); [screen.md](screen.md)'s rows table gains `MIC TO BOOTH`,
    `TALKOVER MODE`, `TALKOVER LEVEL`, `HEADPHONES` and `USB OUT LEVEL`. Beyond `fmt`,
-   `build` and `test`: the areas `links` and `far` and the display area, unheld.
+   `build` and `test`: the areas `links` and `far`, and the display area unheld on the
+   host's clock (`-Dlink-hold-us=0 -Dcounted=false`), which judges its rate.
 2. The control tones, built as inferred if unverified controls are acceptable; the
    mixer MIDI message once a capture of the stock utility menu, each setting stepped through
    its values (below, step 6 of the sitting), shows which bits it moves. What that capture

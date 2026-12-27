@@ -76,8 +76,11 @@ time a binary measures between two of its own steps is on the machine's clock un
 host load. It is the same from run to run for work that leaves the other processors idle.
 Where they spin waiting for one, the clock is charged their turns, each at most a quarter
 of the emulator's round of 20 us, and a host timer or event can still end a round early. The start is not a timed run and is never void. What stays on the host's clock: the
-far ends, SSH and the boot server, which wake an idle guest by it, and each graphics core's
-work, so how long the guest waits for a core's event still moves with the host's load.
+far ends, SSH and the boot server, which wake an idle guest by it; a slowed stick's limit,
+so the stick gives as many bytes in a second of the machine's clock as the limit names, or
+more; and
+each graphics core's work, so how long the guest waits for a core's event still moves with
+the host's load.
 
 The runner reads the machine's clock from the monitor (`/machine`, `clock-ns`) twice a
 second of host time, between its other questions (the monitor takes one client), each

@@ -54,9 +54,9 @@ pub fn stickPull(socket: board.usb.Socket) void {
     say("stick pull {d}", .{port(socket)});
 }
 
-/// The socket's stick reads and writes no faster than this, in bytes a second; 0 is no
-/// limit. It holds for what is asked of the stick after it: a request already waiting
-/// keeps the delay it was given.
+/// The socket's stick reads and writes no faster than this, in bytes a second of the host's
+/// time; 0 is no limit. It holds for what is asked of the stick after it: a request already
+/// waiting keeps the delay it was given.
 pub fn stickSlow(socket: board.usb.Socket, read_bytes_a_second: u64, write_bytes_a_second: u64) void {
     say("stick slow {d} {d} {d}", .{ port(socket), read_bytes_a_second, write_bytes_a_second });
 }
