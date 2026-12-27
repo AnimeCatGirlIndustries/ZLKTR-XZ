@@ -122,9 +122,17 @@ pub fn soundTone(deck: board.Deck, frames: u32, tone: Tone) void {
     sleepMs(take_settle_ms);
 }
 
-/// The machine's picture is taken now: what its display scans out. Said only once the
-/// frame wanted has been shown; the pixels said after it are of this picture.
+/// How long after a flip's event the panel has the frame it was for, whichever way the event
+/// came: at the frame's end, 480 us before the panel takes the buffer, or a refresh of
+/// 16.24 ms before that end (`Card.drawIndex`).
+const panel_has_it_ms = 20;
+
+/// The machine's picture is taken: what its display scans out. Said only once the frame
+/// wanted has been shown, which its flip's event says a little before the panel has it: the
+/// wait for that is here, on the machine's clock, since the runner may ask for the picture
+/// in less of that clock than it takes. The pixels said after it are of this picture.
 pub fn picture() void {
+    sleepMs(panel_has_it_ms);
     say("picture", .{});
 }
 

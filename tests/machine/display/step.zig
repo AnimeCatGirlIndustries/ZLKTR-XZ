@@ -2,7 +2,7 @@
 //! what a test asks in the order it was asked, and nothing comes back from it but what its
 //! far ends do. So a case asks, last, for a touch on the panel: when the touch arrives,
 //! everything asked before it has been done, the picture taken among it, and the case may
-//! draw again or let the display go. No case waits for a length of time.
+//! draw again or let the display go. No case waits a length of time for the runner.
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");

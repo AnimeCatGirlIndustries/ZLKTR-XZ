@@ -11,9 +11,9 @@
 //! How a case and the runner keep in step: the runner acts on what a test asks in the
 //! order it was asked. A case asks for the picture and its pixels and then for a touch on
 //! the panel; when the touch arrives, the picture has been taken, and the case may draw
-//! again. No case waits for a length of time. And a frame is looked at once its flip's
-//! event has come: the kernel kernel.lock names gives that event at the frame's end at which
-//! the panel takes the buffer, so the frame said shown is the one scanned out.
+//! again. And a frame is looked at once its flip's event has come and the panel has had the
+//! time to take it (`far.picture`): the kernel kernel.lock names gives that event at the
+//! frame's end, and the buffer is taken after it. No case waits for any other length of time.
 //!
 //! The runner also reads what the 3D core's stand-in refused, at the run's end, and fails
 //! the run unless it refused nothing: a refused draw is not done, and might leave these

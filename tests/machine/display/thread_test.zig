@@ -48,8 +48,8 @@ fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engin
 /// The draw thread's frames given to the display since `from`, waited for until there are
 /// `more`. Three after a change is published: the first may have been made from what the
 /// thread read before the change; the second is made after it; and the thread gives the
-/// third only once the second was shown, which the kernel kernel.lock names says at the
-/// frame's end at which the panel takes it. So at the third the change is on the panel.
+/// third only once the second was shown, which its flip's event says. So at the third
+/// the change is shown, and `far.picture` waits until the panel has it.
 fn awaitFrames(from: u32, more: u32) !void {
     const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
@@ -61,7 +61,7 @@ fn awaitFrames(from: u32, more: u32) !void {
 }
 
 /// The draw thread's word that the panel is dark, waited for: given once the frame of the
-/// ground alone is on the panel, and no frame is given after it.
+/// ground alone is shown, and no frame is given after it.
 fn awaitDark() !void {
     const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
