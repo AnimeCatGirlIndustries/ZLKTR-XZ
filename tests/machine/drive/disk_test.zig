@@ -133,10 +133,20 @@ const says_most = 16;
 
 /// With the thread held, have the kernel say events, none of them a block device's, until
 /// it drops one. From then it drops every event for the thread until the thread has read
-/// all that waits, so what happens before `release` is never told to it.
-fn fillRoom() !void {
+/// all that waits, so what happens before `release` is never told to it. `events`, the
+/// case's own socket, is read empty before each time, so that the drop is the thread's.
+fn fillRoom(events: i32) !void {
+    var buf: [os.uevent.max_message]u8 = undefined;
     const before = try dropped();
     for (0..says_most) |_| {
+        while (true) switch (os.uevent.next(events, &buf)) {
+            .event => {},
+            .none => break,
+            .lost => {
+                std.debug.print("the case's own socket had no room for every terminal\n", .{});
+                return error.TestUnexpectedResult;
+            },
+        };
         try testing.expect((os.uevent.replay("/sys/class/tty") orelse 0) != 0);
         if (try dropped() != before) return;
     }
@@ -200,7 +210,7 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     for (0..2) |_| {
         try Held.take(&running);
         const lost = shared.events_lost.load(.monotonic);
-        try fillRoom();
+        try fillRoom(events);
         Held.release();
         try awaitLost(shared, lost);
     }
@@ -212,7 +222,7 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
 
     // pulled unheard
     try Held.take(&running);
-    try fillRoom();
+    try fillRoom(events);
     try bench.pulled(events, .usb_1, &first);
     in = false;
     told = shared.events_made_up.load(.monotonic);
@@ -223,7 +233,7 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
 
     // plugged unheard
     try Held.take(&running);
-    try fillRoom();
+    try fillRoom(events);
     in = true;
     const second = try bench.plugged(events, .usb_1);
     told = shared.events_made_up.load(.monotonic);
@@ -235,7 +245,7 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     // pulled and plugged unheard: the plugging is another, so the old mount is let go and
     // the stick there now is the drive
     try Held.take(&running);
-    try fillRoom();
+    try fillRoom(events);
     try bench.pulled(events, .usb_1, &second);
     _ = try bench.plugged(events, .usb_1);
     Held.release();
