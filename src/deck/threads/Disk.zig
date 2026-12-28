@@ -669,7 +669,7 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
             log.info("USB {d}: the settings read from {s} ({d} lines)", .{ r.socket.label(), preferences.file_name, r.lines });
         },
         .absent => |socket| log.info("USB {d}: no {s}", .{ socket.label(), preferences.file_name }),
-        .refused => |r| log.warn("USB {d}: {s} is refused at its line {d} ({t}): not applied, and written over at the next change", .{ r.socket.label(), preferences.file_name, r.line, r.why }),
+        .refused => |r| log.warn("USB {d}: {s} is refused at its line {d} ({t}): not applied{s}", .{ r.socket.label(), preferences.file_name, r.line, r.why, if (self.keeper.read_only[@backingInt(r.socket)]) "" else ", and written over at the next change" }),
         .unreadable => |u| log.warn("USB {d}: {s} could not be read ({t})", .{ u.socket.label(), preferences.file_name, u.why }),
         .kept => |k| log.info("USB {d}: the settings are kept in {s} ({d} bytes)", .{ k.socket.label(), preferences.file_name, k.bytes }),
         .failed => |f| log.warn("USB {d}: the settings could not be kept ({t}); tried again {s}", .{ f.socket.label(), f.why, switch (f.until) {

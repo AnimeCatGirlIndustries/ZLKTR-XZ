@@ -507,7 +507,7 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
 | The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped while the thread is held, with nothing changed, a pull, a plug, and a pull and plug in one hold; `deck.conf` written after the wait and at the stop, turned back to the defaults, and a save a pull cut finished | `tests/machine/drive/disk_test.zig` |
-| A write-protected stick: present, its settings read, a track loaded whole, a change not written, ejected | `tests/machine/drive/load_test.zig` |
+| A write-protected stick: present, its settings read, a track loaded whole, ejected with a change owed and its file as it was; a change saved to the stick beside it that takes writes | `tests/machine/drive/load_test.zig` |
 | exFAT under the ring, a file written whole and read back after a pull, a pull under an open file | `tests/machine/drive/stick_test.zig` |
 | A file written whole, cut at every step and read back after each | zlktr-core's `src/files/whole.zig` |
 | The keeper | `disk/preferences.zig` |

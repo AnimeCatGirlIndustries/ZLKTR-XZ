@@ -171,7 +171,7 @@ pub const Ended = union(enum) {
     /// A drive with no file.
     absent: Socket,
     /// A drive's file refused whole by core's codec, at its line, for why: not applied, and
-    /// written over at the next change.
+    /// written over at the next change where the drive takes writes.
     refused: struct { socket: Socket, line: usize, why: core.config_file.Why },
     /// A drive's file that could not be read: not tried again while the drive is present.
     unreadable: struct { socket: Socket, why: files.Fault },
