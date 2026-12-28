@@ -11,14 +11,17 @@ const core = deck.core;
 const ninep = core.ninep;
 const p = ninep.protocol;
 const Net = deck.threads.Net;
-const Pairing = deck.net.pairing.Pairing;
+const net_running = @import("net_running.zig");
+const Pairing = net_running.Pairing;
+const typed = net_running.typed;
 const msize = deck.config.net.msize;
 
-const deck_uid: core.ids.Uid = .from(0x0123_4567_89AB_CDEF);
+const deck_uid = net_running.deck_uid;
 const desktop_uid: core.ids.Uid = .from(0x0FED_CBA9_8765_4321);
 
-var shared: Net.Shared = undefined;
-var thread: Net = undefined;
+var running: net_running.Running = .{};
+const shared = &running.shared;
+const thread = &running.thread;
 var buffer: [msize]u8 = undefined;
 // Placed with the network thread: this case uses the real controls adapter without
 // opening its hardware links. No fixture publishes pairing on the network's behalf.
@@ -122,17 +125,6 @@ fn ask(request: ninep.client.Request) !ninep.client.Done {
     };
 }
 
-/// What the screen would draw, once the thread has published something matching `want`.
-fn awaitPairing(want: *const fn (Pairing) bool) !Pairing {
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    var view: Pairing = undefined;
-    while (os.sys.monotonicNs() < until) {
-        if (shared.pairing.read(&view) != null and want(view)) return view;
-        os.sys.sleepNs(2 * std.time.ns_per_ms);
-    }
-    return error.TestUnexpectedResult;
-}
-
 fn codeShown(view: Pairing) bool {
     return view.code != null;
 }
@@ -154,7 +146,7 @@ test "startup pairing publication lets fresh controls request and cancel the fir
     defer pair_controls.end();
     const controls = &pair_controls.controls;
     controls.net = .{ .requests = &shared.requests, .wake = shared.wake, .pairing = &shared.pairing };
-    thread.init(&shared, deck_uid, "test-build");
+    thread.init(shared, deck_uid, net_running.program);
 
     // A pointer alone is not readiness. This is the same unpublished state a
     // startup failure leaves, and the first touch must not ask a stopped server.
@@ -179,13 +171,13 @@ test "startup pairing publication lets fresh controls request and cancel the fir
     try testing.expect(controls.state.pairing != null);
     try testing.expect(controls.state.pairing.?.code == null);
     for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = os.sys.monotonicNs() } });
-    _ = try awaitPairing(&codeShown);
+    _ = try running.awaitPairing(&codeShown);
 
     controls.look();
     controls.feed(.{ .touch = .{ .at = null, .t_ns = os.sys.monotonicNs() } });
     const cancel = targets.pairingBox(.cancel);
     for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = cancel.x + 5, .y = cancel.y + 5 }, .t_ns = os.sys.monotonicNs() } });
-    _ = try awaitPairing(&cancelledNow);
+    _ = try running.awaitPairing(&cancelledNow);
 }
 
 test "failed network startup leaves pairing unpublished and PAIR inactive" {
@@ -221,7 +213,7 @@ fn failedStartup() !void {
     defer failed_controls.end();
     const controls = &failed_controls.controls;
     controls.net = .{ .requests = &shared.requests, .wake = shared.wake, .pairing = &shared.pairing };
-    thread.init(&shared, deck_uid, "test-build");
+    thread.init(shared, deck_uid, net_running.program);
     try thread.start();
     defer thread.stop();
     try testing.expectEqual(deck.Thread.Placed{ .ended = .body }, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -239,26 +231,19 @@ fn failedStartup() !void {
 test "a desktop pairs by the code the deck shows, reads the deck's device record, and comes back with the key it was given; a key the deck never gave is refused" {
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();
-    try shared.init();
-    defer shared.deinit();
-    thread.init(&shared, deck_uid, "test-build");
-    try thread.start();
-    defer thread.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try running.start(null);
+    defer running.stop();
 
     // asked at the deck, as the controls thread asks; drawn where the screen reads it
-    try testing.expect(shared.requests.push(&.pair));
-    os.sys.signal(shared.wake);
-    const shown = try awaitPairing(&codeShown);
+    try running.ask(.pair);
+    const shown = try running.awaitPairing(&codeShown);
     try testing.expect(shown.until_ns > os.sys.monotonicNs());
-    var typed: [6]u8 = undefined;
-    for (&typed, shown.code.?) |*t, d| t.* = '0' + d;
 
     // typed on the desktop
     const fd = try connect();
-    const session = open(fd, desktop_uid, .{ .code = &typed }, @splat(0x42)).session;
+    const session = open(fd, desktop_uid, .{ .code = &typed(shown.code.?) }, @splat(0x42)).session;
     try testing.expectEqual(deck_uid, session.server);
-    const paired = try awaitPairing(&pairedNow);
+    const paired = try running.awaitPairing(&pairedNow);
     try testing.expectEqual(desktop_uid, paired.paired.?);
     try testing.expectEqual(@as(?[6]u8, null), paired.code);
 
@@ -269,7 +254,7 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
     const device = (try core.model.device.Device.decode(record[0..read])).device;
     try testing.expectEqual(deck_uid, device.uid);
     try testing.expectEqualStrings(deck.config.net.name, device.name);
-    try testing.expectEqualStrings("test-build", device.program);
+    try testing.expectEqualStrings(net_running.program, device.program);
     os.sys.close(fd);
 
     // back, by the key alone: no code is shown now
@@ -451,15 +436,10 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     const desktop = try desktopSocket(address);
     defer os.sys.close(desktop);
 
-    try shared.init();
-    defer shared.deinit();
-    thread.init(&shared, deck_uid, "test-build");
     var network_name: [16:0]u8 = undefined;
-    thread.network = .{ .name = try routedName(&network_name) };
-    try thread.start();
+    try running.start(.{ .name = try routedName(&network_name) });
     var stopped = false;
-    defer if (!stopped) thread.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    defer if (!stopped) running.stop();
 
     // announced
     const announced = try awaitAnnouncement(desktop);
@@ -493,15 +473,12 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     try testing.expectEqual(@as(?[16]u8, null), found.address6);
 
     // that desktop pairs: what the screen draws names it, as it announced itself
-    try testing.expect(shared.requests.push(&.pair));
-    os.sys.signal(shared.wake);
-    const shown = try awaitPairing(&codeShown);
-    var typed: [6]u8 = undefined;
-    for (&typed, shown.code.?) |*t, d| t.* = '0' + d;
+    try running.ask(.pair);
+    const shown = try running.awaitPairing(&codeShown);
     const fd = try connect();
     defer os.sys.close(fd);
-    _ = open(fd, .from(0xFEDC_BA98_7654_3210), .{ .code = &typed }, @splat(0x42)).session;
-    const paired = try awaitPairing(&pairedNow);
+    _ = open(fd, .from(0xFEDC_BA98_7654_3210), .{ .code = &typed(shown.code.?) }, @splat(0x42)).session;
+    const paired = try running.awaitPairing(&pairedNow);
     try testing.expectEqual(@as(?core.ids.Uid, .from(0xFEDC_BA98_7654_3210)), paired.paired);
     try testing.expectEqualStrings("Studio", paired.pairedName());
 
@@ -514,7 +491,7 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
 
     // Orderly stop withdraws before closing the socket; buffered startup packets
     // cannot satisfy this check because only the zero-TTL answer is accepted.
-    thread.stop();
+    running.stop();
     stopped = true;
     const goodbye = try awaitAnnouncementWithTtl(desktop, 0);
     try testing.expectEqual(@as(usize, 4), goodbye.recordSlice().len);
@@ -559,7 +536,7 @@ test "discovery looks again after a failed join, and only then; a failed send ke
     };
     try shared.init();
     defer shared.deinit();
-    thread.init(&shared, deck_uid, "test-build");
+    thread.init(shared, deck_uid, net_running.program);
     var network_name: [16:0]u8 = undefined;
     thread.network = .{ .name = try routedName(&network_name) };
     var group = try deck.net.multicast.Socket.open();
@@ -610,7 +587,7 @@ test "discovery looks again after a failed join, and only then; a failed send ke
 test "a connection that has not proved itself by its time is closed, its place free again; one that has stays" {
     try shared.init();
     defer shared.deinit();
-    thread.init(&shared, deck_uid, "test-build");
+    thread.init(shared, deck_uid, net_running.program);
     var pair: [2]i32 = undefined;
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair)));
     defer os.sys.close(pair[1]);
@@ -631,26 +608,18 @@ test "a connection that has not proved itself by its time is closed, its place f
 test "a code ended at the deck is said cancelled, and a desktop that types it then is refused" {
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();
-    try shared.init();
-    defer shared.deinit();
-    thread.init(&shared, deck_uid, "test-build");
-    try thread.start();
-    defer thread.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try running.start(null);
+    defer running.stop();
 
-    try testing.expect(shared.requests.push(&.pair));
-    os.sys.signal(shared.wake);
-    const shown = try awaitPairing(&codeShown);
-    var typed: [6]u8 = undefined;
-    for (&typed, shown.code.?) |*t, d| t.* = '0' + d;
+    try running.ask(.pair);
+    const shown = try running.awaitPairing(&codeShown);
 
     // CANCEL touched, as the controls thread asks
-    try testing.expect(shared.requests.push(&.cancel));
-    os.sys.signal(shared.wake);
-    const gone = try awaitPairing(&cancelledNow);
+    try running.ask(.cancel);
+    const gone = try running.awaitPairing(&cancelledNow);
     try testing.expectEqual(@as(?[6]u8, null), gone.code);
 
     const fd = try connect();
     defer os.sys.close(fd);
-    try testing.expect(open(fd, desktop_uid, .{ .code = &typed }, @splat(0x42)) == .failed);
+    try testing.expect(open(fd, desktop_uid, .{ .code = &typed(shown.code.?) }, @splat(0x42)) == .failed);
 }

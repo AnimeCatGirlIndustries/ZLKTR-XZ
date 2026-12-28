@@ -14,6 +14,8 @@
 //!   zig build probes          the probes, built for the deck, installed: run by hand on the
 //!                             unit, in no image but the probe image
 //!   zig build measure         the measuring program, for the deck, installed: run by hand
+//!   zig build net-server      the deck's 9P server for the host, installed: what the
+//!                             umbrella runs the desktop's client against
 //!   zig build jog-replay      a deck's trace replayed on this machine, the deck's own code:
 //!                             pass -- TRACE and any THRESHOLD=VALUE (tools/jog-replay/)
 //!                             on the unit, never part of a root image
@@ -68,6 +70,7 @@
 //!   sbin/<tool>               each tool, small and stripped
 //!   probes/<probe>            by `zig build probes`: each probe, for the deck
 //!   measure/measure           by `zig build measure`: the measuring program
+//!   tests/net-server          by `zig build net-server`: the deck's 9P server, for the host
 //!   root/utility/             by `zig build root`: initramfs.cpio.gz and manifest.json
 //!   root/system/              by `zig build system-volume`: system.ubifs and manifest.json
 //!   root/recovery/            by `zig build recovery-root`: initramfs.cpio.gz and manifest.json
@@ -247,6 +250,20 @@ pub fn build(b: *std.Build) void {
         all_compile.dependOn(suite_compile);
     }
     check.dependOn(all_compile);
+
+    // ---- the deck's 9P server as a program (tests/system/deck/net_server.zig), for a client
+    // that is a program of its own. In no suite and no image; compiled with everything so that
+    // it cannot rot, installed only when asked for
+    const net_server = b.addExecutable(.{ .name = "net-server", .root_module = b.createModule(.{
+        .root_source_file = b.path("tests/system/deck/net_server.zig"),
+        .target = host,
+        .optimize = host_optimize,
+        .imports = &.{ .{ .name = "os", .module = host_os }, .{ .name = "deck", .module = host_library } },
+    }) });
+    check.dependOn(&net_server.step);
+    b.step("net-server", "Install the deck's 9P server as a program for the host (Linux), under tests/").dependOn(&b.addInstallArtifact(net_server, .{
+        .dest_dir = .{ .override = .{ .custom = "tests" } },
+    }).step);
 
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (default 120; 0: refused at once when none is free)") orelse 120;
