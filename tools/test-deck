@@ -3,9 +3,8 @@
 #
 #   tools/test-deck -Dtest-area=AREA... [zig build's own options]
 #
-# 0: every one passed. 75: nothing failed and something was not run (the emulator held, too
-# little disk, or a host not quiet for a start on its clock) or is void: run it again once it
-# can be. Else `zig build`'s status.
+# 0: every one passed. 75: nothing failed and something was not run (the emulator held or too
+# little disk): run it again once it can be. Else `zig build`'s status.
 #
 # `zig build test-deck` cannot say 75: it ends 1 for a run step that failed, whatever status
 # the step's program gave. The runner's last line says it instead (emu_test.zig, the end of

@@ -71,8 +71,7 @@ The machine tests a landing adds run through `tools/test-deck`, and anything but
 the landing. Where nothing failed and a start was not made, since the emulator was held
 ([unit.md](unit.md#the-emulator)) or the disk was short, it ends 75, nothing landed: the run
 says which. A failure ends it with
-the build's own status, also where a start was refused beside it. A landing's starts are on the
-emulator's counted clock, so none is void.
+the build's own status, also where a start was refused beside it.
 
 ## One landing command
 

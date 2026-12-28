@@ -47,8 +47,7 @@ machine nor flash. Run Core's own tests for tracker, platter and model changes.
 | Kernel boundary, shared emulator infrastructure | Full machine suite |
 
 For machine areas use `zig build test-deck -Dtest-area=AREA` with a lease
-holder. Use `-Dcounted=false -Dlink-hold-us=0` on a suitable host for timing
-checks: the machine's clock is counted by default. Held links cannot establish
-physical timing. Record what ran and any missing coverage. Separate
-authorization is required for physical trials, writes, deployment or
-controller restarts. Follow [unit.md](docs/unit.md).
+holder. The machine's clock is counted by the instructions it runs. Neither it nor
+held links establish physical timing, which is read on the unit. Record what ran and
+any missing coverage. Separate authorization is required for physical trials, writes,
+deployment or controller restarts. Follow [unit.md](docs/unit.md).

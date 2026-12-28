@@ -23,9 +23,8 @@ image build already reads its pinned packages from the store first
 `zig build test-deck` starts the kernel named by `kernel.lock` on the emulator's 32-bit machine,
 the build of the emulator `emulator.lock` names (out of `$ZLKTR_BUILD_DIR/emulator/TAG`,
 where the emulator's project keeps each tagged build),
-each start on the emulator's counted clock and holding one place of the `emulator` lease;
-with `-Dcounted=false` on the host's clock, as a timed run that holds every place (both
-below). The whole set is eleven starts:
+each start on the emulator's counted clock (below) and holding one place of the `emulator`
+lease. The whole set is eleven starts:
 every test binary; the boot (the supervisor as the first program, with the deck program, to
 its switch-off) and the boot with a program that hangs; the restart by the switch, standby
 and the key's start, and the restart by SIGTERM; the root image; the probe image; the recovery
@@ -44,38 +43,17 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 | `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `files`, `stream`, `stream_desktop`, `display`, `recovery`, `boot`, `restart`, `root`, `probe`, `release` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
-| `-Dcounted=false` | the starts are on the host's clock, as timed runs (below): every place of the lease, on a quiet host. By default they are on the emulator's counted clock: one place each, whatever the host's load. There is no third: a machine on the host's clock never runs beside another |
-| `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries; with `-Dcounted=false` it is the timing check, and the display's rate is judged |
+| `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries |
 | `-Dzlktr-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged |
 
-Each binary is ended at a budget and each first program's start at a limit. With
-`-Dcounted=false` those times are the host's and every start is a timed run: the runner
-asks the emulator for one (`zlktr-emu direct --timed`), which the lease gives alone and only once the host's 1-minute
-load is under its limit and any wide build has stopped; the limit and the lease's wait are
-ZLKTR-Services' and are read with `xs lease load --json`, never restated here. A setup whose
-`xs` gives no such reading cannot make a timed start, and that is a failure, said before
-anything is made. While the lease holds the emulator for a quiet host the runner says so with
-the lease's line; a host that does not become quiet in the lease's wait is not run, as with a
-held emulator.
+Each binary is ended at a budget and each first program's start at a limit.
 
-The host's load as a machine started and once it was stopped, with the limit, is in a failed
-start's report (`load_start`, `load_end`, `load_limit`, a line each) and in a pass's line.
-`load_start` is the runner's own reading as the machine appears; the reading the lease
-admitted the run on is in the lease's journal. A timed start is void when a time the runner
-guards ran out (a binary ended at its budget, the start's limit, the wait for the first
-program or for the power-off), no binary ended with a finding of its own, and `load_end` is over the limit: the time was not the machine's own, so it is
-reported as void, its directory kept, and it is run again. A start with no such time run
-out has failed whatever the load, a time a test itself asserts included, since the runner
-cannot tell such a case from another: under a load over the limit it is run again by whoever
-reads it. In a start that is void, what else it found beside the time and the binaries (a
-wrong picture, a line the console may not hold) is printed and counts when it is run again.
-
-By default the runner asks the emulator for a machine on its counted clock
+The runner asks the emulator for a machine on its counted clock
 (`zlktr-emu direct --counted`): the guest's clock comes from the instructions it runs, so a
 time a binary measures between two of its own steps is on the machine's clock under any
 host load. It is the same from run to run for work that leaves the other processors idle.
 Where they spin waiting for one, the clock is charged their turns, each at most a quarter
-of the emulator's round of 20 us, and a host timer or event can still end a round early. The start is not a timed run and is never void. What stays on the host's clock: the
+of the emulator's round of 20 us, and a host timer or event can still end a round early. What stays on the host's clock: the
 far ends, SSH and the boot server, which wake an idle guest by it; a slowed stick's limit,
 so the stick gives as many bytes in a second of the machine's clock as the limit names, or
 more; and
@@ -96,8 +74,7 @@ their answers without a limit,
 and the line that says a time ran out names the clock it ran out on. An SSH connection is
 given the limit in the host's seconds at each try and is kept through 2 minutes of unanswered probes. A
 pass's line carries the machine's clock at its last reading and at the first reading asked
-after its first program was seen started. A failed start's line to run it again is on the
-clock it ran on: one on the host's carries `-Dcounted=false`.
+after its first program was seen started.
 
 A counted boot takes 2.0 to 4.7 s of the machine's clock to the first program, about what
 a boot takes of a quiet host's time, so a counted start's limit is the same number as
@@ -145,18 +122,12 @@ kernel, counted, one lease place, other machines on the host; the host's load wa
 recorded. The limit is the start's: the binary's budget (`zbuild/tests.zig`) and 30 s for
 the boot. `stream` took 3.5 s of the host's time for each of the machine's, the most read;
 whether that is the area or the host's load at that run is not measured. `stream_desktop` is
-of 2026-12-27, the area's first commit, with the host's load at 17 to 20: over the lease's
-limit, and passed.
+of 2026-12-27, the area's first commit, with the host's load at 17 to 20, and passed.
 
-Not run and void are the runner's status 75, with a last line that says nothing was a
-failure. `zig build` reports the step as failed with its own status, so a caller that is to
+A start not made, the emulator held or the disk short, is the runner's status 75, with a last
+line that says nothing was a failure. `zig build` reports the step as failed with its own status, so a caller that is to
 tell 75 from a failure runs the area through `tools/test-deck`, which reads that line and
 takes the same options (`tools/test-deck -Dtest-area=AREA`).
-
-Not measured, of a start on the host's clock: the load one machine alone leaves at its end,
-so whether a binary that spins to its budget on an otherwise quiet host can itself carry the
-reading over the limit and be called void each time; a machine has four of the workstation's
-eight processors.
 
 A failure names its kind. A finding (a status, a signal, a timeout, a line never said, a
 panic) is ours and is not retried. A machine that was not there to test (the emulator did

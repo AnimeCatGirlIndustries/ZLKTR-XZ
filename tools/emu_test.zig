@@ -6,11 +6,11 @@
 //! it is given:
 //!
 //!   --lock kernel.lock --variant NAME --xzk DIR EMULATOR --runs DIR --initramfs FILE
-//!   --wait SECONDS [--clock counted|host] --limit SECONDS --covers TEXT (--area AREA NAME...)...
+//!   --wait SECONDS --limit SECONDS --covers TEXT (--area AREA NAME...)...
 //!   [--stick IMAGE --stick-tools APK --stick-container NAME] [--sound yes] [--picture yes]
 //!
 //!   --lock kernel.lock --variant NAME --xzk DIR EMULATOR --runs DIR --initramfs FILE
-//!   --wait SECONDS [--clock counted|host] --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
+//!   --wait SECONDS --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
 //!   [--also TEXT...] [--ends restart (--on-again-at TEXT | --switch stays-on) | --ends standby] [--never TEXT...]
 //!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)... [--restarted-says TEXT...]]
 //!
@@ -90,9 +90,7 @@
 //! the run fails unless the 3D core's stand-in refused nothing of what it was asked: a
 //! refused operation is not done, and each is a line of the run directory's `gpu3d.log`. A
 //! start without `--picture` is made without `--gpu-logs`; a test that asks for a picture in one
-//! fails the run. Such a start's test may also count the display's frames and flips and say
-//! what share of the frames had a flip (`display count`, `display rate`): the rate its
-//! program keeps the panel at.
+//! fails the run.
 //!
 //! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
 //! (tests/emulator/init.zig) runs each binary and writes how it ended to the console. It
@@ -144,23 +142,16 @@
 //! that a machine or a host that falls over is seen and counted and never hidden by the
 //! second try. Twice running, the status is 69. Everything else is a finding and is never
 //! tried again: a start the lease refused (exit status 75, with the refusal's own words: no
-//! place within the wait, a host not quiet for a start on its clock, or another reason), a
+//! place within the wait, or another reason), a
 //! machine that did not start, a kernel panic, a machine that reset and started again, a
 //! monitor that stopped answering once our program had run, a step never acknowledged, a run directory whose path is too long for the machine's sockets,
 //! the time limit, a binary with no result or another status, a
 //! TEXT the console never held, a machine left on, a marked line that is malformed, a frame a
 //! link was to be sent and was not. The machine is stopped on every way out.
 //!
-//! A start is on one of two clocks. On the counted one, the default, the emulator is asked
-//! for a machine whose clock moves by the instructions it runs, and the times this program
-//! guards are counted on that clock (`Guard`, `Clock`): the host's load runs none out, and the
-//! machine takes one place of the lease.
-//!
-//! A `--clock host` start is always a timed run: the emulator is asked for one, which takes
-//! every place, and the lease's wait for a quiet host is added to the wait for a machine. The host's load as the machine started and as
-//! it was done and the lease's limit are in a failed start's report and a pass's line
-//! (`load_start`, `load_end`, `load_limit`, by `xs lease load --json`; left out where that
-//! gives no reading). What is void and why is in docs/unit.md, "The emulator".
+//! Every start is on the emulator's counted clock: the machine's clock moves by the
+//! instructions it runs, and the times this program guards are counted on it (`Guard`,
+//! `Clock`), so the host's load runs none out. A start takes one place of the lease.
 //!
 //! Everything read of the console is read of it put back together (`Mended`): the console
 //! is one wire the kernel and the programs both write, and a kernel line that falls inside
@@ -206,40 +197,35 @@ const kernel_starts = "Booting Linux on physical CPU";
 const first_program = "Run /init as init process";
 /// How long the emulator's command may take to start the machine once it has its place.
 const start_seconds = 60;
-/// How many of ssh's probes, 2 s of the host's time apart, a counted machine may leave
-/// unanswered before its connection is given up: 2 minutes.
-const counted_alive = 60;
+/// How many of ssh's probes, 2 s of the host's time apart, a machine may leave unanswered
+/// before its connection is given up: 2 minutes.
+const ssh_alive = 60;
 
 /// How long the machine may take from the init's last line to its power going: the guest's
 /// own way from one to the other can be seconds on a busy host.
 const off_seconds = 30;
 
-/// How many times a guarded time a counted machine may take of the host's time before it is
-/// called stopped. A counted machine's clock stands while the machine is in standby or
+/// How many times a guarded time a machine may take of the host's time before it is
+/// called stopped. Its clock stands while the machine is in standby or
 /// halted, and is not read while its monitor does not answer; the starts read took at most
 /// 3.5 s of the host's time for each of the machine's (docs/unit.md, "The emulator"). A host
 /// bound on it means stopped, never slow.
 const stopped_factor = 20;
 
 /// A time this program guards (the start's limit, the wait for the power-off, the wait for
-/// the SSH server), on the clock the machine is started on. A machine on the host's clock is
-/// judged by the host's time. A counted machine is judged by its own clock as read over the
-/// monitor (`Clock`), and by the host's time only at `stopped_factor` times the limit, for a
-/// machine whose clock no longer moves or is no longer read.
+/// the SSH server), on the machine's own clock as read over the monitor (`Clock`), and on
+/// the host's only at `stopped_factor` times the limit, for a machine whose clock no longer
+/// moves or is no longer read.
 const Guard = struct {
-    counted: bool,
-
     /// The clock a guarded time ran out on.
     const By = enum {
-        host,
         machine,
-        /// A counted machine's host bound: its own clock did not get there.
+        /// The host's bound: the machine's clock did not get there.
         stopped,
 
         /// What follows the seconds in a line that says a time ran out.
         fn words(by: By) []const u8 {
             return switch (by) {
-                .host => "",
                 .machine => " of the machine's clock",
                 .stopped => " of the machine's clock, which did not get there in " ++ std.fmt.comptimePrint("{d}", .{stopped_factor}) ++ " times that of the host's",
             };
@@ -247,19 +233,17 @@ const Guard = struct {
     };
 
     /// The clock `limit_s` has run out on, or null while it has not: `host_ns` of the
-    /// host's time and, for a counted machine, `machine_ns` of its own (null when its clock
-    /// has no reading) since the guarded time began.
-    fn out(guard: Guard, limit_s: u64, host_ns: u64, machine_ns: ?u64) ?By {
+    /// host's time and `machine_ns` of the machine's (null when its clock has no reading)
+    /// since the guarded time began.
+    fn out(limit_s: u64, host_ns: u64, machine_ns: ?u64) ?By {
         const limit_ns = limit_s * std.time.ns_per_s;
-        if (!guard.counted) return if (host_ns > limit_ns) .host else null;
         if (machine_ns) |ns| if (ns > limit_ns) return .machine;
         return if (host_ns > limit_ns * stopped_factor) .stopped else null;
     }
 };
 
 /// What is said of a start the lease refused: that nothing was run, and the lease's own words
-/// for why, which may be the places held, a host not quiet, a build not stopped or a disk
-/// too full.
+/// for why, which may be the places held or a disk too full.
 fn refusal(arena: std.mem.Allocator, wait_s: u64, said: []const u8) ![]const u8 {
     return std.fmt.allocPrint(arena, "test-deck: the emulator was not started and nothing was run (asked with {d} s to wait for a place). It said:\n{s}", .{ wait_s, said });
 }
@@ -273,7 +257,7 @@ test "a refused start says that nothing was run and gives the refusal's own word
     try testing.expect(std.mem.indexOf(u8, text, "came free") == null);
 }
 
-/// A counted machine's clock (`/machine`, `clock-ns`), asked of the monitor by the one
+/// The machine's clock (`/machine`, `clock-ns`), asked of the monitor by the one
 /// thread that asks it anything: the monitor takes one client and refuses a second, so the
 /// clock is read between this program's other questions and never beside them. A question
 /// is given `answer_s` of the host's time, so a monitor that takes the connection and never
@@ -377,23 +361,15 @@ test "the reading kept for a moment is the first counted after it, and time is c
     try testing.expectEqual(6, since.before);
 }
 
-test "a guarded time is the host's on a machine on the host's clock, and the machine's own on a counted one, where the host's is only a bound for a machine that has stopped" {
+test "a guarded time is the machine's own, and the host's is only a bound for a machine that has stopped" {
     const s = std.time.ns_per_s;
-    const host: Guard = .{ .counted = false };
-    try testing.expectEqual(null, host.out(30, 30 * s, null));
-    try testing.expectEqual(Guard.By.host, host.out(30, 30 * s + 1, null));
-    // the machine's clock is not asked of a machine on the host's
-    try testing.expectEqual(null, host.out(30, 29 * s, 90 * s));
-    const counted: Guard = .{ .counted = true };
     // slow in the host's time, inside its own: not out
-    try testing.expectEqual(null, counted.out(30, 200 * s, 29 * s));
-    try testing.expectEqual(Guard.By.machine, counted.out(30, 200 * s, 30 * s + 1));
+    try testing.expectEqual(null, Guard.out(30, 200 * s, 29 * s));
+    try testing.expectEqual(Guard.By.machine, Guard.out(30, 200 * s, 30 * s + 1));
     // its clock unread or standing: the host's bound alone
-    try testing.expectEqual(null, counted.out(30, 30 * s * stopped_factor, null));
-    try testing.expectEqual(Guard.By.stopped, counted.out(30, 30 * s * stopped_factor + 1, null));
-    try testing.expectEqual(Guard.By.stopped, counted.out(30, 30 * s * stopped_factor + 1, 5 * s));
-    // a line that says so is the same as it was on the host's clock
-    try testing.expectEqualStrings("", Guard.By.host.words());
+    try testing.expectEqual(null, Guard.out(30, 30 * s * stopped_factor, null));
+    try testing.expectEqual(Guard.By.stopped, Guard.out(30, 30 * s * stopped_factor + 1, null));
+    try testing.expectEqual(Guard.By.stopped, Guard.out(30, 30 * s * stopped_factor + 1, 5 * s));
 }
 
 /// What a run directory's path must be shorter than, in bytes: the emulator names the
@@ -408,9 +384,6 @@ const fell_over_status = 69;
 
 /// How a binary the console says nothing of is said to have ended.
 const no_result = "no result on the console";
-
-/// Within this program only, a start that fell over and is void (`isVoid`): never its status.
-const void_status = 254;
 
 /// Beside the run directories: a line a start that fell over.
 const fell_over_log = "fell-over.log";
@@ -428,50 +401,6 @@ const ssh_failed_status = 255;
 /// What the lease's command begins its one line with when it starts to wait for a place; the
 /// rest of the line is the holders.
 const lease_waits = "waiting for emulator: ";
-
-/// What the lease's command says, within its one line, when it has the emulator for a timed
-/// start and holds it until the host is quiet.
-const lease_holds = ": holding emulator for up to ";
-
-/// The checkout whose `.venv/bin/xs` is the lease's command (the environment's
-/// ZLKTR_SERVICES_DIR, which the emulator's own command reads too). Set as the program starts.
-var services_dir: ?[]const u8 = null;
-
-/// What the lease says of this host, by `xs lease load --json`: the 1-minute load now, the
-/// load a timed run starts under (`limit`), and the longest the lease holds the emulator for
-/// a timed run while the host is not yet quiet, in seconds (`wait`). The figures are the
-/// lease's own and are never restated here.
-const Host = struct {
-    load: f64,
-    limit: f64,
-    wait: u32,
-
-    /// Of the lease's document; null for anything else, which is no reading.
-    fn of(document: []const u8) ?Host {
-        var space: [2048]u8 = undefined;
-        var fixed: std.heap.FixedBufferAllocator = .init(&space);
-        const read = std.json.parseFromSliceLeaky(struct { load: f64, limit: f64, wait: u32 }, fixed.allocator(), document, .{ .ignore_unknown_fields = true }) catch return null;
-        return .{ .load = read.load, .limit = read.limit, .wait = read.wait };
-    }
-
-    /// Asked of the lease's command now; null when there is no such command, it does not
-    /// know the question (a checkout from before it did) or it could not read the load.
-    fn now(arena: std.mem.Allocator, io: Io) ?Host {
-        const xs = std.fs.path.join(arena, &.{ services_dir orelse return null, ".venv", "bin", "xs" }) catch return null;
-        const said = std.process.run(arena, io, .{ .argv = &.{ xs, "lease", "load", "--json" } }) catch return null;
-        if (!said.term.success()) return null;
-        return of(said.stdout);
-    }
-};
-
-/// Whether a start that did not pass says nothing of what it tested: a timed start that ran
-/// out of a time this program guards (a binary's budget, the start's limit, the wait for its
-/// first program or for the power-off) with no binary's own finding, on a host whose load once the machine was stopped
-/// was over the lease's limit. Its times were not the machine's own, so it is to be run again and is never counted as a failure.
-/// Anything else that failed has failed, whatever the load: docs/unit.md has the rule whole.
-fn isVoid(timed: bool, timed_out: bool, load_end: ?f64, limit: ?f64) bool {
-    return timed and timed_out and (load_end orelse return false) > (limit orelse return false);
-}
 
 const Args = struct {
     lock: []const u8 = "",
@@ -501,14 +430,6 @@ const Args = struct {
     /// part has begun.
     first_program: []const u8 = first_program,
     wait: u32 = 0,
-    /// A start on the emulator's counted clock: the guest's clock moves by the instructions it
-    /// runs, not with the host, so the times this program guards are counted on the machine's
-    /// clock (`Guard`), and a busy host cannot run one out. One on the host's clock
-    /// (`--clock host`) is a timed run, which the lease gives alone and only on a quiet host. A
-    /// guarded time run out there (a binary's budget, the start's limit, the power-off, the
-    /// first program not starting) with no binary's own finding, on a host over the lease's
-    /// limit at the run's end, is void.
-    counted: bool = true,
     /// Seconds the machine may take from its start to the last thing it is to say.
     limit: u32 = 0,
     /// What this start is of all there is to run, for its pass line.
@@ -569,7 +490,6 @@ pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const starts = try parse(arena, try init.minimal.args.toSlice(arena));
     const holder = init.environ_map.get("ZLKTR_HOLDER") orelse "nobody named";
-    services_dir = init.environ_map.get("ZLKTR_SERVICES_DIR");
     // a start with a finding, one whose machine was not there twice, and one refused its
     // place: in that order of rank
     var failed = false;
@@ -592,14 +512,6 @@ pub fn main(init: std.process.Init) !u8 {
                 try say.print("test-deck: {t}\n", .{e});
                 break :errored 1;
             };
-            // the host's load once the machine is done, however the start ended: on every
-            // way out of a start that had a machine
-            if (facts.emulator.len != 0) if (Host.now(arena, io)) |host| {
-                facts.load_end = host.load;
-                facts.load_limit = host.limit;
-                try say.print("load_end {d:.2}\nload_limit {d:.2}\n", .{ host.load, host.limit });
-            };
-            if (status == fell_over_status and isVoid(!args.counted, facts.timed_out and !facts.found, facts.load_end, facts.load_limit)) break void_status;
             if (status != fell_over_status) break status;
             // seen and counted, whichever try it was
             fellOver(arena, io, args, &facts, holder) catch |e| std.debug.print("test-deck: {s} could not be added to ({t})\n", .{ fell_over_log, e });
@@ -626,31 +538,22 @@ pub fn main(init: std.process.Init) !u8 {
             const fell = if (first_fell.len == 0) "" else try std.fmt.allocPrint(arena, "; after one start that fell over: {s}", .{first_fell});
             // said every time it happens, so that how often the console breaks a line is seen
             const after = if (facts.mended == 0) fell else try std.fmt.allocPrint(arena, "{s}; {d} of the console's lines had a kernel line inside and were put back together", .{ fell, facts.mended });
-            const load = if (facts.load_start != null and facts.load_end != null) try std.fmt.allocPrint(arena, "; load_start {d:.2}, load_end {d:.2}, load_limit {d:.2}", .{ facts.load_start.?, facts.load_end.?, facts.load_limit.? }) else "";
             const first = if (facts.first_ms) |ms| try std.fmt.allocPrint(arena, ", its first program by {d} ms", .{ms}) else "";
             const clock = if (facts.clock_ms) |ms| try std.fmt.allocPrint(arena, "; the machine's clock last read {d} ms{s}", .{ ms, first }) else "";
-            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}{s}{s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, load, clock, after });
-            for (facts.measured) |m| std.debug.print("test-deck: {s}\n", .{m});
+            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}{s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, clock, after });
             continue;
         }
         std.debug.print("{s}", .{report.written()});
-        for (facts.measured) |m| std.debug.print("test-deck: {s}\n", .{m});
         switch (status) {
             refused_status => refused = true,
             fell_over_status => {
                 fell_over = true;
                 std.debug.print("test-deck: the machine was not there to test twice running; nothing of ours ran. Both directories are kept, and {s}/{s} has a line for each\n", .{ args.runs, fell_over_log });
             },
-            else => if (status == void_status or isVoid(!args.counted, facts.timed_out and !facts.found, facts.load_end, facts.load_limit)) {
-                // counted with the refused: neither says anything of what was to be tested
-                refused = true;
-                std.debug.print("test-deck: void, not a failure ({s}): a time ran out on a host whose load was {d:.2} at the run's end, over the {d:.2} a timed run is to have, so the time was not the machine's own; its directory is kept ({s}); run it again\n", .{ args.covers, facts.load_end.?, facts.load_limit.?, facts.run_dir });
-            } else {
-                failed = true;
-            },
+            else => failed = true,
         }
     }
-    if (!failed and !fell_over and refused) std.debug.print("test-deck: status {d}: nothing here is a failure; what was refused or void is to be run again\n", .{refused_status});
+    if (!failed and !fell_over and refused) std.debug.print("test-deck: status {d}: nothing here is a failure; what was refused is to be run again\n", .{refused_status});
     return if (failed) 1 else if (fell_over) fell_over_status else if (refused) refused_status else 0;
 }
 
@@ -678,33 +581,10 @@ fn fellOverLine(arena: std.mem.Allocator, epoch_seconds: u64, why: []const u8, h
     });
 }
 
-/// Whether a display's rate is judged on such a start: only on the host's clock with the links
-/// unheld. A counted machine's graphics cores work on the host's clock while its frames are
-/// counted on its own, so there the rate moves with the host's load. With the links held, as on
-/// `origin`'s runners, the machine cannot paint a frame inside a period whatever the program
-/// does.
-fn judgesRate(counted: bool, link_hold_us: []const u8) bool {
-    return !counted and std.mem.eql(u8, link_hold_us, "0");
-}
-
-test "a display's rate is judged on the host's clock with the links unheld, and on no other start" {
-    try testing.expect(judgesRate(false, "0"));
-    try testing.expect(!judgesRate(true, "0"));
-    try testing.expect(!judgesRate(false, "20000"));
-    try testing.expect(!judgesRate(true, "20000"));
-}
-
-/// What the emulator is asked for by a start's clock (`Args.counted`).
-fn clockFlag(counted: bool) []const u8 {
-    return if (counted) "--counted" else "--timed";
-}
-
 /// The command that runs these areas again alone, and when `case` is given only that case.
-fn again(arena: std.mem.Allocator, areas: []const []const u8, case: ?[]const u8, counted: bool) ![]const u8 {
+fn again(arena: std.mem.Allocator, areas: []const []const u8, case: ?[]const u8) ![]const u8 {
     var text: std.ArrayList(u8) = .empty;
     try text.appendSlice(arena, "zig build test-deck");
-    // a start on the host's clock is run again as one: the same kind of machine
-    if (!counted) try text.appendSlice(arena, " -Dcounted=false");
     each: for (areas, 0..) |area, i| {
         // each area once, where it is first named
         for (areas[0..i]) |before| if (std.mem.eql(u8, area, before)) continue :each;
@@ -748,42 +628,20 @@ const Facts = struct {
     emulator: []const u8 = "",
     lease_wait_ms: i96 = 0,
     machine_ms: i96 = 0,
-    /// A counted machine's own clock at its last reading and at the first reading asked after
-    /// its first program was seen started, in milliseconds; null on the host's clock.
+    /// The machine's own clock at its last reading and at the first reading asked after its
+    /// first program was seen started, in milliseconds; null where there was none.
     clock_ms: ?u64 = null,
     first_ms: ?u64 = null,
-    /// The host's 1-minute load as the machine started and as it was done, and the lease's
-    /// limit for a timed run; null where the lease's command gave no reading.
-    load_start: ?f64 = null,
-    load_end: ?f64 = null,
-    load_limit: ?f64 = null,
-    /// A time this program guards ran out: a binary's budget, the start's limit, or the wait
-    /// for the first program or for the power-off.
-    timed_out: bool = false,
-    /// A binary ended with a finding of its own, not at its budget.
-    found: bool = false,
     run_dir: []const u8 = "",
     /// How many of the programs' lines on the console had a kernel line taken out of them
     /// (`Mended`).
     mended: u32 = 0,
     /// Why the machine was not there to test, when it was not.
     fell_over: []const u8 = "",
-    /// What a test asked to be measured, said whether the start passed or not: the
-    /// display's rates.
-    measured: []const []const u8 = &.{},
 };
 
 fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io.Writer) !u8 {
     const cwd = Io.Dir.cwd();
-
-    // a timed start: the lease takes the emulator alone and then waits, holding it, for a
-    // quiet host. How long it may is the lease's to say, and is added to this program's own
-    // wait for a machine. A lease that cannot say is one this start cannot be made under: a
-    // fault of the setup, said before anything is made, and a failure, so that it is seen
-    const quiet_wait: u32 = if (args.counted) 0 else if (Host.now(arena, io)) |host| host.wait else {
-        try say.print("test-deck: a timed start needs the lease's word on this host, and `xs lease load --json` gave none: ZLKTR_SERVICES_DIR is to name a ZLKTR-Services checkout whose environment is made and whose xs has that command\n", .{});
-        return 1;
-    };
 
     // the kernel: the build kernel.lock names, found and checked by the kernel project's command
     const key = try lockValue(arena, io, args.lock, "key");
@@ -861,7 +719,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // a start a test may ask a picture of keeps the graphics cores' logs, so that what the
     // 3D core's stand-in refused is there to be read by whoever reads the failure
     if (args.picture) try direct.append(arena, "--gpu-logs");
-    try direct.append(arena, clockFlag(args.counted));
+    try direct.append(arena, "--counted");
     var machine = try std.process.spawn(io, .{
         .argv = direct.items,
         .stdin = .ignore,
@@ -884,19 +742,14 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
 
     // until the machine starts: it queues for its place first, which is said here as soon as
     // the lease's command says it, and at the wait's end it is refused
-    const start_limit: i96 = (@as(i96, args.wait) + quiet_wait + start_seconds) * std.time.ns_per_s;
+    const start_limit: i96 = (@as(i96, args.wait) + start_seconds) * std.time.ns_per_s;
     var queued = false;
-    var held = false;
     while (true) {
         if (cwd.access(io, console_path, .{})) |_| break else |_| {}
         const said = cwd.readFileAlloc(io, machine_log, arena, .unlimited) catch "";
         if (!queued) if (lineAfter(said, lease_waits)) |holders| {
             queued = true;
             std.debug.print("test-deck: no place of the emulator's lease is free; waiting up to {d} s for one: {s}\n", .{ args.wait, holders });
-        };
-        if (!held) if (lineWith(said, lease_holds)) |line| {
-            held = true;
-            std.debug.print("test-deck: the lease has the emulator and waits for a quiet host before the machine is started: {s}\n", .{line});
         };
         if (waiter.gone.load(.acquire)) {
             if (waiter.status == refused_status) {
@@ -926,10 +779,6 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         return 1;
     };
     try say.print("lease wait {d} ms\nemulator build {s}\n", .{ facts.lease_wait_ms, facts.emulator });
-    if (Host.now(arena, io)) |host| {
-        facts.load_start = host.load;
-        try say.print("load_start {d:.2}\n", .{host.load});
-    }
 
     // the far end of each link; the power controller's with the switch on from the start
     var far: [links.count]FarEnd = undefined;
@@ -955,14 +804,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     defer console_log.close(io);
     var console: []const u8 = "";
     var done_at: ?Io.Timestamp = null;
-    const guard: Guard = .{ .counted = args.counted };
     // the clock that ran a guarded time out
-    var out_by: Guard.By = .host;
+    var out_by: Guard.By = .machine;
     // the machine's being done, which the wait for the power-off is counted from
     var done: Clock.Since = .{};
-    // its first program's being seen started: what a counted start's boot costs of its own time
+    // its first program's being seen started: what the boot costs of the machine's time
     var first: Clock.Since = .{};
-    // a counted machine's own clock, what the guarded times are counted on (`Guard`)
+    // the machine's own clock, what the guarded times are counted on (`Guard`)
     var clock: Clock = .{};
     var machine_ns: ?u64 = null;
     // how far the console has been looked through for what a test asks of the far ends,
@@ -991,7 +839,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         sound = &sound_end;
     }
     // the machine's picture, as a test asked for it
-    var picture: Picture = .{ .judge_rate = judgesRate(args.counted, args.link_hold_us) };
+    var picture: Picture = .{};
     var on_again = false;
     // a start that ends in standby: how far its far end's keys have come
     var keys: enum { rest, shift, both, stood_by, let_go, woken } = .rest;
@@ -1009,10 +857,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         console = console_log.mended.text.items;
         // a reading counted after this point was asked after what the console holds was said
         const readings_before = clock.count;
-        if (args.counted) {
-            clock.look(arena, io, monitor);
-            machine_ns = clock.reading();
-        }
+        clock.look(arena, io, monitor);
+        machine_ns = clock.reading();
         while (true) {
             if (step) |*s| {
                 // a monitor that does not answer is a step still waited for: a machine that has
@@ -1025,7 +871,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                     stands = .waits;
                 };
                 if (stands == .waits) {
-                    if (guard.out(Step.limit_seconds, @intCast(s.began.untilNow(io, .awake).nanoseconds), s.since.elapsed(&clock)) == null) break;
+                    if (Guard.out(Step.limit_seconds, @intCast(s.began.untilNow(io, .awake).nanoseconds), s.since.elapsed(&clock)) == null) break;
                     stands = .lost;
                 }
                 if (stands == .lost) {
@@ -1138,7 +984,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             // then, with the switch still on, what it is asked over SSH
             if (args.ssh.len != 0 and !asked_over_ssh) {
                 asked_over_ssh = true;
-                try askOverSsh(arena, io, args, run_dir, started, guard, &clock, monitor, &ssh_wrong.writer);
+                try askOverSsh(arena, io, args, run_dir, started, &clock, monitor, &ssh_wrong.writer);
             }
             // where the last question asked for a restart, the switch stays on until the
             // machine is back and has said what it is to say then
@@ -1197,7 +1043,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                 }
                 done.take(&clock);
                 const since_done = done.elapsed(&clock);
-                if (guard.out(off_seconds, @intCast(done_at.?.untilNow(io, .awake).nanoseconds), since_done)) |by| {
+                if (Guard.out(off_seconds, @intCast(done_at.?.untilNow(io, .awake).nanoseconds), since_done)) |by| {
                     out_by = by;
                     break .no_end;
                 }
@@ -1206,7 +1052,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         if (waiter.gone.load(.acquire)) break .gone;
         if (std.mem.indexOf(u8, console, args.first_program) != null) first.markOnce(readings_before);
         first.take(&clock);
-        if (guard.out(args.limit, @intCast(started.untilNow(io, .awake).nanoseconds), machine_ns)) |by| {
+        if (Guard.out(args.limit, @intCast(started.untilNow(io, .awake).nanoseconds), machine_ns)) |by| {
             out_by = by;
             break .limit;
         }
@@ -1251,7 +1097,6 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // a machine that was not there to test: its monitor did not answer, or it ended, or stood
     // still, before the kernel had started its first program
     const ours_ran = std.mem.indexOf(u8, console, args.first_program) != null;
-    if (outcome == .limit or outcome == .no_end) facts.timed_out = true;
     if (!ours_ran) switch (outcome) {
         .no_monitor, .gone, .limit, .no_end => {
             facts.fell_over = switch (outcome) {
@@ -1305,7 +1150,6 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // what a test said a pixel of a picture was to be, and what the 3D core's stand-in
     // refused while pictures were being taken. Only when the machine got as far as running ours
     if (ours_ran) {
-        facts.measured = picture.rates.items;
         for (picture.wrong.items) |why| {
             passed = false;
             try say.print("test-deck: {s}\n", .{why});
@@ -1325,16 +1169,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         } else {
             passed = false;
             binary_failed = true;
-            // ended at its budget by the tests' init, which says so in its result
-            if (std.mem.startsWith(u8, result.how, "timeout=")) {
-                facts.timed_out = true;
-            } else if (!std.mem.eql(u8, result.how, no_result)) {
-                // another status or a signal; a binary with no result came after one that
-                // took the machine's time and says nothing by itself
-                facts.found = true;
-            }
             try say.print("{s}: FAILED ({s})\n{s}\n", .{ name, result.how, result.output });
-            try say.print("test-deck: to run {s} again alone: {s}\n", .{ name, try again(arena, &.{area}, failedCase(result.output), args.counted) });
+            try say.print("test-deck: to run {s} again alone: {s}\n", .{ name, try again(arena, &.{area}, failedCase(result.output)) });
         }
     }
     if (ssh_wrong.written().len != 0) {
@@ -1359,20 +1195,19 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     if (passed) return 0;
     try say.print("test-deck: the console's log is {s}\n", .{console_path});
     // a failure of the start itself, not of a binary that was named above with its own line
-    if (!binary_failed) try say.print("test-deck: to run this start again alone: {s}\n", .{try again(arena, if (args.names.len != 0) args.name_areas else &.{args.area}, null, args.counted)});
+    if (!binary_failed) try say.print("test-deck: to run this start again alone: {s}\n", .{try again(arena, if (args.names.len != 0) args.name_areas else &.{args.area}, null)});
     return 1;
 }
 
 /// Ask the machine each of the start's questions over SSH, and write what was wrong with
 /// an answer to `wrong`: nothing when every command wrote what it was to.
 ///
-/// SSH is on the host's clock whatever the machine's. On a machine on the host's clock the
-/// server is waited for until the start's limit. On a counted one it is waited for while the
-/// start's limit has not run out on the machine's clock (`Guard`), each connection given the
-/// limit in the host's seconds inside what is left of the host's bound, and a connection that is made is kept through `counted_alive`
-/// unanswered probes where another is kept through 3: a guest busy on its own clock answers
-/// the host late.
-fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8, started: Io.Timestamp, guard: Guard, clock: *Clock, monitor: []const u8, wrong: *std.Io.Writer) !void {
+/// SSH is on the host's clock, not the machine's. The server is waited for while the start's
+/// limit has not run out on the machine's clock (`Guard`), each connection given the limit in
+/// the host's seconds inside what is left of the host's bound. A connection that is made is
+/// kept through `ssh_alive` unanswered probes: a machine busy on its own clock answers the
+/// host late.
+fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8, started: Io.Timestamp, clock: *Clock, monitor: []const u8, wrong: *std.Io.Writer) !void {
     const port = sshPort(arena, io, run_dir) catch |e| {
         try wrong.print("test-deck: the machine's SSH port is not in its machine.json ({t})\n", .{e});
         return;
@@ -1381,12 +1216,12 @@ fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8,
         const answer = while (true) {
             // the server is waited for as long as the start has left, its greeting too: a
             // machine slow to answer is waited for, and only the start's own limit ends it
-            // (a counted machine's server is given the limit in the host's seconds at each
+            // (the server is given the limit in the host's seconds at each
             // try, inside what is left of the host's bound: whether there is another try
             // is the guard's, on the machine's clock)
-            const bound_s: i96 = if (guard.counted) @as(i96, args.limit) * stopped_factor else args.limit;
+            const bound_s: i96 = @as(i96, args.limit) * stopped_factor;
             const left_s = @min(@as(i96, args.limit), @max(1, bound_s - @divTrunc(started.untilNow(io, .awake).nanoseconds, std.time.ns_per_s)));
-            const alive = try std.fmt.allocPrint(arena, "ServerAliveCountMax={d}", .{@as(u32, if (guard.counted) counted_alive else 3)});
+            const alive = std.fmt.comptimePrint("ServerAliveCountMax={d}", .{ssh_alive});
             const connect = try std.fmt.allocPrint(arena, "ConnectTimeout={d}", .{left_s});
             const got = try ranWithInput(arena, io, &.{
                 "ssh",                          "-F",
@@ -1406,9 +1241,9 @@ fn askOverSsh(arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8,
             }, if (asked.input) |path| try Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited) else null);
             // only the first is asked again: once the server has answered, it is there
             const unreachable_yet = got.term == .exited and got.term.exited == ssh_failed_status;
-            if (guard.counted) clock.look(arena, io, monitor);
+            clock.look(arena, io, monitor);
             const machine_ns = clock.reading();
-            if (i == 0 and unreachable_yet and guard.out(args.limit, @intCast(started.untilNow(io, .awake).nanoseconds), machine_ns) == null) {
+            if (i == 0 and unreachable_yet and Guard.out(args.limit, @intCast(started.untilNow(io, .awake).nanoseconds), machine_ns) == null) {
                 try io.sleep(.fromMilliseconds(250), .awake);
                 continue;
             }
@@ -1641,16 +1476,6 @@ fn powerKeys(down: struct { shift: bool = false, second: bool = false }) [links.
 ///                                    wants was shown; before the first there is none
 ///   zlktr-far: pixel X Y RRGGBB      the run fails unless the pixel at X, Y of the last
 ///                                    picture taken is that colour
-///   zlktr-far: display count         the display's frames and the flips it took are read
-///                                    now (the emulator's `count-frames` and `count-flips`
-///                                    of `/machine/ipu1`)
-///   zlktr-far: display rate LOW HIGH the run fails unless the flips since the last count,
-///                                    over its frames, are from LOW to HIGH thousandths:
-///                                    a program that flips at the panel's rate is near a
-///                                    thousand, one at half the rate near five hundred.
-///                                    Judged only on the host's clock with the links unheld
-///                                    (--clock host --link-hold-us 0); otherwise the rate
-///                                    is said and not judged
 ///
 /// A line that begins with the mark and is anything else fails the run: a test that asked
 /// for something this program did not do has shown nothing.
@@ -1703,18 +1528,6 @@ const Mark = union(enum) {
         if (std.mem.eql(u8, verb, "picture")) {
             if (words.next() != null) return error.Malformed;
             return .{ .picture = .take };
-        }
-        if (std.mem.eql(u8, verb, "display")) {
-            const what = words.next() orelse return error.Malformed;
-            if (std.mem.eql(u8, what, "count")) {
-                if (words.next() != null) return error.Malformed;
-                return .{ .picture = .count };
-            }
-            if (!std.mem.eql(u8, what, "rate")) return error.Malformed;
-            const low = try number(u16, words.next() orelse return error.Malformed, 1000);
-            const high = try number(u16, words.next() orelse return error.Malformed, 1000);
-            if (low > high or words.next() != null) return error.Malformed;
-            return .{ .picture = .{ .rate = .{ .low = low, .high = high } } };
         }
         if (std.mem.eql(u8, verb, "pixel")) {
             const x = try number(u16, words.next() orelse return error.Malformed, std.math.maxInt(u16));
@@ -2197,29 +2010,10 @@ const Picture = struct {
     wrong: std.ArrayList([]const u8) = .empty,
     /// What the 3D core's stand-in refused, read once while the machine was up.
     refusals: ?u64 = null,
-    /// The display's frames and flips at a test's last count.
-    counted: ?Counts = null,
-    /// Each rate a test asked of the display, as it was, said at the run's end whether it
-    /// held or not.
-    rates: std.ArrayList([]const u8) = .empty,
-    /// Whether a rate is judged (`judgesRate`), or only said.
-    judge_rate: bool = true,
-
     const Act = union(enum) {
         take,
         pixel: Pixel,
-        count,
-        rate: struct { low: u16, high: u16 },
     };
-
-    const Counts = struct { frames: u64, flips: u64 };
-
-    fn counts(arena: std.mem.Allocator, io: Io, monitor: []const u8) !Counts {
-        return .{
-            .frames = try Qmp.ask(arena, io, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/ipu1\",\"property\":\"count-frames\"}}"),
-            .flips = try Qmp.ask(arena, io, monitor, u64, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/ipu1\",\"property\":\"count-flips\"}}"),
-        };
-    }
 
     const Pixel = struct { x: u16, y: u16, colour: u24 };
 
@@ -2268,22 +2062,6 @@ const Picture = struct {
                 };
                 self.last = Ppm.parse(bytes) catch return try std.fmt.allocPrint(arena, "the picture's file {s} is not a PPM as the emulator writes one", .{path});
                 self.taken += 1;
-                return null;
-            },
-            .count => {
-                self.counted = try counts(arena, io, monitor);
-                return null;
-            },
-            .rate => |rate| {
-                const from = self.counted orelse return "the display's frames were not counted first";
-                const now = try counts(arena, io, monitor);
-                const frames = now.frames -| from.frames;
-                const flips = now.flips -| from.flips;
-                if (frames == 0) return "the display ended no frame since the count";
-                const thousandths = flips * 1000 / frames;
-                const said = try std.fmt.allocPrint(arena, "the display took {d} flips in {d} frames, {d} thousandths, where {d} to {d} were to be{s}", .{ flips, frames, thousandths, rate.low, rate.high, if (self.judge_rate) "" else " (said, not judged: that takes the host's clock and the links unheld)" });
-                try self.rates.append(arena, said);
-                if (self.judge_rate and (thousandths < rate.low or thousandths > rate.high)) try self.wrong.append(arena, said);
                 return null;
             },
             .pixel => |pixel| {
@@ -2738,16 +2516,6 @@ fn lineAfter(text: []const u8, prefix: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The first whole line of `text` that holds `part`; a line still being written is not given.
-fn lineWith(text: []const u8, part: []const u8) ?[]const u8 {
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    while (lines.next()) |line| {
-        if (lines.peek() == null) return null;
-        if (std.mem.indexOf(u8, line, part) != null) return line;
-    }
-    return null;
-}
-
 /// The machine's console log, read as it grows and put back together (`Mended`): what is
 /// looked for is looked for in `text`, never in the file's raw bytes.
 const Console = struct {
@@ -3013,8 +2781,6 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             ssh.items[ssh.items.len - 1].says = value;
         } else if (std.mem.eql(u8, arg, "--wait")) {
             args.wait = try std.fmt.parseInt(u32, value, 10);
-        } else if (std.mem.eql(u8, arg, "--clock")) {
-            args.counted = if (std.mem.eql(u8, value, "counted")) true else if (std.mem.eql(u8, value, "host")) false else return error.Usage;
         } else if (std.mem.eql(u8, arg, "--limit")) {
             args.limit = try std.fmt.parseInt(u32, value, 10);
         } else return error.Usage;
@@ -3236,9 +3002,8 @@ test "the command that runs a failure again: its area, each once, and the case t
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    try testing.expectEqualStrings("zig build test-deck -Dtest-area=os -Dtest-area=links", try again(arena, &.{ "os", "links", "os" }, null, true));
-    try testing.expectEqualStrings("zig build test-deck -Dcounted=false -Dtest-area=os", try again(arena, &.{"os"}, null, false));
-    try testing.expectEqualStrings("zig build test-deck -Dtest-area=far -Dtest-filter=\"a touch at the far end\"", try again(arena, &.{"far"}, "a touch at the far end", true));
+    try testing.expectEqualStrings("zig build test-deck -Dtest-area=os -Dtest-area=links", try again(arena, &.{ "os", "links", "os" }, null));
+    try testing.expectEqualStrings("zig build test-deck -Dtest-area=far -Dtest-filter=\"a touch at the far end\"", try again(arena, &.{"far"}, "a touch at the far end"));
 
     const output =
         \\1/3 link_test.test.the first case...OK
@@ -3308,62 +3073,6 @@ test "a monitor that takes the connection and never answers costs the clock's qu
     var clock: Clock = .{ .answer_s = 1 };
     clock.look(arena, io, socket);
     try testing.expectEqual(null, clock.reading());
-}
-
-test "a start is on the counted clock unless the host's is asked for by name, and there is no third" {
-    var area: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer area.deinit();
-    const arena = area.allocator();
-    const start = [_][]const u8{"emu_test"} ++ common ++ [_][]const u8{ "--covers", "c", "--area", "boot", "--says", "a" };
-    try testing.expect((try parse(arena, &start))[0].counted);
-    try testing.expect((try parse(arena, &(start ++ [_][]const u8{ "--clock", "counted" })))[0].counted);
-    try testing.expect(!(try parse(arena, &(start ++ [_][]const u8{ "--clock", "host" })))[0].counted);
-    try testing.expectError(error.Usage, parse(arena, &(start ++ [_][]const u8{ "--clock", "maybe" })));
-}
-
-test "a machine on the host's clock is always asked for as a timed run, and a counted one never" {
-    try testing.expectEqualStrings("--timed", clockFlag(false));
-    try testing.expectEqualStrings("--counted", clockFlag(true));
-}
-
-test "the host's load, the timed runs' limit and the lease's wait for a quiet host are read of the lease's own document" {
-    const quiet = Host.of(
-        \\{
-        \\  "limit": 8.0,
-        \\  "load": 6.87,
-        \\  "processors": 8,
-        \\  "wait": 120
-        \\}
-        \\
-    ).?;
-    try testing.expectEqual(@as(f64, 6.87), quiet.load);
-    try testing.expectEqual(@as(f64, 8.0), quiet.limit);
-    try testing.expectEqual(@as(u32, 120), quiet.wait);
-    // anything else is no reading: never a limit of nothing
-    try testing.expect(Host.of("") == null);
-    try testing.expect(Host.of("usage: xs lease ...") == null);
-    try testing.expect(Host.of("{\"load\": 1.0, \"processors\": 8, \"wait\": 120}") == null);
-    // only what is used is asked of the document
-    try testing.expectEqual(@as(u32, 60), Host.of("{\"limit\": 4.0, \"load\": 1.0, \"wait\": 60}").?.wait);
-    try testing.expect(Host.of("{\"limit\": 8.0, \"load\": \"high\", \"processors\": 8, \"wait\": 120}") == null);
-}
-
-test "a timed start that ran out of a guarded time on a host over the limit at its end is void; one under it, one not timed, one with no reading and one that failed otherwise are not" {
-    try testing.expect(isVoid(true, true, 8.01, 8.0));
-    try testing.expect(!isVoid(true, true, 8.0, 8.0));
-    try testing.expect(!isVoid(true, true, 5.2, 8.0));
-    try testing.expect(!isVoid(false, true, 12.0, 8.0));
-    try testing.expect(!isVoid(true, true, null, 8.0));
-    try testing.expect(!isVoid(true, true, 12.0, null));
-    // what failed without running out of a guarded time has failed, however busy the host
-    try testing.expect(!isVoid(true, false, 12.0, 8.0));
-}
-
-test "the lease's hold for a quiet host is its command's own line, whole" {
-    const line = "emulator: the host's load is 9.50, not under 8.00: holding emulator for up to 120 s until it is not";
-    try testing.expectEqualStrings(line, lineWith("waiting for emulator: a\n" ++ line ++ "\n", lease_holds).?);
-    try testing.expect(lineWith(line, lease_holds) == null);
-    try testing.expect(lineWith("waiting for emulator: a\n", lease_holds) == null);
 }
 
 test "the lease's wait is its command's own line, whole, with the holders after its first words" {

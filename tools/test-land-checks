@@ -195,11 +195,10 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
     # what an area's run came to: 75 only by the runner's own last word, with that one step failed
     # (the summary as zig 0.17 prints it) and zig's status for a failed step
     refused = "test-deck: the emulator was not started and nothing was run\n" + NOT_RUN + "\n"
-    void = "drive-machine: FAILED (timeout=200 ms=200275)\ntest-deck: void, not a failure (only the area drive): a time ran out\n" + NOT_RUN + "\n"
     failed = "drive-machine: FAILED (timeout=200 ms=200275)\n"
     steps = "Build Summary: 14/17 steps succeeded"
     for says, status, ends in (
-            (refused + f"{steps} (1 failed)\n", 1, 75), (refused + f"{steps} (2 skipped, 1 failed)\n", 1, 75), (void + f"{steps} (1 failed)\n", 1, 75),
+            (refused + f"{steps} (1 failed)\n", 1, 75), (refused + f"{steps} (2 skipped, 1 failed)\n", 1, 75),
             (refused + f"{steps} (1 failed); 30/30 tests passed\n", 1, 75), ("a byte of nothing: \0\n" + refused + f"{steps} (1 failed)\n", 1, 75),
             # a failure of its own after the line, another step's beside it, a test's in the summary, more than one of ten
             (refused + failed + f"{steps} (1 failed)\n", 1, 1), (refused + f"{steps} (2 failed)\n", 1, 1),
