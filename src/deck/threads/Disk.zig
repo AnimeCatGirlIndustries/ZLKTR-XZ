@@ -982,13 +982,13 @@ fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
                         check.step = .read;
                     },
                     else => {
-                        unreadOf(socket, check, result);
+                        self.unread(socket, result);
                         try self.finish(all, socket);
                     },
                 },
                 .read => {
                     check.holds = if (result == .read and result.read == check.sector.len) drive.holds(&check.sector) else null;
-                    if (check.holds == null) unreadOf(socket, check, result);
+                    if (check.holds == null) self.unread(socket, result);
                     check.step = .close;
                 },
                 .close => try self.finish(all, socket),
@@ -997,12 +997,20 @@ fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
     }
 }
 
-/// A first sector was not had: why, for the log. A stick pulled while it was asked is `gone`.
-fn unreadOf(socket: Socket, check: *const Check, result: files.Done) void {
+/// A first sector was not had: why, for the log. Nothing is said for a device that the socket
+/// is known to hold no more. A pull not heard of yet can still come out here, as an op that
+/// failed or as a read of nothing: the line says what the read gave and not what is wrong.
+fn unread(self: *const Disk, socket: Socket, result: files.Done) void {
+    const check = &self.checks[@backingInt(socket)];
+    switch (self.drives[@backingInt(socket)].state) {
+        .checking => |held| if (!held.same(check.device)) return,
+        else => return,
+    }
     const device = check.device.slice();
     switch (result) {
-        .failed => |fault| log.warn("USB {d}: {s}'s first sector was not read ({t})", .{ socket.label(), device, fault }),
-        else => log.warn("USB {d}: {s} ends inside its first sector", .{ socket.label(), device }),
+        .failed => |fault| log.warn("USB {d}: {s}: its first sector was not read ({t})", .{ socket.label(), device, fault }),
+        .read => |n| log.warn("USB {d}: {s}: its first sector was not read: {d} of {d} bytes came", .{ socket.label(), device, n, check.sector.len }),
+        .opened, .listed, .wrote, .ok => {},
     }
 }
 

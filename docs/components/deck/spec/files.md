@@ -191,7 +191,7 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`, `overlook`).
 | State | Is | Leaves by |
 |---|---|---|
 | `absent` | nothing known of | a block device added: `checking` |
-| `checking` | its first sector is being read | exFAT: `mounting`. Else `refused` (`not_exfat`, `unreadable`, the log saying why it was not read). Removed: `absent` |
+| `checking` | its first sector is being read | exFAT: `mounting`. Else `refused` (`not_exfat`, `unreadable`, the log saying what its read gave). Removed: `absent` |
 | `refused` | not a drive | the next device waiting, or added: `checking`. Removed: `absent` |
 | `mounting` | being mounted | mounted: `present`. Not mounted: `refused` (`not_mounted`). Pulled or stopping meanwhile: unmounted as soon as the mount is known |
 | `present` | its files may be asked for | pulled, ejected, stopping: `leaving` |
@@ -309,7 +309,7 @@ share, and the pages it keeps follow the deck's playhead.
 |---|---|
 | Another load is asked of the lane | its refill asked, or under way, is let go; the track held stays, and plays on what it holds, until the new one is committed. Refused, its refills begin again |
 | Its source leaves | `gone`: nothing more is refilled, what is held plays on |
-| A refill's file does not open | `gone`, and no page is given up: all that was held plays on |
+| A refill's file does not open | `gone`, the log saying the fault, and no page is given up: all that was held plays on |
 | A refill's reads fail to the end | `gone`. The pages outside the window were given up when the file opened |
 | A refill's file is not the one loaded: its version or its length, as `open` gives them, is not the load's | `gone`, none of it is read and no page is given up: another file's bytes would be other audio under this track's waveform. A file changed while a refill reads it is found at the next refill, not in that one. A file of the same length and the same version is taken for the one loaded: core's files.md lists what a version does not show |
 
