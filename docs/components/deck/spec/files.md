@@ -377,7 +377,7 @@ entered sends the navigator back to the first page. Its ops are a volume's as an
 | Hidden | a name beginning `.`: a Mac's `._name` files, `.Trashes`, `.zlktr` and the like are never rows |
 | A generation | moves at every navigation, and on the first page whenever a source comes or goes. `enter` and a LOAD's choice name the generation they saw; one of another generation selects nothing |
 | A choice | resolved on the disk thread to its source and full path, at most `config.browser.path_bytes` (4,096: Core's `constants.files.path_bytes`, the one cap every device holds, with a name's 765 bytes), and copied into the loader with the peer's epoch: a peer reconnected since, or a drive no longer `present`, is `refused` `no_stick` |
-| A name that is no name (empty, with a `/`, `.` or `..`, or refused by Core's `files.op.wellFormed`) | passed over and counted (`passed_over`), the folder's others shown |
+| A name that is no name (Core's `files.op.isName`: empty, `.` or `..`, with a `/` or a zero byte, or too long) | passed over and counted (`passed_over`), the folder's others shown |
 | Bytes that are no entry (a peer's name that is not UTF-8 or has a zero byte makes its entry one), a path too long | the page is `failed` with `refused` |
 | Its ops | through the same `Files`, one at a time, each within `config.load.read_within_ms`; a path and a buffer lent to an op stay unchanged until its result |
 

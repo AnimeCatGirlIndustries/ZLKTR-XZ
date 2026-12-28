@@ -19,8 +19,8 @@ pub const Listed = union(enum) {
 /// entries, as many as fit `into`, which holds at least `op.list_least`. A file and a
 /// directory are entries; a link and a device are passed over. A name no listing carries (one
 /// too long, or not UTF-8) is an entry of an empty name, so that what shows the directory can
-/// say there is one; a hidden one is passed over. The directory's place is left after the last entry written, so the next
-/// call goes on from it.
+/// say there is one; a hidden one is passed over. The directory's place is left after the
+/// last entry written, so the next call goes on from it.
 pub fn list(fd: i32, into: []u8) Listed {
     std.debug.assert(into.len >= op.list_least);
     var put: usize = 0;

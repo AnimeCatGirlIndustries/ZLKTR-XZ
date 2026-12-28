@@ -103,7 +103,7 @@ pub const Path = struct {
 
     fn child(self: *const Path, name: []const u8) ?Path {
         const slash: u16 = if (self.len == 0) 0 else 1;
-        if (!validName(name) or self.len + slash + name.len > config.browser.path_bytes) return null;
+        if (!files.op.isName(name) or self.len + slash + name.len > config.browser.path_bytes) return null;
         var out = self.*;
         if (slash != 0) out.bytes[out.len] = '/';
         @memcpy(out.bytes[out.len + slash ..][0..name.len], name);
@@ -356,7 +356,7 @@ pub const Browser = struct {
     fn listed(self: *Browser, bytes: []const u8) core.listing.Error!void {
         var at: usize = 0;
         while (try core.listing.next(bytes, &at)) |stat| {
-            if (!validName(stat.name)) {
+            if (!files.op.isName(stat.name)) {
                 self.passed_over +|= 1;
                 continue;
             }
@@ -368,10 +368,6 @@ pub const Browser = struct {
         self.window.merge();
     }
 };
-
-fn validName(name: []const u8) bool {
-    return name.len != 0 and std.mem.indexOfScalar(u8, name, '/') == null and files.op.wellFormed(name);
-}
 
 const testing = std.testing;
 const fake_file: files.File = .{ .slot = 1, .generation = 2 };
