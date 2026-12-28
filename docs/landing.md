@@ -22,7 +22,8 @@ The lock is shared across umbrella worktrees. Python 3 acquires a kernel lock
 before checking for local edits. Set `ZLKTR_LAND_TIMEOUT` in seconds to change
 the 60 second wait, or use zero to fail immediately. Exit 75 is that lock, the build
 place or the emulator not given (below), held or refused for want of disk; its last line
-says which, and the line above it why. Exit 68 is a landing asked for as it is whose main had moved (below).
+says which, and for the last two a line above it says why. Exit 68 is a landing asked for
+as it is whose main had moved (below).
 Use `lsof` on the reported path to check holders. Keep the lock file in place
 even if the recorded PID has exited. The kernel releases it on the last close.
 Run `python3 tools/test-land-lock` to check contention and crash recovery locally.

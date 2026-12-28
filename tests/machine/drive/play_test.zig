@@ -409,6 +409,7 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
 
     // a hand's change, its save the wait after it
     far.stickSlow(.usb_1, 0, slow_write);
+    try far.caughtUp();
     var changed: deck.disk.preferences.Preferences = .{};
     changed.deck[1].brake_ms = 700;
     held.publish(&changed);

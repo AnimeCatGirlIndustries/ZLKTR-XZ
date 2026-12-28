@@ -137,16 +137,16 @@
 //! before the questions were asked, or a third, is a machine that reset.
 //!
 //! Everything else is a failure, never a pass and never a skip, and of one of two kinds. A
-//! machine that was not there to test: the emulator did not start it, a far end or the monitor
-//! could not be reached, or it ended before its first program was started. Nothing of ours
+//! machine that was not there to test: the emulator did not start it, or before its first
+//! program was started a far end or the monitor could not be reached or it ended. Nothing of ours
 //! ran, so the start is made once more; each such start is said, its run directory kept, and
 //! a line added to `fell-over.log` beside the run directories (when, why, who held it), so
 //! that a machine or a host that falls over is seen and counted and never hidden by the
 //! second try. Twice running, the status is 69. Everything else is a finding and is never
-//! tried again: no place of the lease within
-//! the wait (exit status 75, with the holders' line; for a start on the host's clock also a host the
-//! lease did not find quiet within its own wait, with the lease's line), a machine that did not start, a kernel panic, a machine that
-//! reset and started again, a run directory whose path is too long for the machine's sockets,
+//! tried again: a start the lease refused (exit status 75, with the refusal's own words: no
+//! place within the wait, a host not quiet for a start on its clock, or another reason), a
+//! machine that did not start, a kernel panic, a machine that reset and started again, a
+//! monitor that stopped answering once our program had run, a step never acknowledged, a run directory whose path is too long for the machine's sockets,
 //! the time limit, a binary with no result or another status, a
 //! TEXT the console never held, a machine left on, a marked line that is malformed, a frame a
 //! link was to be sent and was not. The machine is stopped on every way out.

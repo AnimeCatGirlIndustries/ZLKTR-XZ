@@ -84,13 +84,15 @@ the host's load.
 
 The runner reads the machine's clock from the monitor (`/machine`, `clock-ns`) twice a
 second of host time, between its other questions (the monitor takes one client), each
-answer given 5 s of the host's time, and counts three times on it: the start's
-limit, the wait for the power-off and the wait for the SSH server. A reading is never ahead
+answer given 5 s of the host's time, and counts four times on it: the start's
+limit, the wait for the power-off, the wait for the SSH server and a step's 60 s (a case that
+waits for the runner to have acted, `tests/emulator/ack.zig`). A reading is never ahead
 of the machine and the power-off's wait is counted from a reading asked after the machine
 was done, so no guard runs out early by more than a reading is behind the machine (a turn of 5 us
 while the guest runs, to its next timer while it idles). A machine whose clock stands (in standby, halted) or whose monitor
 does not answer the clock's question is ended once the host's clock passes 20 times the
-limit; the runner's other questions of the monitor wait for their answers without a limit,
+limit. A step's questions of the monitor have the same 5 s; the runner's others wait for
+their answers without a limit,
 and the line that says a time ran out names the clock it ran out on. An SSH connection is
 given the limit in the host's seconds at each try and is kept through 2 minutes of unanswered probes. A
 pass's line carries the machine's clock at its last reading and at the first reading asked

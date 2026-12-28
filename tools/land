@@ -11,8 +11,8 @@
 # needs; ZLKTR_HOLDER must name the session). A change to documents alone runs no check.
 # The builds are capped: in an umbrella with a lease store they run in the machine's build
 # place through the umbrella's tools/wide at the figure it gives (ZLKTR_HOLDER names the
-# session; a place not given, held or for want of disk, ends 75, a refusal of tools/wide 64, nothing
-# landed either way), an area's compile with them and its run after, outside the place
+# session; a place not given, held or for want of disk, ends 75, a refusal of tools/wide 64,
+# nothing landed either way), an area's compile with them and its run after, outside the place
 # (tools/test-deck: a run in which nothing failed and a start was refused the emulator ends
 # 75 too, nothing landed);
 # elsewhere with -j at half the host's processors. docs/landing.md.
