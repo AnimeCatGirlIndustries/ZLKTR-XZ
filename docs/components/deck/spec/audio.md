@@ -94,6 +94,13 @@ link is sent before a stop are not the last that were written. It is why a deck'
 ends with `config.audio.periods` blocks of silence, and why the test runner judges a tone
 at the far end only as far as its first broken cycle.
 
+A test begins a take 100 ms after the deck last said something new, so that the link carries
+it by then; a tone that is not there from the take's first frame fails as late, where the
+take begins with a stretch long enough to judge. The silence of a stream begun again within a
+take does not. A jump from one place of a tone to another
+that the link carries more than about 150 ms late is not told: the take has held enough of
+the tone by then, and what follows its break is not judged.
+
 ## How it is checked
 
 | Kind | Where | Checks |

@@ -91,15 +91,19 @@ pub fn soundClock(deck: board.Deck, to: enum { run, stop }) void {
 /// where the far end's clock is when it does.
 const take_settle_ms = 300;
 
-/// How long after a deck says it plays, jumped or changed its tempo its link has carried the
+/// How long after a deck says it plays or jumped, or is told a tempo, its link has carried the
 /// last of what was before, on the machine's clock: a deck says what it writes, which waits
-/// behind what the device's buffer holds, 6 ms. Far more than that, for a start's ramp and a
-/// stream begun again.
+/// behind what the device's buffer holds, 6 ms. Far more than that, for a stream its driver
+/// suspended once and the deck began again. A stream suspended late in the wait, or a machine
+/// that stands still for longer than it, can fail a good take.
 const link_has_it_ms = 100;
 
 /// What a deck's sound link is sent from here on is a take, until the line that says what
-/// it was to be. Said only once the link carries what the deck now says it plays: a take is
-/// judged up to its first broken cycle, so one that began before a jump holds nothing.
+/// it was to be. Said a fixed time after the test's last word to the deck, so that the link
+/// carries what the deck now says it plays: a take is judged up to its first broken cycle, so
+/// one that began just before a jump would hold nothing. A jump the link carries later than
+/// this fails its take only while less of the old tone was taken than the take is to hold:
+/// with 2,205 frames wanted, a jump some 100 to 150 ms late fails, one later still is not told.
 pub fn soundTake(deck: board.Deck) void {
     sleepMs(link_has_it_ms);
     say("sound take {d}", .{soundLink(deck)});
@@ -124,7 +128,8 @@ pub const Tone = struct {
 
 /// The take ends here: the run fails unless it holds at least `frames` frames in stretches
 /// long enough to judge (1,024 frames with no underrun in them), each that tone on both
-/// channels. An underrun breaks a take into stretches and fails nothing by itself.
+/// channels, and the tone there from the first frame of a stretch the take begins with. An
+/// underrun breaks a take into stretches and fails nothing by itself.
 pub fn soundTone(deck: board.Deck, frames: u32, tone: Tone) void {
     say("sound tone {d} {d} {d} {d} {d} {d}", .{ soundLink(deck), frames, tone.millihertz, tone.within, tone.low, tone.high });
     sleepMs(take_settle_ms);

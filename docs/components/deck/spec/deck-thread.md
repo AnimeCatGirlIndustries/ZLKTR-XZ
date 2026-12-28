@@ -180,8 +180,9 @@ compares with the row above.
 | | `tests/machine/deck/lifecycle_test.zig` | the program beats and stops with status 0; it locks its memory and not the arena; asked by `/run/deck-trace.ask`, it writes both traces, with blocks in them, and removes the ask |
 | Machine, `measure-machine` | `tests/machine/measure/root.zig` | the measuring program runs whole on the deck's build |
 
-A machine case waits for what the deck says of itself, never for a time, and judges a
-take over a run of blocks the deck's own counts say no stall fell in. Its track is longer
+A machine case waits for what the deck says of itself, never for a time but the one a take
+begins after ([audio.md](audio.md)), and judges a take over a run of blocks the deck's own
+counts say no stall fell in. Its track is longer
 than the case plays it for, since a track that runs out rings
 (zlktr-core's `docs/spec/sinc.md`, "The ends of a track"); one that runs out fails the case by name.
 
