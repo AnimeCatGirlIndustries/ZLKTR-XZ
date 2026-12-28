@@ -47,7 +47,6 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `write { file, offset, bytes }` | the bytes at an offset | `wrote`: every byte |
 | `sync file` | a file's bytes, or a directory's names, on the volume | `ok` |
 | `close file` | the file let go, whatever the result | `ok` |
-| `rename { volume, from, to }` | `from` takes the name `to`, over whatever has it | `ok` |
 | `remove { volume, path }` | the name gone | `ok` |
 
 | Fault | Is | From the kernel's |
@@ -57,7 +56,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `not_found` | no such path | `ENOENT` |
 | `not_a_file` | a directory where a file was asked, or the reverse | `EISDIR`, `ENOTDIR`; a type that is not the access asked |
 | `no_space` | the volume is full | `ENOSPC`, `EDQUOT`; a write that takes nothing |
-| `read_only` | the volume takes no writes | `EROFS`; on a peer, a file made, synced, renamed or removed, and a write the far end refuses `read_only` |
+| `read_only` | the volume takes no writes | `EROFS`; on a peer, a file made, synced or removed, and a write the far end refuses `read_only` |
 | `refused` | a path or an act the volume does not allow | `EXDEV`, `ELOOP`, `ENAMETOOLONG`, `EACCES`, `EPERM`, `EINVAL`; a path not well formed |
 | `failing` | the volume is there and the act failed | any other; a peer that took fewer bytes than a write gave |
 
@@ -92,7 +91,7 @@ of the op's requests it is and the flight's id; the thread's own requests carry 
 |---|---|
 | `open` | `OPENAT2` beneath the volume's root (`os.uring.openBeneath`: `RESOLVE_BENEATH`, no link followed, no other mount, `O_LARGEFILE`), then `STATX` of the descriptor. A file that is not the type asked is closed, and the op fails when the close is back |
 | `read`, `write` | one request, and another for the rest when it comes back short. A read that gives nothing is the file's end |
-| `sync`, `close`, `rename`, `remove` | `FSYNC`, `CLOSE`, `RENAMEAT`, `UNLINKAT` |
+| `sync`, `close`, `remove` | `FSYNC`, `CLOSE`, `UNLINKAT` |
 | `list` | none: the kernel gives a ring no request for a directory's entries. The thread hands it to its helper, which reads the directory's records (`getdents64`) and asks each name's facts without following a link (`files/dir.zig`). A file and a directory are entries; a link and a device are passed over. A name longer than a path may hold, or one 9P's text cannot carry (not UTF-8), is an entry of an empty name, which the navigator counts; a hidden one is passed over. The directory's place is left after the last entry written |
 
 | Rule | |
@@ -116,7 +115,7 @@ opening, then its client machine; the bytes to send (`pending`, `sent`), the byt
 | `open` (`read`, `write`, `directory`), `read`, `close` | the client's requests. A file that is not the type asked is closed and fails `not_a_file` |
 | `write` | the client's write, of a file opened `write`: every byte taken, or it fails. A far end that takes fewer fails it `failing`. A file opened `read` is refused before anything is sent |
 | `list` | the directory's read, from where the last ended: a read of a directory is its entries, whole |
-| Any sync, rename, removal, `write_new`, `device` | refused `read_only`: nothing is made, renamed or removed on another device |
+| Any sync, removal, `write_new`, `device` | refused `read_only`: nothing is made or removed on another device |
 | The far end refuses | `no_such_file` is `not_found`, `not_a_directory` is `not_a_file`, `read_only` is `read_only`, `busy` is `failing` (tried again by whoever asked), any other `refused` |
 | An op past its deadline, or abandoned | fails `late` at once; its request is flushed and the session goes on. A flush not answered within `config.load.read_within_ms` ends the session |
 | The session ends | every op of the volume fails `gone`, the volume is absent, the flushes it awaited are forgotten, `ended` is told; the socket is the caller's to close once `quiet` |

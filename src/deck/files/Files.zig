@@ -365,7 +365,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     .wrote => |n| if (n == w.bytes.len) .wrote else .{ .failed = .failing },
                     else => .{ .failed = refusal(done) },
                 },
-                .sync, .rename, .remove => unreachable, // never asked of a peer
+                .sync, .remove => unreachable, // never asked of a peer
             };
             const who = flight.who;
             _ = self.flying.end(held.id);
@@ -496,10 +496,9 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     const held = self.remoteOf(f) orelse return null;
                     break :sync .{ held.volume, null };
                 },
-                .rename => |r| .{ r.volume, if (self.root[r.volume.index()] == .peer) null else return null },
                 .remove => |r| .{ r.volume, if (self.root[r.volume.index()] == .peer) null else return null },
             };
-            // what a peer is never asked: a file made, synced, renamed or removed
+            // what a peer is never asked: a file made, synced or removed
             const req = request orelse return .{ .refused = .read_only };
             const link = switch (self.root[volume.index()]) {
                 .peer => |l| l,
@@ -565,10 +564,6 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     // what may is the packs' to bring with their own rules
                     if (o.access == .write) return .{ .refused = .refused };
                     volume = o.volume;
-                },
-                .rename => |r| {
-                    if (!named(r.from) or !named(r.to)) return .{ .refused = .refused };
-                    volume = r.volume;
                 },
                 .remove => |r| {
                     if (!named(r.path)) return .{ .refused = .refused };
@@ -649,10 +644,6 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     try self.queue();
                     _ = try self.io.close(tag, fd);
                     self.file[f.slot].held = .{ .closing = .{ .volume = volume, .fd = fd } };
-                },
-                .rename => |r| {
-                    try self.queue();
-                    _ = try self.io.renameat(tag, under, r.from.ptr, under, r.to.ptr, 0);
                 },
                 .remove => |r| {
                     try self.queue();
@@ -874,7 +865,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                     self.release(f.slot);
                     return if (failed) .{ .failed = self.why(flight, cqe.err()) } else .ok;
                 },
-                .sync, .rename, .remove => return if (failed) .{ .failed = self.why(flight, cqe.err()) } else .ok,
+                .sync, .remove => return if (failed) .{ .failed = self.why(flight, cqe.err()) } else .ok,
                 .list => unreachable, // no ring request is a list's
             }
         }
@@ -942,7 +933,7 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
     };
 }
 
-/// A path that names something under the root: the root itself is not renamed or removed.
+/// A path that names something under the root: the root itself is not removed.
 fn named(path: op.Path) bool {
     return path.len != 0 and op.wellFormed(path);
 }

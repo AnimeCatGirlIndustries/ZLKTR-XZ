@@ -177,7 +177,7 @@ has paired to it, with the key that pairing left in `Pairs`.
 
 What is read. The session is a volume beside the sticks' (`disk/io.zig`, `peer`): files
 are opened, read and closed. One file is written: the holder's `ctl`, with a play's line
-(below). Nothing is made, renamed or removed on another device.
+(below). Nothing is made or removed on another device.
 
 | Reader | Reads |
 |---|---|
