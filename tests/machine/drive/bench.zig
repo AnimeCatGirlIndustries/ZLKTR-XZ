@@ -209,33 +209,50 @@ pub fn takeFile(comptime path: [*:0]const u8) !void {
 /// requests of a stick, since the first ones pass a limit at the stick's own speed.
 const probe_bytes = 256 * 1024;
 
-/// Have a socket's stick read no faster than `bytes_a_second`, and return once it does. The
-/// runner acts on a mark in its own time and says nothing back, so the slowing is seen in the
-/// stick: `path`, a file on it of `probe_bytes` or more, is read afresh until that takes an
-/// eighth of the time the limit makes it, twice in a row, since one long read may be a host
-/// that stood still. An eighth, because the limit is kept on the host's clock and a counted
-/// machine's goes slower; a stick at its own speed is far under it. The kernel holds nothing
-/// of what was read afterwards; what it read ahead of that may remain.
+/// Have a socket's stick read no faster than `bytes_a_second`, and return once it does. What
+/// was asked of the runner before this is then done too: it acts on marks in their order.
 pub fn slowStick(socket: Socket, comptime path: [*:0]const u8, bytes_a_second: u64) !void {
     far.stickSlow(socket, bytes_a_second, 0);
+    return awaitPace(socket, path, bytes_a_second, .slow);
+}
+
+/// Take away the limit `slowStick` gave a socket's stick, `bytes_a_second`, and return once
+/// it is gone. What was asked of the runner before this is then done too.
+pub fn freeStick(socket: Socket, comptime path: [*:0]const u8, bytes_a_second: u64) !void {
+    far.stickSlow(socket, 0, 0);
+    return awaitPace(socket, path, bytes_a_second, .free);
+}
+
+const Pace = enum { slow, free };
+
+/// Wait until a socket's stick is seen to read under a limit of `bytes_a_second`, or free of
+/// it. The runner acts on a mark in its own time and says nothing back, so the pace is seen
+/// in the stick: `path`, a file on it of `probe_bytes` or more, is read afresh until that has
+/// taken an eighth of the time the limit makes it, or less for a free one, twice in a row,
+/// since one long read may be a host that stood still. An eighth, because the limit is kept
+/// on the host's clock and a counted machine's goes slower; a stick at its own speed is far
+/// under it. The kernel holds nothing of what was read afterwards; what it read ahead of
+/// that may remain.
+fn awaitPace(socket: Socket, comptime path: [*:0]const u8, bytes_a_second: u64, want: Pace) !void {
     const slow_ns = probe_bytes * std.time.ns_per_s / bytes_a_second / 8;
     const until = os.sys.monotonicNs() + within_ns;
     var took: u64 = 0;
     var probes: u32 = 0;
-    var slow: u32 = 0;
+    var seen: u32 = 0;
     while (os.sys.monotonicNs() < until) {
         try forgetFiles();
         const began = os.sys.monotonicNs();
         try readStart(path, probe_bytes);
         took = os.sys.monotonicNs() - began;
         probes += 1;
-        slow = if (took >= slow_ns) slow + 1 else 0;
-        if (slow == 2) {
-            std.debug.print("{s}: slow at probe {d}: {d} ms, {d} ms is slow\n", .{ socket.device(), probes, took / std.time.ns_per_ms, slow_ns / std.time.ns_per_ms });
+        const pace: Pace = if (took >= slow_ns) .slow else .free;
+        seen = if (pace == want) seen + 1 else 0;
+        if (seen == 2) {
+            std.debug.print("{s}: {t} at probe {d}: {d} ms, {d} ms is slow\n", .{ socket.device(), want, probes, took / std.time.ns_per_ms, slow_ns / std.time.ns_per_ms });
             return forgetFiles();
         }
     }
-    std.debug.print("{s}: not slow after {d} probes: the last took {d} ms, {d} ms is slow\n", .{ socket.device(), probes, took / std.time.ns_per_ms, slow_ns / std.time.ns_per_ms });
+    std.debug.print("{s}: not {t} after {d} probes: the last took {d} ms, {d} ms is slow\n", .{ socket.device(), want, probes, took / std.time.ns_per_ms, slow_ns / std.time.ns_per_ms });
     return error.TestUnexpectedResult;
 }
 
