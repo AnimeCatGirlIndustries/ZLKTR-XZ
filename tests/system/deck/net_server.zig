@@ -9,7 +9,7 @@
 //!     device FREE BYTES HASH    the `device` record with FREE connections left, one line
 //!                               for each count a client can meet; HASH is XxHash64, seed 0
 //!     serving UID PORT
-//!     code DIGITS
+//!     code DIGITS               said again when the tries left change
 //!     ended HOW [UID]
 const std = @import("std");
 const os = @import("os");
@@ -86,6 +86,6 @@ fn tell(view: Pairing) void {
 fn say(comptime form: []const u8, values: anytype) void {
     var buffer: [128]u8 = undefined;
     const text = std.fmt.bufPrint(&buffer, form, values) catch unreachable;
-    // a pipe takes a line this short whole; with nobody left to read, the input ends next
+    // a pipe takes a line this short whole; with nobody left to read, SIGPIPE ends the program
     _ = os.sys.write(1, text);
 }
