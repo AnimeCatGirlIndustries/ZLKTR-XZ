@@ -371,6 +371,9 @@ const one_failure = 18;
 /// read under it within the time a load is given.
 const stick_limit = 400_000;
 
+/// The first page not whole in the loader's reads before the one that holds page 70's start.
+const failing_from = (pageAt(70) / deck.config.load.read_bytes * deck.config.load.read_bytes - 44) / (4096 * 4);
+
 test "a page's read that fails is asked again, and the load goes on; reads that fail every time a page is asked leave the track gone, what is resident still reading" {
     var running: bench.Running = undefined;
     try running.begin();
@@ -404,8 +407,8 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, @intCast(page * 4096), heard[0..1]));
         try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(page * 4096)) * 256)) * deck.arena.sample.scale, heard[0][0]);
     }
-    // and it did follow a read that failed, not a load that met no failure
-    try testing.expect(try bench.failedCommands(drive.slice()) != none_failed);
+    // and every failure asked for was met, which is one of the loader's reads and no more
+    try testing.expectEqual(none_failed + one_failure, try bench.failedCommands(drive.slice()));
 
     // the same sector fails every read the loader's tries make, in place before the load as
     // before: the lane says its track is gone, and what was resident still reads
@@ -413,7 +416,11 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
     try bench.freeStick(.usb_2, path, stick_limit);
     try bench.loadNamed(shared, .right, 12, .{ .drive = .usb_2 }, "a long tone.wav");
     const gone = (try awaitLane(shared, right, .gone, 12)).held.gone;
-    try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, gone.loaded, 0, &heard));
+    // the reads before the one that holds page 70 were whole, and their pages are the track's
+    for (0..failing_from) |page| {
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, gone.loaded, @intCast(page * 4096), heard[0..1]));
+        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(page * 4096)) * 256)) * deck.arena.sample.scale, heard[0][0]);
+    }
     try testing.expect(!resident(arena, gone.loaded, 70));
     // the drive itself is still there: it is the track that is not read from
     try testing.expectEqual(std.meta.Tag(deck.disk.volume.State).present, std.meta.activeTag(bench.said(shared, .usb_2).?));

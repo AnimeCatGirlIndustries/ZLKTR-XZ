@@ -228,11 +228,11 @@ const Pace = enum { slow, free };
 /// Wait until a socket's stick is seen to read under a limit of `bytes_a_second`, or free of
 /// it. The runner acts on a mark in its own time and says nothing back, so the pace is seen
 /// in the stick: `path`, a file on it of `probe_bytes` or more, is read afresh until that has
-/// taken an eighth of the time the limit makes it, or less for a free one, twice in a row,
-/// since one long read may be a host that stood still. An eighth, because the limit is kept
-/// on the host's clock and a counted machine's goes slower; a stick at its own speed is far
-/// under it. The kernel holds nothing of what was read afterwards; what it read ahead of
-/// that may remain.
+/// taken an eighth of the time the limit makes it, or less for a free one, twice in a row:
+/// one long read may be a host that stood still, and one short one what the limit lets
+/// through at once. An eighth, because the limit is kept on the host's clock and a counted
+/// machine's goes slower; a stick at its own speed is far under it. The kernel holds nothing
+/// of what was read afterwards; what it read ahead of that may remain.
 fn awaitPace(socket: Socket, comptime path: [*:0]const u8, bytes_a_second: u64, want: Pace) !void {
     const slow_ns = probe_bytes * std.time.ns_per_s / bytes_a_second / 8;
     const until = os.sys.monotonicNs() + within_ns;
