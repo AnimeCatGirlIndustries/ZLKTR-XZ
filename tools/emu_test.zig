@@ -53,8 +53,9 @@
 //! its monitor, the run directory's `qmp` socket).
 //!
 //! What else the far ends do is what a test asks for, by a line on the console beginning
-//! `zlktr-far: ` (`Mark`, below): a microcontroller's reply, a touch on the panel, or that a
-//! link must have been sent a frame by the run's end. This program holds no script of its
+//! `zlktr-far: ` (`Mark`, below): a microcontroller's reply, a touch on the panel, that a
+//! link must have been sent a frame by the run's end, or a step to wait at until this program
+//! has done what was asked before it. This program holds no script of its
 //! own. A marked line it cannot read whole fails the run.
 //!
 //! With `--stick`, a test may also ask for a USB stick in one of the machine's two USB-A
@@ -255,6 +256,22 @@ const Guard = struct {
         return if (host_ns > limit_ns * stopped_factor) .stopped else null;
     }
 };
+
+/// What is said of a start the lease refused: that nothing was run, and the lease's own words
+/// for why, which may be the places held, a host not quiet, a build not stopped or a disk
+/// too full.
+fn refusal(arena: std.mem.Allocator, wait_s: u64, said: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(arena, "test-deck: the emulator was not started and nothing was run (asked with {d} s to wait for a place). It said:\n{s}", .{ wait_s, said });
+}
+
+test "a refused start says that nothing was run and gives the refusal's own words, no reason of its own" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const text = try refusal(arena_state.allocator(), 600, "not started: 3.1 GB free on the disk\n");
+    try testing.expect(std.mem.endsWith(u8, text, "\nnot started: 3.1 GB free on the disk\n"));
+    try testing.expect(std.mem.indexOf(u8, text, "nothing was run") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "came free") == null);
+}
 
 /// A counted machine's clock (`/machine`, `clock-ns`), asked of the monitor by the one
 /// thread that asks it anything: the monitor takes one client and refuses a second, so the
@@ -884,13 +901,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         if (waiter.gone.load(.acquire)) {
             if (waiter.status == refused_status) {
                 refused = true;
-                if (!args.counted)
-                    // the lease's own line says which: the places held, a host not quiet in time, or a build not stopped
-                    try say.print("test-deck: the lease gave no emulator for a timed start (it waits {d} s for a place and {d} s more for a quiet host), and nothing was run:\n{s}", .{ args.wait, quiet_wait, said })
-                else if (args.wait == 0)
-                    try say.print("test-deck: no place of the emulator's lease is free, and -Demulator-wait=0 is to be refused at once:\n{s}", .{said})
-                else
-                    try say.print("test-deck: no place of the emulator's lease came free in {d} s:\n{s}", .{ args.wait, said });
+                try say.writeAll(try refusal(arena, args.wait, said));
                 return refused_status;
             }
             try say.print("test-deck: the machine did not start (status {d}):\n{s}", .{ waiter.status, said });
@@ -960,6 +971,9 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var marks_at: usize = 0;
     var to_be_sent: std.ArrayList(Mark.Frame) = .empty;
     var bad_mark: []const u8 = "";
+    // the step a test waits at now, and whether one was given up
+    var step: ?Step = null;
+    var step_lost = false;
     const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
     // the stick in each of the two sockets, once a test has asked for one
     var sticks: [2]Stick = .{ .{ .port = 1 }, .{ .port = 2 } };
@@ -999,7 +1013,26 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             clock.look(arena, io, monitor);
             machine_ns = clock.reading();
         }
-        while (nextMark(console, &marks_at)) |text| {
+        while (true) {
+            if (step) |*s| {
+                const says = s.look(arena, io, monitor) catch |e| {
+                    try say.print("test-deck: the machine's monitor did not say how far step {d} is ({t})\n", .{ s.number, e });
+                    break :watch .no_monitor;
+                };
+                s.since.take(&clock);
+                const stands: @TypeOf(s.stands(says)) = switch (s.stands(says)) {
+                    .waits => if (guard.out(Step.limit_seconds, @intCast(s.began.untilNow(io, .awake).nanoseconds), s.since.elapsed(&clock)) == null) break else .lost,
+                    // refused where a reset came since: lost with it
+                    .done => if (s.acknowledge(arena, io, monitor)) .done else |_| .lost,
+                    .lost => .lost,
+                };
+                if (stands == .lost) {
+                    step_lost = true;
+                    try say.print("test-deck: step {d} was not acknowledged: the machine says {any}, of {d} replies sent\n", .{ s.number, says, if (s.replies) |r| r.sent else 0 });
+                }
+                step = null;
+            }
+            const text = nextMark(console, &marks_at) orelse break;
             const asked_for = Mark.parse(arena, text) catch |e| switch (e) {
                 error.OutOfMemory => return e,
                 error.Malformed => {
@@ -1020,6 +1053,12 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                         try say.print("test-deck: the machine's monitor did not take the touch a test asked for ({t})\n", .{e});
                         break :watch .no_monitor;
                     };
+                },
+                .step => |asked_of| step = .{
+                    .number = asked_of.number,
+                    .replies = if (asked_of.link) |id| .{ .link = links.of(id), .sent = far[@backingInt(id)].replies } else null,
+                    .since = .mark(clock.count),
+                    .began = Io.Timestamp.now(io, .awake),
                 },
                 .stick => |asked_of| {
                     const stick = &sticks[asked_of.port - 1];
@@ -1222,6 +1261,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         },
         else => {},
     }
+    // a test cannot go on past a step but by its acknowledgement: one given up, or still
+    // waited for, is a test that did not end as it was to
+    if (step) |s| {
+        step_lost = true;
+        try say.print("test-deck: step {d} was still waited for at the run's end\n", .{s.number});
+    }
+    if (step_lost) passed = false;
     // what a test said a link must have been sent: judged now, against everything that link's
     // far end received. The test said so after it saw the exchange's effect, so what the SoC
     // sent in it reached this program long before the machine was done
@@ -1443,6 +1489,8 @@ const FarEnd = struct {
     lock: Io.Mutex = .init,
     /// Everything the SoC has sent this microcontroller, in order. Under `lock`.
     received: std.ArrayList(u8) = .empty,
+    /// The replies written to its socket since the machine's start.
+    replies: u32 = 0,
 
     /// Each of the SoC's transfers is this many bytes: the driver clocks the longer of a
     /// link's two lengths every time (the kernel's link spec, the table of kinds).
@@ -1482,6 +1530,7 @@ const FarEnd = struct {
         var writer = f.stream.writer(f.io, &none);
         try writer.interface.writeAll(frame[0..len]);
         try writer.interface.flush();
+        f.replies += 1;
     }
 
     fn close(f: *FarEnd) void {
@@ -1543,6 +1592,11 @@ fn powerKeys(down: struct { shift: bool = false, second: bool = false }) [links.
 ///   zlktr-far: touch X Y OHMS        a touch on the panel at the controller's raw X and Y
 ///                                    (0 to 4095) with this resistance
 ///   zlktr-far: touch up              and its release
+///   zlktr-far: step N                everything asked before this has been done: the
+///                                    machine's `done` is set to N, which the test waits for
+///                                    (`Step`; tests/emulator/ack.zig)
+///   zlktr-far: step N LABEL          the same, once every reply sent the microcontroller
+///                                    LABEL has gone over its link
 ///   zlktr-far: stick plug PORT       the start's stick is plugged into the USB-A socket
 ///                                    on the hub's port PORT, 1 or 2
 ///   zlktr-far: stick plug PORT protected
@@ -1602,6 +1656,7 @@ const Mark = union(enum) {
     reply: Frame,
     sent: Frame,
     touch: Touch,
+    step: struct { number: u32, link: ?links.Id },
     stick: struct { port: u8, act: Stick.Act },
     sound: struct { link: u1, act: Sound.Act },
     picture: Picture.Act,
@@ -1617,9 +1672,7 @@ const Mark = union(enum) {
             const label = words.next() orelse return error.Malformed;
             const hex = words.next() orelse return error.Malformed;
             if (words.next() != null) return error.Malformed;
-            const link = for (links.table) |l| {
-                if (std.mem.eql(u8, l.label, label)) break l;
-            } else return error.Malformed;
+            const link = try labelled(label);
             const len: usize = if (is_reply) link.read else link.write;
             if (hex.len != 2 * len) return error.Malformed;
             const bytes = try arena.alloc(u8, len);
@@ -1638,6 +1691,12 @@ const Mark = union(enum) {
             const ohms = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
             if (words.next() != null) return error.Malformed;
             return .{ .touch = .{ .at = .{ .x = x, .y = y, .ohms = ohms } } };
+        }
+        if (std.mem.eql(u8, verb, "step")) {
+            const n = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
+            const link = if (words.next()) |label| (try labelled(label)).id else null;
+            if (n == 0 or words.next() != null) return error.Malformed;
+            return .{ .step = .{ .number = n, .link = link } };
         }
         if (std.mem.eql(u8, verb, "picture")) {
             if (words.next() != null) return error.Malformed;
@@ -1713,12 +1772,64 @@ const Mark = union(enum) {
         return error.Malformed;
     }
 
+    fn labelled(label: []const u8) error{Malformed}!links.Link {
+        for (links.table) |l| if (std.mem.eql(u8, l.label, label)) return l;
+        return error.Malformed;
+    }
+
     /// Digits alone, and no more than `most`.
     fn number(comptime T: type, word: []const u8, most: T) error{Malformed}!T {
         if (word.len == 0) return error.Malformed;
         for (word) |c| if (!std.ascii.isDigit(c)) return error.Malformed;
         const n = std.fmt.parseInt(T, word, 10) catch return error.Malformed;
         return if (n > most) error.Malformed else n;
+    }
+};
+
+/// A step a test waits at: what was asked before it has been done, nothing after it is looked
+/// at until it is acknowledged, and a step that never is fails the run.
+const Step = struct {
+    number: u32,
+    /// The microcontroller whose replies are to have gone over its link, and how many were
+    /// sent it before this step.
+    replies: ?struct { link: links.Link, sent: u32 },
+    since: Clock.Since,
+    began: Io.Timestamp,
+
+    /// How long a step is waited for, as long as the test itself waits (tests/emulator/ack.zig):
+    /// its program may have ended before it wrote its number.
+    const limit_seconds = 60;
+
+    /// What the machine says of itself, each read over the monitor in this order.
+    const Says = struct { carried: u32, asked: u32, resets: u32 };
+
+    fn look(s: *const Step, arena: std.mem.Allocator, io: Io, monitor: []const u8) !Says {
+        const carried = if (s.replies) |r|
+            try get(arena, io, monitor, try std.fmt.allocPrint(arena, "/machine/mcu-{s}", .{r.link.label}), "carried")
+        else
+            0;
+        return .{
+            .carried = carried,
+            .asked = try get(arena, io, monitor, "/machine", "asked"),
+            .resets = try get(arena, io, monitor, "/machine", "resets"),
+        };
+    }
+
+    fn get(arena: std.mem.Allocator, io: Io, monitor: []const u8, path: []const u8, property: []const u8) !u32 {
+        return Qmp.ask(arena, io, monitor, u32, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-get\",\"arguments\":{{\"path\":\"{s}\",\"property\":\"{s}\"}}}}", .{ path, property }));
+    }
+
+    fn acknowledge(s: *const Step, arena: std.mem.Allocator, io: Io, monitor: []const u8) !void {
+        _ = try Qmp.ask(arena, io, monitor, struct {}, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/machine\",\"property\":\"done\",\"value\":{d}}}}}", .{s.number}));
+    }
+
+    /// The tests all run in the machine's first start (its `resets` 1): what was asked before
+    /// a reset is asked by nobody after it.
+    fn stands(s: *const Step, says: Says) enum { waits, done, lost } {
+        if (says.resets != 1) return .lost;
+        if (says.asked < s.number) return .waits;
+        if (s.replies) |r| if (says.carried < r.sent) return .waits;
+        return .done;
     }
 };
 
@@ -3279,6 +3390,29 @@ fn hexRun(comptime pair: *const [2]u8, comptime n: usize) *const [2 * n]u8 {
         const made = out;
         break :whole &made;
     };
+}
+
+test "a step: its number, and the link whose replies are to have gone; no other form" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const plain = (try Mark.parse(arena, "step 7")).step;
+    try testing.expectEqual(@as(u32, 7), plain.number);
+    try testing.expectEqual(@as(?links.Id, null), plain.link);
+    try testing.expectEqual(@as(?links.Id, .jog_r), (try Mark.parse(arena, "step 8 jog-r")).step.link);
+    for ([_][]const u8{ "step", "step 0", "step x", "step 1 jog", "step 1 jog-l 2", "step 4294967296" }) |text|
+        try testing.expectError(error.Malformed, Mark.parse(arena, text));
+}
+
+test "a step is acknowledged once its number was asked and every reply sent has gone, and not after a reset" {
+    var step: Step = .{ .number = 3, .replies = null, .since = .{}, .began = .zero };
+    try testing.expectEqual(.waits, step.stands(.{ .carried = 0, .asked = 2, .resets = 1 }));
+    try testing.expectEqual(.done, step.stands(.{ .carried = 0, .asked = 3, .resets = 1 }));
+    try testing.expectEqual(.lost, step.stands(.{ .carried = 0, .asked = 3, .resets = 2 }));
+    step.replies = .{ .link = links.of(.jog_l), .sent = 5 };
+    try testing.expectEqual(.waits, step.stands(.{ .carried = 4, .asked = 3, .resets = 1 }));
+    try testing.expectEqual(.waits, step.stands(.{ .carried = 5, .asked = 2, .resets = 1 }));
+    try testing.expectEqual(.done, step.stands(.{ .carried = 5, .asked = 3, .resets = 1 }));
 }
 
 test "what a test asks of the far ends: a reply, a frame to have been sent, a touch and its release" {

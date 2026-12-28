@@ -13,7 +13,6 @@ const deck = @import("deck");
 const draw = @import("zlktr_core").draw;
 const far = @import("far");
 const rt = deck.core.rt;
-const Step = far.Step;
 
 const testing = std.testing;
 const Draw = deck.threads.Draw;
@@ -96,8 +95,6 @@ fn frames() u32 {
 }
 
 test "the draw thread: in place with its first frame shown, a frame each refresh from what the decks say, stopped when asked" {
-    var step = try Step.open();
-    defer step.close();
     try os.sched.lockAllMemory();
 
     const left = lane.of(.left);
@@ -139,7 +136,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(130, 22, column);
     // the left deck's flank block, the controls thread not heard from: a cell, unlocked
     far.pixel(10, 62, 0x3C3C3C);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // the deck plays now, a little fast: the panel follows within a few frames
     reports[0].publish(&reported(first, .playing, 25_000));
@@ -193,7 +190,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(270, 479, 0x101010);
     far.pixel(141, 200, 0x101010);
     far.pixel(398, 200, 0x101010);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // the deck says its track's fourth hot cue, half way through the track: a tick across
     // the strip half way down it, 2 tall (211 of the strip's 422 rows under its band, the
@@ -214,7 +211,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(270, 310, hot_ink);
     far.pixel(397, 310, hot_ink);
     far.pixel(270, 311, lane_ink);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // a loop kept from 0.3 s to 0.4 s of the track's second: its span down the strip, 127
     // to 169 of its 424 rows (the picture's rows 183 to 224), the loop's ink at 32 of 255
@@ -244,7 +241,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(397, 350, beat_ink);
     far.pixel(270, 351, lane_ink);
     // the picture is taken before anything more is published: it is asked for, not waited for
-    try step.caughtUp();
+    try far.caughtUp();
     // another load's points are not this track's: nothing of them is drawn
     marked.of = .{ .lane = left, .load = 2 };
     points[0].publish(&marked);
@@ -254,7 +251,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(270, 310, lane_ink);
     far.pixel(130, 200, overview_ink);
     far.pixel(270, 330, lane_ink);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // the deck playing, its lane scrolling: the display takes a flip at nearly every frame's
     // end over two seconds, the panel's rate. A thread held to half the rate (the kernel's
@@ -267,7 +264,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.displayCount();
     far.sleepMs(2000);
     far.displayRate(800, 1000);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // the lane has committed another track and the next is not yet ready: the first is let
     // go, its pages the next's, and reads as silence though the report still names it. The
@@ -278,7 +275,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.picture();
     far.pixel(122, 4, 0x686868);
     far.pixel(127, 4, 0x686868);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // the left deck's brake and start locked, its panel whole for half a minute: drawn dark
     // but for the lock's toggle, and its flank's block dark. The background's ink at the
@@ -300,7 +297,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(300, 155, 0xFFB300);
     far.pixel(258, 310, 0x1E1E1E);
     far.pixel(690, 62, 0x3C3C3C);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // the overlay's times as they start, never adjusted: the panel is gone whatever the
     // machine's clock (this case may run seconds after its boot), the lane's ground under it
@@ -312,7 +309,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(200, 200, 0x101010);
     far.pixel(258, 310, 0x101010);
     far.pixel(10, 62, 0x1E1E1E);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // the settings menu open on INFO, as the controls thread will say it once MENU is bound:
     // its ground between the side columns under the bands, the INFO tab marked along its
@@ -328,7 +325,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(10, 62, 0x1E1E1E);
     // INFO's first row is a heading, on the menu's ground
     far.pixel(130, 114, 0x2C2C2C);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // on DECK: its JOG DISPLAY row a cell to touch
     said.menu = .{ .tab = .deck };
@@ -337,7 +334,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(130, 114, 0x3C3C3C);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // The outgoing connection's NETWORK tab, then the navigator's second row selected.
     // The disk and controller publish independently, as they do in the program.
@@ -349,7 +346,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(600, 103, 0xFFB300);
     // FILES, its fifth row, a cell to touch: row 4 at y 208
     far.pixel(130, 210, 0x3C3C3C);
-    try step.caughtUp();
+    try far.caughtUp();
     // SYSTEM's PAIR: a pairing publication with no snapshot yet (a start pending or failed)
     // says NOT SERVING in dim ink, not WITH THE DESKTOP in the label's. The value's first
     // glyph's top-left stroke: the value starts at x 224 (the label's 12 characters of 8 from
@@ -359,12 +356,12 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(224, 118, 0x686868);
-    try step.caughtUp();
+    try far.caughtUp();
     pairing.publish(&.{});
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(224, 118, label);
-    try step.caughtUp();
+    try far.caughtUp();
     // MIXER's EQ CURVE, its fifth row: EQUALIZER in the label's ink, the E's top stroke, one
     // in from where the value starts, on the third row of its text 4 under the row's top
     said.menu = .{ .tab = .mixer };
@@ -375,7 +372,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     const value_x: u16 = @intCast(@as(i32, eq.x) + deck.config.screen.menu_label_chars * deck.scene.face.advance + 1);
     const value_y: u16 = @intCast(@as(i32, eq.y) + 6);
     far.pixel(value_x, value_y, label);
-    try step.caughtUp();
+    try far.caughtUp();
     var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .place = .peer, .path = .of("DESKTOP/library/audio"), .count = 2 };
     file_page.rows[0] = .{ .name = .of("FIRST.WAV"), .directory = false };
     file_page.rows[1] = .{ .name = .of("CHOSEN.WAV"), .directory = false };
@@ -388,13 +385,13 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // foot is its cell's grey
     far.pixel(129, 214, 0xFFB300);
     far.pixel(129, 174, 0x3C3C3C);
-    try step.caughtUp();
+    try far.caughtUp();
     file_page.generation += 1;
     browser.publish(&file_page);
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(129, 214, 0x3C3C3C);
-    try step.caughtUp();
+    try far.caughtUp();
     said.browser = null;
 
     // closed: the decks' view again
@@ -403,7 +400,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(122, 300, 0x101010);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // a pairing code standing, as the deck-net thread says it: its box across both decks
     // under the bands, the first figure an eight, its top stroke lit; the second a one, its
@@ -417,14 +414,14 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(332, 210, 0xE0E0E0);
     far.pixel(310, 198, 0x2C2C2C);
     far.pixel(322, 334, 0x3C3C3C);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // no code, and none ended: no box, the decks' view under it again
     pairing.publish(&.{});
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(162, 158, 0x101010);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // the stop's dark step: the ground alone, where the band was, and once it is shown no
     // frame more
@@ -437,7 +434,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     const asleep_at = frames();
     far.picture();
     far.pixel(300, 50, 0x101010);
-    try step.caughtUp();
+    try far.caughtUp();
     far.sleepMs(500);
     try testing.expectEqual(asleep_at, frames());
 

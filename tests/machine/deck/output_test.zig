@@ -237,7 +237,7 @@ test "a link whose clock is held is a stream the driver suspends; prepared once 
     try testing.expectEqual(deck.audio.pcm.State.suspended, (try statusOf(&out)).state);
     // the clock back: prepared, the stream takes blocks again and is heard
     far.soundClock(.left, .run);
-    try far.Step.once();
+    try far.caughtUp();
     try testing.expectEqual(Output.Said.done, out.prepare());
     try far.soundTake(.left);
     _ = try play(&out, 1000, clean_run, 4 * second, .play_on);

@@ -64,12 +64,11 @@ fn jogPlay(link: board.links.Id, down: bool) void {
 
 /// PLAY pressed and let go at the deck's jog: up first, so that the press is an edge and not
 /// a key found down at the link's first reply.
-fn pressPlay(link: board.links.Id) void {
-    jogPlay(link, false);
-    far.sleepMs(30);
-    jogPlay(link, true);
-    far.sleepMs(30);
-    jogPlay(link, false);
+fn pressPlay(link: board.links.Id) !void {
+    for ([_]bool{ false, true, false }) |down| {
+        jogPlay(link, down);
+        try far.replied(link);
+    }
 }
 
 /// The jog's link of a deck.
@@ -103,7 +102,7 @@ const Running = struct {
         // the jog's far end from a known reply, untouched at count 1000, before the deck opens
         // it: what an earlier binary left there is not this case's
         jogPlay(jogOf(which), false);
-        far.sleepMs(30);
+        try far.replied(jogOf(which));
         self.cache.init(&memory[@backingInt(which)]);
         self.thread.init(which, &self.shared, &self.cache, &self.marks);
         try self.thread.start();
@@ -156,7 +155,7 @@ const Running = struct {
 
     /// PLAY pressed at the deck's jog.
     fn play(self: *Running) void {
-        pressPlay(jogOf(self.which));
+        try pressPlay(jogOf(self.which));
     }
 
     /// The tempo slider read where it asks `ppm` over the range a deck begins at, a tenth,

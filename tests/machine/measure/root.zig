@@ -38,18 +38,19 @@ fn jogPlay(link: board.links.Id, down: bool) void {
 }
 
 /// PLAY pressed once on each deck's jog: up first, so that the press is an edge.
-fn pressBoth() void {
+fn pressBoth() !void {
     for ([_]bool{ false, true, false }) |down| {
         jogPlay(.jog_l, down);
         jogPlay(.jog_r, down);
-        far.sleepMs(30);
+        try far.replied(.jog_l);
+        try far.replied(.jog_r);
     }
 }
 
 /// The program run with these arguments, its lines read through a pipe and said on the
 /// console, PLAY pressed at each line asking for it; how it ended, or null when it was still
 /// running at the limit, and was ended.
-fn ran(argv: [*:null]const ?[*:0]const u8) ?os.process.Ended.How {
+fn ran(argv: [*:null]const ?[*:0]const u8) !?os.process.Ended.How {
     var fds: [2]i32 = undefined;
     std.debug.assert(!os.sys.failed(linux.pipe2(&fds, .{ .CLOEXEC = true })));
     const pid = linux.fork();
@@ -65,6 +66,7 @@ fn ran(argv: [*:null]const ?[*:0]const u8) ?os.process.Ended.How {
     }
     os.sys.close(fds[1]);
     defer os.sys.close(fds[0]);
+    errdefer _ = os.process.signal(@intCast(pid), .KILL);
     // the case's end never waits on the program
     const nonblock: u32 = @bitCast(linux.O{ .NONBLOCK = true });
     _ = linux.fcntl(fds[0], linux.F.SETFL, linux.fcntl(fds[0], linux.F.GETFL, 0) | nonblock);
@@ -82,7 +84,7 @@ fn ran(argv: [*:null]const ?[*:0]const u8) ?os.process.Ended.How {
                 }
                 _ = os.sys.write(2, line[0..held]);
                 _ = os.sys.write(2, "\n");
-                if (std.mem.indexOf(u8, line[0..held], asks) != null) pressBoth();
+                if (std.mem.indexOf(u8, line[0..held], asks) != null) try pressBoth();
                 held = 0;
             },
             .err => {},
@@ -99,11 +101,11 @@ fn ran(argv: [*:null]const ?[*:0]const u8) ?os.process.Ended.How {
 test "the measuring program runs whole on the deck's build: its thread placed, every reading made, status 0" {
     // the blocks a reading are whoever runs it's to say: 2,000 and more at the unit; few
     // here, where a time means nothing and every second is the emulator's
-    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 0 }), ran(&[_:null]?[*:0]const u8{ program, "40" }));
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 0 }), try ran(&[_:null]?[*:0]const u8{ program, "40" }));
 }
 
 test "not told how many blocks to read, it says how it is run and ends with status 2" {
-    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 2 }), ran(&[_:null]?[*:0]const u8{program}));
-    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 2 }), ran(&[_:null]?[*:0]const u8{ program, "0" }));
-    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 2 }), ran(&[_:null]?[*:0]const u8{ program, "many" }));
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 2 }), try ran(&[_:null]?[*:0]const u8{program}));
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 2 }), try ran(&[_:null]?[*:0]const u8{ program, "0" }));
+    try testing.expectEqual(@as(?os.process.Ended.How, .{ .exited = 2 }), try ran(&[_:null]?[*:0]const u8{ program, "many" }));
 }

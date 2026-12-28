@@ -121,12 +121,11 @@ fn jogPlay(link: board.links.Id, down: bool) void {
 
 /// PLAY pressed and let go at the deck's jog: up first, so that the press is an edge and not
 /// a key found down at the link's first reply.
-fn pressPlay(link: board.links.Id) void {
-    jogPlay(link, false);
-    far.sleepMs(30);
-    jogPlay(link, true);
-    far.sleepMs(30);
-    jogPlay(link, false);
+fn pressPlay(link: board.links.Id) !void {
+    for ([_]bool{ false, true, false }) |down| {
+        jogPlay(link, down);
+        try far.replied(link);
+    }
 }
 
 /// `deck_of`'s jog's display opened, write-only, and written its first frame with nothing
@@ -172,8 +171,8 @@ const Deck = struct {
     }
 
     /// PLAY pressed at the left deck's jog.
-    fn play(_: *Deck) void {
-        pressPlay(.jog_l);
+    fn play(_: *Deck) !void {
+        try pressPlay(.jog_l);
     }
 
     /// The tempo slider read where it asks `ppm` over the range a deck begins at, a tenth,
@@ -292,7 +291,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     var display = try show(.left);
     defer display.close();
     jogPlay(.jog_l, false);
-    far.sleepMs(30);
+    try far.replied(.jog_l);
     left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
     try left.start();
     var deck_going = true;
@@ -320,7 +319,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
 
     var d: Deck = .{};
     try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
-    d.play();
+    try d.play();
     try d.until(playing, "that it was playing");
     // past the pages it was ready on: heard at the tone's own pitch
     try d.until(pastReady, "that it had played past the pages its track was ready on");
@@ -334,7 +333,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     try testing.expectEqual(@as(i32, 80_000), d.report.view.tempo);
     try far.soundTone(.left, judged_frames, heard(80_000));
     // PLAY again: paused, silent
-    d.play();
+    try d.play();
     try d.until(stopped, "that it had stopped");
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .stopped);
@@ -551,7 +550,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     var display = try show(.left);
     defer display.close();
     jogPlay(.jog_l, false);
-    far.sleepMs(30);
+    try far.replied(.jog_l);
     left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
     try left.start();
     var deck_going = true;
@@ -583,7 +582,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
 
     // playing from the track's start, the cue's pad pressed: the deck is at the point ten
     // seconds in and plays on from it, the cue point moved there, heard at the tone's pitch
-    d.play();
+    try d.play();
     try d.until(playing, "that it was playing");
     try testing.expect(d.report.view.at.frame < cue_frame);
     try d.send(.{ .pad = cue_pad });

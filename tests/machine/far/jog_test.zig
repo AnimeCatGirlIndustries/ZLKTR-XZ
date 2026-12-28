@@ -232,7 +232,7 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     // reply, whose touch is a level and not an edge; then a hand on it
     var platter: jog_far.Platter = .{ .count = 0xff00 };
     platter.send(.jog_l);
-    far.sleepMs(30);
+    try far.replied(.jog_l);
     platter.touched = true;
     platter.send(.jog_l);
     try running.until(held, "the platter held");
@@ -352,7 +352,7 @@ test "let go on a stopped deck, at several speeds either way and however its rep
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 30_000 };
     platter.send(.jog_l);
-    far.sleepMs(30);
+    try far.replied(.jog_l);
     var failed = false;
     for (coasts) |coast| {
         // a hand on the platter at rest: held where the deck is
@@ -410,7 +410,7 @@ test "a platter under the hand stopped dead from 5.6 times the record's speed: t
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 4000 };
     platter.send(.jog_l);
-    far.sleepMs(30);
+    try far.replied(.jog_l);
     platter.touched = true;
     platter.send(.jog_l);
     try running.until(held, "the platter held");
@@ -457,7 +457,7 @@ test "a hold whose jog's link drops and comes back with the hand still on the pl
     defer running.stop();
     var platter: jog_far.Platter = .{ .count = 2000 };
     platter.send(.jog_l);
-    far.sleepMs(30);
+    try far.replied(.jog_l);
     platter.touched = true;
     platter.send(.jog_l);
     try running.until(held, "the platter held");
@@ -496,13 +496,13 @@ test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pres
     for ([_]bool{ false, true, false }) |down| {
         platter.play = down;
         platter.send(.jog_l);
-        far.sleepMs(30);
+        try far.replied(.jog_l);
     }
     try running.until(playing, "playing after PLAY");
     for ([_]bool{ true, false }) |down| {
         platter.play = down;
         platter.send(.jog_l);
-        far.sleepMs(30);
+        try far.replied(.jog_l);
     }
     try running.until(stopped, "stopped after PLAY again");
 }
@@ -545,7 +545,7 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
     for ([_]bool{ false, true }) |down| {
         platter.cue = down;
         platter.send(.jog_l);
-        far.sleepMs(30);
+        try far.replied(.jog_l);
     }
     try running.until(soundingFromCue, "sounding from its cue point while CUE is held");
     // let go: back on the cue point, stopped
@@ -559,13 +559,13 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
     for ([_]bool{ true, false }) |down| {
         platter.play = down;
         platter.send(.jog_l);
-        far.sleepMs(30);
+        try far.replied(.jog_l);
     }
     try running.until(playingPastCue, "playing, past its cue point");
     for ([_]bool{ true, false }) |down| {
         platter.play = down;
         platter.send(.jog_l);
-        far.sleepMs(30);
+        try far.replied(.jog_l);
     }
     try running.until(stoppedOffCue, "stopped by PLAY, off its cue point");
     // CUE there moves the cue point to where the deck stands, and nothing sounds
@@ -573,7 +573,7 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
     for ([_]bool{ true, false }) |down| {
         platter.cue = down;
         platter.send(.jog_l);
-        far.sleepMs(30);
+        try far.replied(.jog_l);
     }
     try running.until(onCueMoved, "its cue point where it stood");
     try testing.expectEqual(stood, @as(i64, running.report.view.cue));
@@ -582,7 +582,7 @@ test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from 
     for ([_]bool{ true, false }) |down| {
         platter.play = down;
         platter.send(.jog_l);
-        far.sleepMs(30);
+        try far.replied(.jog_l);
     }
     try running.until(playingPastCue, "playing again, past the cue point it set");
     platter.cue = true;
@@ -602,7 +602,7 @@ test "the jog's link lost while CUE is held is CUE let go: the deck is back on i
     for ([_]bool{ false, true }) |down| {
         platter.cue = down;
         platter.send(.jog_l);
-        far.sleepMs(30);
+        try far.replied(.jog_l);
     }
     try running.until(soundingFromCue, "sounding from its cue point while CUE is held");
     const opens = running.counts.jog_opens;
@@ -707,7 +707,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     // untouched first: the link's first reply's touch is a level and not an edge
     var platter: jog_far.Platter = .{ .count = 500 };
     platter.send(.jog_l);
-    far.sleepMs(30);
+    try far.replied(.jog_l);
     platter.touched = true;
     for (0..10) |_| {
         platter.turn(20, jog_far.rate(20, 20));

@@ -9,9 +9,7 @@ const board = @import("board");
 
 const linux = std.os.linux;
 
-/// How a case keeps in step with the runner: it returns when the runner has done what was
-/// asked before it.
-pub const Step = @import("step.zig");
+const ack = @import("ack.zig");
 
 fn say(comptime format: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;
@@ -23,6 +21,24 @@ fn say(comptime format: []const u8, args: anytype) void {
 /// is gated.
 pub fn reply(link: board.links.Id, frame: []const u8) void {
     say("reply {s} {x}", .{ board.links.of(link).label, frame });
+}
+
+/// Returns when the runner has done everything asked before this: a picture taken, a take
+/// begun, a clock held. The runner acts in the order it is asked, so no case waits a length
+/// of time for it.
+pub fn caughtUp() !void {
+    const number = try ack.next();
+    say("step {d}", .{number});
+    try ack.done(number);
+}
+
+/// The same, and every reply asked of `link` so far has gone over the link: what is left is
+/// what the kernel and the program do with it. A gated link moves only when the guest uses
+/// it, and a jog answers only once a frame has been written it: without that this fails.
+pub fn replied(link: board.links.Id) !void {
+    const number = try ack.next();
+    say("step {d} {s}", .{ number, board.links.of(link).label });
+    try ack.done(number);
 }
 
 /// The run fails unless `link` has been sent `frame` by its end.
@@ -109,20 +125,19 @@ const link_has_it_ms = 100;
 /// take began fails it only while less of the old tone was taken than the take is to hold:
 /// 2,205 frames are 50 ms, so with a prompt runner a jump some 100 to 150 ms late fails and
 /// one later still is not told, and a later runner tells only of a jump later by as much.
-/// Returns once the runner has begun it, which a touch on the panel's middle says
-/// (`Step.once`; so do the ends below): a case whose program reads the panel is not to use
-/// these. A take begins where the far end's clock is when the runner acts, however late.
+/// Returns once the runner has begun it, and the ends below once it has ended it (`caughtUp`).
+/// A take begins where the far end's clock is when the runner acts, however late.
 pub fn soundTake(deck: board.Deck) !void {
     sleepMs(link_has_it_ms);
     say("sound take {d}", .{soundLink(deck)});
-    try Step.once();
+    try caughtUp();
 }
 
 /// The take ends here: the run fails unless it holds at least `frames` frames and every
 /// word of it is 0.
 pub fn soundSilence(deck: board.Deck, frames: u32) !void {
     say("sound silence {d} {d}", .{ soundLink(deck), frames });
-    try Step.once();
+    try caughtUp();
 }
 
 /// A tone a take is to be: its pitch at 44,100 frames a second and how far from it a
@@ -140,7 +155,7 @@ pub const Tone = struct {
 /// underrun breaks a take into stretches and fails nothing by itself.
 pub fn soundTone(deck: board.Deck, frames: u32, tone: Tone) !void {
     say("sound tone {d} {d} {d} {d} {d} {d}", .{ soundLink(deck), frames, tone.millihertz, tone.within, tone.low, tone.high });
-    try Step.once();
+    try caughtUp();
 }
 
 /// How long after a flip's event the panel has the frame it was for, whichever way the event

@@ -11,7 +11,6 @@ const os = @import("os");
 const deck = @import("deck");
 const draw = @import("zlktr_core").draw;
 const far = @import("far");
-const Step = far.Step;
 
 const linux = std.os.linux;
 const testing = std.testing;
@@ -56,8 +55,6 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     try testing.expectEqual(@as(u32, 9), display.frames);
 
     // the last frame, as the panel has it: the scene's own inks, each its colour
-    var step = try Step.open();
-    defer step.close();
     const background = 0x101010;
     const column = 0x202020;
     const label = 0xE0E0E0;
@@ -83,5 +80,5 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     // emulator's stand-in drew for neither until its QEMU 096b226d44b0: drawn once, in the
     // band's colour
     for ([_][2]u16{ .{ 397, 0 }, .{ 392, 1 }, .{ 387, 2 }, .{ 382, 3 }, .{ 377, 4 }, .{ 677, 0 }, .{ 657, 4 } }) |at| far.pixel(at[0], at[1], column);
-    try step.caughtUp();
+    try far.caughtUp();
 }

@@ -28,7 +28,6 @@ const linux = std.os.linux;
 const testing = std.testing;
 const Display = deck.display.xdj_xz.Display;
 const Colour = deck.core.units.Colour;
-const Step = far.Step;
 
 /// The inks of these cases: black, red, green, white.
 const black: draw.Ink = 0;
@@ -85,8 +84,6 @@ fn pictureOf(display: *Display, list: *const List, waves: []const draw.wave.Sour
 }
 
 test "a picture of each thing a list asks for holds what the list says" {
-    var step = try Step.open();
-    defer step.close();
     var display: Display = undefined;
     try display.open(&face, page, &colours);
     defer display.close();
@@ -97,7 +94,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     try display.show(&list, &.{});
     far.picture();
     for ([_][2]u16{ .{ 0, 0 }, .{ 799, 0 }, .{ 0, 479 }, .{ 799, 479 }, .{ 400, 240 } }) |at| far.pixel(at[0], at[1], rgb[red]);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // a fill is its rectangle and nothing outside it: every corner, and the pixel past each
     list.reset();
@@ -106,7 +103,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     try pictureOf(&display, &list, &.{});
     for ([_][2]u16{ .{ 100, 50 }, .{ 299, 50 }, .{ 100, 149 }, .{ 299, 149 }, .{ 200, 100 } }) |at| far.pixel(at[0], at[1], rgb[green]);
     for ([_][2]u16{ .{ 99, 50 }, .{ 100, 49 }, .{ 300, 50 }, .{ 299, 49 }, .{ 99, 149 }, .{ 100, 150 }, .{ 300, 149 }, .{ 299, 150 } }) |at| far.pixel(at[0], at[1], rgb[black]);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // commands are drawn in the list's order: what comes later lies over what came before,
     // whatever their inks, and a fill off the picture's edge is the part that is on it
@@ -125,7 +122,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     far.pixel(49, 479, rgb[white]);
     far.pixel(50, 479, rgb[black]);
     far.pixel(0, 399, rgb[black]);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // a glyph is its own bitmap at its place, in the command's ink: a covered pixel the
     // ink, an uncovered one what was there. `L` at 200, 300 and `B` six pixels on
@@ -140,7 +137,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     for ([_][2]u16{ .{ 204, 300 }, .{ 205, 303 }, .{ 199, 300 }, .{ 200, 299 }, .{ 200, 304 }, .{ 210, 300 }, .{ 206, 304 } }) |at| far.pixel(at[0], at[1], rgb[black]);
     // B: every pixel of its four by four, from 206
     for ([_][2]u16{ .{ 206, 300 }, .{ 209, 300 }, .{ 206, 303 }, .{ 209, 303 }, .{ 207, 301 } }) |at| far.pixel(at[0], at[1], rgb[white]);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // a part of a cover. What it leaves is the core's own rounding, as the emulator's model
     // gives it, fitted to the unit on probe cases: the shaded source
@@ -164,7 +161,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     far.pixel(125, 425, 0xFF7F7F);
     far.pixel(149, 449, 0xFF7F7F);
     far.pixel(150, 449, rgb[black]);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // a whole track down a strip of 20 by 8, a column a row: each row's bar as wide as its
     // peak about the strip's middle, at its cover; the rows past those made, a faint band
@@ -203,7 +200,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     far.pixel(319, 107, 0x303030);
     // under the strip, untouched
     far.pixel(310, 108, rgb[black]);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // a track's rows scrolling down a strip of 20 by 8, time running up: the playhead's row,
     // row 4, on the strip's row 104, so row 8 is at its top and row 1 at its foot. Of a
@@ -239,7 +236,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     far.pixel(499, 104, rgb[black]);
     far.pixel(520, 100, rgb[black]);
     far.pixel(510, 108, rgb[black]);
-    try step.caughtUp();
+    try far.caughtUp();
 
     // the same strip as the playhead moves across the end of the display's ring of rows
     // (it keeps the track's row r at its texel row r modulo 512): rows from 500 alternate a
@@ -262,7 +259,7 @@ test "a picture of each thing a list asks for holds what the list says" {
             const row = foot + 7 - @as(u32, @intCast(k));
             far.pixel(510, @intCast(200 + k), if (row % 2 == 0) rgb[white] else rgb[black]);
         }
-        try step.caughtUp();
+        try far.caughtUp();
     }
 }
 
