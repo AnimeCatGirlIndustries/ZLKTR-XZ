@@ -241,7 +241,7 @@ owner: machine.Machine = .{},
 /// The draw thread's published state, for the screen's step.
 screen: *rt.Published(Draw.Said),
 /// What it last said whole: whether it has shown a frame, and whether the panel is dark. One
-/// that cannot be read whole this time leaves it as it was.
+/// that cannot be read whole this time leaves it as it was, but that a frame was shown.
 screen_seen: struct { shown: bool = false, dark: bool = false } = .{},
 /// The utility plan's: `dev` on the kernel's command line, so `/run/deck.machine` is read.
 dev: bool = false,
@@ -664,7 +664,12 @@ pub fn look(self: *Controls) void {
     // what the driver holds of the outputs call: the frame carried, and the release asked
     const held = if (power.isOpen()) power.outputsState() else null;
     var drawn: Draw.Said = undefined;
-    if (self.screen.read(&drawn) != null) self.screen_seen = .{ .shown = drawn.frames > 0, .dark = drawn.dark };
+    if (self.screen.read(&drawn) != null) {
+        self.screen_seen = .{ .shown = drawn.frames > 0, .dark = drawn.dark };
+    } else if (self.screen.generation() != 0) {
+        // its first word comes once a frame was shown, whole yet or not
+        self.screen_seen.shown = true;
+    }
     // every jog whose node is open written a dark frame, as the stop's dark step asks
     var jogs_dark = true;
     for (self.jogs, std.enums.values(board.Deck)) |j, deck| {

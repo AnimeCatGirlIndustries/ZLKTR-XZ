@@ -422,10 +422,14 @@ test "the stop goes on waiting for the panel to be dark over a look that meets t
     var made: Made = .{};
     try made.begin();
     defer made.end();
-    made.screen.publish(&.{ .frames = 3 });
-    made.controls.look();
     made.controls.owner.state = .stopping;
     made.controls.owner.stop_step = .dark;
+    // the thread's first word, met while it is written: a frame has been shown by then
+    made.screen.gen.close();
+    made.controls.look();
+    try testing.expectEqual(.dark, made.controls.owner.stop_step);
+    made.screen.gen.open();
+    made.screen.publish(&.{ .frames = 3 });
     made.controls.look();
     try testing.expectEqual(.dark, made.controls.owner.stop_step);
     // a write begun and not ended: nothing can be read, which is not a panel that showed nothing
