@@ -30,8 +30,8 @@ pub const Made = struct {
     browser: rt.Published(deck.disk.browser.View) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
-    /// The draw thread's state as the machine reads it: never published, as no draw thread
-    /// runs here, so the stop has no screen to darken.
+    /// The draw thread's state as the machine reads it: no draw thread runs here, so there is
+    /// no screen for the stop to darken but in the case that publishes one.
     screen: rt.Published(deck.threads.Draw.Said) = .{},
     controls: Controls = undefined,
 
@@ -416,4 +416,24 @@ test "TEMPO RANGE's change is kept as its deck reports it, the left deck's and t
     try testing.expect(made.shared.preferences.generation() != before);
     try testing.expect(made.shared.preferences.read(&held) != null);
     try testing.expectEqual([board.decks]u8{ 2, 0 }, held.tempo_range);
+}
+
+test "the stop goes on waiting for the panel to be dark over a look that meets the draw thread's write" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    made.screen.publish(&.{ .frames = 3 });
+    made.controls.look();
+    made.controls.owner.state = .stopping;
+    made.controls.owner.stop_step = .dark;
+    made.controls.look();
+    try testing.expectEqual(.dark, made.controls.owner.stop_step);
+    // a write begun and not ended: nothing can be read, which is not a panel that showed nothing
+    made.screen.gen.close();
+    made.controls.look();
+    try testing.expectEqual(.dark, made.controls.owner.stop_step);
+    made.screen.gen.open();
+    made.screen.publish(&.{ .frames = 4, .dark = true });
+    made.controls.look();
+    try testing.expectEqual(.off, made.controls.owner.state);
 }

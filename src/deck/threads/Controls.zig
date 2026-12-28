@@ -240,6 +240,9 @@ state: step.State = .{},
 owner: machine.Machine = .{},
 /// The draw thread's published state, for the screen's step.
 screen: *rt.Published(Draw.Said),
+/// What it last said whole: whether it has shown a frame, and whether the panel is dark. One
+/// that cannot be read whole this time leaves it as it was.
+screen_seen: struct { shown: bool = false, dark: bool = false } = .{},
 /// The utility plan's: `dev` on the kernel's command line, so `/run/deck.machine` is read.
 dev: bool = false,
 /// When `/run/deck.machine` was last read.
@@ -660,13 +663,8 @@ pub fn look(self: *Controls) void {
     const power = &self.links[@backingInt(board.links.Id.power)];
     // what the driver holds of the outputs call: the frame carried, and the release asked
     const held = if (power.isOpen()) power.outputsState() else null;
-    var shown = false;
-    var screen_dark = false;
     var drawn: Draw.Said = undefined;
-    if (self.screen.read(&drawn) != null) {
-        shown = drawn.frames > 0;
-        screen_dark = drawn.dark;
-    }
+    if (self.screen.read(&drawn) != null) self.screen_seen = .{ .shown = drawn.frames > 0, .dark = drawn.dark };
     // every jog whose node is open written a dark frame, as the stop's dark step asks
     var jogs_dark = true;
     for (self.jogs, std.enums.values(board.Deck)) |j, deck| {
@@ -679,8 +677,8 @@ pub fn look(self: *Controls) void {
         .mute_open = if (held) |o| o.mute_open else false,
         .mixer_gone = self.links[@backingInt(board.links.Id.mixer)].goneOut(),
         .decks = self.decks_seen,
-        .screen_shown = shown,
-        .screen_dark = screen_dark,
+        .screen_shown = self.screen_seen.shown,
+        .screen_dark = self.screen_seen.dark,
         .jogs_dark = jogs_dark,
     } });
 }
