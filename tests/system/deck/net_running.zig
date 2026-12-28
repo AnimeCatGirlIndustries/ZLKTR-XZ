@@ -39,6 +39,12 @@ pub const Running = struct {
         os.sys.signal(self.shared.wake);
     }
 
+    /// The key a pairing gave, once its end has been read as published. No pairing may be under
+    /// way: the thread writes the table then.
+    pub fn keyFor(self: *const Running, uid: Uid) ?deck.core.ninep.pairing.Key {
+        return self.thread.host.pairs.keyFor(uid);
+    }
+
     /// What the screen would draw, once the thread has published something matching `want`.
     pub fn awaitPairing(self: *Running, want: *const fn (Pairing) bool) !Pairing {
         const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;

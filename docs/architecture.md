@@ -401,7 +401,7 @@ build looks before Alpine's mirror: a pin goes on working after the mirror drops
 | `zig build check`, `fmt` | the same with nothing installed; the sources' format checked |
 | `zig build run` | runs the deck program on the build machine |
 | `zig build deck`, `tools`, `probes`, `measure` | install the deck program's two builds; the supervisor and the recovery tools; the probe; the measuring program |
-| `zig build net-server` | installs the deck's 9P server as a program for the host: the umbrella runs the desktop's client against it (`tools/test desktop-deck`) |
+| `zig build net-server` | installs the deck's 9P server as a program for the host, which also reads from the desktop that paired with it: the umbrella runs the desktop against it (`tools/test desktop-deck`) |
 | `zig build test` | `test-pure` and `test-system` together |
 | `zig build test-deck` | every test, built for the deck, on the emulator |
 | `zig build root`, `system-volume`, `recovery-root` | make an image and its manifest; each has a `-publish` twin that copies it to a store under its SHA-256 |
