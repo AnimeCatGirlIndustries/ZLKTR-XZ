@@ -138,7 +138,7 @@ pub const Effect = union(enum) {
     /// Unmount it (`unmounted`). `gone`: its stick has been pulled, so it may be detached if
     /// it will not unmount.
     unmount: struct { gone: bool },
-    /// It came with no room to wait: it is never looked at, and somebody is to be told.
+    /// It came with no room to wait: it is not looked at unless it is said again.
     overlook: Name,
 };
 
@@ -724,6 +724,19 @@ test "events lost: a stick that would not unmount and is still in is not taken f
     try expectEvents(&.{ .{ .removed = sda1 }, .{ .added = sdb } }, told);
     try expectEffects(&.{}, d.on(told[0]));
     try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(told[1]));
+}
+
+test "a stick that would not unmount, four devices waiting: a fifth is overlooked and the unmount tried again, and the oldest that waits is next" {
+    var d = try presentDrive();
+    _ = d.on(.{ .removed = sda1 });
+    const waits = [_]Name{ Name.of("sdb").?, sdb1, Name.of("sdb2").?, Name.of("sdb3").? };
+    for (waits) |name| try expectEffects(&.{}, d.on(.{ .added = name }));
+    _ = d.on(.quiet);
+    try expectEffects(&.{}, d.on(.{ .unmounted = false }));
+    try testing.expectEqualStrings("sda1", d.state.stuck.slice());
+    const fifth = Name.of("sdb4").?;
+    try expectEffects(&.{ .{ .overlook = fifth }, .{ .unmount = .{ .gone = true } } }, d.on(.{ .added = fifth }));
+    try expectEffects(&.{.{ .check = waits[0] }}, d.on(.{ .unmounted = true }));
 }
 
 test "events lost: as many devices as a look is given are all told, and those with no room to wait are each said" {

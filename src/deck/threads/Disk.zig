@@ -168,6 +168,10 @@ closing: [sockets]bool = @splat(false),
 owed: [sockets]?Mounter.Request = @splat(null),
 /// Asked of the helper and not yet answered, a socket each.
 asked: [sockets]bool = @splat(false),
+/// The stick in each socket has had a device overlooked, and the log said so: once a stick.
+overlooked: [sockets]bool = @splat(false),
+/// A device with a name the kernel does not give was met, and the log said so: once.
+nameless_said: bool = false,
 /// Device events were lost and the sockets are still to be looked at afresh: set at the
 /// loss, and kept while the devices there cannot be listed whole.
 look_owed: bool = false,
@@ -731,7 +735,7 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
         if (!std.mem.eql(u8, event.subsystem, "block")) continue;
         const socket = board.usb.socketOf(event.devpath) orelse continue;
         const device = volume.Name.of(event.devname) orelse {
-            nameless(socket);
+            if (event.action == .add or event.action == .change) self.nameless(socket);
             continue;
         };
         const happened: volume.Event = switch (event.action) {
@@ -803,7 +807,7 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
         const socket = board.usb.socketOf(device.devpath) orelse continue;
         const s = @backingInt(socket);
         const block = (volume.Name.of(device.name) orelse {
-            nameless(socket);
+            self.nameless(socket);
             continue;
         }).at(plugs[s]);
         // one the drive knows of was asked for by name
@@ -819,7 +823,7 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
             count[s] += 1;
         }
     }
-    if (left_out != 0) log.warn("{d} block devices beside those a look afresh holds were not looked at", .{left_out});
+    if (left_out != 0 and !self.look_failed) log.warn("{d} block devices beside those a look afresh holds were not looked at", .{left_out});
     self.look_owed = present.cutShort();
     if (self.look_owed and !self.look_failed) log.err("the block devices there were not all listed: looked at again until they are", .{});
     self.look_failed = self.look_owed;
@@ -841,7 +845,9 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
 }
 
 /// A block device whose name is empty or longer than the kernel gives any.
-fn nameless(socket: Socket) void {
+fn nameless(self: *Disk, socket: Socket) void {
+    if (self.nameless_said) return;
+    self.nameless_said = true;
     log.warn("USB {d}: a block device with a name the kernel does not give is passed over", .{socket.label()});
 }
 
@@ -866,12 +872,16 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
             self.closeRoot(socket);
             self.owed[s] = .{ .unmount = .{ .socket = socket, .gone = asked.gone } };
         },
-        .overlook => |device| log.warn("USB {d}: {s} is not looked at: {d} others there wait already", .{ socket.label(), device.slice(), volume.Drive.waiting_most }),
+        .overlook => |device| if (!self.overlooked[s]) {
+            self.overlooked[s] = true;
+            log.warn("USB {d}: {s} is not looked at, nor is any more there: {d} others wait already", .{ socket.label(), device.slice(), volume.Drive.waiting_most });
+        },
     };
     const state = &self.drives[s].state;
     self.say(socket);
     if (self.said[s] == std.meta.activeTag(state.*)) return;
     self.said[s] = std.meta.activeTag(state.*);
+    if (state.* == .absent) self.overlooked[s] = false;
     switch (state.*) {
         .present => |device| log.info("USB {d}: {s} is present", .{ socket.label(), device.slice() }),
         .refused => |refused| log.info("USB {d}: {s} is not a drive ({t})", .{ socket.label(), refused.name.slice(), refused.why }),
