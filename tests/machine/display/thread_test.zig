@@ -94,7 +94,7 @@ fn frames() u32 {
     return said.frames;
 }
 
-test "the draw thread: in place with its first frame shown, a frame each refresh from what the decks say, stopped when asked" {
+test "the draw thread: in place with its first frame shown, each frame begun before the refresh after the last was shown, from what the decks say, stopped when asked" {
     try os.sched.lockAllMemory();
 
     const left = lane.of(.left);
@@ -251,20 +251,6 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.pixel(270, 310, lane_ink);
     far.pixel(130, 200, overview_ink);
     far.pixel(270, 330, lane_ink);
-    try far.caughtUp();
-
-    // the deck playing, its lane scrolling: the display takes a flip at nearly every frame's
-    // end over two seconds, the panel's rate. A thread held to half the rate (the kernel's
-    // flip event a frame late, as one kernel had it) would be near five hundred thousandths.
-    // Judged on the host's clock with the links unheld (-Dcounted=false -Dlink-hold-us=0), on
-    // the development machine: 1000 thousandths in each of three runs. On the counted clock the
-    // rate moves with the host's load, and is said. On origin's runners, the links held, a frame's
-    // painting takes up to 17.6 ms against the 16.24 ms period, and they gave 528: there the
-    // runner says the rate and does not judge it
-    far.displayCount();
-    try far.caughtUp();
-    far.sleepMs(2000);
-    far.displayRate(800, 1000);
     try far.caughtUp();
 
     // the lane has committed another track and the next is not yet ready: the first is let
@@ -445,6 +431,12 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     try testing.expect(shared.said.read(&drawn) != null);
     try testing.expectEqual(@as(u32, 0), drawn.dropped);
     // each part of a frame was timed: something, and less than a second
-    for ([_]u32{ drawn.times.paint_us, drawn.times.submit_us, drawn.times.commit_us, drawn.times.shown_us }) |us| try testing.expect(us > 0 and us < std.time.us_per_s);
-    std.debug.print("the longest: painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us\n", .{ drawn.times.paint_us, drawn.times.submit_us, drawn.times.commit_us, drawn.times.shown_us });
+    const times = drawn.times;
+    std.debug.print("the longest: shown to the next begun {d} us, painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us\n", .{ times.begun_us, times.paint_us, times.submit_us, times.commit_us, times.shown_us });
+    for ([_]u32{ times.begun_us, times.paint_us, times.submit_us, times.commit_us, times.shown_us }) |us| try testing.expect(us > 0 and us < std.time.us_per_s);
+    // no refresh passed between a frame shown and the next one begun, at any frame of the run:
+    // a thread that lets one pass shows at best every second refresh a new frame, however
+    // soon its pictures are done. How long a picture takes is not judged here: the graphics
+    // cores work on the host's clock
+    try testing.expect(times.begun_us < drawn.refresh_us);
 }

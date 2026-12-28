@@ -133,13 +133,17 @@ for `missed` alone only once 64 more are counted since the last line
 10 to 90 s measured on the unit. So the log's `reads missed` may be up to 63 behind the
 count, at the program's end too; INFO does not show it.
 
-It keeps the panel's rate: a frame given at each frame's end, so the display takes a flip
-at nearly every one. The display area's case holds it to that on the emulator, by the
-display's own counts over two seconds of a playing deck (at least 800 flips a thousand
-frames), on a run on the host's clock with the links unheld (`-Dcounted=false
--Dlink-hold-us=0`). On any other run the rate is said and not judged: on the counted clock,
-the default, it moves with the host's load, and with the links held, as on `origin`'s
-runners, the machine cannot paint a frame inside a period.
+It keeps the panel's rate as far as its pictures are done in time. Two rules make that so,
+and the display area's cases hold them on the machine's own clock, whatever the host's load:
+
+| Rule | Held by |
+|---|---|
+| A frame is begun before the refresh after the one that showed the last. The time from a frame shown to the next begun, its longest in the run (`Display.Times.begun_us`), is under one period | the draw thread's case. A thread that lets a refresh pass shows at best every second one a new frame, however soon its pictures are done |
+| A picture done, its flip asked for, is shown at the first refresh after. One done in the last quarter of a period may be that refresh's or the next's | the frame's path, with a stream that draws nothing |
+
+How long a picture takes is not judged there: the graphics cores of the emulator's machine
+work on the host's clock. The rate is read on the unit, from `repeated` and the longest times
+of the program's `draw:` line.
 
 ## The frame
 

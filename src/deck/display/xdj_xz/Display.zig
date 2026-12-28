@@ -72,10 +72,12 @@ times: Times = .{},
 /// When the last frame's flip was asked for, on the monotonic clock.
 committed_ns: ?u64 = null,
 
-/// The parts of a frame, in microseconds, each the longest yet: the painter and its
+/// The parts of a frame, in microseconds, each the longest yet: from the refresh that showed
+/// the frame before to this one's painting begun, its list made; the painter and its
 /// encoding, the graphics core's submit call (measured at up to 15.2 ms on the
 /// unit), the flip's commit, and from the commit to the frame shown.
 pub const Times = struct {
+    begun_us: u32 = 0,
     paint_us: u32 = 0,
     submit_us: u32 = 0,
     commit_us: u32 = 0,
@@ -188,6 +190,7 @@ pub fn show(self: *Display, list: anytype, waves: []const draw_.wave.Source) Err
 /// frame before has been shown (`draw.pace`), so no flip is waiting.
 pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Source) Error!void {
     std.debug.assert(self.card.queued == null);
+    if (self.card.last_flip_ns) |last| Times.longest(&self.times.begun_us, last, os.sys.monotonicNs());
     const index = self.card.drawIndex();
     const fence = try self.submit(index, list, waves);
     defer os.sys.close(fence);
