@@ -56,7 +56,7 @@ left the mute open the driver says so from its binding (bit 3 warm, bit 2 open),
 `OUTPUTS_WAIT` 2: the thread that reads it holds the jogs and the mixer, which must not stop
 for it.
 
-The backlight: at the draw thread's first frame a level of 0, which a stop of the program before left, is given the tree's default (`config.display.backlight_default`); a level that lights is left as it is.
+The backlight: at the draw thread's first frame a level of 0, which a stop of the program before left, is given the default light, 89/248 of the greatest level the kernel says the backlight has (`max_brightness`; `config.display.backlight_default`): 89 on a tree of 248 levels, 23,517 on one of 65,531. A level that lights is left as it is. Nothing else sets a level but the stop, which writes 0: no key, slider or saved setting does.
 
 The streams are begun by the owner. A deck's thread opens its device and its jog and is
 `opened`: it writes nothing, so its stream has not begun, and it reads its jog

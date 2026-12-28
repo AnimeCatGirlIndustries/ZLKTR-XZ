@@ -126,9 +126,12 @@ pub const display = struct {
     /// The panel's backlight in the kernel's backlight class: its level, 0 dark (the kernel's
     /// tree, `pwm-backlight`).
     pub const backlight_path = "/sys/class/backlight/backlight/brightness";
-    /// The level given back at a wake when none was read before the light was put out: the
-    /// tree's default.
-    pub const backlight_default: u16 = 89;
+    /// The greatest level the kernel's tree gives the backlight. The light is the same share of
+    /// full at the same share of this, however many levels there are.
+    pub const backlight_max_path = "/sys/class/backlight/backlight/max_brightness";
+    /// The light a start gives a backlight it finds out, as a share of the greatest level: the
+    /// default the tree gives, 89 of its 248 levels.
+    pub const backlight_default = .{ .level = 89, .of = 248 };
     /// A choice: cards looked at for it, /dev/dri/card0 up.
     pub const max_cards = 8;
     /// A choice: what a card may list and still be read whole. The deck's has one connector,

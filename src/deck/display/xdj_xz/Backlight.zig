@@ -18,18 +18,39 @@ pub fn off(self: *Backlight) void {
 }
 
 /// The light lit at a start: a level of 0, which the last program's stop left,
-/// given the tree's default; a level that lights, or none to be read, left as it is.
+/// given the default share of the greatest level; a level that lights, or none to be read,
+/// left as it is.
 pub fn lit(self: *Backlight) void {
-    var text: [16]u8 = undefined;
-    const level = switch (os.sys.readFile(config.display.backlight_path, &text)) {
-        .whole => |w| std.fmt.parseInt(u16, std.mem.trim(u8, w, " \n"), 10) catch return,
-        else => return,
-    };
-    if (level == 0) self.set(config.display.backlight_default);
+    if ((read(config.display.backlight_path) orelse return) != 0) return;
+    const max = read(config.display.backlight_max_path) orelse return self.fault("does not say its greatest level");
+    self.set(defaultOf(max));
 }
 
-fn set(self: *Backlight, level: u16) void {
-    var text: [8]u8 = undefined;
+/// The level that is the default share of `max`, to the nearest, and never dark.
+fn defaultOf(max: u32) u32 {
+    const share = config.display.backlight_default;
+    return @max(1, @as(u32, @intCast((@as(u64, max) * share.level + share.of / 2) / share.of)));
+}
+
+test "the default light is the same share of the greatest level, however many levels there are" {
+    try std.testing.expectEqual(@as(u32, 89), defaultOf(248));
+    try std.testing.expectEqual(@as(u32, 23_517), defaultOf(65_531));
+    // too few levels for the share: the least that lights
+    try std.testing.expectEqual(@as(u32, 1), defaultOf(1));
+    try std.testing.expect(defaultOf(std.math.maxInt(u32)) < std.math.maxInt(u32));
+}
+
+/// A level as the kernel's file at `path` gives it.
+fn read(path: [*:0]const u8) ?u32 {
+    var text: [16]u8 = undefined;
+    return switch (os.sys.readFile(path, &text)) {
+        .whole => |w| std.fmt.parseInt(u32, std.mem.trim(u8, w, " \n"), 10) catch null,
+        else => null,
+    };
+}
+
+fn set(self: *Backlight, level: u32) void {
+    var text: [16]u8 = undefined;
     const bytes = std.fmt.bufPrint(&text, "{d}\n", .{level}) catch unreachable;
     const fd = os.sys.open(config.display.backlight_path, .{ .ACCMODE = .WRONLY }, 0) orelse return self.fault("cannot be opened");
     defer os.sys.close(fd);
