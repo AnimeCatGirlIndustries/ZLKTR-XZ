@@ -1,0 +1,5 @@
+#!/bin/sh
+# What the probe image (zbuild/probe.zig) has where the utility plan starts the deck program:
+# the hold the supervisor looks for before it starts the program again (its spec,
+# /run/deck.hold), so that a probe has the links and the watchdog is still kicked.
+: > /run/deck.hold

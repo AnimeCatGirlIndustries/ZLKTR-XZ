@@ -425,7 +425,7 @@ machine, one after another:
 6. The restart by SIGTERM, the switch never moved.
 7. The root: the utility root image, with an address by DHCP and questions asked over SSH.
 8. The recovery: the recovery root image on the kernel's `recovery` variant.
-9. The probe: the probe image on the `recovery` variant, the charting probe run in it.
+9. The probe: the probe image, its deck program held, the charting probe run in it.
 10. The release's volumes laid out, on the `recovery` variant.
 11. The release: the system volume as the root, on the kernel's `release` variant.
 

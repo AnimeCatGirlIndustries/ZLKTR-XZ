@@ -66,8 +66,8 @@
 //!               second copy as the controller asks it; the machine comes back in recovery,
 //!               and is then turned off at its switch. Made with the same key as the root's
 //!               start, and needing what that needs
-//!   the probe   the probe image (zbuild/probe.zig) on the kernel's `recovery` variant, with
-//!               no deck program: asked over SSH what runs, then the charting probe walked
+//!   the probe   the probe image (zbuild/probe.zig) on the kernel's `utility` variant, its
+//!               deck program held: asked over SSH what runs, then the charting probe walked
 //!               through a deck's lights, a jog's levels and the mixer's; then the switch off
 //!   the release two starts on one NAND chip file, kept between them: the recovery image lays
 //!               the `ubi` partition out on a blank chip and writes the system volume made
@@ -78,7 +78,7 @@
 //!               has `dev` (the owner's, while the deck is developed), so the supervisor
 //!               runs the utility plan: the release plan itself is not booted
 //!
-//! The recovery's and the probe's starts boot the kernel's `recovery` variant, the release's second its
+//! The recovery's starts boot the kernel's `recovery` variant, the release's second its
 //! `release` variant, and every other start its `utility` variant.
 //!
 //! It runs every time it is asked for, and says what it did in a line a start: a pass is
@@ -469,12 +469,12 @@ fn recoveryAsks(b: *std.Build) []const Asked {
     return b.allocator.dupe(Asked, &asks) catch @panic("OOM");
 }
 
-/// What the probe's machine is asked over SSH: no deck program and none of the recovery
-/// image's writers; each walk run to its end, every step said and its calls and writes
+/// What the probe's machine is asked over SSH: the deck program held and not running,
+/// none of the recovery image's writers there; each walk run to its end, every step said and its calls and writes
 /// taken. The lines come at once, so a step may be replaced before the link has carried it:
 /// that a step is what a link is sent is the far case's (tests/machine/far/chart_test.zig).
 const probe_asks = [_]Asked{
-    .{ .command = "pidof deck >/dev/null && echo 'a deck runs'; for f in usr/bin/deck " ++ recovery.block_write_path ++ " " ++ recovery.reboot_path ++ "; do test -e /$f && echo \"$f\"; done; for p in " ++ flash_programs ++ "; do test -e /usr/sbin/$p && echo \"$p\"; done; command -v links-chart", .says = "/usr/bin/links-chart" },
+    .{ .command = "for i in 1 2 3 4 5; do test -e /run/deck.hold && break; sleep 1; done; test -e /run/deck.hold && echo held; pidof deck >/dev/null && echo 'a deck runs'; for f in " ++ recovery.block_write_path ++ " " ++ recovery.reboot_path ++ "; do test -e /$f && echo \"$f\"; done; for p in " ++ flash_programs ++ "; do test -e /usr/sbin/$p && echo \"$p\"; done; command -v links-chart", .says = "held\n/usr/bin/links-chart" },
     // the next image is loaded from this one
     .{ .command = "kexec --version | awk '{ print $1 }'; cat /sys/kernel/kexec_loaded", .says = "kexec-tools\n0" },
     .{ .command = walked(":groups 1", 27), .says = "27 steps, ended, none refused" },
@@ -793,7 +793,7 @@ fn separate(run: *std.Build.Step.Run, groups: *usize) void {
     groups.* += 1;
 }
 
-/// The kernel's variant of every start but the recovery's, the probe's and the release's.
+/// The kernel's variant of every start but the recovery's and the release's.
 const utility = "utility";
 
 /// One start of the machine on a variant of the kernel and an initramfs: the arguments every

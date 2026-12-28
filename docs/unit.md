@@ -28,8 +28,8 @@ with `-Dcounted=false` on the host's clock, as a timed run that holds every plac
 below). The whole set is eleven starts:
 every test binary; the boot (the supervisor as the first program, with the deck program, to
 its switch-off) and the boot with a program that hangs; the restart by the switch, standby
-and the key's start, and the restart by SIGTERM; the root image; the recovery root image and
-the probe image, on the kernel's `recovery` variant; and the release's two, its volumes laid out on the
+and the key's start, and the restart by SIGTERM; the root image; the probe image; the recovery
+root image, on the kernel's `recovery` variant; and the release's two, its volumes laid out on the
 `recovery` variant and its boot on the `release` variant. The others are on the `utility`
 variant. An area named alone is its own start or starts: `drive`, `files` and `stream` are
 one binary each, so a change to storage is checked by the one that covers it and the three
@@ -223,9 +223,10 @@ are not evidence about the wheel.
 
 Which field lights what, and what each level looks like, with the charting probe alone on
 the unit. `zig build probe-root` makes the probe image (`zbuild/probe.zig`): the kernel's
-`recovery` variant, no deck program and none of the recovery image's writers. It is loaded
-by kexec as any image is, writes nothing that lasts, and ends with another load or a power
-cycle. The probe asks nothing of the analogue mute, never the jogs' or the mixer's standby,
+`utility` variant, with the deck program held from the start and none of the recovery image's
+writers. It is loaded by kexec as any image is and ends with another load or a power cycle.
+As the utility image does, it mounts the unit's `config` and `data` volumes where the flash
+has them; the probe writes to neither. The probe asks nothing of the analogue mute, never the jogs' or the mixer's standby,
 and puts the lights and levels back when it ends.
 
 In a shell on the unit, `links-chart | busybox tee /tmp/lights.log`. Each part is a command,

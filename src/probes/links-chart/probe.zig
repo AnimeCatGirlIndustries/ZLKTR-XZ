@@ -66,7 +66,7 @@ pub fn run(in: i32, out_fd: i32) void {
     var all: [links.count]Link = undefined;
     for (&all, links.table) |*link, of| {
         link.* = .init(of.id, .read_write);
-        const opened = link.open();
+        const opened = openWithin(link);
         // the mixer is sent its frame from the open, so that a reply is asked for, and the
         // jogs theirs, so that nothing a program left on them is taken for a step's
         if (opened) switch (of.id) {
@@ -171,6 +171,24 @@ fn light(out: Out, all: *[links.count]Link, before: *const lights.Held, held: *c
     if (before.mixer != held.mixer) level(out, &all[@backingInt(links.Id.mixer)], &lights.mixerFrame(held.mixer));
 }
 
+/// How long a link that does not open is tried again: a probe that has just ended holds its
+/// nodes a moment longer, by the polls of its ring, which the kernel lets go after it.
+const open_within_ms = 1000;
+
+fn openWithin(link: *Link) bool {
+    const limit = os.sys.monotonicNs() + open_within_ms * std.time.ns_per_ms;
+    while (!link.open()) {
+        if (os.sys.monotonicNs() > limit) return false;
+        aMoment();
+    }
+    return true;
+}
+
+fn aMoment() void {
+    const moment: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+    _ = linux.nanosleep(&moment, null);
+}
+
 /// How long a frame may wait for the one written before it to go out: some transfers of the
 /// slowest link.
 const write_within_ms = 500;
@@ -182,8 +200,7 @@ fn level(out: Out, link: *Link, frame: []const u8) void {
         .wrote => return,
         .busy => {
             if (os.sys.monotonicNs() > limit) return out.print("links-chart: {s}: the level was not set (the frame before it never went out)\n", .{links.of(link.reader.link).label});
-            const moment: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-            _ = linux.nanosleep(&moment, null);
+            aMoment();
         },
         .failed => |e| return out.print("links-chart: {s}: the level was not set ({t})\n", .{ links.of(link.reader.link).label, e }),
     };
