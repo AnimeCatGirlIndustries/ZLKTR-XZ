@@ -90,6 +90,6 @@ fn entryOf(fd: i32, name: [:0]const u8) ?core.listing.Entry {
         .name = name,
         .directory = directory,
         .bytes = if (directory) 0 else facts.size,
-        .version = @truncate(@as(u64, @bitCast(facts.mtime.sec))),
+        .version = op.versionOf(facts.mtime.sec),
     };
 }

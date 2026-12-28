@@ -472,7 +472,12 @@ A message takes the first row's place, dim, and no rows are drawn:
 | Message | When |
 |---|---|
 | `READING FILES` | a request is on its way, or the page is being read |
-| `CANNOT READ - REFRESH TO RETRY` | the read failed |
+| `NO LONGER THERE - CHECK THE DRIVE OR THE DESKTOP` | the read failed: `gone` |
+| `NO ANSWER IN TIME - PRESS REFRESH TO TRY AGAIN` | `late` |
+| `FOLDER NOT FOUND - PRESS UP` | `not_found` |
+| `NOT A FOLDER - PRESS UP` | `not_a_file` |
+| `FOLDER CANNOT BE OPENED - PRESS REFRESH OR UP` | `refused` |
+| `READ FAILED - PRESS REFRESH TO TRY AGAIN` | `failing` |
 | `EMPTY FOLDER` | the page is ready and holds nothing |
 
 | Control | Does |

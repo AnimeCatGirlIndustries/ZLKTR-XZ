@@ -107,7 +107,9 @@ pub fn browserPage(view: *const listing.View, into: *BrowserRows) scene.browser.
     return .{
         .generation = view.generation,
         .state = switch (view.state) {
-            inline else => |state| @field(scene.browser.Page.State, @tagName(state)),
+            .reading => .reading,
+            .ready => .ready,
+            .failed => .{ .failed = view.fault.? },
         },
         .path = if (view.place == null) null else view.path.slice(),
         .up = view.up,
@@ -666,6 +668,10 @@ test "the browser's first page names each source and what it is; a folder's rows
     page = browserPage(&folder, &rows);
     try testing.expectEqualStrings("DESKTOP/lib", page.path.?);
     try testing.expectEqual(scene.browser.Page.State.reading, page.state);
+    folder.state = .failed;
+    folder.fault = .late;
+    page = browserPage(&folder, &rows);
+    try testing.expectEqual(scene.browser.Page.State{ .failed = .late }, page.state);
     try testing.expect(page.up and page.after and !page.before);
     try testing.expectEqual(scene.browser.Kind.folder, page.rows[0].kind);
     try testing.expectEqual(scene.browser.Kind.file, page.rows[1].kind);

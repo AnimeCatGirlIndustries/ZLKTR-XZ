@@ -829,11 +829,10 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                             };
                             if (!as_asked) return try self.undo(id, flight, fd, .not_a_file);
                             held.* = .{ .open = .{ .volume = flight.volume, .fd = fd, .directory = is_directory } };
-                            const changed: u64 = @as(u64, @bitCast(facts.mtime.sec)) *% std.time.ns_per_s +% facts.mtime.nsec;
                             return .{ .opened = .{
                                 .file = .{ .slot = @intCast(slot), .generation = self.file[slot].generation },
                                 .bytes = facts.size,
-                                .version = changed,
+                                .version = op.versionOf(facts.mtime.sec),
                             } };
                         },
                         // the close of a file that is not to be held

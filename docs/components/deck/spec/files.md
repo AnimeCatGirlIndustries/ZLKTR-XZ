@@ -41,7 +41,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 
 | Op | Asks | Done |
 |---|---|---|
-| `open { volume, path, access }` | a file held open. `read`: a regular file. `write_new`: made, or emptied. `write`: a file that is there, to write, neither made nor emptied; another device's only, a drive refuses it. `directory`. `device`: a block device's node | `opened { file, bytes, version }`: its length, and a number that changes when its contents do |
+| `open { volume, path, access }` | a file held open. `read`: a regular file. `write_new`: made, or emptied. `write`: a file that is there, to write, neither made nor emptied; another device's only, a drive refuses it. `directory`. `device`: a block device's node | `opened { file, bytes, version }`: its length, and its version: core's `versionOf` of a drive's file's time, in whole seconds, another device's its qid's. What a version does not show is in core's files.md |
 | `read { file, offset, into }` | bytes from an offset. Of a directory: `not_a_file` | `read: n`, fewer than asked only at the file's end |
 | `list { file, into }` | a directory's entries from where its last list ended, a directory opened anew from its first: whole entries, as many as fit, in zlktr-core's listing form (`core.listing`), the same from a drive and from a peer, in no order. `into` holds at least one entry of the longest name (`op.list_least`). Of a file: `not_a_file` | `listed: n` bytes of entries; none at the directory's end |
 | `write { file, offset, bytes }` | the bytes at an offset | `wrote`: every byte |
@@ -226,7 +226,7 @@ it as it was. The thread loads nothing unasked, and only a deck's stem 0.
 |---|---|---|
 | `none` | nothing a deck can play: nothing loaded, or a track committed and not yet ready | |
 | `ready` | the track can be played and jumped in | `Track`: the request's number, its `arena.Loaded`, its length in the arena's frames, its name (the file's last name, cut to `lane.Name.max`, 64 bytes, at the end of a character) |
-| `gone` | as `ready`; nothing more of it is read (its volume left, or another load took the region before it was whole); what is resident still reads | the same |
+| `gone` | as `ready`; nothing more of it is read (its volume left, its reads failed to the end of their tries, another load took the region before it was whole, or a refill's file did not open or was another one); what is resident still reads | the same |
 
 | `asked` | Is | Carries |
 |---|---|---|
@@ -264,7 +264,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 |---|---|---|
 | `none` | `held` `none` | a load is committed |
 | `filling` | `held` `none`, `asked` `loading` | its first `config.load.ready_pages` (22, two seconds) pages are made, or all there are |
-| `ready` | `ready` | another load committed, its drive leaving. The rest of its pages go on being made |
+| `ready` | `ready` | another load committed, or one of `gone`'s causes. The rest of its pages go on being made |
 | `gone` | `gone` | another load committed. Nothing more is read |
 
 | Stage | Does |
@@ -299,7 +299,7 @@ share, and the pages it keeps follow the deck's playhead.
 | The first pass | the load as any other: the whole file read front to back, ready after its first pages. The pages of the share, `0` to `share - 1`, are made and kept. Every later page is made into the loader's own page, taken into the overview and the detail rows, and not kept: the overview is the whole track's when the pass ends |
 | Resume points | as the pass decodes, each page's point is noted (`disk.Decoding`): where its frames can be had again without the frames before. A WAV's or an AIFF's needs none (a frame's bytes are worked from its number). A FLAC's is the frame at or before the page's first frame needed. An MP3's is a frame eight of the largest frames before it (a frame's data begins at most 511 bytes back, six of the smallest frames), so minimp3's bit reservoir, its overlap and its synthesis are whole again by then, with that frame's first frame of the track. A point is two 32-bit numbers, a page each, in a table of the longest track's pages for each lane |
 | The window | what a streamed lane keeps: the cue's pages, `config.load.stream_cue_pages` (323, half a minute) from the deck's cue point (its report's `cue`, the track's first frame at a load), so CUE finds them resident; the pages round each point the deck says (`engine.report.Points`: its hot cues and its stored loops' starts, the file's and those set on the deck), `config.load.stream_point_pages` (162, fifteen seconds) from `stream_point_lead_pages` (11, a second) before the point, so a pad or CALL finds them resident; and the playhead's window, its share less the cue's pages and sixteen points' (8,007 pages, about twelve minutes, whether or not the track has the points), from `config.load.stream_behind_pages` (646, a minute) behind the deck's playhead, held inside the track |
-| A refill | once the first pass has ended (`Loader.follow`, at each look at the playheads): when the playhead's window has moved `config.load.stream_refill_pages` (1,292, two minutes) from the one last aimed at, the playhead stands on a page the lane does not hold, or a page of the cue's or of a point's is not held, a refill is asked for that window. It waits for the region as a load does, first asked first. Its turn: the pages held outside the window, the cue's pages and the points' are given up (`arena.giveUp`); the file is opened again; the run of the window's missing pages from the playhead on (then the cue's first missing run, then each point's, then the window's behind the playhead) is read from its first page's resume point and made; the file is let go and the region freed. Each run is a turn of its own, until the window is whole |
+| A refill | once the first pass has ended (`Loader.follow`, at each look at the playheads): when the playhead's window has moved `config.load.stream_refill_pages` (1,292, two minutes) from the one last aimed at, the playhead stands on a page the lane does not hold, or a page of the cue's or of a point's is not held, a refill is asked for that window. It waits for the region as a load does, first asked first. Its turn: the file is opened again; when it is the one loaded, the pages held outside the window, the cue's pages and the points' are given up (`arena.giveUp`), and the run of the window's missing pages from the playhead on (then the cue's first missing run, then each point's, then the window's behind the playhead) is read from its first page's resume point and made; the file is let go and the region freed. Each run is a turn of its own, until the window is whole |
 | The points | read by the disk thread from what the deck's thread publishes (`Disk.Shared.points`), when its generation has moved and the deck's report is of the lane's load (`Loader.mark`); those of another load are none of the lane's, and a load committed has none until its deck says them. A point set, moved or cleared changes what is kept at the next refill: a point newly said whose pages are not held asks one |
 | What a deck hears | the window, the cue's pages and the points' as any held track. A page not held (a jump beyond them, or played to before its refill comes) is silence until it is made, as a jump into a track still loading |
 | The MP3 decoder | a frame found whose bit reservoir it cannot make (the frames before a resume point) is silence of the frame's length, so a resumed decoding counts its frames as one from the start does |
@@ -308,8 +308,9 @@ share, and the pages it keeps follow the deck's playhead.
 |---|---|
 | Another load is asked of the lane | its refill asked, or under way, is let go; the track held stays, and plays on what it holds, until the new one is committed. Refused, its refills begin again |
 | Its source leaves | `gone`: nothing more is refilled, what is held plays on |
-| A refill's file does not open, or its reads fail to the end | `gone` |
-| A refill's file is not the one loaded: its version, as `open` gives it, is not the load's | `gone`, and none of it is read: another file's bytes would be other audio under this track's waveform. A file changed while a refill reads it is found at the next refill, not in that one. The version is the file's time of change on a drive, so a file replaced by a machine that has no clock, as this one has none, is not told from the first |
+| A refill's file does not open | `gone`, and no page is given up: all that was held plays on |
+| A refill's reads fail to the end | `gone`. The pages outside the window were given up when the file opened |
+| A refill's file is not the one loaded: its version or its length, as `open` gives them, is not the load's | `gone`, none of it is read and no page is given up: another file's bytes would be other audio under this track's waveform. A file changed while a refill reads it is found at the next refill, not in that one. A file of the same length and the same version is taken for the one loaded: one written within the same second, or, both times, by a device whose clock starts at 1970 |
 
 ### Formats and conversion
 

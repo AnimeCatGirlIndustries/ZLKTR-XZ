@@ -71,17 +71,20 @@ const Lane = struct {
     request: u32 = 0,
     source: Source = .{ .drive = .usb_1 },
     /// The device the file asked was opened on, when it is another device's, and the
-    /// file's version as that open gave it.
+    /// file's version and length as that open gave them.
     holder: ?core.ids.Uid = null,
     version: u32 = 0,
+    file_bytes: u64 = 0,
     /// The track held: the number it answered, its source, its name; the device and the
     /// version its file was opened with, which a play of it is reported with (spec/net.md,
-    /// a play reported to the device that holds the file).
+    /// a play reported to the device that holds the file). The version and the file's length
+    /// are what a refill's open is held to.
     held_request: u32 = 0,
     held_source: Source = .{ .drive = .usb_1 },
     held_name: lane_module.Name = .{},
     held_holder: ?core.ids.Uid = null,
     held_version: u32 = 0,
+    held_file_bytes: u64 = 0,
     /// The file asked: its path on its source, from its turn for the region.
     path: [config.browser.path_bytes:0]u8 = undefined,
     path_len: u16 = 0,
@@ -565,14 +568,15 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
             .opened => |opened| {
                 load.file = opened.file;
                 if (load.refill) {
-                    if (@as(u32, @truncate(opened.version)) == lane.held_version) return self.refillOpened(l, opened.bytes);
+                    if (opened.version == lane.held_version and opened.bytes == lane.held_file_bytes) return self.refillOpened(l);
                     // the points and the header are the file's that was loaded: another
                     // file's bytes at them are other audio under this track's waveform
                     log.warn("lane {d}: its file has changed since it was loaded, and is not read for a refill: what is held plays on", .{l});
                     return self.lost(l);
                 }
                 lane.holder = if (lane.source == .peer) self.peer_uid else null;
-                lane.version = @truncate(opened.version);
+                lane.version = opened.version;
+                lane.file_bytes = opened.bytes;
                 // an empty file has nothing to read and nothing to wait for
                 if (opened.bytes == 0) return self.refuse(l, .empty);
                 load.file_bytes = opened.bytes;
@@ -755,6 +759,7 @@ fn parse(self: *Loader, l: u8) void {
     lane.held_source = lane.source;
     lane.held_holder = lane.holder;
     lane.held_version = lane.version;
+    lane.held_file_bytes = lane.file_bytes;
     lane.held_info = info;
     @memcpy(lane.held_path[0 .. lane.path_len + 1], lane.path[0 .. lane.path_len + 1]);
     lane.held_path_len = lane.path_len;
@@ -918,7 +923,7 @@ fn makePages(self: *Loader, until: u64) void {
     }
 }
 
-/// A lane's drive is no longer read from, its track not whole: what is resident plays on.
+/// A lane's file is no longer read from, its track not whole: what is resident plays on.
 fn lost(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
     self.endLoad();
@@ -927,7 +932,7 @@ fn lost(self: *Loader, l: u8) void {
         .filling, .ready => {
             lane.holds = .gone;
             self.tell(l);
-            log.info("lane {d}: its drive is not read from any more: what is resident plays on", .{l});
+            log.info("lane {d}: its file is not read from any more: what is resident plays on", .{l});
         },
         .none, .gone => {},
     }
@@ -1075,8 +1080,8 @@ fn firstMissing(self: *const Loader, l: u8, from: u32, end: u32) ?u32 {
 }
 
 /// A refill's turn of the region, when its lane still plays a streamed track from a source
-/// that is there and its window is not whole: the pages held outside the window, the cue's
-/// pages and the points' given up, and its next run to make. False when there is nothing for it to do.
+/// that is there and its window is not whole: its file is opened again. False when there is
+/// nothing for it to do.
 fn beginRefill(self: *Loader, l: u8) bool {
     const lane = &self.lane[l];
     lane.refill = .none;
@@ -1086,7 +1091,21 @@ fn beginRefill(self: *Loader, l: u8) bool {
         .peer => self.peer_present and lane.held_peer_epoch == self.peer_epoch,
     };
     if (!there) return false;
-    const run = self.nextRun(l) orelse return false;
+    if (self.nextRun(l) == null) return false;
+    self.active = .{ .lane = l, .source = lane.held_source, .refill = true };
+    lane.refill = .running;
+    return true;
+}
+
+/// A refill's file is open again, and is the one loaded: the pages held outside the window,
+/// the cue's pages and the points' are given up, which they are not for a file that did not
+/// open or has changed; the next run is read from where its first page's frames can be had,
+/// the decoding resumed there.
+fn refillOpened(self: *Loader, l: u8) void {
+    const lane = &self.lane[l];
+    const load = &self.active.?;
+    // the deck may have said other points while the file was opened
+    const run = self.nextRun(l) orelse return self.refilled(l);
     var p: u32 = 0;
     var given: u32 = 0;
     while (p < lane.pages) : (p += 1) {
@@ -1094,17 +1113,10 @@ fn beginRefill(self: *Loader, l: u8) bool {
         if (isKept(lane, p)) continue;
         given += @intFromBool(self.arena.giveUp(l, p));
     }
-    self.active = .{ .lane = l, .source = lane.held_source, .refill = true, .next_page = run.first, .end_page = run.end };
-    lane.refill = .running;
     log.info("lane {d}: refill: pages {d} to {d} of the window from {d}, the playhead at {d}; {d} given up", .{ l, run.first, run.end - 1, lane.aimed, lane.playhead_page, given });
-    return true;
-}
-
-/// A refill's file is open again: read from where its first page's frames can be had, the
-/// decoding resumed there.
-fn refillOpened(self: *Loader, l: u8, file_bytes: u64) void {
-    const lane = &self.lane[l];
-    const load = &self.active.?;
+    load.next_page = run.first;
+    load.end_page = run.end;
+    const file_bytes = lane.held_file_bytes;
     const info = lane.held_info;
     const point = self.points[l][load.next_page];
     self.decoding.resumeAt(info, if (point.byte == from_start.byte) null else point);

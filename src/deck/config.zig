@@ -510,11 +510,10 @@ pub const arena = struct {
     /// card"). A file at another rate is converted once on load (spec/files.md).
     pub const rate = 44_100;
 
-    /// The rates of the files it takes, in hertz: 44,100 to 96,000, and MPEG's
-    /// lower ones, 32,000 and those of MPEG-2 and 2.5, which an MP3 may be at. Each is
-    /// converted to `rate` by the same arithmetic, under the kernel's narrowing; a file at
-    /// any other rate is refused at its load, by name.
-    pub const file_rates = [_]u32{ 44_100, 48_000, 88_200, 96_000, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000 };
+    /// The rates of the files it takes, in hertz: core's list, which the desktop's
+    /// converter is held to as well. Each is converted to `rate` by the same arithmetic,
+    /// under the kernel's narrowing; a file at any other rate is refused at its load, by name.
+    pub const file_rates = @import("zlktr_core").constants.audio.file_rates_hz;
 
     /// A choice: its memory, in bytes, half the unit's 1 GB
     /// of RAM. A first value, measured against

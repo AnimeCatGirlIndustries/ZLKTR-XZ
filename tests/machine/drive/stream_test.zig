@@ -149,6 +149,13 @@ fn pageIs(arena: *Arena, of: deck.arena.Loaded, p: u32) !bool {
     return true;
 }
 
+/// How many pages of the streamed track are resident, each its own.
+fn pagesHeld(arena: *Arena, of: deck.arena.Loaded) !u32 {
+    var held: u32 = 0;
+    for (0..stream_pages) |p| held += @intFromBool(try pageIs(arena, of, @intCast(p)));
+    return held;
+}
+
 /// Wait until every page from `first` up to `end` is resident and its own.
 fn awaitPages(arena: *Arena, of: deck.arena.Loaded, first: u32, end: u32, within: u64) !void {
     const until = os.sys.monotonicNs() + within;
@@ -276,7 +283,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
 
     // the window whole, so nothing of the file is being read; the file then replaced by one
     // as long that sounds different, and the playhead near the end, which asks a refill: the
-    // lane says its track is gone, none of the other file is made, and the cue's pages are
+    // lane says its track is gone, none of the other file is made, and every page held is
     // still the track's
     try awaitPages(arena, ready.loaded, 0, window, wait);
     try bench.putFile(path, makeConstantFlac(&stream_file, stream_pages, 1));
@@ -285,8 +292,14 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, cue_page));
     try awaitGone(shared, left, 71);
     try testing.expect(arena.isLoaded(ready.loaded));
-    try testing.expect(!try pageIs(arena, ready.loaded, far_page));
+    try awaitPages(arena, ready.loaded, 0, window, 0);
     try awaitPages(arena, ready.loaded, cue_page, cue_page + cue_pages, 0);
+    const held = try pagesHeld(arena, ready.loaded);
+    // and the playhead moved again asks nothing more of it
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, window + behind, cue_page));
+    far.sleepMs(500);
+    try testing.expectEqual(held, try pagesHeld(arena, ready.loaded));
+    try testing.expect(!try pageIs(arena, ready.loaded, far_page));
 
     try bench.takeFile(path);
     far.stickPull(.usb_1);

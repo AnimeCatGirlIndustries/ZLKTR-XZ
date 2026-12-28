@@ -86,8 +86,9 @@ pub const Held = union(enum) {
     none,
     /// The track can be played, and jumped in, at once.
     ready: Track,
-    /// As `ready`, and nothing more of it is read: its volume left, or another load took
-    /// the load region before it was whole. What is resident still reads.
+    /// As `ready`, and nothing more of it is read: its volume left, its reads failed,
+    /// another load took the load region before it was whole, or a refill's file did not
+    /// open or was another one. What is resident still reads.
     gone: Track,
 };
 
