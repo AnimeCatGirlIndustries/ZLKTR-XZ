@@ -12,7 +12,8 @@
 # The builds are capped: in an umbrella with a lease store they run in the machine's build
 # place through the umbrella's tools/wide at the figure it gives (ZLKTR_HOLDER names the
 # session; a place held by another wide build ends 75, a refusal of tools/wide 64, nothing
-# landed either way), an area's compile with them and its run after, outside the place;
+# landed either way), an area's compile with them and its run after, outside the place
+# (tools/test-deck: a run refused the emulator, or void, ends 75 too, nothing landed);
 # elsewhere with -j at half the host's processors. docs/landing.md.
 #
 # ZLKTR_LAND_AS_IS=1 (the umbrella's tools/land sets it: it has read the checks of the very
@@ -143,7 +144,10 @@ if [ -n "$builds" ]; then
         : "${ZLKTR_HOLDER:?land: set ZLKTR_HOLDER to your session for the emulator}"
         # not in the build place: the run holds the emulator itself. Its compile was done in
         # the build place, so there the run starts one job at a time
-        zig build "-j$([ -n "$wide" ] && echo 1 || echo "$half")" test-deck "${area_flags[@]}"
+        status=0
+        "$(dirname "$0")/test-deck" "-j$([ -n "$wide" ] && echo 1 || echo "$half")" "${area_flags[@]}" || status=$?
+        [ "$status" -ne 75 ] || echo "land: an area's run was refused the emulator or is void (above): nothing was landed; land again" >&2
+        [ "$status" -eq 0 ] || exit "$status"
     fi
 else
     echo "land: documents only; no check run"

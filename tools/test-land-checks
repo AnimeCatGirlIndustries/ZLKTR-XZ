@@ -3,7 +3,8 @@
 and for the umbrella's `tools/wide`: with no umbrella the builds take -j at half the host's
 processors; in an umbrella with a store they run once through `tools/wide` at the figure it
 gives, an area's compile with them and its run after; a build place held ends 75 and a
-refusal of `tools/wide` ends 64, each with nothing landed; a check that fails ends with its
+refusal of `tools/wide` ends 64, each with nothing landed; an area's run that was not made or
+is void (its runner's last line says so) ends 75, and one that failed as the build does; a check that fails ends with its
 own status, whatever that is; ZLKTR_HOLDER unset is refused by name before anything is built
 or moved; a change to documents alone asks for none of it."""
 import os
@@ -26,10 +27,12 @@ echo "wide $*" >> "$CALLS"
 [ -z "${WIDE_ENDS:-}" ] || exit "$WIDE_ENDS"
 ZLKTR_BUILD_JOBS=3 ZLKTR_WIDE=1 exec "$@"
 """
-# the stand-in for zig: ZIG_FAILS="STEP STATUS" makes the build of that step end so
+# the stand-in for zig: ZIG_FAILS="STEP STATUS" makes the build of that step end so; DECK_SAYS
+# is what an area's run says, which then ends 1, as zig does for any step that failed
 ZIG = """#!/bin/sh
 echo "zig${ZLKTR_WIDE:+ in wide} $*" >> "$CALLS"
 for word in "$@"; do last=$word; done
+case " $* " in *" test-deck "*) [ -z "${DECK_SAYS:-}" ] || { printf '%s\n' "$DECK_SAYS" >&2; exit 1; } ;; esac
 [ "$last" != "${ZIG_FAILS% *}" ] || exit "${ZIG_FAILS#* }"
 """
 
@@ -65,7 +68,7 @@ def landing(root, umbrella, *args, changed="source.zig", configured=None, tools=
     git(work, "commit", "-qm", "ours")
     own = root / "xz-tools"
     own.mkdir()
-    for name in ("land", "land-lock.sh"):
+    for name in ("land", "land-lock.sh", "test-deck"):
         shutil.copy(TOOLS / name, own / name)
     bin_.mkdir()
     (bin_ / "zig").write_text(ZIG)
@@ -114,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
     assert f"land: checks: zig build fmt, zig build, zig build test (at -j{HALF})" in out, out
     code, out, calls, landed = landing(root / "alone area", False, "--area", "deck", ZLKTR_HOLDER="a test")
     assert code == 0 and landed, (code, out)
-    assert calls == plain + [f"zig build -j{HALF} test-deck -Dtest-area=deck"], calls
+    assert calls == plain + [f"zig build test-deck --summary all -j{HALF} -Dtest-area=deck"], calls
 
     # an umbrella with no store named is no build place, nor is a directory that only has
     # a program of that name: the same
@@ -136,7 +139,7 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
     code, out, calls, landed = landing(root / "wide areas", True, "--area", "deck", "--area", "links", **held)
     assert code == 0 and landed, (code, out)
     assert calls[1:] == wrapped + ["zig in wide build -j3 test-deck-compile -Dtest-area=deck -Dtest-area=links",
-                                   "zig build -j1 test-deck -Dtest-area=deck -Dtest-area=links"], calls
+                                   "zig build test-deck --summary all -j1 -Dtest-area=deck -Dtest-area=links"], calls
 
     # the build place held by another wide build: 75, nothing built or landed
     code, out, calls, landed = landing(root / "held", True, WIDE_ENDS="75", **held)
@@ -164,6 +167,19 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
     assert code == 1 and not landed and calls == plain, (code, out, calls)
     code, out, calls, landed = landing(root / "failed compile", True, "--area", "deck", ZIG_FAILS="-Dtest-area=deck 1", **held)
     assert code == 1 and not landed and not any(call.startswith("zig build") for call in calls), (code, out, calls)
+
+    # an area's run that was refused its place on the emulator or is void: 75, nothing landed.
+    # Only the runner's own last word, with that one step failed, says so
+    NOT_RUN = "test-deck: status 75: nothing here is a failure; what was refused or void is to be run again"
+    ONE, TWO = "Build Summary: 16/18 steps succeeded (1 failed)", "Build Summary: 15/18 steps succeeded (2 failed)"
+    NOT_MADE = "land: an area's run was refused the emulator or is void (above): nothing was landed; land again"
+    for name, says, ends in (("refused", f"{NOT_RUN}\n{ONE}", 75), ("skipped", f"{NOT_RUN}\nBuild Summary: 14/18 steps succeeded; 1 skipped, 1 failed", 75),
+                             ("a failure", f"links: FAILED (status=1)\n{ONE}", 1), ("a failure after", f"{NOT_RUN}\nlinks: FAILED (status=1)\n{ONE}", 1),
+                             ("another step", f"{NOT_RUN}\n{TWO}", 1), ("no summary", NOT_RUN, 1)):
+        for umbrella in (True, False):
+            code, out, calls, landed = landing(root / f"area {name} {umbrella}", umbrella, "--area", "deck", DECK_SAYS=says, **held)
+            assert code == ends and not landed, (name, umbrella, code, out)
+            assert says in out and (out.strip().splitlines()[-1] == NOT_MADE) == (ends == 75), (name, umbrella, out)
 
     # no holder named: refused by name before the build place is asked for
     code, out, calls, landed = landing(root / "nobody", True, XS_STORE=str(store))

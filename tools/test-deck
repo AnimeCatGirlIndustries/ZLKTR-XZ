@@ -1,0 +1,28 @@
+#!/bin/sh
+# The machine tests of one or more areas, ending with what the run came to:
+#
+#   tools/test-deck -Dtest-area=AREA... [zig build's own options]
+#
+# 0: every one passed. 75: nothing failed and something was not run (the emulator held, or a
+# host not quiet for a start on its clock) or is void: run it again. Else `zig build`'s status.
+#
+# `zig build test-deck` cannot say 75: it ends 1 for a run step that failed, whatever status
+# the step's program gave. The runner's last line says it instead (emu_test.zig, the end of
+# main), and it is that line, with the build's summary showing that one step alone failed, that
+# is read here. The build's two streams are read as one, so they are passed on as one.
+# tools/land and the umbrella's `tools/test machine` run an area through this.
+set -eu
+kept=$(mktemp -d)
+trap 'rm -rf "$kept"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+{ zig build test-deck --summary all "$@" 2>&1 && echo 0 > "$kept/status" || echo $? > "$kept/status"; } | tee "$kept/said"
+# interrupted before zig's status was kept, or a status that could not be written: a failure, on purpose
+status=$(cat "$kept/status" 2>/dev/null || echo 1)
+status=${status:-1}
+if [ "$status" = 1 ] &&
+    [ "$(grep -E '^test-deck: |^[a-z0-9-]*: FAILED' "$kept/said" | tail -n 1 | cut -c1-55)" = "test-deck: status 75: nothing here is a failure; what w" ] &&
+    grep -q -E '^Build Summary: [0-9]+/[0-9]+ steps succeeded(; | \()([0-9]+ skipped[,;] )?1 failed' "$kept/said"; then
+    status=75
+fi
+exit "$status"
