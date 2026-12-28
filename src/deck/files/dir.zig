@@ -69,6 +69,10 @@ pub fn list(fd: i32, into: []u8) Listed {
 /// What stands for a file whose name no listing carries.
 const no_name: core.listing.Entry = .{ .name = "", .directory = false, .bytes = 0, .version = 0 };
 
+test "a name with a slash in it is no name: it is listed as one that cannot be shown, and never looked up as a path" {
+    try std.testing.expectEqual(@as(?core.listing.Entry, no_name), entryOf(-1, "a/b.wav"));
+}
+
 /// The file's place moved, on the deck's 32-bit kernel interface and a 64-bit one alike.
 fn seek(fd: i32, offset: i64, whence: u32) union(enum) { at: i64, failed: linux.E } {
     if (@sizeOf(usize) == 4) {
@@ -84,9 +88,9 @@ fn seek(fd: i32, offset: i64, whence: u32) union(enum) { at: i64, failed: linux.
 
 /// A name's entry: its kind, length and time, asked of the directory without following a
 /// link. Null for `.` and `..`, and what is neither a file nor a directory; `no_name` for a
-/// name too long for a path (`op.wellFormed`).
+/// name no path may hold (`op.isName`), as one too long.
 fn entryOf(fd: i32, name: [:0]const u8) ?core.listing.Entry {
-    if (!op.wellFormed(name)) return if (core.listing.hidden(name)) null else no_name;
+    if (!op.isName(name)) return if (core.listing.hidden(name)) null else no_name;
     var facts: linux.Statx = undefined;
     const rc = linux.statx(fd, name.ptr, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .SIZE = true, .MTIME = true }, &facts);
     if (linux.errno(rc) != .SUCCESS) return null;

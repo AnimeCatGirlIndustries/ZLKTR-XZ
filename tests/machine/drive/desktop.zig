@@ -14,6 +14,7 @@ const core = deck.core;
 const ninep = core.ninep;
 const p = ninep.protocol;
 const server = ninep.server;
+const Place = ninep.tree.Place;
 const Disk = deck.threads.Disk;
 const View = deck.disk.browser.View;
 
@@ -54,8 +55,8 @@ pub const File = struct {
     }
 };
 
-/// The far end's tree: `lib/`, the library's directory, its `audio/`, and in it the files, in
-/// the order they were handed over.
+/// The far end's tree: the places core gives every tree, `device` empty, with a `ctl` its root
+/// does not list; and in `audio/` the files, in the order they were handed over.
 pub const Far = struct {
     files: []const File,
     /// The file whose reads past its first bytes are held while `hold` is set.
@@ -73,78 +74,85 @@ pub const Far = struct {
     said_len: usize = 0,
     lines: std.atomic.Value(u32) = .init(0),
 
-    pub const Node = u8;
-    const root: Node = 0;
-    const lib: Node = 1;
-    const lib_dir: Node = 2;
-    const audio: Node = 3;
-    const ctl: Node = 4;
-    /// The first file's; each after it is the next.
-    const first_file: Node = 5;
+    pub const Node = union(enum) {
+        place: Place,
+        ctl,
+        /// By its place among `files`.
+        file: u8,
+    };
+    const places: ninep.tree.Tree = .{ .lib = true, .library = library.* };
+    /// The most bytes of `audio/`'s listing: a case hands over a few files.
+    const listing_most = 4096;
 
-    fn isDir(node: Node) bool {
-        return node <= audio;
-    }
-
-    fn fileOf(self: *const Far, node: Node) ?*const File {
-        return if (node < first_file) null else &self.files[node - first_file];
-    }
-
-    fn nameOf(self: *const Far, node: Node) []const u8 {
-        return switch (node) {
-            root => "/",
-            lib => "lib",
-            lib_dir => library,
-            audio => "audio",
-            ctl => "ctl",
-            else => self.fileOf(node).?.name,
-        };
-    }
-
-    /// A directory's `i`th entry; null past its last.
-    fn child(self: *const Far, node: Node, i: usize) ?Node {
-        return switch (node) {
-            root => ([_]?Node{ lib, ctl, null })[@min(i, 2)],
-            lib => if (i == 0) lib_dir else null,
-            lib_dir => if (i == 0) audio else null,
-            audio => if (i < self.files.len) first_file + @as(Node, @intCast(i)) else null,
-            else => null,
-        };
-    }
-
+    /// A path of the case's own has the top bit set, so that none is a place's.
     fn qid(self: *const Far, node: Node) p.Qid {
-        return .{ .type = if (isDir(node)) p.qid_type.dir else p.qid_type.file, .version = if (self.fileOf(node)) |file| file.version.load(.acquire) else 1, .path = node };
+        return switch (node) {
+            .place => |place| ninep.tree.qid(place),
+            .ctl => .{ .type = p.qid_type.file, .version = 1, .path = 1 << 63 },
+            .file => |i| self.fileStat(i).qid,
+        };
     }
 
-    fn statOf(self: *const Far, node: Node) p.Stat {
-        const length = if (self.fileOf(node)) |file| file.len() + file.grown.load(.acquire) else 0;
-        return .{ .type = 0, .dev = 0, .qid = self.qid(node), .mode = if (isDir(node)) p.dm.dir | 0o555 else 0o444, .atime = 0, .mtime = 0, .length = length, .name = self.nameOf(node), .uid = "", .gid = "", .muid = "" };
+    fn fileStat(self: *const Far, i: u8) p.Stat {
+        const file = &self.files[i];
+        return core.listing.stat(.{
+            .name = file.name,
+            .directory = false,
+            .bytes = file.len() + file.grown.load(.acquire),
+            .version = file.version.load(.acquire),
+        }, 1 << 63 | (@as(u64, i) + 1));
     }
 
     pub fn attach(self: *Far, _: []const u8, _: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
         self.attached.store(true, .release);
-        return .{ .done = .{ .node = root, .qid = self.qid(root) } };
+        return .{ .done = .{ .node = .{ .place = .root }, .qid = ninep.tree.qid(.root) } };
     }
 
-    pub fn walk(self: *Far, _: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: server.Token) server.Answer(server.Walked(Node)) {
+    pub fn walk(self: *Far, root: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: server.Token) server.Answer(server.Walked(Node)) {
         _ = self.walks.fetchAdd(1, .release);
         var at = from;
         for (names, 0..) |name, i| {
-            var c: usize = 0;
-            at = while (self.child(at, c)) |next| : (c += 1) {
-                const gone = if (self.fileOf(next)) |file| file.gone.load(.acquire) else false;
-                if (!gone and std.mem.eql(u8, self.nameOf(next), name)) break next;
-            } else return if (i == 0) .{ .refused = .no_such_file } else .{ .done = .{ .count = @intCast(i), .node = at } };
-            qids[i] = self.qid(at);
+            const why = switch (self.step(root.place, at, name)) {
+                .to => |to| {
+                    at = to;
+                    qids[i] = self.qid(at);
+                    continue;
+                },
+                .refused => |why| why,
+            };
+            return if (i == 0) .{ .refused = why } else .{ .done = .{ .count = @intCast(i), .node = at } };
         }
         return .{ .done = .{ .count = @intCast(names.len), .node = at } };
     }
 
-    pub fn stat(self: *Far, node: Node, _: []u8, _: server.Token) server.Answer(p.Stat) {
-        return .{ .done = self.statOf(node) };
+    /// One name walked: where it leads, or why not. An attach gives a place alone.
+    fn step(self: *const Far, root: Place, at: Node, name: []const u8) union(enum) { to: Node, refused: core.Refusal } {
+        const from = switch (at) {
+            .place => |place| place,
+            .ctl, .file => return .{ .refused = .not_a_directory },
+        };
+        if (from == .root and std.mem.eql(u8, name, "ctl")) return .{ .to = .ctl };
+        return switch (places.step(from, name, root)) {
+            .place => |place| .{ .to = .{ .place = place } },
+            .below => for (self.files, 0..) |*file, i| {
+                if (!file.gone.load(.acquire) and std.mem.eql(u8, file.name, name)) break .{ .to = .{ .file = @intCast(i) } };
+            } else .{ .refused = .no_such_file },
+            .no_such_file => .{ .refused = .no_such_file },
+            .not_a_directory => .{ .refused = .not_a_directory },
+        };
     }
 
-    pub fn open(self: *Far, node: Node, _: u8, _: server.Token) server.Answer(server.Opened(Node)) {
+    pub fn stat(self: *Far, node: Node, text: []u8, _: server.Token) server.Answer(p.Stat) {
+        return .{ .done = switch (node) {
+            .place => |place| places.stat(place, 0, text).?,
+            .ctl => core.listing.stat(.{ .name = "ctl", .directory = false, .bytes = 0, .version = 1 }, self.qid(.ctl).path),
+            .file => |i| self.fileStat(i),
+        } };
+    }
+
+    pub fn open(self: *Far, node: Node, mode: u8, _: server.Token) server.Answer(server.Opened(Node)) {
+        const allowed = if (node == .ctl) mode == p.open_mode.write else ninep.tree.opensToRead(mode);
+        if (!allowed) return .{ .refused = .read_only };
         return .{ .done = .{ .node = node, .qid = self.qid(node), .iounit = 0 } };
     }
 
@@ -153,18 +161,21 @@ pub const Far = struct {
     }
 
     pub fn read(self: *Far, node: Node, offset: u64, into: []u8, _: server.Token) server.Answer(u32) {
-        if (isDir(node)) {
-            // a directory's entries, whole, from the start
-            if (offset != 0) return .{ .done = 0 };
-            var n: usize = 0;
-            var c: usize = 0;
-            while (self.child(node, c)) |entry| : (c += 1) n += (ninep.codec.encodeStat(into[n..], self.statOf(entry)) catch break).len;
-            return .{ .done = @intCast(n) };
-        }
-        const file = self.fileOf(node) orelse return .{ .done = 0 };
+        const file = switch (node) {
+            .file => |i| &self.files[i],
+            .ctl => return .{ .done = 0 },
+            .place => |place| switch (place) {
+                .device => return .{ .done = 0 },
+                .audio => return self.readAudio(offset, into),
+                else => {
+                    const n = places.read(place, 0, offset, into) catch return .{ .refused = .malformed };
+                    return .{ .done = @intCast(n) };
+                },
+            },
+        };
         // a read past the file's start held while the test says: one the deck has in flight
         // for as long as the test likes, within its deadline
-        if (node == first_file + self.held_file and offset != 0 and self.hold.load(.acquire)) {
+        if (node.file == self.held_file and offset != 0 and self.hold.load(.acquire)) {
             self.holding.store(true, .release);
             while (self.hold.load(.acquire)) far.sleepMs(2);
             self.holding.store(false, .release);
@@ -179,8 +190,17 @@ pub const Far = struct {
         return .{ .done = @intCast(n) };
     }
 
+    fn readAudio(self: *const Far, offset: u64, into: []u8) server.Answer(u32) {
+        var bytes: [listing_most]u8 = undefined;
+        var len: usize = 0;
+        for (0..self.files.len) |i| len += (ninep.codec.encodeStat(bytes[len..], self.fileStat(@intCast(i))) catch @panic("a case's files are more than listing_most holds")).len;
+        const entries = ninep.codec.wholeStats(bytes[0..len], offset, into.len) catch return .{ .refused = .malformed };
+        @memcpy(into[0..entries.len], entries);
+        return .{ .done = @intCast(entries.len) };
+    }
+
     pub fn write(self: *Far, node: Node, offset: u64, bytes: []const u8, _: server.Token) server.Answer(u32) {
-        if (node != ctl or offset != 0 or bytes.len > self.said.len) return .{ .refused = .read_only };
+        if (node != .ctl or offset != 0 or bytes.len > self.said.len) return .{ .refused = .read_only };
         @memcpy(self.said[0..bytes.len], bytes);
         self.said_len = bytes.len;
         _ = self.lines.fetchAdd(1, .release);

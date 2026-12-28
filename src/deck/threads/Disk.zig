@@ -445,12 +445,12 @@ fn counted(self: *Disk, deck: board.Deck, request: u32) void {
     const of = self.loader.played(deck, request) orelse return;
     var bits: [8]u8 = undefined;
     fillRandom(&bits);
-    const play = reporting.Play.of(of.holder, of.library, std.mem.readInt(u64, &bits, .little), of.version, of.path);
+    const play = reporting.Play.of(of.holder, of.audio.library, std.mem.readInt(u64, &bits, .little), of.version, of.audio.path);
     if (play == null or !self.plays.add(&play.?)) {
-        log.warn("a play of {s} cannot be said in a line: not reported", .{of.path});
+        log.warn("a play of {s} cannot be said in a line: not reported", .{of.audio.path});
         return;
     }
-    log.info("a play of {s} is kept to report to the device that holds it", .{of.path});
+    log.info("a play of {s} is kept to report to the device that holds it", .{of.audio.path});
     if (self.plays.dropped != self.plays_dropped) {
         self.plays_dropped = self.plays.dropped;
         log.warn("{d} plays have given way unreported: more than {d} wait for a device not reached", .{ self.plays.dropped, config.net.plays });
@@ -874,7 +874,7 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
         },
         .overlook => |device| if (!self.overlooked[s]) {
             self.overlooked[s] = true;
-            log.warn("USB {d}: {s} is not looked at, nor is any more there: {d} others wait already", .{ socket.label(), device.slice(), volume.Drive.waiting_most });
+            log.warn("USB {d}: {s} is not looked at, and others may not be either: {d} wait already", .{ socket.label(), device.slice(), volume.Drive.waiting_most });
         },
     };
     const state = &self.drives[s].state;

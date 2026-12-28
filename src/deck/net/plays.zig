@@ -24,8 +24,8 @@ pub const line_most = "played ".len + Uid.text_bytes + 1 + Uid.text_bytes + " fi
 pub const Play = struct {
     /// The device the file was read from: the play is asked of it and of no other.
     holder: Uid,
-    /// The library the file is in, as its directory names it.
-    library: [Uid.text_bytes]u8,
+    /// The library the file is in.
+    library: Uid,
     /// The play's own uid: asked again, the holder counts it once.
     uid: u64,
     /// The file's version as its open gave it.
@@ -35,9 +35,9 @@ pub const Play = struct {
 
     /// A play of the file at `path` under the library's `audio/`; null for a path longer
     /// than one kept.
-    pub fn of(holder: Uid, library: *const [Uid.text_bytes]u8, uid: u64, version: u32, path: []const u8) ?Play {
+    pub fn of(holder: Uid, library: Uid, uid: u64, version: u32, path: []const u8) ?Play {
         if (path.len > path_most) return null;
-        var play: Play = .{ .holder = holder, .library = library.*, .uid = uid, .version = version, .path_len = @intCast(path.len) };
+        var play: Play = .{ .holder = holder, .library = library, .uid = uid, .version = version, .path_len = @intCast(path.len) };
         @memcpy(play.path[0..path.len], path);
         return play;
     }
@@ -48,11 +48,10 @@ pub const Play = struct {
 
     /// The line the holder's `ctl` is written, into `out`: zlktr-core's writer makes it
     /// (`core.ctl.writePlayed`), so it is one its reader takes. Null for a play that has no
-    /// such line: a library's name that is no uid, a path the grammar refuses.
+    /// such line: a path the grammar refuses.
     pub fn line(self: *const Play, out: *[line_most]u8) ?[]const u8 {
-        const library = Uid.parse(&self.library) orelse return null;
         // `line_most` holds the longest, so the writer's only refusal is the grammar's
-        return core.ctl.writePlayed(out, .{ .library = library, .play = .from(self.uid), .what = .{ .file = .{ .version = self.version, .path = self.pathText() } } }) catch null;
+        return core.ctl.writePlayed(out, .{ .library = self.library, .play = .from(self.uid), .what = .{ .file = .{ .version = self.version, .path = self.pathText() } } }) catch null;
     }
 };
 
@@ -224,13 +223,13 @@ const sec = std.time.ns_per_s;
 const P = Plays(3);
 const desktop: Uid = .from(0x0FED_CBA9_8765_4321);
 const other: Uid = .from(0x1111_2222_3333_4444);
-const lib_name = "aaaabbbbccccdddd";
+const its_library: Uid = .from(0xaaaa_bbbb_cccc_dddd);
 const peer_files: files.Volume = .of(3);
 const ctl_file: files.File = .{ .slot = 2, .generation = 7 };
 const retry_ns = config.net.reconnect_ms * std.time.ns_per_ms;
 
 fn heard(holder: Uid, uid: u64, path: []const u8) Play {
-    return Play.of(holder, lib_name, uid, 7, path).?;
+    return Play.of(holder, its_library, uid, 7, path).?;
 }
 
 /// One whole ask, the holder answering the write with `write`: what became of it.
@@ -248,11 +247,10 @@ fn ask(p: *P, now_ns: u64, write: files.Done) !Outcome {
 
 test "a play's line is the one zlktr-core's grammar reads back: the library, the play, the file's version and its path" {
     var out: [line_most]u8 = undefined;
-    const made = heard(desktop, 0x0123_4567_89AB_CDEF, "House/a tone.wav");
-    const text = made.line(&out).?;
+    const text = heard(desktop, 0x0123_4567_89AB_CDEF, "House/a tone.wav").line(&out).?;
     try testing.expectEqualStrings("played aaaabbbbccccdddd 0123456789abcdef file 7 House/a tone.wav\n", text);
     const read = try core.ctl.parsePlayed(text);
-    try testing.expectEqual(Uid.from(0xaaaa_bbbb_cccc_dddd), read.library);
+    try testing.expectEqual(its_library, read.library);
     try testing.expectEqual(Uid.from(0x0123_4567_89AB_CDEF), read.play);
     try testing.expectEqual(@as(u32, 7), read.what.file.version);
     try testing.expectEqualStrings("House/a tone.wav", read.what.file.path);
@@ -260,10 +258,6 @@ test "a play's line is the one zlktr-core's grammar reads back: the library, the
     var long: [path_most]u8 = undefined;
     for (&long, 0..) |*c, i| c.* = if (i % 5 == 4 and i != long.len - 1) '/' else 'a';
     try testing.expectEqual(line_most - (10 - 1), heard(desktop, 1, &long).line(&out).?.len);
-    // a library's directory named in upper case is the same library: written as Core writes a uid
-    var upper = made;
-    upper.library = "AAAABBBBCCCCDDDD".*;
-    try testing.expectEqualStrings("played aaaabbbbccccdddd 0123456789abcdef file 7 House/a tone.wav\n", upper.line(&out).?);
 }
 
 test "a play is asked of its holder when that device is reached: ctl opened for writing, the line written whole at offset 0, the file closed; counted, it is forgotten" {
@@ -383,11 +377,8 @@ test "a full list gives up its oldest play and counts it; a play given up while 
     p.asked();
     try testing.expectEqual(Outcome.counted, p.done(.ok, 0));
     try testing.expectEqual(@as(u8, 3), p.count);
-    // a hidden file's name, and a library's name that is no uid, make no line
+    // a hidden file's name makes no line
     try testing.expect(!p.add(&heard(desktop, 5, ".hidden.wav")));
-    var odd = heard(desktop, 6, "a.wav");
-    odd.library = "not sixteen hex!".*;
-    try testing.expect(!p.add(&odd));
     // nor does a name longer than a drive holds, which Core's writer refuses
     const name: [files.op.name_bytes + 1]u8 = @splat('n');
     try testing.expect(!p.add(&heard(desktop, 7, &name)));

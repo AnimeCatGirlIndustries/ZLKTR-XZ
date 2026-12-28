@@ -3,7 +3,8 @@
 //! the network thread sets the time and fresh random bytes before it hands a message to a
 //! connection's machine.
 //!
-//! What is served first is `device` alone, and the auth file core's machine keeps; the rest
+//! What is served first is the root and `device` in it, whose names, walks, stats and
+//! listing are core's (`ninep.tree`), and the auth file core's machine keeps; the rest
 //! of the tree comes with what it serves (docs/components/deck/spec/net.md, "The 9P
 //! server"). Every
 //! answer is given at once: nothing waits on another thread yet.
@@ -16,14 +17,19 @@ const ninep = core.ninep;
 const p = ninep.protocol;
 const server = ninep.server;
 const Device = core.model.device.Device;
+const Place = ninep.tree.Place;
 
 pub const Uid = core.ids.Uid;
+
+/// The places served: the root, and `device` in it.
+const places: ninep.tree.Tree = .{};
 
 /// The longest `device` record: its fixed fields, the name and the program.
 const device_most = config.net.device_bytes;
 
 pub const Host = struct {
-    pub const Node = enum(u32) { root, device };
+    /// The root or `device`: a walk leads to no other place of `places`.
+    pub const Node = Place;
 
     uid: Uid,
     /// The build this program is, as `device` says.
@@ -37,10 +43,6 @@ pub const Host = struct {
 
     pub fn init(uid: Uid, program: []const u8) Host {
         return .{ .uid = uid, .program = program };
-    }
-
-    fn qid(node: Node) p.Qid {
-        return .{ .type = if (node == .root) p.qid_type.dir else p.qid_type.file, .version = 0, .path = @backingInt(node) };
     }
 
     /// The `device` record now.
@@ -62,54 +64,42 @@ pub const Host = struct {
         return d.encode(buffer) catch unreachable; // `device_most` holds the name and the program, asserted at init
     }
 
-    fn statOf(self: *const Host, node: Node, text: []u8) p.Stat {
-        const name: []const u8 = switch (node) {
-            .root => "/",
-            .device => "device",
-        };
-        @memcpy(text[0..name.len], name);
+    fn deviceBytes(self: *const Host) u32 {
         var buffer: [device_most]u8 = undefined;
-        return .{
-            .type = 0,
-            .dev = 0,
-            .qid = qid(node),
-            .mode = if (node == .root) p.dm.dir | 0o555 else 0o444,
-            .atime = 0,
-            .mtime = 0,
-            .length = if (node == .root) 0 else self.device(&buffer).len,
-            .name = text[0..name.len],
-            .uid = "",
-            .gid = "",
-            .muid = "",
-        };
+        return @intCast(self.device(&buffer).len);
     }
 
     pub fn attach(_: *Host, aname: []const u8, _: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
         // the device's tree; a library's directory is a library this deck does not serve
         if (aname.len != 0) return .{ .refused = .no_such_library };
-        return .{ .done = .{ .node = .root, .qid = qid(.root) } };
+        return .{ .done = .{ .node = .root, .qid = ninep.tree.qid(.root) } };
     }
 
     pub fn walk(_: *Host, root: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: server.Token) server.Answer(server.Walked(Node)) {
         var at = from;
         for (names, 0..) |name, i| {
-            const next: ?Node = if (std.mem.eql(u8, name, "..")) root else switch (at) {
-                .root => if (std.mem.eql(u8, name, "device")) .device else null,
-                .device => return if (i == 0) .{ .refused = .not_a_directory } else .{ .done = .{ .count = @intCast(i), .node = at } },
+            const why: core.Refusal = switch (places.step(at, name, root)) {
+                .place => |place| {
+                    at = place;
+                    qids[i] = ninep.tree.qid(at);
+                    continue;
+                },
+                .below => unreachable, // nothing is served below `audio/`, which no walk reaches
+                .no_such_file => .no_such_file,
+                .not_a_directory => .not_a_directory,
             };
-            at = next orelse return if (i == 0) .{ .refused = .no_such_file } else .{ .done = .{ .count = @intCast(i), .node = at } };
-            qids[i] = qid(at);
+            return if (i == 0) .{ .refused = why } else .{ .done = .{ .count = @intCast(i), .node = at } };
         }
         return .{ .done = .{ .count = @intCast(names.len), .node = at } };
     }
 
     pub fn stat(self: *Host, node: Node, text: []u8, _: server.Token) server.Answer(p.Stat) {
-        return .{ .done = self.statOf(node, text) };
+        return .{ .done = places.stat(node, self.deviceBytes(), text).? }; // the machine's `text` holds the longest name
     }
 
     pub fn open(_: *Host, node: Node, mode: u8, _: server.Token) server.Answer(server.Opened(Node)) {
-        if (mode & 3 != p.open_mode.read) return .{ .refused = .read_only };
-        return .{ .done = .{ .node = node, .qid = qid(node), .iounit = 0 } };
+        if (!ninep.tree.opensToRead(mode)) return .{ .refused = .read_only };
+        return .{ .done = .{ .node = node, .qid = ninep.tree.qid(node), .iounit = 0 } };
     }
 
     pub fn create(_: *Host, _: Node, _: []const u8, _: u32, _: u8, _: server.Token) server.Answer(server.Opened(Node)) {
@@ -117,19 +107,14 @@ pub const Host = struct {
     }
 
     pub fn read(self: *Host, node: Node, offset: u64, into: []u8, _: server.Token) server.Answer(u32) {
+        if (node != .device) {
+            const n = places.read(node, self.deviceBytes(), offset, into) catch return .{ .refused = .malformed };
+            return .{ .done = @intCast(n) };
+        }
         var buffer: [device_most]u8 = undefined;
-        const whole: []const u8 = switch (node) {
-            .device => self.device(&buffer),
-            // the root's one entry, `device`, as a directory's read gives its entries
-            .root => entry: {
-                var text: [16]u8 = undefined;
-                break :entry ninep.codec.encodeStat(&buffer, self.statOf(.device, &text)) catch unreachable; // a stat with a six-byte name fits
-            },
-        };
+        const whole = self.device(&buffer);
         if (offset >= whole.len) return .{ .done = 0 };
         const at: usize = @intCast(offset);
-        // a directory's entry is given whole or not at all
-        if (node == .root and into.len < whole.len - at) return .{ .done = 0 };
         const n = @min(into.len, whole.len - at);
         @memcpy(into[0..n], whole[at..][0..n]);
         return .{ .done = @intCast(n) };
@@ -255,6 +240,24 @@ test "the root lists device; a name it does not hold is refused, nothing is writ
     _ = try rig.send(11, .{ .twalk = try .init(1, 4, &.{"device"}) });
     const writing = try rig.send(12, .{ .topen = .{ .fid = 4, .mode = p.open_mode.write } });
     try testing.expect(writing == .rerror);
+}
+
+test "the tree refuses by core's rules: a walk past device, an open for more than reading, and a directory's read with no room or from inside an entry" {
+    var rig: Rig = .{ .host = .init(deck_uid, "abc123") };
+    try pairAndAttach(&rig);
+    _ = try rig.send(6, .{ .twalk = try .init(1, 2, &.{"device"}) });
+    try testing.expectEqualStrings("not_a_directory", (try rig.send(7, .{ .twalk = try .init(2, 3, &.{".."}) })).rerror.ename);
+    try testing.expectEqual(@as(usize, 1), (try rig.send(8, .{ .twalk = try .init(1, 3, &.{ "device", ".." }) })).rwalk.slice().len);
+    for ([_]u8{ p.open_mode.trunc, p.open_mode.rclose }) |more|
+        try testing.expectEqualStrings("read_only", (try rig.send(9, .{ .topen = .{ .fid = 2, .mode = p.open_mode.read | more } })).rerror.ename);
+    try testing.expect(try rig.send(10, .{ .topen = .{ .fid = 2, .mode = p.open_mode.exec } }) == .ropen);
+
+    _ = try rig.send(11, .{ .twalk = try .init(1, 4, &.{}) });
+    _ = try rig.send(12, .{ .topen = .{ .fid = 4, .mode = p.open_mode.read } });
+    const one: u32 = @intCast(core.listing.entryBytes("device".len));
+    for ([_]struct { offset: u64, count: u32 }{ .{ .offset = 0, .count = one - 1 }, .{ .offset = 1, .count = 4096 }, .{ .offset = one + 1, .count = 4096 } }) |asked|
+        try testing.expectEqualStrings("malformed", (try rig.send(13, .{ .tread = .{ .fid = 4, .offset = asked.offset, .count = asked.count } })).rerror.ename);
+    try testing.expectEqual(@as(usize, one), (try rig.send(14, .{ .tread = .{ .fid = 4, .offset = 0, .count = one } })).rread.data.len);
 }
 
 test "with no code shown a client cannot pair, and an attach without a pairing is refused" {

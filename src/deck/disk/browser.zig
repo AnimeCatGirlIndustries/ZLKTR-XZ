@@ -81,7 +81,7 @@ pub fn label(source: Source) []const u8 {
 pub fn root(source: Source) []const u8 {
     return switch (source) {
         .drive => files.op.root,
-        .peer => "lib",
+        .peer => core.ninep.tree.names.lib,
     };
 }
 

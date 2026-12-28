@@ -101,8 +101,8 @@ The tree:
 
 | Node | Is |
 |---|---|
-| `/` | a directory, mode 0555, holding `device`; a read gives `device`'s stat entry, whole or not at all |
-| `device` | a file, mode 0444: core's `Device` record of the deck: its uid, kind `xdj_xz`, `net.name`, the build's commit, the connections still free; the tree's and schema's versions, the row counts and the write-ahead all 0 |
+| `/` | a directory, mode 0555, holding `device`. Its qid, stat, walks and listing are core's, as every device's are (`ninep.tree`; core's `docs/spec/tree.md`, "The fixed places, defined once"): a read gives `device`'s stat entry, and is refused `malformed` with no room for it or from an offset that is neither its start nor the end |
+| `device` | a file, mode 0444, opened for reading or executing alone, and nothing is walked from it, `..` neither: core's `Device` record of the deck: its uid, kind `xdj_xz`, `net.name`, the build's commit, the connections still free; the tree's and schema's versions, the row counts and the write-ahead all 0 |
 
 Who may attach. A client names itself by its uid (16 hexadecimal digits as the `uname` of
 `Tauth`), proves itself on the auth fid, and attaches with that fid:
@@ -249,7 +249,7 @@ holder, another deck playing its stick, is further off (Open).
 
 | Part | The disk thread |
 |---|---|
-| It is asked `played` with a deck and its load's number | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: makes the play (8 random bytes for its uid) and keeps it, with what the lane kept at the load: the device's uid, the library as its directory names it, the file's qid version as its open gave it, and the path under `audio/`. A stick's file makes nothing: the deck writes no library to a drive. A play whose line core's grammar would refuse (a name beginning with a dot, a library's name that is no uid) is not kept, and the log says so |
+| It is asked `played` with a deck and its load's number | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: makes the play (8 random bytes for its uid) and keeps it, with what the lane kept at the load: the device's uid, the library and the path under its `audio/` as core reads them (`ninep.tree.parseAudio`: a library named otherwise than as a uid is written has no plays), and the file's qid version as its open gave it. A stick's file makes nothing: the deck writes no library to a drive. A play whose line core's grammar would refuse (a name beginning with a dot) is not kept, and the log says so |
 | The list (`net/plays.zig`) | `net.plays` entries, oldest first, in memory only. Full, the oldest gives way and the log counts it. A restart of the program loses them |
 | The ask | when the device reached is a play's holder, its oldest play is asked, one at a time: `ctl` opened for writing, the line `played <library> <play> file <version> <path>`, made by Core's writer (`ctl.writePlayed`: uids in lower case, and no line for a play its reader would refuse, which is then not kept), written at offset 0 in one message, the file closed. Three ops on the peer's volume, each with the navigator's deadline (`load.read_within_ms`), asked after the loader's and the navigator's ops of the same turn |
 | The holder took the whole line | the play is forgotten: it is counted there |
@@ -388,7 +388,7 @@ touches a socket, a ring, a thread or the unit's files stays.
 |---|---|---|
 | discovery | **moved**: core's `discovery` (`c300b00`), the deck's `net/discovery.zig` deleted | It is given the time, the addresses and each datagram, and gives datagrams back. What is the deck's in it is what `Net.init` gives it: the kind announced (`deck`), the host label's prefix (`deck`), the name (`net.name`), the port, and the table's size and the browse period (`net.peers`, `net.browse_every_s`). The desktop runs the same machine since its `a080274` (its `Advertisement.zig` deleted), so it hears decks as a deck hears it. The session key is not discovery's: the network thread adds it where it publishes (`net/found.zig`) |
 | `Pairs` of `net/pairing.zig` | **moved**: core's `ninep.pairs`, the deck's own deleted | A code shown, its minute and tries, the keys kept by uid, what core's server machine is given for a client: no socket and no clock of its own. The desktop kept the same table twice (its server and its fake deck) and uses core's since its `7fbdabf`. The capacity is `net.keys`. `Pairing`, what the screen draws, stays here: core's view with times as a frame's clock has them and `paired_name`, which the thread fills from discovery |
-| `net/tree.zig` | the root and `device` as a piece of a host: their qids, stats, the root's listing, `device` read as core's `Device` record | It is the first part of the tree every device serves (core's tree), and its only inputs are the record's fields. The deck serves `device` as core's `Device` record, which is what core's tree says it is, and so does the desktop since its `4a89359`: each still lays out the root and the file by hand, which a shared piece ends. The time, the random bytes and the count of free connections stay the thread's to set |
+| `net/tree.zig` | **moved** in part: the root's and `device`'s names, qids, stats, walks and the root's listing are core's `ninep.tree` | They are the first part of the tree every device serves. What stays is the host: `device` read as core's `Device` record, the pairing, and the time, the random bytes and the count of free connections, which are the thread's to set |
 | `files/Files.zig`, the peer half (`submitPeer`, `peerDone`, `lateOnPeer`, `flushesOverdue`, `peerEnded`, `refusal`) | with the op vocabulary, as a session seen as a volume | An op becomes a client's request and a result an op's `Done`; a refusal becomes a fault; a list goes on from where the last ended; a flush has a deadline. None of it waits or sends. It cannot move before `files/op.zig` does, which is the disk and library line's to move; `attachPeer`, `pump` and `linkCompleted` are the ring and stay |
 | `threads/Disk.zig`, the reach (`reach`, `connected`, `told`, and the peer's nine fields) | later, once it is one value here | Which peer is tried, the connect's and the opening's deadline, the uid check, the wait before another try: a state machine given times and events. It is fields of the thread, so it is made a value here first; the desktop, which connects once and never again, wants it then |
 | `net/identity.zig` | no | It reads the supervisor's record, a form of this unit's; the rule for a controller's uid is core's already (`ids.controllerUid`) |
@@ -397,7 +397,7 @@ touches a socket, a ring, a thread or the unit's files stays.
 | `threads/Net.zig`, `files/dir.zig` | no | A thread and its ring; the kernel's directory records |
 
 Order: discovery first (done; it gives the desktop what it lacks, finding a deck), then
-`Pairs` (done), then the tree's first piece with core's own step for the tree's files. Each moves
+`Pairs` (done), then the tree's first piece (done). Each moves
 with its tests, and the deck imports it when `build.zig.zon` names a Core commit that has it, deleting its own.
 
 ## Tests
@@ -406,7 +406,7 @@ with its tests, and the deck imports it when `build.zig.zon` names a Core commit
 |---|---|---|
 | Pure | `src/deck/net/identity.zig` | a record's address gives core's uid, whatever its serial; a record that says what is missing, or has no address, gives none |
 | Pure | `src/deck/net/pairing.zig` | the screen's `Pairing` made from core's view: a code's digits, its minute as the frame's clock has it, its tries; `paired` with the client's uid. The table's own tests are core's (`src/ninep/pairs.zig`), run in the deck's 32-bit build as well |
-| Pure | `src/deck/net/tree.zig` | over core's machine with a client of core's codec: pairing by the code and attaching; `device` as core's record; the root's listing; a name not held, a write and an unpaired attach refused |
+| Pure | `src/deck/net/tree.zig` | over core's machine with a client of core's codec: pairing by the code and attaching; `device` as core's record; the root's listing; a name not held, a write and an unpaired attach refused; a walk past `device`, an open for more than reading and a listing read out of step refused by core's rules |
 | Pure, core's | zlktr-core's `src/discovery.zig` | discovery's machine, with both families, run by core's own build for the host and in the deck's 32-bit build: the announcements and questions at a join; a question answered; a peer kept until its records run out; a goodbye; the peers let go when every address is lost; a TXT read strictly; vectors made field by field |
 | Pure | `src/deck/net/plays.zig` | a play's line read back by core's grammar; the ask's three ops, in order, of the play's holder alone; one play at a time, the oldest first; a no forgotten, a not now asked again after the wait, a session's end asked again with the same uid; a full list giving up its oldest; a line the grammar refuses not kept |
 | Pure | `src/deck/disk/browser.zig` | a directory read to its end and sorted; paging both ways, and how many listings it takes; a folder that shrank; names that are no names; a stale result closed; a malformed listing; an overlong path |
