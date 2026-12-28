@@ -394,7 +394,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
 }
 
 /// Each deck's overlay, the menu, the browser and the panel's light, as the controls
-/// thread last said them; the light put out or lit again when its word changes.
+/// thread last said them; the light put out when they say dark.
 fn readControls(self: *Draw) void {
     var controls: Controls.Said = undefined;
     if (self.controls.read(&controls) != null) {

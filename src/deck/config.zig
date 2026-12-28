@@ -130,7 +130,7 @@ pub const display = struct {
     /// full at the same share of this, however many levels there are.
     pub const backlight_max_path = "/sys/class/backlight/backlight/max_brightness";
     /// The light a start gives a backlight it finds out, as a share of the greatest level: the
-    /// default the tree gives, 89 of its 248 levels.
+    /// share the kernel's tree gives it at power-on.
     pub const backlight_default = .{ .level = 89, .of = 248 };
     /// A choice: cards looked at for it, /dev/dri/card0 up.
     pub const max_cards = 8;

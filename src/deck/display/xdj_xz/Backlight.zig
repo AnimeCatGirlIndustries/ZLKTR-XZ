@@ -19,10 +19,10 @@ pub fn off(self: *Backlight) void {
 
 /// The light lit at a start: a level of 0, which the last program's stop left,
 /// given the default share of the greatest level; a level that lights, or none to be read,
-/// left as it is.
+/// left as it is. With no greatest level to be read there is no share to give: said, and left.
 pub fn lit(self: *Backlight) void {
     if ((read(config.display.backlight_path) orelse return) != 0) return;
-    const max = read(config.display.backlight_max_path) orelse return self.fault("does not say its greatest level");
+    const max = read(config.display.backlight_max_path) orelse return self.fault(config.display.backlight_max_path, "cannot be read");
     self.set(defaultOf(max));
 }
 
@@ -52,15 +52,15 @@ fn read(path: [*:0]const u8) ?u32 {
 fn set(self: *Backlight, level: u32) void {
     var text: [16]u8 = undefined;
     const bytes = std.fmt.bufPrint(&text, "{d}\n", .{level}) catch unreachable;
-    const fd = os.sys.open(config.display.backlight_path, .{ .ACCMODE = .WRONLY }, 0) orelse return self.fault("cannot be opened");
+    const fd = os.sys.open(config.display.backlight_path, .{ .ACCMODE = .WRONLY }, 0) orelse return self.fault(config.display.backlight_path, "cannot be opened");
     defer os.sys.close(fd);
     switch (os.sys.write(fd, bytes)) {
         .wrote => self.fault_said = false,
-        .err => self.fault("refused the level"),
+        .err => self.fault(config.display.backlight_path, "refused the level"),
     }
 }
 
-fn fault(self: *Backlight, what: []const u8) void {
-    if (!self.fault_said) log.warn("the backlight ({s}) {s}", .{ config.display.backlight_path, what });
+fn fault(self: *Backlight, path: []const u8, what: []const u8) void {
+    if (!self.fault_said) log.warn("the backlight ({s}) {s}", .{ path, what });
     self.fault_said = true;
 }
