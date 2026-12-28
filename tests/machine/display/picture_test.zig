@@ -71,7 +71,7 @@ fn awaitShown(display: *Display) !void {
     const until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
         if (os.sys.failed(linux.poll(&fds, 1, 100))) continue;
-        if (fds[0].revents & linux.POLL.IN != 0 and display.shown() != null) return;
+        if (fds[0].revents & linux.POLL.IN != 0 and try display.shown() != null) return;
     }
     return error.FrameNotShown;
 }

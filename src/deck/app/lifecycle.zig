@@ -122,7 +122,7 @@ var decks_shared: [board.decks]deck_thread.Shared = @splat(.{});
 var decks: [board.decks]Deck = undefined;
 var controls_shared: Controls.Shared = undefined;
 var controls: Controls = undefined;
-var draw_shared: Draw.Shared = .{};
+var draw_shared: Draw.Shared = undefined;
 /// What the settings menu's INFO says: the versions, read once at the start, and the status,
 /// gathered at each beat; the draw thread reads both.
 var versions: info.Versions = undefined;
@@ -186,6 +186,11 @@ pub fn run() Exit {
         return .event_ring;
     };
     defer controls_shared.deinit();
+    draw_shared.init() catch |e| {
+        log.err("the draw thread's wake cannot be made ({t})", .{e});
+        return .event_ring;
+    };
+    defer draw_shared.deinit();
     // standby is the supervisor's power-off: asked of it where this program is its child
     if (os.process.parent() == os.power.supervisor_pid) controls_shared.supervisor = os.power.supervisor_pid;
 

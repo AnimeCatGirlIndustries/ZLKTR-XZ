@@ -18,13 +18,13 @@ const Display = deck.display.xdj_xz.Display;
 const scene = deck.scene;
 
 /// The display's next frame shown, waited for; null when none came in `ms`.
-fn awaitShown(display: *Display, ms: i32) ?draw.display.Shown {
+fn awaitShown(display: *Display, ms: i32) !?draw.display.Shown {
     var fds = [1]linux.pollfd{.{ .fd = display.fd(), .events = linux.POLL.IN, .revents = 0 }};
     const until = os.sys.monotonicNs() + @as(u64, @intCast(ms)) * std.time.ns_per_ms;
     while (os.sys.monotonicNs() < until) {
         if (os.sys.failed(linux.poll(&fds, 1, ms))) continue;
         if (fds[0].revents & linux.POLL.IN != 0) {
-            if (display.shown()) |s| return s;
+            if (try display.shown()) |s| return s;
         }
     }
     return null;
@@ -46,7 +46,7 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
         scene.decks.build(&list, &.{ .{ .name = "A TRACK.WAV", .playing = frame % 2 == 0, .tempo_ppm = @intCast(frame * 1_000) }, .{} }, true);
         try display.draw(&list, &.{});
 
-        const shown = awaitShown(&display, 1000) orelse return error.FrameNotShown;
+        const shown = try awaitShown(&display, 1000) orelse return error.FrameNotShown;
         if (last) |before| try testing.expect(shown.count -% before >= 1 and shown.count -% before < 1000);
         last = shown.count;
         try testing.expect(shown.at_ns != 0);

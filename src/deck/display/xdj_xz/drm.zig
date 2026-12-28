@@ -34,12 +34,12 @@ const name_bytes = 32;
 
 /// Open the card whose driver is `driver`: the first of /dev/dri/card0 up that says so.
 /// Cards register in no fixed order, so a card is never taken by its number. Null when no
-/// card is that driver's. The descriptor is the caller's to close.
+/// card is that driver's. The descriptor is the caller's to close; a read of it never waits.
 pub fn openCard(driver: []const u8) ?i32 {
     var path_buf: ["/dev/dri/card".len + 3]u8 = undefined;
     for (0..config.display.max_cards) |n| {
         const path = std.fmt.bufPrintSentinel(&path_buf, "/dev/dri/card{d}", .{n}, 0) catch unreachable;
-        const fd = os.sys.open(path, .{ .ACCMODE = .RDWR }, 0) orelse continue;
+        const fd = os.sys.open(path, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) orelse continue;
         var buf: [name_bytes]u8 = undefined;
         var v: Version = .{ .name_len = buf.len, .name = @intFromPtr(&buf) };
         if (os.sys.ioctl(fd, request.version, @intFromPtr(&v)) == .SUCCESS and

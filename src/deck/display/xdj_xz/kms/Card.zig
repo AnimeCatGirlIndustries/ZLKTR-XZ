@@ -112,6 +112,8 @@ pub const Error = error{
     HeldByAnotherProgram,
     ModeSetRefused,
     FlipRefused,
+    /// The card's events can no longer be read: no flip would be heard of again.
+    EventsLost,
 };
 
 /// Find the display's card and take it: the card whose driver is the display's
@@ -348,13 +350,17 @@ fn noteSequence(self: *Card, sequence: u32) void {
     self.last_sequence = sequence;
 }
 
-/// The card's descriptor is readable: take its events. True when a flip was shown: the
+/// Take the card's events, if there are any: it never waits. True when a flip was shown: the
 /// buffer that waited is then the one on the screen.
-pub fn events(self: *Card) bool {
+pub fn events(self: *Card) error{EventsLost}!bool {
     var buf: [config.display.event_bytes]u8 = undefined;
     const got = switch (os.sys.read(self.fd, &buf)) {
-        .bytes => |bytes| bytes,
-        .err => return false,
+        // the kernel gives none of an event longer than the buffer, and would for ever
+        .bytes => |bytes| if (bytes.len != 0) bytes else return error.EventsLost,
+        .err => |e| switch (e) {
+            .AGAIN, .INTR => return false,
+            else => return error.EventsLost,
+        },
     };
     var at: usize = 0;
     var shown = false;
