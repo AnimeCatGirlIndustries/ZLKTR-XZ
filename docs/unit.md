@@ -230,7 +230,8 @@ the unit. `zig build probe-root` makes the probe image (`zbuild/probe.zig`): the
 `utility` variant, with the deck program held from the start and none of the recovery image's
 writers. It is loaded by kexec as any image is and ends with another load or a power cycle.
 As the utility image does, it mounts the unit's `config` and `data` volumes where the flash
-has them; the probe writes to neither. The probe asks nothing of the analogue mute, never the jogs' or the mixer's standby,
+has them, and the start itself may write to them as that image's does; the probe writes to
+neither. The probe asks nothing of the analogue mute, never the jogs' or the mixer's standby,
 and puts the lights and levels back when it ends.
 
 In a shell on the unit, `links-chart | busybox tee /tmp/lights.log`. Each part is a command,

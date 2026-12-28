@@ -4,7 +4,8 @@
 //! is no other configuration. Nothing here does anything: main performs a plan's steps one
 //! after another, and a test reads the same list.
 //!
-//! Three plans, one for each root image:
+//! Three plans. A root image is run by one; the probe image is run by `utility` too, with the
+//! program held:
 //!
 //!   release    the deck as it ships: the network and the program
 //!   utility    the same with SSH, a shell on the serial console, debugfs, and the files a

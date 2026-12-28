@@ -544,7 +544,7 @@ Under this program, with the charting probe:
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
 | `tests/machine/far/chart_test.zig` (`far`) | the charting probe's lines; a step of each of its walks as the frame that link is sent |
 | `src/probes/links-chart/lights.zig` (pure) | every step of every walk changes the one thing it says, and a walk's end is the rest |
-| `zbuild/emulator.zig`, `probe` (start) | the probe image: no deck program, every walk run to its end over SSH |
+| `zbuild/emulator.zig`, `probe` (start) | the probe image: the deck program held and never started, every walk run to its end over SSH |
 
 ## Open
 
