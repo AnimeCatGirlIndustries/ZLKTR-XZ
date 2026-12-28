@@ -59,6 +59,7 @@ pub const Area = enum {
     drive,
     files,
     stream,
+    stream_desktop,
     display,
     recovery,
     boot,
@@ -189,6 +190,10 @@ pub const specs = [_]Spec{
     // the binary met 200 s: a binary of its own, so drive-machine keeps its room, its budget
     // twice what was measured
     .{ .name = "stream-machine", .kind = .machine, .area = .stream, .budget_s = 450, .root = .{ .file = .{ .path = "tests/machine/drive/stream_test.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // a desktop's converted track longer than the share: all of it crosses the loopback, sealed
+    // and opened on the one machine. Apart from stream-machine, for the two together are more
+    // than a targeted run may take
+    .{ .name = "stream-desktop-machine", .kind = .machine, .area = .stream_desktop, .budget_s = 450, .root = .{ .file = .{ .path = "tests/machine/drive/stream_desktop_test.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the measuring program started as it is run on the unit, told to read 40 blocks a
     // reading, and held to its whole run: a binary of its own, since its time is the
     // program's and not a test's. With it the area's binaries took 11.9 s where the

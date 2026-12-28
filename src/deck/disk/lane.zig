@@ -35,9 +35,9 @@ pub const Name = struct {
 
 /// A track's picture, as the loader found it embedded in its file: a JPEG's bytes as they
 /// lie, `len` 0 for none. Published once a load, at its ready, and again when one is found
-/// only later, in a chunk after the audio, where a page-form file's always is; `of` is the load it
-/// is of, as the lane's `ready` names it. A read copies it whole: read it when its generation
-/// moves.
+/// only later, in a chunk after the audio, where a page-form file's always is; `of` is the
+/// load it is of, as the lane's `ready` names it. A read copies it whole: read it when its
+/// generation moves.
 pub const Artwork = struct {
     of: ?arena.Loaded = null,
     len: u16 = 0,
@@ -56,7 +56,8 @@ comptime {
 /// file's tags (core's `model.marks`), in the arena's frames. Published once a load, when
 /// the tags are read or the file is known to hold none: with the load's first pages for a
 /// FLAC, an MP3 and a page-form file, after the audio for any other WAV and an AIFF, whose
-/// tag lies there. `of` is the load they are of. A read copies it whole: read it when its generation moves.
+/// tag lies there. `of` is the load they are of. A read copies it whole: read it when its
+/// generation moves.
 pub const Marks = struct {
     of: ?arena.Loaded = null,
     marks: core.model.marks.Marks = .{},

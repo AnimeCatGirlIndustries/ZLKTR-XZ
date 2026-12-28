@@ -126,14 +126,36 @@ fn tooLongBytes(offset: u64, into: []u8) void {
     for (into, @as(usize, @intCast(offset))..) |*b, at| b.* = if (at < head.len) head[at] else 0;
 }
 
-test "a page-form file whose mark is not true of it is refused before anything is let go: its size, its data's head, a mark of no file, a layout not known; and one true to its mark whose track is too long" {
+/// A page-form file true to its mark but for a second `fmt ` chunk where its tags' would be,
+/// which says 22,050 Hz: a parser goes by the last before `data`.
+fn otherRate(buf: []u8) []const u8 {
+    const layout: form.Layout = .{ .frames = 44_100, .tags = 16, .waveform = false };
+    const len: usize = @intCast(layout.size());
+    @memset(buf[0..len], 0);
+    const head = layout.head(.{ .converter = 1, .version = 1, .rate = 44_100, .frames = layout.frames });
+    @memcpy(buf[0..head.len], &head);
+    var fmt: bench.Made = .{ .buf = buf, .len = @intCast(layout.tagsAt()) };
+    fmt.add("fmt ");
+    fmt.word(16, .little);
+    // integer PCM, two channels
+    fmt.add(&.{ 1, 0, 2, 0 });
+    fmt.word(22_050, .little);
+    fmt.word(22_050 * form.frame_bytes, .little);
+    fmt.add(&.{ form.frame_bytes, 0, 24, 0 });
+    fmt.add(&layout.dataHead());
+    std.debug.assert(fmt.len == layout.audioOffset());
+    return buf[0..len];
+}
+
+test "a page-form file whose mark is not true of it is refused before anything is let go: its size, its data's length, a mark of no file, a layout not known, a second format's rate; and one true to its mark whose track is too long" {
     const whole = try converted(tracks.makeWav(&source_bytes[0], 44_100, 44_100), &form_bytes[0]);
     const mark = (try form.markOf(whole[0..form.head_bytes])).?;
     // where the mark's body is: after RIFF's bytes, `fmt ` and the mark's own head
     const body = form.head_bytes - form.Mark.bytes;
     for (form_bytes[1..4]) |*copy| @memcpy(copy[0..whole.len], whole);
-    // the data chunk's name; the source's rate, 0; the mark's layout
-    form_bytes[1][@intCast(mark.dataHeadAt())] = 'D';
+    // the data chunk's length, a frame less than the mark's; the source's rate, 0; the mark's
+    // layout
+    std.mem.writeInt(u32, form_bytes[1][@intCast(mark.dataHeadAt() + 4)..][0..4], @intCast(mark.audioBytes() - form.frame_bytes), .little);
     std.mem.writeInt(u32, form_bytes[2][body + 12 ..][0..4], 0, .little);
     form_bytes[3][body] = 2;
     var files = [_]desktop.File{
@@ -142,9 +164,10 @@ test "a page-form file whose mark is not true of it is refused before anything i
         .{ .name = "head.wav", .bytes = .{ .held = form_bytes[1][0..whole.len] } },
         .{ .name = "rate.wav", .bytes = .{ .held = form_bytes[2][0..whole.len] } },
         .{ .name = "layout.wav", .bytes = .{ .held = form_bytes[3][0..whole.len] } },
+        .{ .name = "fmt.wav", .bytes = .{ .held = otherRate(&source_bytes[1]) } },
         .{ .name = "long.wav", .bytes = .{ .made = .{ .len = too_long.size(), .at = tooLongBytes } } },
     };
-    const why = [_]deck.core.Refusal{ .incomplete, .incomplete, .incomplete, .unsupported_encoding, .too_long };
+    const why = [_]deck.core.Refusal{ .incomplete, .incomplete, .incomplete, .unsupported_encoding, .incomplete, .too_long };
     try session.begin(&files);
     defer session.finish();
     const shared = &session.running.shared;
@@ -201,4 +224,28 @@ test "a page-form file's marks are placed at its source's rate, as they are in t
     try testing.expect(marks[1].points.hotCue(2).? & 1 == 0);
     try testing.expectEqual(marks[1].points, marks[0].points);
     try testing.expect(marks[0].points.loopAt(0) != null);
+}
+
+test "a page-form file whose bytes end inside a page, short of the length it was opened with: the pages before it are the file's, that page is not made, and the lane is gone" {
+    const whole = try converted(tracks.makeWav(&source_bytes[0], 44_100, 3 * 44_100), &form_bytes[0]);
+    const mark = (try form.markOf(whole[0..form.head_bytes])).?;
+    // past the pages a load is ready at, and half a page more
+    const cut_page = deck.config.load.ready_pages + 4;
+    const held: usize = @intCast(mark.audio_offset + cut_page * Arena.page_bytes + Arena.page_bytes / 2);
+    const files = [_]desktop.File{.{ .name = "cut.wav", .bytes = .{ .held = whole[0..held] }, .grown = .init(@intCast(whole.len - held)) }};
+    try session.begin(&files);
+    defer session.finish();
+    const shared = &session.running.shared;
+    const page = try desktop.enterAudio(shared);
+    try desktop.load(shared, .left, 1, &page, 0);
+    const gone = (try lanes.awaitLane(shared, lane.of(.left), .gone, 1)).held.gone;
+    const data = whole[mark.audio_offset..];
+    for (0..cut_page) |p| {
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, session.running.arena(), gone.loaded, @intCast(p * page_frames), &heard));
+        for (&heard, p * page_frames..) |frame, f| for (frame, 0..) |sample, channel| {
+            const word = std.mem.readInt(i24, data[f * form.frame_bytes + channel * 3 ..][0..3], .little);
+            try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.arena.sample.scale, sample);
+        };
+    }
+    try testing.expectEqual(@as(u32, page_frames), deck.arena.read.run(Arena, session.running.arena(), gone.loaded, cut_page * page_frames, &heard));
 }

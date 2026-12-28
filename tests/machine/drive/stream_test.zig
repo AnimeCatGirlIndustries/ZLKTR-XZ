@@ -8,81 +8,22 @@ const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 const bench = @import("bench.zig");
-const desktop = @import("desktop.zig");
+const lanes = @import("lanes.zig");
+const streaming = @import("streaming.zig");
 
 const testing = std.testing;
 const Disk = deck.threads.Disk;
 const lane = deck.disk.lane;
 const Arena = deck.arena.Deck;
-
-var heard: [4096][2]f32 = undefined;
-
-/// Wait until a lane holds the track of this request, ready: the track.
-fn awaitReady(shared: *Disk.Shared, l: u8, request: u32) !lane.Track {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
-        var said: lane.Said = undefined;
-        if (shared.lane[l].read(&said) == null) continue;
-        if (said.held == .ready and said.held.ready.request == request) return said.held.ready;
-    }
-    std.debug.print("lane {d}: request {d} not ready\n", .{ l, request });
-    return error.TestUnexpectedResult;
-}
-
-/// Wait until a lane says the track of this request is gone from its source.
-fn awaitGone(shared: *Disk.Shared, l: u8, request: u32) !void {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
-        var said: lane.Said = undefined;
-        if (shared.lane[l].read(&said) == null) continue;
-        if (said.held == .gone and said.held.gone.request == request) return;
-    }
-    std.debug.print("lane {d}: request {d} not gone\n", .{ l, request });
-    return error.TestUnexpectedResult;
-}
-
-/// How long the overview may go without a column filling while a first pass makes it: the
-/// pass goes on while its columns keep filling, and is stuck when none has for this long.
-const still_ns = 15 * std.time.ns_per_s;
-
-/// Wait until every column of a lane's overview of `of` is finished, for as long as its
-/// columns keep filling: an error, said with where it stopped, when none has filled for
-/// `still_ns` short of the end. The overview last read.
-fn awaitOverview(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded) !deck.waveform.Overview {
-    var overview: deck.waveform.Overview = .{};
-    var filled: u16 = 0;
-    var moved = os.sys.monotonicNs();
-    while (true) : (far.sleepMs(20)) {
-        if (shared.overview[l].read(&overview) != null and std.meta.eql(overview.of, @as(?deck.arena.Loaded, of))) {
-            if (overview.filled == deck.waveform.overview.columns) return overview;
-            if (overview.filled != filled) {
-                filled = overview.filled;
-                moved = os.sys.monotonicNs();
-            }
-        }
-        if (os.sys.monotonicNs() - moved > still_ns) {
-            std.debug.print("lane {d}: the overview stopped at {d} of {d} columns\n", .{ l, filled, deck.waveform.overview.columns });
-            return error.TestUnexpectedResult;
-        }
-    }
-}
-
-/// A deck's report as its thread publishes it: playing `of`, its playhead at page `page`
-/// and its cue point at page `cue`.
-fn reportAt(of: deck.arena.Loaded, frames: u32, page: u32, cue: u32) deck.engine.Report {
-    return .{ .view = .{ .at = .{ .frame = page * 4096 }, .cue = cue * 4096, .of = of, .frames = frames, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
-}
+const reportAt = streaming.reportAt;
+const pageValue = streaming.pageValue;
+const pageIs = streaming.pageIs;
+const awaitPages = streaming.awaitPages;
 
 /// Pages of the streamed case's track: more than a lane's share, so it is streamed.
 const stream_pages = 12_000;
 comptime {
     std.debug.assert(stream_pages > Arena.share);
-}
-
-/// The value of every frame of page `p` of the streamed case's track, on the left; the
-/// right's is its negative.
-fn pageValue(p: usize) i16 {
-    return @intCast(@as(i32, @intCast(p % 20_000)) - 10_000);
 }
 
 /// A 16-bit stereo FLAC at 44,100 Hz of `pages` blocks of 4,096 samples, a page each, every
@@ -140,38 +81,11 @@ fn makeConstantFlac(buf: []u8, pages: u32, other: u32) []const u8 {
 
 var stream_file: [42 + stream_pages * 20]u8 = undefined;
 
-/// Whether page `p` of the streamed track is resident and is its own: its first frame's left
-/// and its last frame's right the page's value, at 24-bit scale.
-fn pageIs(arena: *Arena, of: deck.arena.Loaded, p: u32) !bool {
-    if (deck.arena.read.run(Arena, arena, of, p * 4096, &heard) != 0) return false;
-    const v: f32 = @floatFromInt(@as(i32, pageValue(p)) * 256);
-    try testing.expectEqual(v * deck.arena.sample.scale, heard[0][0]);
-    try testing.expectEqual(-v * deck.arena.sample.scale, heard[4095][1]);
-    return true;
-}
-
 /// How many pages of the streamed track are resident, each its own.
 fn pagesHeld(arena: *Arena, of: deck.arena.Loaded) !u32 {
     var held: u32 = 0;
     for (0..stream_pages) |p| held += @intFromBool(try pageIs(arena, of, @intCast(p)));
     return held;
-}
-
-/// Wait until every page from `first` up to `end` is resident and its own.
-fn awaitPages(arena: *Arena, of: deck.arena.Loaded, first: u32, end: u32, within: u64) !void {
-    const until = os.sys.monotonicNs() + within;
-    var p = first;
-    while (p < end) {
-        if (try pageIs(arena, of, p)) {
-            p += 1;
-            continue;
-        }
-        if (os.sys.monotonicNs() >= until) {
-            std.debug.print("page {d} of {d} to {d} is not resident\n", .{ p, first, end });
-            return error.TestUnexpectedResult;
-        }
-        far.sleepMs(5);
-    }
 }
 
 test "a track longer than its lane's share is streamed: its first pass keeps the share and makes the whole overview; the window follows the playhead forwards and back, the cue's pages kept wherever the cue is and the pages round each point the deck says, each page its own; its file replaced, nothing of the other is made and what is held stays" {
@@ -197,12 +111,12 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     try bench.forgetFiles();
     const began = os.sys.monotonicNs();
     try bench.loadNamed(shared, .left, 71, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
-    const ready = try awaitReady(shared, left, 71);
+    const ready = (try lanes.awaitLane(shared, left, .ready, 71)).held.ready;
     try testing.expectEqual(@as(u32, stream_pages * 4096), ready.frames);
 
     // the first pass: the whole overview made, the share kept and nothing past it. It goes on
     // while its columns keep filling, however slow the machine
-    const overview = try awaitOverview(shared, left, ready.loaded);
+    const overview = try lanes.awaitOverview(shared, left, ready.loaded);
     std.debug.print("the streamed track's first pass: {d} ms\n", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
     // the last column holds the last page's value: the pages past the share were made for it
     try testing.expect(overview.columns[deck.waveform.overview.columns - 1].peak != 0);
@@ -280,7 +194,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     for ([_]u32{ moved_page, loop_page }) |p| try testing.expect(!try pageIs(arena, ready.loaded, p));
     // still the load the deck was given, and ready
     try testing.expect(arena.isLoaded(ready.loaded));
-    _ = try awaitReady(shared, left, 71);
+    _ = try lanes.awaitLane(shared, left, .ready, 71);
 
     // the window whole, so nothing of the file is being read; the file then replaced by one
     // as long that sounds different, and the playhead near the end, which asks a refill: the
@@ -291,7 +205,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     // 1 December 2026, in seconds since 1970
     try bench.stampFile(path, 1_796_083_200);
     running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, cue_page));
-    try awaitGone(shared, left, 71);
+    _ = try lanes.awaitLane(shared, left, .gone, 71);
     try testing.expect(arena.isLoaded(ready.loaded));
     try awaitPages(arena, ready.loaded, 0, window, 0);
     const held = try pagesHeld(arena, ready.loaded);
@@ -304,78 +218,4 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     try bench.takeFile(path);
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
-}
-
-/// Pages of the desktop's streamed track: more than a lane's share, by fewer than the
-/// stick's, since every one of its bytes crosses the link.
-const form_pages = Arena.share + 300;
-const form_layout: deck.core.audio.form.Layout = .{ .frames = form_pages * 4096, .waveform = false };
-
-/// The bytes of a page-form file of `form_pages` pages, each frame its page's `pageValue`: made
-/// as they are read, 275 MB being more than the machine holds.
-fn formBytes(offset: u64, into: []u8) void {
-    const audio_offset = comptime form_layout.audioOffset();
-    const head = comptime form_layout.head(.{ .converter = 1, .version = 1, .rate = 44_100, .frames = form_layout.frames }) ++ form_layout.dataHead();
-    comptime std.debug.assert(head.len == audio_offset);
-    var i: usize = 0;
-    while (i < into.len and offset + i < audio_offset) : (i += 1) into[i] = head[@intCast(offset + i)];
-    while (i < into.len) {
-        const at = offset + i - audio_offset;
-        const v = @as(i24, pageValue(@intCast(at / Arena.page_bytes))) * 256;
-        var frame: [6]u8 = undefined;
-        std.mem.writeInt(i24, frame[0..3], v, .little);
-        std.mem.writeInt(i24, frame[3..6], -v, .little);
-        const end = @min(into.len, i + @as(usize, @intCast(Arena.page_bytes - at % Arena.page_bytes)));
-        for (into[i..end], @as(usize, @intCast(at % 6))..) |*b, k| b.* = frame[k % 6];
-        i = end;
-    }
-}
-
-var session: desktop.Session = undefined;
-
-test "a desktop's converted track longer than its lane's share: streamed as any other, a refill reading its pages' own bytes and nothing before them; its file grown, nothing more of it is made and what is held stays" {
-    const cue_pages = deck.config.load.stream_cue_pages;
-    const window = deck.disk.Loader.window_pages;
-    const wait = 60 * std.time.ns_per_s;
-    var files = [_]desktop.File{.{ .name = "a long set.wav", .bytes = .{ .made = .{ .len = form_layout.size(), .at = formBytes } } }};
-    try session.begin(&files);
-    defer session.finish();
-    const shared = &session.running.shared;
-    const left = lane.of(.left);
-    const arena = session.running.arena();
-    const given = &session.end.far.given;
-
-    const page = try desktop.enterAudio(shared);
-    const began = os.sys.monotonicNs();
-    try desktop.load(shared, .left, 81, &page, 0);
-    const ready = try awaitReady(shared, left, 81);
-    try testing.expectEqual(@as(u32, form_pages * 4096), ready.frames);
-    const overview = try awaitOverview(shared, left, ready.loaded);
-    std.debug.print("the desktop's streamed track's first pass: {d} ms\n", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
-    try testing.expect(overview.columns[deck.waveform.overview.columns - 1].peak != 0);
-    try awaitPages(arena, ready.loaded, 0, Arena.share, 0);
-    try testing.expect(!try pageIs(arena, ready.loaded, Arena.share));
-
-    // the playhead near the end: the pages past the share are made from the file's middle,
-    // no more of it read than they and one read past them
-    const far_page = form_pages - 100;
-    const last_window = form_pages - window;
-    const before = given.load(.acquire);
-    session.running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, 0));
-    try awaitPages(arena, ready.loaded, last_window, form_pages, wait);
-    try awaitPages(arena, ready.loaded, 0, cue_pages, 0);
-    try testing.expect(!try pageIs(arena, ready.loaded, last_window - 1));
-    // two runs: from the playhead on, then the rest of what was past the share, whose reads
-    // may be a window ahead of the pages they end with
-    try testing.expect(given.load(.acquire) - before <= 300 * Arena.page_bytes + 2 * deck.config.load.window_bytes);
-
-    // back at the start, then the file grown and the playhead at the end again: the refill's
-    // open finds it is not the file loaded
-    session.running.reports[0].publish(&reportAt(ready.loaded, ready.frames, cue_pages, 0));
-    try awaitPages(arena, ready.loaded, 0, window, wait);
-    files[0].grown.store(1, .release);
-    session.running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, 0));
-    try awaitGone(shared, left, 81);
-    try testing.expect(!try pageIs(arena, ready.loaded, far_page));
-    try awaitPages(arena, ready.loaded, 0, cue_pages, 0);
 }

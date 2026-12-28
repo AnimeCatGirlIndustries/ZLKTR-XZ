@@ -322,16 +322,23 @@ file, a plain 44,100 Hz 24-bit WAV among them, takes the way above.
 
 | Stage | Differs in |
 |---|---|
-| Commit | before the header's parser, `form.markOf` on the first 84 bytes, which are waited for (`Loader.formOf`). A mark of a layout not known is refused `unsupported_encoding`; one that can be of no file, `incomplete`. So is a file whose length is not the mark's `fileBytes`, whose `data` head is not where and what the mark says, or whose header's audio is not the mark's: cut short, still being written, or not what it says. Then the parser and every check after it, as for any file; the track held stays through them all |
+| Commit | before the header's parser, `form.markOf` on the first 84 bytes, which are waited for (`Loader.formOf`). A mark of a layout not known is refused `unsupported_encoding`; one that can be of no file, `incomplete`. So is a file whose length is not the mark's `fileBytes`, or whose header gives any other audio than the mark's (`Loader.audioOf`: its place, bytes, frames, rate, depth and order; a second `fmt ` chunk can): cut short, still being written, or not what it says. Then the parser and every check after it, as for any file; the track held stays through them all |
 | A page's bytes | `data`'s, at the audio's offset and the page's number times a page's bytes (`Loader.storedPage`), copied into the arena's page in one step once they have all arrived; the track's last page is silence after its last frame. When no more will come and the page is not whole, the lane is `gone` there: what arrived of it is not made. The arena's answers, the overview, the rows, the budget between pages and the pages past a streamed lane's share are as for any page |
 | The window | the bytes still to be used begin at the next page's own |
 | A refill | read from its first page's own bytes; no resume point is noted or used |
 | Its marks | read at its source's rate and frames, which the mark gives, and then made the arena's: its tags are the source's, so each point is at the frame the source itself gives |
-| Its log line | the whole track's says `stored as it came`; any other's says `decoded` |
+| Its log line | the whole track's says `stored as it came`; any other's says `converted` |
+
+A page-form file on a drive that another program has since edited, a tag editor for one, has
+no longer its mark's length and is refused `incomplete`, though it is still a WAV other
+programs play. Whether such an edit left the audio whole cannot be told from the mark, so it
+is not taken as a plain WAV. The desktop makes the file again from its source.
 
 The waveform the file carries after its audio is not read: the deck makes its own from the
 pages. Its pictures lie after the audio too, so the jog has its picture once the file has been
-read to its end, as with a WAV's.
+read to its end, as with a WAV's. The waveform lies between the two and takes up to 1.44 MB of
+the load window a picture is looked for in, so one behind several MB of others is missed sooner
+than in a WAV without it.
 
 ### Formats and conversion
 
@@ -504,8 +511,8 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | The keeper | `disk/preferences.zig` |
 | A lane's name, `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
 | The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
-| A desktop's file in the page form, made by zlktr-core's own writer from an MP3, a FLAC, an AIFF and a 48,000 Hz WAV: every frame its `data`'s and what the deck makes of the source itself, silence after the last, the overviews equal; each way a mark is not true of its file refused by why, the track held staying; the marks of a 22,050 Hz source at the source's frames | `tests/machine/drive/form_test.zig` |
-| One longer than the share, from a desktop: its first pass, a refill from the file's middle that reads no more than its pages and what the window holds, and the file grown since, the lane `gone` | `tests/machine/drive/stream_test.zig` |
+| A desktop's file in the page form, made by zlktr-core's own writer from an MP3, a FLAC, an AIFF and a 48,000 Hz WAV: every frame its `data`'s and what the deck makes of the source itself, silence after the last, the overviews equal; each way a mark is not true of its file refused by why, the track held staying; one whose bytes end inside a page, that page not made and the lane `gone`; the marks of a 22,050 Hz source at the source's frames | `tests/machine/drive/form_test.zig` |
+| One longer than the share, from a desktop: its first pass, a refill from the file's middle that reads no more than its pages and what the window holds, and the file grown since, the lane `gone` | `tests/machine/drive/stream_desktop_test.zig` |
 | A track loaded and heard through a deck's thread; a track with marks in its tag loaded under one, its hot cue's pad heard, a point set and cleared, a loop of four beats, that loop kept and deleted | `tests/machine/drive/play_test.zig` |
 | A track longer than the share streamed: the first pass keeps the share and makes the whole overview; the playhead moved near the end and back, the window refilled from the resume points, the pages outside it given up; the cue marked at page 700 and its pages kept with the playhead near the end; a hot cue and a stored loop said past the window, each one's fifteen seconds made and kept, a cleared one's given up, another load's none of the track's, resident at CUE; each page its own; its file then replaced by another, and the lane `gone` at the next refill, with nothing of the other made and what is held still the track's | `tests/machine/drive/stream_test.zig` |
 | Each page resumed from its point gives the first pass's frames exactly (FLAC, MP3); an MP3 frame whose reservoir is not whole is silence of its length | `tests/encoded/main.zig`; zlktr-core's `src/mp3.zig` |

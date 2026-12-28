@@ -711,8 +711,9 @@ fn window(self: *const Loader, load: *const Load) core.audio.decoding.Window {
     return .{ .bytes = self.region[0..@intCast(load.arrived - load.base)], .base = load.base, .file_bytes = load.file_bytes, .read_end = load.read_end };
 }
 
-/// The mark of the load's file when it is in the arena's page form and the mark is true of
-/// it; null for any other file. `later` when the bytes that say have not arrived.
+/// The mark of the load's file when it is in the arena's page form and as long as the mark
+/// says; null for any other file. `later` when the bytes that say have not arrived. What the
+/// mark says of the audio is held to the header's word (`audioOf`).
 fn formOf(self: *const Loader, load: *const Load) union(enum) { is: ?form.Mark, later, refused: core.Refusal } {
     comptime {
         // the words of the form are the arena's
@@ -729,9 +730,20 @@ fn formOf(self: *const Loader, load: *const Load) union(enum) { is: ?form.Mark, 
     } }) orelse return .{ .is = null };
     // a file cut short, or still being written, is not what its mark says
     if (form_mark.fileBytes() != load.file_bytes) return .{ .refused = .incomplete };
-    const at: usize = @intCast(form_mark.dataHeadAt());
-    if (arrived.len < at + 8) return if (load.read_end) .{ .refused = .incomplete } else .later;
-    return if (form_mark.isDataHead(arrived[at..][0..8])) .{ .is = form_mark } else .{ .refused = .incomplete };
+    return .{ .is = form_mark };
+}
+
+/// The audio a page-form file's header is to give: the mark's, as the arena's own words. The
+/// chunks after the mark can say otherwise, another `fmt ` among them.
+fn audioOf(form_mark: form.Mark) core.audio.Header {
+    return .{ .pcm = .{
+        .audio_offset = form_mark.audio_offset,
+        .audio_bytes = form_mark.audioBytes(),
+        .frames = form_mark.frames,
+        .rate = config.arena.rate,
+        .depth = .s24,
+        .order = .little,
+    } };
 }
 
 /// Run the header's parser over what has arrived of the file.
@@ -756,9 +768,9 @@ fn parse(self: *Loader, l: u8) void {
         }
         return self.refuse(l, core.audio.refusal(e));
     };
-    // the picture and the marks are looked for by the header, the pages by the mark: a file
-    // whose two name different audio is refused
-    if (form_mark) |m| if (info.audioOffset() != m.audio_offset or info.frames() != m.frames) return self.refuse(l, .incomplete);
+    // the lane's length, the picture and the marks go by the header, the pages' bytes by the
+    // mark: a file whose two differ in anything of the audio is refused
+    if (form_mark) |m| if (!std.meta.eql(info, audioOf(m))) return self.refuse(l, .incomplete);
     if (!takes(info.rate())) return self.refuse(l, .unsupported_rate);
     // a file longer than the conversion counts is refused by name
     if (!Convert.fits(info.rate(), info.frames())) return self.refuse(l, .too_long);
@@ -936,7 +948,7 @@ fn makePages(self: *Loader, until: u64) void {
             // a streamed track's resume points are all noted: its refills may begin
             if (lane.streamed) lane.indexed = true;
             const ms = @max((now - lane.asked_ns) / std.time.ns_per_ms, 1);
-            log.info("lane {d}: the whole track, {s}, {s} {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, if (load.mark != null) "stored as it came" else "decoded", if (lane.streamed) "passed, its share resident," else "resident", ms, load.arrived, load.arrived / ms });
+            log.info("lane {d}: the whole track, {s}, {s} {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, if (load.mark != null) "stored as it came" else "converted", if (lane.streamed) "passed, its share resident," else "resident", ms, load.arrived, load.arrived / ms });
             const spent = load.spent;
             log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.decode_frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
             const clipped = load.clipped +| self.decoding.clipped;
