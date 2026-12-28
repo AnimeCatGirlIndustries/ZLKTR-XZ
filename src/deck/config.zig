@@ -413,8 +413,9 @@ pub const control = struct {
     /// change at most every 2 ms.
     pub const records_a_wake = 16;
 
-    /// A choice: how long the controls thread waits at its stop for the ring to give back the
-    /// polls it holds on the links' nodes and the touch screen's device, in milliseconds. Each
+    /// A choice: how long a thread waits at its end for its ring to give back the polls it
+    /// holds, in milliseconds: the controls thread's on the links' nodes and the touch
+    /// screen's device, the draw thread's on the display's card. Each
     /// is given back at once when nothing holds it; a poll not given back is said and left.
     pub const let_go_within_ms = 200;
 

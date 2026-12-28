@@ -15,6 +15,7 @@ const far = @import("far");
 const rt = deck.core.rt;
 const Step = far.Step;
 
+const linux = std.os.linux;
 const testing = std.testing;
 const Draw = deck.threads.Draw;
 const Controls = deck.threads.Controls;
@@ -511,10 +512,12 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
         try thread.start();
         errdefer if (thread.thread.current() != .ended) thread.stop();
         try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
-        try awaitFrames(frames(), 3);
-        try testing.expect(try cardMapped());
+        // the late periods counted before the last frames asked for: one counted since may be
+        // of the frame the stop finds on its way
         var before: Draw.Said = undefined;
         while (shared.said.read(&before) == null) {}
+        try awaitFrames(frames(), 3);
+        try testing.expect(try cardMapped());
         const until = os.sys.monotonicNs() + eighth * before.refresh_us * std.time.ns_per_us / 8;
         while (os.sys.monotonicNs() < until) {}
         const dark = eighth % 2 == 1;
@@ -547,6 +550,26 @@ test "told to be dark and stopped at any place in its start, it leaves the light
         try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
         try testing.expectEqual(@as(u32, 0), try level(deck.config.display.backlight_path));
     }
+}
+
+test "the display lost after a frame was shown: the light is put out and the panel said to be dark, which the machine's stop waits for" {
+    try os.sched.lockAllMemory();
+    try shared.init();
+    defer shared.deinit();
+    controls.publish(&.{});
+    make();
+    try thread.start();
+    defer if (thread.thread.current() != .ended) thread.stop();
+    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try awaitFrames(frames(), 3);
+    // the card's descriptor made another's, which takes no flip
+    const other = os.sys.open("/dev/null", .{ .ACCMODE = .RDWR }, 0) orelse return error.NoNull;
+    defer os.sys.close(other);
+    try testing.expect(!os.sys.failed(linux.dup3(other, thread.display.fd(), 0)));
+    try awaitDark();
+    try testing.expectEqual(@as(u32, 0), try level(deck.config.display.backlight_path));
+    thread.thread.join();
+    try testing.expectEqual(deck.Thread.State{ .ended = .body }, thread.thread.current());
 }
 
 test "started with the dark word given, it leaves the light out" {
