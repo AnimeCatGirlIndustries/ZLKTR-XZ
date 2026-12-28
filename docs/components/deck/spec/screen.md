@@ -142,8 +142,9 @@ hold two rules of that, neither by the host's time:
 | A flip asked for with its picture done is shown at the next refresh, by the kernel's count of them. One asked for as a refresh falls due may be the second's, so at least half of eight are to be the next's | the frame's path: the display's card and the graphics cores' alone, with a stream that draws nothing |
 
 Between the two, that `Display.draw` asks for the flip as soon as the stream is submitted is
-held by no case: a wait put there would repeat refreshes and pass both. On the unit it shows
-in `repeated`. How long a picture takes is not judged either: the graphics cores of the emulator's machine
+held by no case, nor that a flip asked for before its picture is done, as the program asks,
+loses no refresh once it is: either fault would repeat refreshes and pass both cases. On the
+unit it shows in `repeated`. How long a picture takes is not judged either: the graphics cores of the emulator's machine
 work on the host's clock. The rate is read on the unit, from `repeated` and the longest times
 of the program's `draw:` line.
 
