@@ -500,8 +500,7 @@ fn walked(comptime walk: []const u8, comptime steps: u8) []const u8 {
 const recovery_s = 180;
 
 /// Seconds the machine may take to boot to its first program: 2.0 to 4.7 of the machine's own
-/// on the emulator's counted clock (docs/unit.md, "The emulator"), and about 4 on the host's,
-/// which a start has a quiet host for.
+/// on the emulator's counted clock (docs/unit.md, "The emulator").
 const boot_s = 30;
 /// Seconds a start whose first program is the supervisor may take to the last line it is to
 /// say: the boot, the supervisor's two restarts of a service (1.5 s) and, for the restart, the

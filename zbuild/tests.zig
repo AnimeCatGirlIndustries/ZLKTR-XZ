@@ -106,7 +106,7 @@ pub const Spec = struct {
     area: Area,
     /// The seconds it may take on the emulator's machine before the tests' init ends it: a few
     /// times what it takes there, so that a slower run does not fail it and a hang costs
-    /// seconds. They are the machine's own, which the host's load does not run out by default. A test that needs longer says why here, or is made cheaper.
+    /// seconds. They are the machine's own, which the host's load does not run out. A test that needs longer says why here, or is made cheaper.
     budget_s: u32,
     root: Root,
 };

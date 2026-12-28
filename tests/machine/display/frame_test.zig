@@ -4,9 +4,9 @@
 //! flip's event.
 //!
 //! What is shown is that the path holds together: each call is taken, the fence is one the
-//! display's driver waits on, and each flip is shown at the first refresh after its drawing
-//! was done and it was asked for, all on the machine's own clock. Nothing is drawn: the
-//! stream is the resolve of a target nothing drew into. What the picture holds, and that
+//! display's driver waits on, a flip is not shown before its drawing is done, and one whose
+//! drawing is done is shown at the next refresh, by the kernel's own count of them. Nothing
+//! is drawn: the stream is the resolve of a target nothing drew into. What the picture holds, and that
 //! every refresh shows a new frame, are not shown here: the first needs a drawing and the
 //! runner to look at it, the second is the unit's to show, since the graphics cores of the
 //! emulator's machine work on the host's clock.
@@ -49,12 +49,25 @@ fn doneNs(fence: i32) !u64 {
     return one.timestamp_ns;
 }
 
+/// DRM_IOCTL_CRTC_GET_SEQUENCE's argument (drm/drm.h): the count of refreshes, which a flip's
+/// event carries too, and when the last was.
+const Sequence = extern struct { crtc_id: u32, active: u32, sequence: u64, sequence_ns: i64 };
+
+/// The display's count of refreshes now.
+fn refreshes(card: *const Card) !u32 {
+    var now = std.mem.zeroes(Sequence);
+    now.crtc_id = card.crtc_id;
+    try testing.expectEqual(linux.E.SUCCESS, os.sys.ioctl(card.fd, os.ioctl.number(.read_write, 'd', 0x3b, @sizeOf(Sequence)), @intFromPtr(&now)));
+    try testing.expect(now.active != 0);
+    return @truncate(now.sequence);
+}
+
 test "the graphics cores' card is found by its driver's name, with a core that has the 3D pipe" {
     var gpu = try Gpu.open();
     defer gpu.close();
 }
 
-test "a frame's path: a stream submitted gives a fence, and a flip carrying it is shown at the first refresh after the drawing is done" {
+test "a frame's path: a stream submitted gives a fence, a flip carrying it is shown once the drawing is done, and one asked for with the drawing done at the next refresh" {
     var card = try Card.open();
     defer card.close();
     var gpu = try Gpu.open();
@@ -74,13 +87,12 @@ test "a frame's path: a stream submitted gives a fence, and a flip carrying it i
     }
     try card.modeSet();
 
-    const mode = &card.mode;
-    const period_ns = @as(u64, mode.htotal) * mode.vtotal * std.time.ns_per_ms / mode.clock;
-    // what the kernel is given between a drawing done and the refresh that takes it: one done
-    // later than this before a refresh may be that refresh's or the next's
-    const taken_ns = period_ns / 4;
     var last: ?u32 = null;
-    for (0..8) |_| {
+    // of the flips asked for with their drawing done, those shown at the next refresh
+    var next_taken: u32 = 0;
+    const undone = 4;
+    const done = 8;
+    for (0..undone + done) |n| {
         const index = card.drawIndex();
         var words: [128]u32 = undefined;
         var relocs: [4]Stream.Reloc = undefined;
@@ -92,8 +104,13 @@ test "a frame's path: a stream submitted gives a fence, and a flip carrying it i
 
         const fence = try gpu.submit(s.items(), tables);
         defer os.sys.close(fence);
+        // the first few are asked for at once, as the program does, whether the drawing is done
+        // or not; the rest once it is, whenever that is: the graphics cores work on the
+        // host's clock
+        const drawn = n >= undone;
+        if (drawn) try testing.expect(os.sys.poll(fence, linux.POLL.IN, 5000));
+        const before_flip = try refreshes(&card);
         try card.flip(index, fence);
-        const asked_ns = os.sys.monotonicNs();
         try testing.expectEqual(@as(?u8, index), card.queued);
 
         // the flip is shown: well inside a second, where a refresh is 16 ms
@@ -104,12 +121,13 @@ test "a frame's path: a stream submitted gives a fence, and a flip carrying it i
         const sequence = card.last_sequence.?;
         if (last) |before| try testing.expect(sequence -% before >= 1 and sequence -% before < 1000);
         last = sequence;
-        // never before the drawing was done (the event's time is in whole microseconds), and
-        // no refresh that could have taken it was let pass
-        const done_ns = try doneNs(fence);
-        const at_ns = card.last_flip_ns.?;
-        std.debug.print("asked at {d} us, drawn at {d} us, shown at {d} us, a refresh every {d} us\n", .{ asked_ns / 1000, done_ns / 1000, at_ns / 1000, period_ns / 1000 });
-        try testing.expect(at_ns + std.time.ns_per_us > done_ns);
-        try testing.expect(at_ns -| @max(asked_ns, done_ns) < period_ns + taken_ns);
+        // never before the drawing was done (the event's time is in whole microseconds)
+        try testing.expect(card.last_flip_ns.? + std.time.ns_per_us > try doneNs(fence));
+        const after = sequence -% before_flip;
+        std.debug.print("flip {d}, its drawing {s}: shown {d} refreshes after it was asked for\n", .{ n, if (drawn) "done" else "given", after });
+        if (drawn and after == 1) next_taken += 1;
     }
+    // a refresh due as a flip is asked for may pass before the kernel has it, so one may be
+    // the second's; a flip or its event held back a refresh would make every one so
+    try testing.expect(next_taken >= done / 2);
 }

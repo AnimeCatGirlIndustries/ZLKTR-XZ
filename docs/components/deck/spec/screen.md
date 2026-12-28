@@ -133,15 +133,17 @@ for `missed` alone only once 64 more are counted since the last line
 10 to 90 s measured on the unit. So the log's `reads missed` may be up to 63 behind the
 count, at the program's end too; INFO does not show it.
 
-It keeps the panel's rate as far as its pictures are done in time. Two rules make that so,
-and the display area's cases hold them on the machine's own clock, whatever the host's load:
+It keeps the panel's rate as far as its pictures are done in time. The display area's cases
+hold two rules of that, neither by the host's time:
 
 | Rule | Held by |
 |---|---|
 | A frame is begun before the refresh after the one that showed the last. The time from a frame shown to the next begun, its longest in the run (`Display.Times.begun_us`), is under one period | the draw thread's case. A thread that lets a refresh pass shows at best every second one a new frame, however soon its pictures are done |
-| A picture done, its flip asked for, is shown at the first refresh after. One done in the last quarter of a period may be that refresh's or the next's | the frame's path, with a stream that draws nothing |
+| A flip asked for with its picture done is shown at the next refresh, by the kernel's count of them. One asked for as a refresh falls due may be the second's, so at least half of eight are to be the next's | the frame's path: the display's card and the graphics cores' alone, with a stream that draws nothing |
 
-How long a picture takes is not judged there: the graphics cores of the emulator's machine
+Between the two, that `Display.draw` asks for the flip as soon as the stream is submitted is
+held by no case: a wait put there would repeat refreshes and pass both. On the unit it shows
+in `repeated`. How long a picture takes is not judged either: the graphics cores of the emulator's machine
 work on the host's clock. The rate is read on the unit, from `repeated` and the longest times
 of the program's `draw:` line.
 
@@ -581,10 +583,10 @@ against these in turn; the first that takes it ends it.
 | The listing: paging, sorting, stale choices | `src/deck/disk/browser.zig` | pure |
 | The painter's quads, runs and ring; the stream; the card's commit and turn of buffers | beside each file of `src/deck/display/xdj_xz/` | pure |
 | The card found, its mode set | `tests/machine/display/card_test.zig` | machine |
-| A stream submitted, flipped, shown | `tests/machine/display/frame_test.zig` | machine |
+| A stream submitted, flipped, shown once it is drawn; a flip asked for with the drawing done shown at the next refresh | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; each frame begun before the refresh after the last was shown | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | INFO's address as the interface's addresses change: none, link-local, then a lease, the lease lost, and a lease that came before the link-local address; the kernel's word of every change heard by a watch, each route's by itself. The interface is set by rtnetlink to the states the image's scripts leave; the scripts themselves are asked of the root image's start | `tests/machine/deck/address_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |

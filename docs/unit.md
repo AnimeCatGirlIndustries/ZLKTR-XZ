@@ -76,9 +76,8 @@ given the limit in the host's seconds at each try and is kept through 2 minutes 
 pass's line carries the machine's clock at its last reading and at the first reading asked
 after its first program was seen started.
 
-A counted boot takes 2.0 to 4.7 s of the machine's clock to the first program, about what
-a boot takes of a quiet host's time, so a counted start's limit is the same number as
-another's. Each start's end on the machine's clock against its limit, the whole set counted
+A counted boot takes 2.0 to 4.7 s of the machine's clock to the first program.
+Each start's end on the machine's clock against its limit, the whole set counted
 in one run:
 
 | Start | First program by | Ended at | Limit |
