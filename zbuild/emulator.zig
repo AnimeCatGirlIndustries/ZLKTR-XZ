@@ -2,18 +2,18 @@
 //! 32-bit ARM system on our own kernel. Run only when asked for (zig build test-deck): it
 //! takes a place of the emulator's lease and tens of seconds.
 //!
-//! Ten starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
+//! Eleven starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
 //! names and an initramfs made here. The tests' start is also given a stick's image when
 //! one of the areas `drive`, `files` and `stream` is run
 //! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
 //! it; a start that fails does not keep the next from running, so one round says everything
 //! that is wrong.
 //!
-//! The whole set is every test binary, the boot, the restart, the root, the recovery and
-//! the release.
+//! The whole set is every test binary, the boot, the restart, the root, the recovery, the
+//! probe and the release.
 //! With -Dtest-area the run is narrowed to the areas named (zbuild/tests.zig, `Area`): the
 //! tests' start packs only those areas' binaries, and the boot, the restart, the root, the
-//! recovery and the release each run only when named. It is the same step, runner and init either way,
+//! recovery, the probe and the release each run only when named. It is the same step, runner and init either way,
 //! and a narrowed run says in its pass line that it is one.
 //!
 //! Each start's run directory is made beside the projects, in `.run/zlktr-xz/`: on the
@@ -66,6 +66,9 @@
 //!               second copy as the controller asks it; the machine comes back in recovery,
 //!               and is then turned off at its switch. Made with the same key as the root's
 //!               start, and needing what that needs
+//!   the probe   the probe image (zbuild/probe.zig) on the kernel's `recovery` variant, with
+//!               no deck program: asked over SSH what runs, then the charting probe walked
+//!               through a deck's lights, a jog's levels and the mixer's; then the switch off
 //!   the release two starts on one NAND chip file, kept between them: the recovery image lays
 //!               the `ubi` partition out on a blank chip and writes the system volume made
 //!               from the utility root (zbuild/system.zig); then the kernel's `release`
@@ -75,7 +78,7 @@
 //!               has `dev` (the owner's, while the deck is developed), so the supervisor
 //!               runs the utility plan: the release plan itself is not booted
 //!
-//! The recovery's starts boot the kernel's `recovery` variant, the release's second its
+//! The recovery's and the probe's starts boot the kernel's `recovery` variant, the release's second its
 //! `release` variant, and every other start its `utility` variant.
 //!
 //! It runs every time it is asked for, and says what it did in a line a start: a pass is
@@ -87,6 +90,7 @@ const catalog = @import("tests.zig");
 const program_parts = @import("program.zig");
 const root = @import("root.zig");
 const recovery = @import("recovery.zig");
+const probe = @import("probe.zig");
 const flash = @import("flash.zig");
 const system = @import("system.zig");
 const stick = @import("stick.zig");
@@ -465,6 +469,25 @@ fn recoveryAsks(b: *std.Build) []const Asked {
     return b.allocator.dupe(Asked, &asks) catch @panic("OOM");
 }
 
+/// What the probe's machine is asked over SSH: no deck program and nothing of the flash's
+/// tools; each walk run to its end, every step said and set, and none of them left on.
+const probe_asks = [_]Asked{
+    .{ .command = "pidof deck >/dev/null && echo 'a deck runs'; for f in /usr/bin/deck /usr/sbin/ubiformat /usr/sbin/flash_erase /usr/sbin/nandwrite /sbin/mtd-block-write; do test -e $f && echo \"$f\"; done; command -v links-chart", .says = "/usr/bin/links-chart" },
+    // the next image is loaded from this one
+    .{ .command = "kexec --version | awk '{ print $1 }'; cat /sys/kernel/kexec_loaded", .says = "kexec-tools\n0" },
+    .{ .command = walked("groups 1", 27), .says = "27 steps, ended, none refused" },
+    .{ .command = walked("bytes 2", 48), .says = "48 steps, ended, none refused" },
+    .{ .command = walked("levels 1 16", 11), .says = "11 steps, ended, none refused" },
+    .{ .command = walked("jog 1", 14), .says = "14 steps, ended, none refused" },
+    .{ .command = walked("jog 2", 14), .says = "14 steps, ended, none refused" },
+    .{ .command = walked("mixer", 4), .says = "4 steps, ended, none refused" },
+};
+
+/// The probe given a walk and then a line a step, and what came of it in a line.
+fn walked(comptime walk: []const u8, comptime steps: u8) []const u8 {
+    return std.fmt.comptimePrint("{{ echo '{s}'; i=0; while [ $i -lt {d} ]; do echo seen; i=$((i + 1)); done; }} | links-chart | awk '/: step [0-9]+ of {d}: / {{ n++ }} /the walk has ended/ {{ e = \", ended\" }} /not set|not understood|not open/ {{ bad++ }} END {{ print n \" steps\" e \", \" (bad ? bad : \"none\") \" refused\" }}'", .{ walk, steps, steps });
+}
+
 /// Seconds the recovery's start may take to the last line it is to say: the root's, with
 /// more questions, a block erased, written and read back several times, and a second boot.
 const recovery_s = 180;
@@ -493,6 +516,8 @@ pub const Suite = struct {
     measure: *std.Build.Step.Compile,
     /// What the recovery root image is made from.
     recovery: recovery.Parts,
+    /// What the probe root image is made from.
+    probe: probe.Parts,
     /// The areas to run: every one, or those -Dtest-area named.
     areas: std.EnumSet(catalog.Area),
     /// What -Dtest-filter narrowed the binaries' cases to, for the pass line.
@@ -678,6 +703,20 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         run.addArg("--ssh-key");
         run.addFileArg(private);
         for (recoveryAsks(b)) |asked| run.addArgs(&.{ "--ssh", asked.command, "--ssh-says", asked.says });
+    }
+
+    // the probe: the probe image on its kernel, with the same key
+    if (s.areas.contains(.probe)) {
+        const image = root.image(b, probe.description(b, s.probe), public);
+        start(b, run, &groups, probe.kernel_variant, image, s.wait, root_s, "the area probe");
+        run.addArgs(&.{ "--area", "probe" });
+        for (root_says) |text| run.addArgs(&.{ "--says", text });
+        for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (switch_says) |text| run.addArgs(&.{ "--also", text });
+        for (root_never) |text| run.addArgs(&.{ "--never", text });
+        run.addArg("--ssh-key");
+        run.addFileArg(private);
+        for (probe_asks) |asked| run.addArgs(&.{ "--ssh", asked.command, "--ssh-says", asked.says });
     }
 
     // the release: two starts on one chip. The layout start, the recovery image on its

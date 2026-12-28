@@ -10,6 +10,7 @@ const probe = @import("links_chart").probe;
 const linux = std.os.linux;
 const testing = std.testing;
 const links = board.links;
+const lights = @import("links_chart").lights;
 
 /// A reply of `id`: zeros but what `set` writes, with its check.
 fn replyOf(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id).read]u8 {
@@ -156,4 +157,78 @@ test "the charting probe: a slider moved at the power controller's far end and a
         var want: [48]u8 = undefined;
         _ = try after(said, turned, try std.fmt.bufPrint(&want, "links-chart: {s}: ", .{link.label}));
     }
+}
+
+/// The power controller's frame as the driver makes it of these lights: with its own level
+/// for them, the mute's release not asked, and its check.
+fn powerFrame(state: *const lights.State) [links.of(.power).write]u8 {
+    var frame: [links.of(.power).write]u8 = @splat(0);
+    frame[0..52].* = state.lights[0];
+    frame[52..104].* = state.lights[1];
+    frame[105] = 0x80;
+    links.stamp(&frame);
+    return frame;
+}
+
+/// A reply of `id` with this in its byte 2: the power controller's with its switch on.
+fn walkReply(comptime id: links.Id, value: u8) [links.of(id).read]u8 {
+    if (id != .power) return replyOf(id, &.{.{ 2, value }});
+    return replyOf(id, &.{ .{ 2, value }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
+}
+
+test "the charting probe's walks: each step is what the link is sent, the power controller's lights, a jog's levels and the mixer's; its end leaves them at rest" {
+    const input = try pipe();
+    const output = try pipe();
+    const run = try std.Thread.spawn(.{}, probe.run, .{ input[0], output[1] });
+    var said: Said = .{ .fd = output[0] };
+    const opened = @max(try said.await(0, " power open\n"), @max(try said.await(0, " jog-l open\n"), try said.await(0, " mixer open\n")));
+
+    // each link has given a reply, so that a change in the next is said as one. The power
+    // controller's keep its switch on
+    var at = opened;
+    inline for (.{ links.Id.power, .jog_l, .mixer }) |id| {
+        far.reply(id, &walkReply(id, 0x70));
+        var name: [24]u8 = undefined;
+        _ = try said.await(opened, try std.fmt.bufPrint(&name, " {s} reply ", .{links.of(id).label}));
+    }
+
+    // the same lines through the same walk here say what each link is to be sent
+    var held: lights.Held = .{};
+    // a reply changed once a step is said comes in a transfer that began after the step was
+    // set, so that transfer carried it
+    var turn: u8 = 0x20;
+    const typed = [_]struct { line: []const u8, link: links.Id }{
+        .{ .line = "groups 1", .link = .power }, .{ .line = "pad 1, red", .link = .power },
+        .{ .line = "jog 1", .link = .jog_l },    .{ .line = "half", .link = .jog_l },
+        .{ .line = "mixer", .link = .mixer },    .{ .line = "nothing", .link = .mixer },
+    };
+    for (typed) |one| {
+        turn += 1;
+        _ = os.sys.write(input[1], one.line);
+        _ = os.sys.write(input[1], "\n");
+        _ = held.apply(one.line);
+        var buf: [96]u8 = undefined;
+        at = try said.await(at, held.walk.?.say(&held, &buf));
+        switch (one.link) {
+            inline .power, .jog_l, .mixer => |id| {
+                far.reply(id, &walkReply(id, turn));
+                var to: [4]u8 = undefined;
+                at = try said.await(at, try std.fmt.bufPrint(&to, ">{x:0>2}", .{turn}));
+                switch (id) {
+                    .power => far.sent(id, &powerFrame(&held.power)),
+                    .jog_l => far.sent(id, &held.jogs[0].frame(.left)),
+                    else => far.sent(id, &lights.mixerFrame(held.mixer)),
+                }
+            },
+            else => unreachable,
+        }
+    }
+
+    os.sys.close(input[1]);
+    run.join();
+    os.sys.close(output[1]);
+    os.sys.close(input[0]);
+    defer os.sys.close(output[0]);
+    said.take();
+    try testing.expectEqual(null, std.mem.indexOf(u8, said.sofar(), "not set"));
 }

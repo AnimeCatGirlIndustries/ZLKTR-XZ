@@ -39,9 +39,9 @@ pub const Kind = enum {
 };
 
 /// What part of the tree a test binary is of, and so which a run on the emulator can be
-/// narrowed to. `boot`, `restart`, `root` and `release` have no binary: each is a start of the
+/// narrowed to. `boot`, `restart`, `root`, `probe` and `release` have no binary: each is a start of the
 /// machine with the supervisor as its first program (zbuild/emulator.zig), `root` from the
-/// utility root image, `release` from the system volume on the emulator's NAND as the release
+/// utility root image, `probe` from the probe image (zbuild/probe.zig), `release` from the system volume on the emulator's NAND as the release
 /// kernel's root. `recovery` is a binary, the pure tests of the recovery image's tools, and a
 /// start of its own as well: the recovery root image on the kernel's recovery variant
 /// (zbuild/recovery.zig). `drive`, `files` and `stream` are the areas whose binaries need a
@@ -64,6 +64,7 @@ pub const Area = enum {
     boot,
     restart,
     root,
+    probe,
     release,
 
     /// The areas named `-Dtest-area`: every one when none is named. Null when a name is no area.

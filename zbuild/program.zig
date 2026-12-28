@@ -110,7 +110,8 @@ pub fn linksChartModule(b: *std.Build, library: *std.Build.Module, os_module: *s
     });
 }
 
-/// The charting probe, a program run by hand on the unit and never put in a root image.
+/// The charting probe, a program run by hand on the unit, in the probe image alone
+/// (zbuild/probe.zig).
 pub fn linksChart(b: *std.Build, module: *std.Build.Module) *std.Build.Step.Compile {
     return b.addExecutable(.{
         .name = "links-chart",

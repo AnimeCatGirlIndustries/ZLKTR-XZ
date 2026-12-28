@@ -3,7 +3,7 @@
 //! A root image is a description, `Root`: everything in an image is in a list of its
 //! description, and nothing gets in another way. This file holds how a description is made
 //! into an image, what every root here has, and the utility root's description; the
-//! recovery root's is zbuild/recovery.zig.
+//! recovery root's is zbuild/recovery.zig, the probe's zbuild/probe.zig.
 //!
 //!   zig build root           the utility image and its manifest, under the prefix:
 //!                            root/utility/initramfs.cpio.gz and root/utility/manifest.json;

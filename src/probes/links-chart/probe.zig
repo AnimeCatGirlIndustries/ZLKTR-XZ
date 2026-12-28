@@ -3,7 +3,8 @@
 //! input is a mark: what the operator is about to do at the controls, said into the log
 //! with its time, so that a log says of itself which lines are which control.
 //! A line that begins with a light's word (lights.zig) also sets the power controller's
-//! lights, so that one sitting charts a light and the key under it.
+//! lights or the jogs' and the mixer's levels, so that one sitting charts a light and the
+//! key under it. The levels are at rest again when it ends.
 //!
 //! It ends when its input ends or it is sent TERM or INT, and then says what it counted.
 //! One wait, in a ring: the links' nodes, its input, its signals. It is run with the deck
@@ -73,8 +74,9 @@ pub fn run(in: i32, out_fd: i32) void {
     poll(&io, in, input_tag) catch return;
     poll(&io, told, signal_tag) catch return;
 
-    // the power controller's lights as the input's lines set them: dark until one does
-    var lit = lights.rest;
+    // the lights and levels as the input's lines set them: nothing is asked until one does
+    var held: lights.Held = .{};
+    defer if (!std.meta.eql(held, .{})) light(out, &all, &held, &.{});
 
     // a line of the input, as far as it has come
     var typed: [200]u8 = undefined;
@@ -100,12 +102,14 @@ pub fn run(in: i32, out_fd: i32) void {
                 for (bytes) |c| {
                     if (c == '\n') {
                         out.say(said.mark(&buf, os.sys.monotonicNs(), typed[0..typed_len]));
-                        switch (lights.apply(&lit, typed[0..typed_len])) {
+                        const before = held;
+                        switch (held.apply(typed[0..typed_len])) {
                             .mark => {},
                             .bad => out.print("links-chart: that light's numbers are not understood; nothing set\n", .{}),
                             .set => {
-                                const e = all[@backingInt(links.Id.power)].powerSet(&lit);
-                                if (e != .SUCCESS) out.print("links-chart: the lights were not set ({t})\n", .{e});
+                                light(out, &all, &before, &held);
+                                var step: [96]u8 = undefined;
+                                if (held.walk) |walk| out.say(walk.say(&held, &step)) else if (before.walk != null) out.print("links-chart: the walk has ended\n", .{});
                             },
                         }
                         typed_len = 0;
@@ -143,6 +147,35 @@ pub fn run(in: i32, out_fd: i32) void {
         const l = @backingInt(of.id);
         out.print("links-chart: {s}: {d} replies, {d} of them changed, {d} lost, {d} failed their check, {d} reads not a record\n", .{ of.label, link.reader.frames, said.changed[l], link.reader.lost, said.bad_check[l], link.reader.malformed });
     }
+}
+
+/// The lights and levels set as `held` has them: the power controller's, and the jog's and
+/// the mixer's that are not as `before`.
+fn light(out: Out, all: *[links.count]Link, before: *const lights.Held, held: *const lights.Held) void {
+    const e = all[@backingInt(links.Id.power)].powerSet(&held.power);
+    if (e != .SUCCESS) out.print("links-chart: the lights were not set ({t})\n", .{e});
+    for ([_]links.Id{ .jog_l, .jog_r }, [_]board.Deck{ .left, .right }, before.jogs, held.jogs) |id, side, was, now| {
+        if (!std.meta.eql(was, now)) level(out, &all[@backingInt(id)], &now.frame(side));
+    }
+    if (before.mixer != held.mixer) level(out, &all[@backingInt(links.Id.mixer)], &lights.mixerFrame(held.mixer));
+}
+
+/// How long a frame may wait for the one written before it to go out: some transfers of the
+/// slowest link.
+const write_within_ms = 500;
+
+/// One frame written, once the one before it has gone out; said when it was not taken.
+fn level(out: Out, link: *Link, frame: []const u8) void {
+    const limit = os.sys.monotonicNs() + write_within_ms * std.time.ns_per_ms;
+    while (true) switch (link.write(frame)) {
+        .wrote => return,
+        .busy => {
+            if (os.sys.monotonicNs() > limit) return out.print("links-chart: {s}: the level was not set (the frame before it never went out)\n", .{links.of(link.reader.link).label});
+            const moment: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+            _ = linux.nanosleep(&moment, null);
+        },
+        .failed => |e| return out.print("links-chart: {s}: the level was not set ({t})\n", .{ links.of(link.reader.link).label, e }),
+    };
 }
 
 fn poll(io: *linux.IoUring, fd: i32, tag: u64) !void {

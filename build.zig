@@ -52,6 +52,12 @@
 //!   zig build recovery-root           the image and its manifest, installed
 //!   zig build recovery-root-publish   the same, copied to the root store under its SHA-256
 //!
+//! The probe image, what the unit boots into for the charting probe, only when asked for
+//! (zbuild/probe.zig; what the utility root image needs):
+//!
+//!   zig build probe-root              the image and its manifest, installed
+//!   zig build probe-root-publish      the same, copied to the root store under its SHA-256
+//!
 //! A host suite runs in the test container (zbuild/container.zig) and needs Docker. Neither
 //! `zig build` nor `zig build test` starts the emulator.
 //!
@@ -65,6 +71,7 @@
 //!   root/utility/             by `zig build root`: initramfs.cpio.gz and manifest.json
 //!   root/system/              by `zig build system-volume`: system.ubifs and manifest.json
 //!   root/recovery/            by `zig build recovery-root`: initramfs.cpio.gz and manifest.json
+//!   root/probe/               by `zig build probe-root`: initramfs.cpio.gz and manifest.json
 const std = @import("std");
 const target = @import("zbuild/target.zig");
 const program = @import("zbuild/program.zig");
@@ -74,6 +81,7 @@ const container = @import("zbuild/container.zig");
 const emulator = @import("zbuild/emulator.zig");
 const root = @import("zbuild/root.zig");
 const recovery = @import("zbuild/recovery.zig");
+const probe = @import("zbuild/probe.zig");
 const system = @import("zbuild/system.zig");
 const stick = @import("zbuild/stick.zig");
 const encoded = @import("zbuild/encoded.zig");
@@ -210,6 +218,7 @@ pub fn build(b: *std.Build) void {
     // what the recovery root image is made from, with the owner's keys and with the
     // emulator's start's
     const recovery_parts: recovery.Parts = .{ .supervisor = deck_supervisor_installed, .block_write = deck_recovery_tools.block_write, .reboot = deck_recovery_tools.reboot };
+    const probe_parts: probe.Parts = .{ .supervisor = deck_supervisor_installed, .chart = deck_chart_program };
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
     const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = program.far(b, host_os, host_board), .links_chart = host_chart }, filters, .host);
@@ -251,7 +260,7 @@ pub fn build(b: *std.Build) void {
     const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {
-        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .measure = deck_measure, .recovery = recovery_parts, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
+        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .measure = deck_measure, .recovery = recovery_parts, .probe = probe_parts, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
     } else {
         // an area there is none of: nothing is run for it, and nothing is built as if it were asked for
         const no_area = b.addFail("-Dtest-area names no area; the areas are " ++ tests.Area.all_names);
@@ -267,6 +276,9 @@ pub fn build(b: *std.Build) void {
 
     // ---- the recovery root (zbuild/recovery.zig): only when asked for
     _ = root.steps(b, roots, recovery.description(b, recovery_parts), core_refused, core_pinned);
+
+    // ---- the probe root (zbuild/probe.zig): only when asked for
+    _ = root.steps(b, roots, probe.description(b, probe_parts), core_refused, core_pinned);
 
     // ---- the emulator's stick image (zbuild/stick.zig): only when asked for
     stick.steps(b);

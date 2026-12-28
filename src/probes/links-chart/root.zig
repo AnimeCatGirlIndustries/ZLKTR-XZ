@@ -5,7 +5,7 @@
 //! what the program opens and reads. This file is the map: one line a file.
 //!
 //!   chart   a record as a line: a reply's changed bytes, a device's state, a mark
-//!   lights  a typed line that sets the power controller's lights
+//!   lights  a typed line that sets a light or a level, or walks through them
 //!   probe   the run: the links opened, every record said, until told to stop
 pub const chart = @import("chart.zig");
 pub const lights = @import("lights.zig");

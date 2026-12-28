@@ -25,11 +25,11 @@ the build of the emulator `emulator.lock` names (out of `$ZLKTR_BUILD_DIR/emulat
 where the emulator's project keeps each tagged build),
 each start on the emulator's counted clock and holding one place of the `emulator` lease;
 with `-Dcounted=false` on the host's clock, as a timed run that holds every place (both
-below). The whole set is ten starts:
+below). The whole set is eleven starts:
 every test binary; the boot (the supervisor as the first program, with the deck program, to
 its switch-off) and the boot with a program that hangs; the restart by the switch, standby
-and the key's start, and the restart by SIGTERM; the root image; the recovery root image, on
-the kernel's `recovery` variant; and the release's two, its volumes laid out on the
+and the key's start, and the restart by SIGTERM; the root image; the recovery root image and
+the probe image, on the kernel's `recovery` variant; and the release's two, its volumes laid out on the
 `recovery` variant and its boot on the `release` variant. The others are on the `utility`
 variant. An area named alone is its own start or starts: `drive`, `files` and `stream` are
 one binary each, so a change to storage is checked by the one that covers it and the three
@@ -41,7 +41,7 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 
 | Option | Does |
 |---|---|
-| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `files`, `stream`, `display`, `recovery`, `boot`, `restart`, `root`, `release` |
+| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `files`, `stream`, `display`, `recovery`, `boot`, `restart`, `root`, `probe`, `release` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 | `-Dcounted=false` | the starts are on the host's clock, as timed runs (below): every place of the lease, on a quiet host. By default they are on the emulator's counted clock: one place each, whatever the host's load. There is no third: a machine on the host's clock never runs beside another |
@@ -218,6 +218,35 @@ The first sitting's links log has its turns at 44 to 48 s (the left jog) and 107
 
 A claim about the jog is checked against a recording or a replay. The emulator's far cases
 are not evidence about the wheel.
+
+### The lights
+
+Which field lights what, and what each level looks like, with the charting probe alone on
+the unit. `zig build probe-root` makes the probe image (`zbuild/probe.zig`): the kernel's
+`recovery` variant, no deck program and no tool that writes the flash. It is loaded by kexec
+as any image is, writes nothing that lasts, and ends with another load or a power cycle. The
+probe asks nothing of the analogue mute, never the jogs' or the mixer's standby, and puts
+the levels back when it ends.
+
+In a shell on the unit, `links-chart | busybox tee /tmp/lights.log`; then a word for each part,
+and for each step a line with what is seen (the light, its colour, brighter or dimmer;
+`none`), which sets the next. `back` goes a step back, `stop` ends a part. The first part
+decides between the two descriptions of a deck's light block; the times are estimates at 8 s
+a step.
+
+| | Type | Steps | About | Settles |
+|---|---|---|---|---|
+| 1 | `groups 1` | 27 | 4 min | Steps 1 to 3 light one pad red, green and blue, and step 5 white: twelve lights of four bytes each. They light three different lights: 48 levels, one a light. Steps 4 and 6: what the fourth byte does. Then each group's light, and each on/off light's |
+| 2 | `levels 1 16`, `levels 1 18` | 22 | 3 min | how many steps of a level can be told apart, and where it stops growing |
+| 3 | `jog 1` | 14 | 2 min | the buttons', the display's and the ring's levels |
+| 4 | `mixer` | 4 | 1 min | whether the mixer's button level is seen, and on which lights |
+| 5 | `groups 2` | 27 | 4 min | deck 2's lights are deck 1's, 52 bytes on |
+| 6 | `jog 2` | 14 | 2 min | the right jog as the left |
+| 7 | `bytes 1` | 48 | 7 min | each byte's light: first in place of 5 and 6 if part 1 lit three lights |
+
+Ctrl-D ends the probe. `/tmp/lights.log` is in RAM: it is copied off before anything else is
+loaded. The power controller's own level for its lights (byte 105) is not among these: the
+driver sends one value and has no field for it.
 
 ### The desktop
 

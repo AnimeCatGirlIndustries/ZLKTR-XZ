@@ -4,8 +4,8 @@
 //!     links-chart            and type what is about to be done, a line each; end the
 //!                            input (Ctrl-D) to stop and have the counts said
 //!
-//! A line beginning `light`, `add`, `all`, `dark` or `standby` sets the power controller's
-//! lights (lights.zig).
+//! A line beginning with a light's word sets lights and levels (lights.zig); `groups`,
+//! `bytes`, `levels`, `jog` and `mixer` set them one at a time, a line typed for each.
 const probe = @import("links_chart").probe;
 
 pub fn main() void {

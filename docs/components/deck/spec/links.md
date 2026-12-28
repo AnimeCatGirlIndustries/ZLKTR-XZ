@@ -521,7 +521,10 @@ own.
 9. With a known-tempo track playing on each deck, then the tempo slider moved: the players'
    and the beat records.
 
-Under this program, with the charting probe (`src/probes/links-chart/`):
+With the charting probe alone (`src/probes/links-chart/`; [unit.md](../../../unit.md), "The
+lights"): a deck's light block, the jogs' three levels and the mixer's, one thing set a step.
+
+Under this program, with the charting probe:
 
 - Each of the eleven source-only GPIO lines written 1 and then 0 by a probe, recording
   what lights, which gives their polarity.
@@ -538,7 +541,9 @@ Under this program, with the charting probe (`src/probes/links-chart/`):
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the outputs call, one reader, a write-only open beside a reader, the mixer's first frame taken and answered, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
-| `tests/machine/far/chart_test.zig` (`far`) | the charting probe's lines |
+| `tests/machine/far/chart_test.zig` (`far`) | the charting probe's lines; a step of each of its walks as the frame that link is sent |
+| `src/probes/links-chart/lights.zig` (pure) | every step of every walk changes the one thing it says, and a walk's end is the rest |
+| `zbuild/emulator.zig`, `probe` (start) | the probe image: no deck program, every walk run to its end over SSH |
 
 ## Open
 
