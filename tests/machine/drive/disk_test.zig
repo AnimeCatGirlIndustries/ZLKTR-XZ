@@ -467,9 +467,13 @@ test "while a slow save holds the stop, a drive still present is a row that is l
     held.publish(&.{});
     var running: Running = undefined;
     try running.beginWith(.{ .held = &held });
+    // a failure takes the stick out, at its own speed, once the thread has let it go
+    var in = false;
+    errdefer if (in) takeOut(.usb_1);
     var going = true;
     defer if (going) running.end();
     const shared = &running.shared;
+    in = true;
     const name = try bench.plugged(events, .usb_1);
     _ = try awaitState(shared, .usb_1, .present);
     const row = deck.disk.browser.rowOf(.{ .drive = .usb_1 });
@@ -478,7 +482,7 @@ test "while a slow save holds the stop, a drive still present is a row that is l
 
     // a sector a second, for a save of nine syncs: it outlasts what is looked at below
     far.stickSlow(.usb_1, 0, 512);
-    errdefer far.stickSlow(.usb_1, 0, 0);
+    errdefer if (in) far.stickSlow(.usb_1, 0, 0);
     try far.caughtUp();
     var changed: Preferences = .{};
     changed.deck[0].start_ms = 1300;
@@ -495,6 +499,7 @@ test "while a slow save holds the stop, a drive still present is a row that is l
     running.end();
     going = false;
     try testing.expect(!mountedAt("/run/stick/1"));
+    in = false;
     try bench.pulled(events, .usb_1, &name);
     far.stickClean(.usb_1);
 }
