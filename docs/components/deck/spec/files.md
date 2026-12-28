@@ -310,7 +310,7 @@ share, and the pages it keeps follow the deck's playhead.
 | Its source leaves | `gone`: nothing more is refilled, what is held plays on |
 | A refill's file does not open | `gone`, and no page is given up: all that was held plays on |
 | A refill's reads fail to the end | `gone`. The pages outside the window were given up when the file opened |
-| A refill's file is not the one loaded: its version or its length, as `open` gives them, is not the load's | `gone`, none of it is read and no page is given up: another file's bytes would be other audio under this track's waveform. A file changed while a refill reads it is found at the next refill, not in that one. A file of the same length and the same version is taken for the one loaded: one written within the same second, or, both times, by a device whose clock starts at 1970 |
+| A refill's file is not the one loaded: its version or its length, as `open` gives them, is not the load's | `gone`, none of it is read and no page is given up: another file's bytes would be other audio under this track's waveform. A file changed while a refill reads it is found at the next refill, not in that one. A file of the same length and the same version is taken for the one loaded: core's files.md lists what a version does not show |
 
 ### Formats and conversion
 

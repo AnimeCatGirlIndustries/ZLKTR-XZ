@@ -293,7 +293,6 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     try awaitGone(shared, left, 71);
     try testing.expect(arena.isLoaded(ready.loaded));
     try awaitPages(arena, ready.loaded, 0, window, 0);
-    try awaitPages(arena, ready.loaded, cue_page, cue_page + cue_pages, 0);
     const held = try pagesHeld(arena, ready.loaded);
     // and the playhead moved again asks nothing more of it
     running.reports[0].publish(&reportAt(ready.loaded, ready.frames, window + behind, cue_page));

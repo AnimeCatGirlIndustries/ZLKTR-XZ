@@ -480,6 +480,8 @@ A message takes the first row's place, dim, and no rows are drawn:
 | `READ FAILED - PRESS REFRESH TO TRY AGAIN` | `failing` |
 | `EMPTY FOLDER` | the page is ready and holds nothing |
 
+Core has a line for `no_space` and `read_only` too, which no read of a folder gives.
+
 | Control | Does |
 |---|---|
 | BROWSE pressed | closes the menu; opens the browser, or closes it if open |
