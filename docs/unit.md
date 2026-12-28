@@ -115,6 +115,10 @@ in one run:
 | `release`, its volumes laid out | 2.0 s | 5.4 s | 180 s |
 | `release` | 2.6 s | 9.5 s | 120 s |
 
+The `probe` start, added since and read alone (2026-12-27, XZ 94d6a4b, counted, one lease
+place, a host load of 16 to 18): its first program by 3.8 s, ended at 13.7 s of a limit of
+120 s, 64 s of the host's time.
+
 Read on the owner's workstation on 2026-12-26, XZ b9a9f02, emulator v20261226-2 at its
 shift of 1 and round of 20 us, the utility, recovery and release kernels, one lease place,
 other machines on the host for part of it: exit 0 in 779 s of the host's time. A start of
