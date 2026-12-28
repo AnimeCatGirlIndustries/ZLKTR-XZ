@@ -885,6 +885,7 @@ fn answered(self: *Disk, all: *Files, answer: Mounter.Answer) !void {
             const s = @backingInt(mounted.socket);
             self.asked[s] = false;
             self.roots[s] = mounted.root;
+            self.keeper.read_only[s] = mounted.read_only;
             try self.apply(all, mounted.socket, self.drives[s].on(.{ .mounted = mounted.root != null }));
         },
         .unmounted => |unmounted| {

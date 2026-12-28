@@ -1545,6 +1545,9 @@ fn powerKeys(down: struct { shift: bool = false, second: bool = false }) [links.
 ///   zlktr-far: touch up              and its release
 ///   zlktr-far: stick plug PORT       the start's stick is plugged into the USB-A socket
 ///                                    on the hub's port PORT, 1 or 2
+///   zlktr-far: stick plug PORT protected
+///                                    and says that it is write-protected, as one with its
+///                                    switch set does: every write of it is refused
 ///   zlktr-far: stick pull PORT       and pulled, with no word to the machine first
 ///   zlktr-far: stick slow PORT R W   that stick reads at most R and writes at most W
 ///                                    bytes a second from now, 0 for no limit. It holds
@@ -1664,9 +1667,10 @@ const Mark = union(enum) {
             const what = words.next() orelse return error.Malformed;
             const port = try number(u8, words.next() orelse return error.Malformed, 2);
             if (port == 0) return error.Malformed;
-            const act: Stick.Act = if (std.mem.eql(u8, what, "plug"))
-                .plug
-            else if (std.mem.eql(u8, what, "pull"))
+            const act: Stick.Act = if (std.mem.eql(u8, what, "plug")) plug: {
+                const how = words.next() orelse break :plug .{ .plug = .writable };
+                break :plug if (std.mem.eql(u8, how, "protected")) .{ .plug = .protected } else return error.Malformed;
+            } else if (std.mem.eql(u8, what, "pull"))
                 .pull
             else if (std.mem.eql(u8, what, "clean"))
                 .clean
@@ -1726,6 +1730,8 @@ const Stick = struct {
     /// The run's own copy of the image, once the socket has been plugged.
     image: ?[]const u8 = null,
     plugged: bool = false,
+    /// It was plugged write-protected.
+    protected: bool = false,
     /// A test said it must be clean at the run's end.
     to_be_clean: bool = false,
     /// Reads go through a node that answers some of them with an error: one a test asked
@@ -1745,7 +1751,7 @@ const Stick = struct {
     }
 
     const Act = union(enum) {
-        plug,
+        plug: enum { writable, protected },
         pull,
         /// Bytes a second, 0 for no limit.
         slow: struct { read: u64, write: u64 },
@@ -1770,7 +1776,8 @@ const Stick = struct {
         if (act == .plug and !stick.plugged) stick.plugs += 1;
         const id = stick.plugId();
         switch (act) {
-            .plug => {
+            .plug => |as| {
+                const read_only = as == .protected;
                 if (stick.plugged) return "a stick is in that port already";
                 if (stick.image == null) {
                     // the run's own: what is written to it, or left half written, stays here
@@ -1783,11 +1790,12 @@ const Stick = struct {
                 // format and the file: the image's file, its format, the throttle the
                 // device reads through. A node of the stick's last pull may still be on its
                 // way out of the machine (`add`)
-                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\"locking\":\"off\",\"node-name\":\"stick{d}-file\",\"filename\":\"{s}\"}}}}", .{ id, stick.image.? }))) |why| return why;
-                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-file\"}}}}", .{ id, id }))) |why| return why;
-                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":\"stick{d}-fmt\"}}}}", .{ id, id, id }))) |why| return why;
+                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\"locking\":\"off\",\"node-name\":\"stick{d}-file\",\"filename\":\"{s}\",\"read-only\":{}}}}}", .{ id, stick.image.?, read_only }))) |why| return why;
+                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-file\",\"read-only\":{}}}}}", .{ id, id, read_only }))) |why| return why;
+                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":\"stick{d}-fmt\",\"read-only\":{}}}}}", .{ id, id, id, read_only }))) |why| return why;
                 if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_add\",\"arguments\":{{\"driver\":\"usb-storage\",\"bus\":\"usb-bus.1\",\"port\":\"1.{d}\",\"drive\":\"stick{d}\",\"id\":\"stick{d}-device\",\"removable\":true}}}}", .{ n, id, id }))) |why| return why;
                 stick.plugged = true;
+                stick.protected = read_only;
             },
             .pull => {
                 if (!stick.plugged) return "no stick is in that port";
@@ -1816,6 +1824,7 @@ const Stick = struct {
             },
             .fail => |fail| {
                 if (!stick.plugged) return "no stick is in that port";
+                if (stick.protected) return "a write-protected stick is not made to fail: its nodes would be made writable";
                 // a failing node asked for before, spent or not, is taken out first: the
                 // format reads the file again, and the old node goes. A blkdebug node's
                 // rules are its own from its making: a new count is a new node
@@ -3295,7 +3304,8 @@ test "what a test asks of a stick: plugged, pulled, slowed, made to fail reads a
     const arena = arena_state.allocator();
     const plug = (try Mark.parse(arena, "stick plug 1")).stick;
     try testing.expectEqual(@as(u8, 1), plug.port);
-    try testing.expectEqual(Stick.Act.plug, plug.act);
+    try testing.expectEqual(Stick.Act{ .plug = .writable }, plug.act);
+    try testing.expectEqual(Stick.Act{ .plug = .protected }, (try Mark.parse(arena, "stick plug 1 protected")).stick.act);
     const pull = (try Mark.parse(arena, "stick pull 2")).stick;
     try testing.expectEqual(@as(u8, 2), pull.port);
     try testing.expectEqual(Stick.Act.pull, pull.act);
@@ -3317,6 +3327,7 @@ test "what a test asks of a stick: plugged, pulled, slowed, made to fail reads a
         "stick plug 1.1",
         "stick push 1",
         "stick plug 1 2",
+        "stick plug 1 protected 2",
         // a rate each way, and nothing else
         "stick slow 1",
         "stick slow 1 100",

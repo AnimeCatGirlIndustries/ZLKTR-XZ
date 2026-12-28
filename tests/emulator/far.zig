@@ -53,6 +53,12 @@ pub fn stickPlug(socket: board.usb.Socket) void {
     say("stick plug {d}", .{port(socket)});
 }
 
+/// The start's stick is plugged in as `stickPlug` does, and says that it is write-protected,
+/// as one with its switch set does.
+pub fn stickPlugProtected(socket: board.usb.Socket) void {
+    say("stick plug {d} protected", .{port(socket)});
+}
+
 /// The socket's stick is pulled, with no word to the machine first.
 pub fn stickPull(socket: board.usb.Socket) void {
     say("stick pull {d}", .{port(socket)});

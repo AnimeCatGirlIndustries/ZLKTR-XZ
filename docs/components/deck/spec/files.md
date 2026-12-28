@@ -176,7 +176,7 @@ nothing wakes it on a timer.
 | Asked | Does | Answers |
 |---|---|---|
 | `sweep` | unmounts whatever `/proc/mounts` lists under `board.usb.sticks_dir` (`/run/stick/`) | `swept { unmounted, refused }` |
-| `mount { socket, name }` | makes `/run/stick/1` (USB 1) or `/run/stick/2`, mounts `/dev/<name>` there as `exfat` with `nosuid`, `nodev`, `noexec`, `noatime`, opens its root | `mounted { socket, root }`: the root's descriptor, or none |
+| `mount { socket, name }` | makes `/run/stick/1` (USB 1) or `/run/stick/2`, mounts `/dev/<name>` there as `exfat` with `nosuid`, `nodev`, `noexec`, `noatime`, opens its root. Refused `EROFS`, which the kernel gives where the device says it takes no writes (a stick with its switch set), it is mounted again for reading alone | `mounted { socket, root, read_only }`: the root's descriptor, or none; and whether it is for reading alone |
 | `unmount socket` | unmounts it, again every `config.disk.unmount_again_ms` (5) while the kernel says busy, for `config.disk.unmount_within_ms` (1,000) at most: the kernel lets go of a file closed through a ring a moment after the close completes, and gives no event when it has. An unmount made after its first try is logged with its count of tries, to show whether the retry is needed at all. Nothing mounted there is the same end. Its stick pulled (the unmount `gone`), a drive still busy at the end is detached (`os.mount.detach`, lazily): its mount point is free at once and the kernel lets the device go when a read still held on it fails, since nothing written can reach a stick that is gone. An eject or a stop is never detached: the drive is said to be let go only once it is truly unmounted | `unmounted { socket, made }` |
 | `list { id, fd, into }` | the next entries of the directory `fd` into the op's own buffer (`files/dir.zig`) | `listed { id, result }`: the bytes of entries written, or the kernel's error |
 
@@ -437,7 +437,8 @@ A value both decks share is one line; one they do not is a line a deck
 | A drive is present and none is kept on | its file is read (`whole.Read`), USB 1 first. Read: published in `Shared.read`, and the drive is the one kept on; the controls thread applies it only if no hand has changed anything since the start. Refused by the codec (a wrong line, or over 16 KiB): not applied, the drive still kept on. Absent: the next present drive. Unreadable: not tried again while that drive is in |
 | The controls thread's first value | the start's: nothing is written |
 | A hand changes something | the whole held value is owed `config.preferences.write_after_ms` (5,000) after the last change; a value changed back to what the drive holds is not owed |
-| The wait is out | written to the drive kept on, else the first present, USB 1 first; not begun while a load reads that drive |
+| The wait is out | written to the drive kept on, else the first present that takes writes, USB 1 first; not begun while a load reads that drive |
+| The drive takes no writes | its settings are read as any drive's, and nothing is written to it: not at a change, the stop or an eject, nor a cut save. While it is the drive kept on, changes are kept on no drive |
 | A write fails | its files are let go; not tried again on that drive until the next change. Where a sync failed, not until the drive is mounted anew, at the stop and at an eject too: the kernel lets go of what it could not write, and a later sync may answer well without it. Changes made meanwhile are not kept on that drive; the log says so once |
 | A change while a write is under way | one more write, of the last value, the wait after it |
 | The drive kept on leaves | what is owed goes to the next present drive |
@@ -458,9 +459,9 @@ take on the unit, alone and beside a load, is not measured. A drive takes one op
 a listing or a load's read may wait behind one of a save's syncs. A save the stop or an eject
 waits for asks before the loads do. A save beside a track played as it is read has no test.
 
-A drive no longer saved to is told in the log alone: nothing on the screen says so yet. A
-write-protected stick is not known to mount: the mounter asks for one it can write and does not
-ask again for reading alone, though the drive's rule has a read-only drive play.
+A drive that is not saved to, one that takes no writes or one a sync failed on, is told in the
+log alone: nothing on the screen says so yet. A write-protected stick has been mounted on the
+emulator's machine alone, not on the unit.
 
 ## Measured on the unit
 
@@ -506,6 +507,7 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
 | The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped while the thread is held, with nothing changed, a pull, a plug, and a pull and plug in one hold; `deck.conf` written after the wait and at the stop, turned back to the defaults, and a save a pull cut finished | `tests/machine/drive/disk_test.zig` |
+| A write-protected stick: present, its settings read, a track loaded whole, a change not written, ejected | `tests/machine/drive/load_test.zig` |
 | exFAT under the ring, a file written whole and read back after a pull, a pull under an open file | `tests/machine/drive/stick_test.zig` |
 | A file written whole, cut at every step and read back after each | zlktr-core's `src/files/whole.zig` |
 | The keeper | `disk/preferences.zig` |

@@ -246,6 +246,52 @@ test "a drive ejected with a change owed it while a slow load reads it: the chan
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
+test "a stick that is write-protected is a drive: its settings are read, a track on it loads whole, a setting changed is not written to it, and an eject lets it go" {
+    var held: deck.core.rt.Published(deck.disk.preferences.Preferences) = .{};
+    held.publish(&.{});
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .held = &held });
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left);
+
+    // a track and settings put on it while it could be written
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try bench.putFile("/run/stick/1/a tone.wav", makeWav(&file_bytes, 44_100, tone_frames));
+    try bench.putFile("/run/stick/1/deck.conf", "deck2.vinyl.brake_ms = 700\n");
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+
+    far.stickPlugProtected(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    var read: deck.disk.preferences.Preferences = undefined;
+    const read_by = os.sys.monotonicNs() + within_ns;
+    while (shared.read.read(&read) == null or read.deck[1].brake_ms != 700) : (far.sleepMs(5)) {
+        if (os.sys.monotonicNs() >= read_by) return error.TestUnexpectedResult;
+    }
+    try bench.loadNamed(shared, .left, 13, .{ .drive = .usb_1 }, "a tone.wav");
+    const ready = (try awaitLane(shared, left, .ready, 13)).held.ready;
+    _ = try awaitOverview(shared, left, ready.loaded);
+    try testing.expect(resident(running.arena(), ready.loaded, (tone_frames - 1) / 4096));
+
+    // an eject with a change owed: there is nowhere to write it, and nothing waits for it
+    var changed = read;
+    changed.deck[1].brake_ms = 900;
+    held.publish(&changed);
+    try ask(shared, .{ .eject = .{ .socket = .usb_1 } });
+    _ = try bench.awaitState(shared, .usb_1, .ejected);
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+
+    // writable again: what it said it says still
+    far.stickPlug(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
+}
+
 test "a track is made from its start whatever its deck's playhead: moved far into a track a slow stick is still giving, the pages before it are made first; the detail rows follow the playhead" {
     var running: bench.Running = undefined;
     try running.begin();

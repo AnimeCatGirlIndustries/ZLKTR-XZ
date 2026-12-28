@@ -205,6 +205,8 @@ pub const Keeper = struct {
     /// kernel lets go of what it could not write, and a later sync may answer well without it
     /// (core's drive.md).
     unsynced: [sockets]bool = @splat(false),
+    /// Each present drive whose device takes no writes: read as any, and never written.
+    read_only: [sockets]bool = @splat(false),
     /// The read or the write in hand: one at a time.
     job: ?Job = null,
     /// The program is stopping: what is owed is written now, and nothing more read.
@@ -259,9 +261,10 @@ pub const Keeper = struct {
         return !std.meta.eql(on, self.held);
     }
 
-    /// Whether a drive is not to be written now, for a write on it that failed.
+    /// Whether a drive is not to be written now: it takes no writes, or one on it failed.
     fn barred(self: *const Keeper, socket: Socket) bool {
-        return self.failed_on == socket or self.unsynced[@backingInt(socket)];
+        const s = @backingInt(socket);
+        return self.failed_on == socket or self.unsynced[s] or self.read_only[s];
     }
 
     /// Whether the thread is to look again on its tick: a job is in hand, or `next` held a
@@ -276,11 +279,12 @@ pub const Keeper = struct {
     /// its being read for a load.
     pub fn next(self: *Keeper, now_ns: u64, present: [sockets]bool, reading: [sockets]bool) ?files.Op {
         self.held_back = false;
-        for (present, &self.looked, &self.unsynced, &self.hurried) |there, *looked, *unsynced, *hurried| {
+        for (present, &self.looked, &self.unsynced, &self.hurried, &self.read_only) |there, *looked, *unsynced, *hurried, *read_only| {
             if (there) continue;
             looked.* = false;
             unsynced.* = false;
             hurried.* = false;
+            read_only.* = false;
         }
         // the drive kept on, let go: what it holds is no longer known
         if (self.drive) |d| if (!present[@backingInt(d)]) {
@@ -333,10 +337,10 @@ pub const Keeper = struct {
         return self.stopping or self.hurried[0] or self.hurried[1];
     }
 
-    /// The drive a write goes to: the one kept on, else the first present.
+    /// The drive a write goes to: the one kept on, else the first present that takes writes.
     fn goesTo(self: *const Keeper, present: [sockets]bool) ?Socket {
         return self.drive orelse for (std.enums.values(Socket)) |socket| {
-            if (present[@backingInt(socket)]) break socket;
+            if (present[@backingInt(socket)] and !self.read_only[@backingInt(socket)]) break socket;
         } else null;
     }
 
@@ -631,6 +635,39 @@ test "a drive a sync failed on is not written again while it is in: not at a cha
     try testing.expectEqual(@as(?files.Op, null), k.next(31 * sec, none, none));
     try noneHaveFiles(&k, 32 * sec, usb_1_only);
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&k, k.next(32 * sec, usb_1_only, none).?, 32 * sec, usb_1_only, &noFile));
+}
+
+test "a drive that takes no writes: its settings are read, nothing is asked of it at a change, the stop or an eject, nor for a cut save; with no file, a change goes to the drive beside it" {
+    says = "deck2.vinyl.brake_ms = 700\n";
+    for ([_]*const fn (files.Op) files.Done{ &hasFile, &cutSave }) |answer| {
+        var k: Keeper = .{ .read_only = usb_1_only };
+        k.heard(&.{}, 1, 0);
+        const read = try through(&k, k.next(1 * sec, both, none).?, 1 * sec, both, answer);
+        try testing.expectEqual(brake(700), read.read.preferences);
+        try testing.expectEqual(@as(?files.Op, null), k.next(2 * sec, both, none));
+        k.heard(&brake(800), 2, 3 * sec);
+        try testing.expectEqual(@as(?files.Op, null), k.next(30 * sec, both, none));
+        try testing.expect(!k.waiting() and !k.holds(.usb_1, both));
+        k.hurry(.usb_1);
+        try testing.expectEqual(@as(?files.Op, null), k.next(31 * sec, both, none));
+        k.stop();
+        try testing.expectEqual(@as(?files.Op, null), k.next(32 * sec, both, none));
+    }
+    var k: Keeper = .{ .read_only = usb_1_only };
+    k.heard(&.{}, 1, 0);
+    try noneHaveFiles(&k, 1 * sec, both);
+    k.heard(&brake(800), 2, 3 * sec);
+    try testing.expect(!k.holds(.usb_1, both) and k.holds(.usb_2, both));
+    const op = k.next(10 * sec, both, none).?;
+    try testing.expectEqual(io.volumeOf(.usb_2), op.open.volume);
+    // pulled, and one that takes writes put in: it is written
+    var next: Keeper = .{ .read_only = usb_1_only };
+    next.heard(&.{}, 1, 0);
+    next.heard(&brake(800), 2, 3 * sec);
+    try noneHaveFiles(&next, 4 * sec, usb_1_only);
+    try testing.expectEqual(@as(?files.Op, null), next.next(20 * sec, none, none));
+    try noneHaveFiles(&next, 21 * sec, usb_1_only);
+    try testing.expect(next.next(21 * sec, usb_1_only, none) != null);
 }
 
 /// A drive a save was pulled on: its copy, whole, says `says`.

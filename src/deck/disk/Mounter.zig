@@ -46,8 +46,8 @@ pub const Answer = union(enum) {
     /// How many were unmounted, and how many would not be.
     swept: struct { unmounted: u8, refused: u8 },
     /// The drive's root directory, open: the asker's to give to `files` and to close before
-    /// the unmount. Null when it was not mounted.
-    mounted: struct { socket: Socket, root: ?i32 },
+    /// the unmount. Null when it was not mounted. `read_only`: its device takes no writes.
+    mounted: struct { socket: Socket, root: ?i32, read_only: bool },
     /// Whether it is unmounted: false when the kernel refused to the end of the tries.
     unmounted: struct { socket: Socket, made: bool },
     /// What came of a list: the bytes of entries written, or the kernel's error, negated.
@@ -131,7 +131,11 @@ fn body(self: *Mounter, thread: *Thread) Thread.Ended {
         }
         const given: Answer = switch (request) {
             .sweep => sweep(),
-            .mount => |m| .{ .mounted = .{ .socket = m.socket, .root = mount(m.socket, &m.name) } },
+            .mount => |m| mounted: {
+                var read_only = false;
+                const root = mount(m.socket, &m.name, &read_only);
+                break :mounted .{ .mounted = .{ .socket = m.socket, .root = root, .read_only = read_only } };
+            },
             .unmount => |asked| .{ .unmounted = .{ .socket = asked.socket, .made = unmount(dirOf(asked.socket), asked.gone) } },
             .list => |l| .{ .listed = .{ .id = l.id, .result = switch (files.dir.list(l.fd, l.into[0..l.len])) {
                 .listed => |n| @intCast(n),
@@ -154,12 +158,19 @@ pub fn dirOf(socket: Socket) [:0]const u8 {
     };
 }
 
-fn mount(socket: Socket, device_name: *const volume.Name) ?i32 {
+/// Mount a socket's drive to be read and written, and for reading alone where its device takes
+/// no writes, a stick with its switch set: the kernel refuses the first mount for that alone.
+fn mount(socket: Socket, device_name: *const volume.Name, read_only: *bool) ?i32 {
     const dir = dirOf(socket);
     os.mount.makeDirs(dir);
     var device_buf: [5 + volume.Name.max + 1]u8 = undefined;
     const device = std.fmt.bufPrintSentinel(&device_buf, "/dev/{s}", .{device_name.slice()}, 0) catch unreachable;
-    const mounted = os.mount.mount(device, dir, drive.file_system, .{ .nosuid = true, .nodev = true, .noexec = true, .noatime = true }, null);
+    var flags: os.mount.Flags = .{ .nosuid = true, .nodev = true, .noexec = true, .noatime = true };
+    var mounted = os.mount.mount(device, dir, drive.file_system, flags, null);
+    if (mounted == .ROFS) {
+        flags.read_only = true;
+        mounted = os.mount.mount(device, dir, drive.file_system, flags, null);
+    }
     if (mounted != .SUCCESS) {
         log.warn("{s} is not mounted at {s}: {t}", .{ device, dir, mounted });
         return null;
@@ -169,7 +180,8 @@ fn mount(socket: Socket, device_name: *const volume.Name) ?i32 {
         _ = unmount(dir, false);
         return null;
     };
-    log.info("{s} is mounted at {s}", .{ device, dir });
+    read_only.* = flags.read_only;
+    log.info("{s} is mounted at {s}{s}", .{ device, dir, if (flags.read_only) ", for reading alone: it is write-protected" else "" });
     return root;
 }
 
