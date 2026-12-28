@@ -230,11 +230,14 @@ pub const Browser = struct {
         self.restart();
     }
 
-    /// An ask with nothing to do: the same page, or the folder's listing begun again when it
-    /// is still being read.
+    /// An ask with nothing to do: the same page, a listing under way for it going on.
     fn again(self: *Browser) void {
-        if (self.view.state == .reading) return self.restart();
+        const was = self.view.generation;
         self.view.generation +%= 1;
+        // a job of an older page stays that, to be closed
+        if (self.job) |*job| if (job.generation == was) {
+            job.generation = self.view.generation;
+        };
     }
 
     /// The file a row names, with its source. The full path stays on the disk thread; the
@@ -634,6 +637,9 @@ test "a folder larger than the window is listed again at the window's edge and n
             press(&b, .next);
             if (b.waiting()) {
                 listings += 1;
+                // asked again while it is listed: the page asked for still comes
+                press(&b, .next);
+                press(&b, .previous);
                 try giveNumbered(&b, n, 0, total);
             }
         }
@@ -643,6 +649,9 @@ test "a folder larger than the window is listed again at the window's edge and n
             press(&b, .previous);
             if (b.waiting()) {
                 listings += 1;
+                // asked again while it is listed: the page asked for still comes
+                press(&b, .next);
+                press(&b, .previous);
                 try giveNumbered(&b, n, 0, total);
             }
             try expectNumbered(&b, n, first, total);
@@ -739,13 +748,18 @@ test "a name that is no name is passed over and counted, a hidden one only passe
 test "an ask is answered by a page of a new generation, one there is nothing to do for by the same page; one made on an older page does nothing" {
     var b = enteredAt(.{ .drive = .usb_1 });
     try startPage(&b);
-    // while the folder is read: a listing is begun again, and ends
+    // while the folder is read, an op in flight or not: the listing goes on, nothing lost
+    try giveEntry(&b, "a.wav", false);
     var was = b.view.generation;
     press(&b, .next);
-    try testing.expect(b.view.generation != was);
-    try testing.expectEqual(fake_file, b.next().?.close);
+    try testing.expectEqual(was +% 1, b.view.generation);
+    const list = b.next().?.list;
     b.asked();
-    b.done(.ok);
+    press(&b, .previous);
+    b.done(.{ .listed = @intCast((try core.listing.put(list.into, .{ .name = "tone.wav", .directory = false, .bytes = 100, .version = 1 })).?) });
+    try endPage(&b);
+    try testing.expectEqual(@as(u8, 2), b.view.count);
+    press(&b, .refresh);
     try startPage(&b);
     try giveEntry(&b, "tone.wav", false);
     try endPage(&b);
