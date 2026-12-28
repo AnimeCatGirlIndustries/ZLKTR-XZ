@@ -217,7 +217,7 @@ pub fn step(state: *State, input: Input) Effects {
                             return effects;
                         };
                         const choice = selection(state, b) orelse return effects;
-                        if (state.listing.place == null or state.listing.rows[b.selected].directory) return effects;
+                        if (state.listing.rows[b.selected].what != .file) return effects;
                         state.request +%= 1;
                         state.asked[@backingInt(deck)] = state.request;
                         effects.add(.{ .disk = .{ .load = .{ .deck = deck, .request = state.request, .choice = choice } } });
@@ -573,9 +573,9 @@ fn ejected(state: *const State, b: targets.Browser, row: u8) ?board.usb.Socket {
     const page = &state.listing;
     if (page.place != null or b.pending or b.generation != page.generation) return null;
     const index = b.scroll + row;
-    if (index >= disk.browser.Source.all.len) return null;
+    if (index >= page.count) return null;
     return switch (disk.browser.Source.all[index]) {
-        .drive => |socket| if (page.present.drives[@backingInt(socket)]) socket else null,
+        .drive => |socket| if (page.rows[index].opens()) socket else null,
         .peer => null,
     };
 }
@@ -588,7 +588,7 @@ fn selection(state: *const State, b: targets.Browser) ?disk.browser.Selection {
 fn enter(state: *State, effects: *Effects) void {
     const b = state.browser orelse return;
     const chosen = selection(state, b) orelse return;
-    if (state.listing.rows[b.selected].directory) askBrowse(state, effects, .{ .enter = chosen });
+    if (state.listing.rows[b.selected].opens()) askBrowse(state, effects, .{ .enter = chosen });
 }
 
 fn askBrowse(state: *State, effects: *Effects, action: disk.browser.Action) void {
@@ -804,7 +804,14 @@ test "the browse count is kept while no view is open, without another action" {
 
 fn listedPage(generation: u32) disk.browser.View {
     var page: disk.browser.View = .{ .generation = generation, .state = .ready, .place = .{ .drive = .usb_1 }, .count = config.browser.entries };
-    for (&page.rows) |*row| row.* = .{ .name = .cut("track.wav"), .directory = false };
+    for (&page.rows) |*row| row.* = .{ .name = .cut("track.wav"), .what = .file };
+    return page;
+}
+
+/// The browser's first page, the sources standing so.
+fn firstPage(generation: u32, now: disk.browser.Sources) disk.browser.View {
+    var page: disk.browser.View = .{ .generation = generation };
+    page.offer(now);
     return page;
 }
 
@@ -855,7 +862,7 @@ test "each of the navigator's page buttons names the page it was touched on" {
 test "the navigator enters directories, blocks loads while navigation waits, and discards a stale highlight" {
     var state: State = .{};
     var page = listedPage(5);
-    page.rows[0].directory = true;
+    page.rows[0].what = .folder;
     _ = step(&state, .{ .listing = &page });
     _ = step(&state, changed(.browse_open, 1));
     try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
@@ -870,13 +877,11 @@ test "the navigator enters directories, blocks loads while navigation waits, and
     _ = step(&state, .{ .listing = &page });
     try testing.expect(state.browser.?.pending);
     page.generation += 1;
-    page.rows[0].directory = false;
+    page.rows[0].what = .file;
     _ = step(&state, .{ .listing = &page });
     try testing.expect(!state.browser.?.pending);
     try expectDisk(.{ .load = .{ .deck = .left, .request = 1, .choice = .{ .generation = 6, .row = 0 } } }, step(&state, changed(.{ .load = .left }, 1)));
-    page.generation += 1;
-    page.place = null;
-    page.count = 3;
+    page = firstPage(page.generation + 1, .{});
     _ = step(&state, .{ .listing = &page });
     try expectNothing(step(&state, changed(.{ .load = .right }, 1)));
 }
@@ -968,10 +973,7 @@ test "LOAD pressed with the browser closed opens it on the source last used and 
 
 test "on the browser's first page a touch on a present stick's row end ejects it; on an absent one, the desktop's, or a folder's row, it chooses the row" {
     var state: State = .{};
-    var page = listedPage(12);
-    page.place = null;
-    page.count = 3;
-    page.present = .{ .drives = .{ true, false }, .peer = true };
+    var page = firstPage(12, .{ .drives = .{ .present, .absent }, .peer = true });
     _ = step(&state, .{ .listing = &page });
     _ = step(&state, changed(.browse_open, 1));
     const end_0 = targets.browserRowEnd(0);
@@ -994,14 +996,12 @@ test "on the browser's first page a touch on a present stick's row end ejects it
 
 test "LOAD on the browser's first page, the sources, asks nothing" {
     var state: State = .{};
-    var page = listedPage(9);
-    page.place = null;
-    page.count = 3;
+    var page = firstPage(9, .{});
     _ = step(&state, .{ .listing = &page });
     _ = step(&state, changed(.browse_open, 1));
     try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
-    // its row is a source to enter: the knob's push asks for it
-    page.rows[0].directory = true;
+    // a source to enter is no file either: the knob's push asks for it
+    page = firstPage(9, .{ .drives = .{ .present, .absent } });
     _ = step(&state, .{ .listing = &page });
     try expectDisk(.{ .browse = .{ .enter = .{ .generation = 9, .row = 0 } } }, step(&state, changed(.browse_push, 1)));
 }

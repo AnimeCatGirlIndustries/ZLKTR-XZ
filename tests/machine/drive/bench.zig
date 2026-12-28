@@ -351,15 +351,13 @@ pub fn browse(shared: *Disk.Shared, action: browser.Action, generation: u32) !br
 pub fn browseTo(shared: *Disk.Shared, source: browser.Source) !browser.View {
     var view = try awaitPage(shared, null);
     while (view.place != null) view = try browse(shared, .{ .up = view.generation }, view.generation);
+    const row = browser.rowOf(source);
     const until = os.sys.monotonicNs() + within_ns;
-    while (!view.present.of(source)) {
+    while (!view.rows[row].opens()) {
         if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
         far.sleepMs(5);
         view = try awaitPage(shared, null);
     }
-    const row: u8 = for (browser.Source.all, 0..) |s, i| {
-        if (std.meta.eql(s, source)) break @intCast(i);
-    } else unreachable;
     return browse(shared, .{ .enter = .{ .generation = view.generation, .row = row } }, view.generation);
 }
 

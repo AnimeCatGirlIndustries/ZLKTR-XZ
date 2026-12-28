@@ -8,8 +8,6 @@
 //!
 //! The menu's rows: each tab's, by `targets`' order, a label and what it says, in the
 //! face's characters, a space between a value's parts.
-//!
-//! The browser's page: what the disk thread lists, each row named and said what it is.
 const std = @import("std");
 const board = @import("board");
 const config = @import("config");
@@ -17,7 +15,6 @@ const core = @import("zlktr_core");
 const engine = @import("../engine/root.zig");
 const lane = @import("../disk/lane.zig");
 const Loaded = @import("../arena/root.zig").Loaded;
-const listing = @import("../disk/browser.zig");
 const volume = @import("../disk/volume.zig");
 const info = @import("../app/info.zig");
 const Outgoing = @import("../net/outgoing.zig").Outgoing;
@@ -93,43 +90,6 @@ fn kept(loops: *const [engine.report.Points.stored_loops]?engine.report.Points.S
     var out: [scene.decks.stored_loops]?scene.decks.Span = undefined;
     for (&out, loops) |*span, loop| span.* = if (loop) |l| .{ .in = l.in, .out = l.out } else null;
     return out;
-}
-
-/// The browser's rows, kept by the draw thread from frame to frame.
-pub const BrowserRows = [config.browser.entries]scene.browser.Row;
-
-/// The browser's page, from the navigator's view, its rows written into `into`. The names
-/// are `view`'s, which must stay as it is until the frame is built.
-pub fn browserPage(view: *const listing.View, into: *BrowserRows) scene.browser.Page {
-    for (view.rows[0..view.count], into[0..view.count], 0..) |*row, *shown, i| {
-        shown.* = .{ .name = row.name.slice(), .kind = kind(view, i), .opens = row.directory };
-    }
-    return .{
-        .generation = view.generation,
-        .state = switch (view.state) {
-            .reading => .reading,
-            .ready => .ready,
-            .failed => |fault| .{ .failed = fault },
-        },
-        .path = if (view.place == null) null else view.path.slice(),
-        .up = view.up,
-        .before = view.before,
-        .after = view.after,
-        .rows = into[0..view.count],
-        .stands = if (view.stands) |s| .{ .first = s.first, .total = s.total } else null,
-        .passed_over = view.passed_over,
-    };
-}
-
-/// What a row is, at its right: on the first page a present stick's `EJECT`, an ejected
-/// one's `EJECTED` (it may be pulled), or whether the source is there; else a folder or a
-/// file.
-fn kind(view: *const listing.View, index: usize) scene.browser.Kind {
-    if (view.place != null) return if (view.rows[index].directory) .folder else .file;
-    return switch (listing.Source.all[index]) {
-        .drive => |socket| if (view.present.drives[@backingInt(socket)]) .eject else if (view.present.ejected[@backingInt(socket)]) .ejected else .empty,
-        .peer => if (view.rows[index].directory) .present else .no_server,
-    };
 }
 
 /// What the menu's rows are made from.
@@ -384,19 +344,17 @@ fn phaseName(phase: ?engine.report.Phase) []const u8 {
 
 /// A socket's drive, by what the disk thread last said of it.
 fn drive(state: *const volume.State, buf: []u8) Said {
-    return switch (state.*) {
-        .absent => .{ .text = "EMPTY", .dim = true },
-        .checking => |n| .{ .text = print(buf, "CHECKING {s}", .{n.slice()}) },
-        .refused => |r| why: {
-            var word: [core.Refusal.max_word_bytes]u8 = undefined;
-            break :why .{ .text = print(buf, "REFUSED {s} {s}", .{ r.name.slice(), r.why.capitals(&word) }) };
+    const word = std.meta.activeTag(state.*).word();
+    const name = switch (state.*) {
+        .absent => return .{ .text = word, .dim = true },
+        .refused => |r| {
+            var why: [core.Refusal.max_word_bytes]u8 = undefined;
+            return .{ .text = print(buf, "{s} {s} {s}", .{ word, r.name.slice(), r.why.capitals(&why) }) };
         },
-        .mounting => |m| .{ .text = print(buf, "MOUNTING {s}", .{m.name.slice()}) },
-        .present => |n| .{ .text = print(buf, "PRESENT {s}", .{n.slice()}) },
-        .leaving => |l| .{ .text = print(buf, "LEAVING {s}", .{l.name.slice()}) },
-        .ejected => |n| .{ .text = print(buf, "EJECTED {s}", .{n.slice()}) },
-        .stuck => |n| .{ .text = print(buf, "STUCK {s}", .{n.slice()}) },
+        .checking, .present, .ejected, .stuck => |*n| n.slice(),
+        inline .mounting, .leaving => |*of| of.name.slice(),
     };
+    return .{ .text = print(buf, "{s} {s}", .{ word, name }) };
 }
 
 const testing = std.testing;
@@ -557,6 +515,24 @@ test "what each row says of the hardware and the network, and dim where nothing 
     try testing.expectEqualStrings("-1.2 C", value(.temperature, &versions, &s, null, &buf).text.?);
 }
 
+test "INFO says how a socket's drive stands, and its device's name" {
+    var buf: [64]u8 = undefined;
+    const name = volume.Name.of("sda1").?;
+    for ([_]struct { volume.State, []const u8 }{
+        .{ .{ .checking = name }, "CHECKING sda1" },
+        .{ .{ .mounting = .{ .name = name } }, "MOUNTING sda1" },
+        .{ .{ .present = name }, "PRESENT sda1" },
+        .{ .{ .leaving = .{ .name = name, .why = .ejected } }, "LEAVING sda1" },
+        .{ .{ .ejected = name }, "EJECTED sda1" },
+        .{ .{ .stuck = name }, "STUCK sda1" },
+    }) |case| {
+        const said = drive(&case[0], &buf);
+        try testing.expectEqualStrings(case[1], said.text.?);
+        try testing.expect(!said.dim);
+    }
+    try testing.expectEqual(Said{ .text = "EMPTY", .dim = true }, drive(&.absent, &buf));
+}
+
 test "INFO says why what is in a socket is not a drive, each reason its own" {
     var buf: [64]u8 = undefined;
     inline for (.{ .{ .not_exfat, "NOT EXFAT" }, .{ .unreadable, "UNREADABLE" }, .{ .not_mounted, "NOT MOUNTED" } }) |case| {
@@ -652,42 +628,6 @@ test "SYSTEM's PAIR and DECK's JOG DISPLAY: rows to touch, saying what they do o
     try testing.expectEqualStrings("JOG DISPLAY", jog.label);
     try testing.expectEqualStrings("ARTWORK", jog.value.?);
     try testing.expect(jog.touch);
-}
-
-test "the browser's first page names each source and what it is; a folder's rows a folder or a file; OPEN enters a directory" {
-    var view: listing.View = .{ .generation = 3, .state = .ready, .count = listing.Source.all.len };
-    for (listing.Source.all, view.rows[0..listing.Source.all.len]) |source, *row| row.* = .{ .name = .cut(listing.label(source)), .directory = source == .peer };
-    view.present.peer = true;
-    var rows: BrowserRows = undefined;
-    var page = browserPage(&view, &rows);
-    try testing.expectEqual(@as(?[]const u8, null), page.path);
-    try testing.expectEqualStrings("USB 1", page.rows[0].name);
-    try testing.expectEqual(scene.browser.Kind.empty, page.rows[0].kind);
-    try testing.expectEqual(scene.browser.Kind.present, page.rows[listing.Source.all.len - 1].kind);
-    try testing.expect(page.rows[listing.Source.all.len - 1].opens and !page.rows[0].opens);
-    view.present.ejected[1] = true;
-    view.present.drives[0] = true;
-    page = browserPage(&view, &rows);
-    try testing.expectEqual(scene.browser.Kind.eject, page.rows[0].kind);
-    try testing.expectEqual(scene.browser.Kind.ejected, page.rows[1].kind);
-    // a folder: the path, and its rows by what they are
-    var folder: listing.View = .{ .generation = 4, .state = .reading, .place = .peer, .path = .cut("DESKTOP/lib"), .up = true, .after = true, .count = 2 };
-    folder.rows[0] = .{ .name = .cut("a folder"), .directory = true };
-    folder.rows[1] = .{ .name = .cut("a.wav"), .directory = false };
-    page = browserPage(&folder, &rows);
-    try testing.expectEqualStrings("DESKTOP/lib", page.path.?);
-    try testing.expectEqual(scene.browser.Page.State.reading, page.state);
-    try testing.expect(page.stands == null and page.passed_over == 0);
-    folder.state = .{ .failed = .late };
-    folder.stands = .{ .first = 32, .total = 34 };
-    folder.passed_over = 3;
-    page = browserPage(&folder, &rows);
-    try testing.expectEqual(scene.browser.Page.State{ .failed = .late }, page.state);
-    try testing.expectEqual(scene.browser.Page.Stands{ .first = 32, .total = 34 }, page.stands.?);
-    try testing.expectEqual(@as(u16, 3), page.passed_over);
-    try testing.expect(page.up and page.after and !page.before);
-    try testing.expectEqual(scene.browser.Kind.folder, page.rows[0].kind);
-    try testing.expectEqual(scene.browser.Kind.file, page.rows[1].kind);
 }
 
 test "a deck's grid is its lane's file's when the marks are of the report's load; what its pads do is its report's, its SLIP and its QUANTIZE too" {

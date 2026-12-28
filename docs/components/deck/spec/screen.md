@@ -116,7 +116,7 @@ What a frame is made from, each read once a frame with one attempt:
 | `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display` | the controls thread | every frame, before the decks are made | last stands; `missed` counted |
 | `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open | last stands; `missed` counted |
 | the peer's `Outgoing` | the disk thread | every frame while the menu is open | last stands |
-| the listing, `disk.browser.View` | the disk thread | while the browser is open and its generation has moved | last stands |
+| the listing, `disk.browser.View` | the disk thread | while the browser is open and its publication's count has moved (a page may be published again under one generation) | last stands |
 | `net.pairing.Pairing` | the deck-net thread | every frame, when the deck serves | last stands; `missed` counted |
 | `info.Versions` | read once by the main thread before the draw thread starts | never again | |
 
@@ -679,7 +679,7 @@ and check physical appearance at the panel.
   | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (core's `src/scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
   | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | built: rows of text (`menu.Row`: a label, its value or none for a heading, whether it is dim, whether a touch acts on it). What each row says of the program (`screen_model.menuRows`, `value`, `networkValue`, the MIXER and DECK words) is the program's side, with its tests; the scene draws tabs and rows and imports nothing of the program |
   | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | built: the scene imports core's `control.vinyl` (`Vinyl`, `Knob`, `Preset`); the overlay's times are the scene's own (`overlay_times.Times`) |
-  | `disk/browser.zig` (`View`, `Source`: the browser) | built: a `browser.Page` of the scene's own (the generation, the state, the path or none for the first page, UP, PREV and NEXT, rows each a name, what it is and whether OPEN enters it, where the page stands and the names not shown), made by `screen_model.browserPage`; what a first page's row is (`EJECT`, `EMPTY`, `PRESENT`) is the program's side. The disk thread's names behind it are core's `listing.Window` (`disk/browser.zig`) |
+  | `disk/browser.zig` (`View`, `Source`: the browser) | built: core's `browser.Page` (its `docs/spec/browser.md`), which `View.page` hands out over the view the draw thread holds. A row says what it is (a folder, a file, a drive and how it stands, the desktop), and the scene has the words. The disk thread's names behind it are core's `listing.Window` (`disk/browser.zig`) |
   | `config.zig`'s `panel` and `screen` | the scene's numbers, carried with it to core, or given it as compile-time parameters there |
 
 - A display on the desktop would meet `draw.display`'s contract with the desktop's own

@@ -73,7 +73,7 @@ pub const Why = enum {
     stopping,
 };
 
-pub const State = union(enum) {
+pub const State = union(core.browser.Standing) {
     absent,
     checking: Name,
     /// `not_exfat`, `unreadable` or `not_mounted`.

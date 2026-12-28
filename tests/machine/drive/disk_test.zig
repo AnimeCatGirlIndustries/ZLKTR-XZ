@@ -25,9 +25,18 @@ test "a stick plugged while the thread runs is found, mounted and said to be pre
     try running.begin();
     defer running.end();
     _ = try awaitState(&running.shared, .usb_1, .absent);
+    const empty = try bench.awaitPage(&running.shared, null);
+    const published = running.shared.browser.generation();
 
     far.stickPlug(.usb_1);
     const present = try awaitState(&running.shared, .usb_1, .present);
+    // the browser's first page: a new one as the stick may be entered, and before it the same
+    // page published again with the stick looked at and mounted, so that a press on it stood
+    const offered = try bench.awaitPage(&running.shared, empty.generation);
+    try testing.expectEqual(empty.generation + 1, offered.generation);
+    try testing.expectEqual(State.present, offered.rows[0].what.drive);
+    // three times at the least, and the count moves by two each time (core's `rt.Generation`)
+    try testing.expect(running.shared.browser.generation() -% published >= 2 * 3);
     // the drive is the stick's partition, not its disk: a name one longer than the disk's
     try testing.expect(present.present.slice().len > 3);
     try testing.expect(mountedAt("/run/stick/1"));

@@ -266,7 +266,7 @@ test "a peer that proves the saved key but names another server UID is closed be
     _ = try awaitPeer(&running.shared, .none, 15 * std.time.ns_per_s);
     var view: deck.disk.browser.View = undefined;
     // the desktop is no source to enter: the first page says so
-    if (running.shared.browser.read(&view) != null) try testing.expect(view.place == null and !view.present.peer);
+    if (running.shared.browser.read(&view) != null) try testing.expect(view.place == null and !view.rows[deck.disk.browser.Source.all.len - 1].what.desktop);
 }
 
 /// The far end's records as a desktop announces them: `theirs`, at the loopback's address

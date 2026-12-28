@@ -689,8 +689,8 @@ pub const load = struct {
 
 /// The server's file navigator (src/deck/disk/browser.zig).
 pub const browser = struct {
-    /// A choice: the rows of a page. More are reached through NEXT and PREVIOUS.
-    pub const entries = 32;
+    /// The rows of a page, Core's. More are reached through NEXT and PREVIOUS.
+    pub const entries = @import("zlktr_core").constants.browser.rows_most;
     /// Choices: what is kept of the folder shown (Core's `listing.Window`), 327 KiB. The
     /// names, and the bytes they share: 4,096 names of 64 bytes. A batch is more than the
     /// 327 entries of a one-byte name that fill `load.listing_bytes`, and the slack that

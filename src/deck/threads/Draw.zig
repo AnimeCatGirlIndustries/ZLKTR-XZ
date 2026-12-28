@@ -18,8 +18,9 @@
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
-const draw = @import("zlktr_core").draw;
-const rt = @import("zlktr_core").rt;
+const core = @import("zlktr_core");
+const draw = core.draw;
+const rt = core.rt;
 const config = @import("config");
 /// The arena's lanes: a stem of a deck each.
 const lane_count = @import("../arena/root.zig").Deck.lanes;
@@ -216,8 +217,6 @@ jog_display: links.jog_display.Mode = .simple,
 mixer: links.mixer_frame.Settings = .{},
 /// The shown tab's rows, made each frame while the menu is open.
 menu_rows: screen_model.Rows = .{},
-/// The browser's rows, made each frame while it is open.
-browser_rows: screen_model.BrowserRows = undefined,
 /// The panel's light: put out at the stop's dark step, as the controls thread publishes it.
 backlight: Backlight = .{},
 dark: bool = false,
@@ -448,9 +447,9 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     }
     const pairing = if (self.code) |*code| code else null;
     const open: ?scene.menu.Shown = if (self.menu) |m| .{ .tabs = &menus.tab_names, .tab = @backingInt(m.tab), .scroll = m.scroll, .rows = screen_model.menuRows(m.tab, .{ .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .mixer = self.mixer, .connection = &self.connection }, &self.menu_rows) } else null;
-    var page: scene.browser.Page = undefined;
+    var page: core.browser.Page = undefined;
     const browsing: ?scene.browser.Shown = if (self.browser) |b| shown: {
-        page = screen_model.browserPage(&self.browser_page, &self.browser_rows);
+        page = self.browser_page.page();
         break :shown .{ .selection = b, .page = &page };
     } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };

@@ -206,9 +206,9 @@ browser: navigator.Browser = undefined,
 plays: reporting.Plays(config.net.plays) = .{},
 /// How many plays had given way in a full list when the log last said so.
 plays_dropped: u32 = 0,
-/// The navigator's page as last published: published again when either moves. None before
-/// the first.
-browser_said: ?struct { generation: u32, state: navigator.State } = null,
+/// The navigator's page as last published: published again when either moves, or a row
+/// of the first page is written anew under them. None before the first.
+browser_said: ?struct { generation: u32, state: core.browser.State } = null,
 
 /// Make the thread's value, in place: `tracks` is the arena, placed by the program and
 /// this thread's alone to write; `region` the load region (`config.load.region_bytes`),
@@ -479,20 +479,17 @@ fn reported(self: *Disk, outcome: reporting.Outcome) void {
 }
 
 fn browse(self: *Disk, all: *Files) !void {
-    var present: navigator.Present = .{ .peer = self.peer.state == .present };
-    for (std.enums.values(Socket)) |socket| {
-        const s = @backingInt(socket);
-        present.drives[s] = self.drives[s].state == .present and !self.thread.stopAsked();
-        present.ejected[s] = self.drives[s].state == .ejected;
-    }
-    self.browser.sources(present);
+    var now: navigator.Sources = .{ .peer = self.peer.state == .present };
+    for (&now.drives, &self.drives) |*standing, *of| standing.* = of.state;
+    if (self.thread.stopAsked()) now = now.stopping();
+    const restated = self.browser.sources(now);
     if (self.browser.next()) |op| switch (try all.submit(op, .browser, os.sys.monotonicNs() + config.load.read_within_ms * std.time.ns_per_ms)) {
         .flying => self.browser.asked(),
         .full => {},
         .refused => |fault| self.browser.done(.{ .failed = fault }),
     };
     const view = &self.browser.view;
-    const moved = if (self.browser_said) |said| said.generation != view.generation or !std.meta.eql(said.state, view.state) else true;
+    const moved = restated or if (self.browser_said) |said| said.generation != view.generation or !std.meta.eql(said.state, view.state) else true;
     if (moved) {
         self.shared.browser.publish(view);
         self.browser_said = .{ .generation = view.generation, .state = view.state };

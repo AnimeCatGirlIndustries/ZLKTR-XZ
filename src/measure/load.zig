@@ -141,9 +141,10 @@ fn page(after: ?u32) ?deck.disk.browser.View {
 /// The first file of the drive's root, as a hand chooses it: the browser's first page, the
 /// socket entered, the first row that is a file. Null, with why, when there is none.
 fn chosen(socket: board.usb.Socket) ?deck.disk.browser.Selection {
+    const source = deck.disk.browser.rowOf(.{ .drive = socket });
     var first = page(null) orelse return null;
     const until = os.sys.monotonicNs() + drive_within_ns;
-    while (first.place != null or !first.present.of(.{ .drive = socket })) {
+    while (first.place != null or !first.rows[source].opens()) {
         if (os.sys.monotonicNs() >= until) {
             log.err("the browser's first page did not offer USB {d}", .{socket.label()});
             return null;
@@ -151,14 +152,14 @@ fn chosen(socket: board.usb.Socket) ?deck.disk.browser.Selection {
         os.sys.sleepNs(look_ns);
         first = page(null) orelse return null;
     }
-    const enter: deck.disk.Request = .{ .browse = .{ .enter = .{ .generation = first.generation, .row = @backingInt(socket) } } };
+    const enter: deck.disk.Request = .{ .browse = .{ .enter = .{ .generation = first.generation, .row = source } } };
     if (!shared.requests.push(&enter)) {
         log.err("the browser could not be asked", .{});
         return null;
     }
     os.sys.signal(shared.wake);
     const root = page(first.generation) orelse return null;
-    for (root.rows[0..root.count], 0..) |row, i| if (!row.directory) {
+    for (root.rows[0..root.count], 0..) |row, i| if (row.what == .file) {
         log.info("chosen: {s}", .{row.name.slice()});
         return .{ .generation = root.generation, .row = @intCast(i) };
     };

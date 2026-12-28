@@ -22,36 +22,60 @@ pub const Source = io.Source;
 pub const Selection = struct { generation: u32, row: u8 };
 /// What is asked of the browser, each with the generation of the page it was asked on.
 pub const Action = union(enum) { up: u32, refresh: u32, previous: u32, next: u32, enter: Selection };
-pub const Row = struct { name: lane.Name, directory: bool };
+pub const Row = core.browser.Row;
 
-/// Which sources may be entered now: each socket's drive present, the peer reached; and
-/// each socket's drive ejected, let go and still in its socket.
-pub const Present = struct {
-    drives: [sockets]bool = @splat(false),
+/// The first page's row of a source.
+pub fn rowOf(source: Source) u8 {
+    return for (Source.all, 0..) |s, i| {
+        if (std.meta.eql(s, source)) break @intCast(i);
+    } else unreachable;
+}
+
+const Standing = core.browser.Standing;
+
+/// How the sources stand: each socket's drive, and whether the peer is reached.
+pub const Sources = struct {
+    drives: [sockets]Standing = @splat(.absent),
     peer: bool = false,
-    ejected: [sockets]bool = @splat(false),
 
-    pub fn of(self: Present, source: Source) bool {
-        return switch (source) {
-            .drive => |socket| self.drives[@backingInt(socket)],
-            .peer => self.peer,
-        };
+    /// The first page's row of a source.
+    fn row(self: Sources, source: Source) Row {
+        return .{ .name = .cut(label(source)), .what = switch (source) {
+            .drive => |socket| .{ .drive = self.drives[@backingInt(socket)] },
+            .peer => .{ .desktop = self.peer },
+        } };
+    }
+
+    /// These as they are given while the program stops: no drive is to be entered.
+    pub fn stopping(self: Sources) Sources {
+        var given = self;
+        for (&given.drives) |*standing| {
+            if (standing.* == .present) standing.* = .leaving;
+        }
+        return given;
+    }
+
+    /// Whether the source may be entered.
+    fn opens(self: Sources, source: Source) bool {
+        return self.row(source).opens();
+    }
+
+    /// Whether what may be entered, or pulled, is the same in both: a press on the one's page
+    /// is then good on the other's.
+    fn alike(a: Sources, b: Sources) bool {
+        for (a.drives, b.drives) |one, other| {
+            if ((one == .present) != (other == .present) or (one == .ejected) != (other == .ejected)) return false;
+        }
+        return a.peer == b.peer;
     }
 };
 
-/// The page being read, there, or not to be had and why.
-pub const State = union(enum) { reading, ready, failed: files.Fault };
-
-/// Where a page stands: its first row's index in the folder, and the folder's names.
-pub const Stands = struct { first: u16, total: u16 };
-
 pub const View = struct {
     generation: u32 = 0,
-    state: State = .ready,
+    state: core.browser.State = .ready,
     /// Where the rows are: a source's folder, or none for the first page, whose rows are the
-    /// sources in `Source.all`'s order, a present one a folder that may be entered.
+    /// sources in `Source.all`'s order.
     place: ?Source = null,
-    present: Present = .{},
     /// The folder as the screen shows it: the source's name, then the folders below its root.
     path: lane.Name = .{},
     up: bool = false,
@@ -61,9 +85,30 @@ pub const View = struct {
     rows: [config.browser.entries]Row = undefined,
     /// None for a folder with more names than the window holds: those before the page are
     /// not counted.
-    stands: ?Stands = null,
+    stands: ?core.browser.Stands = null,
     /// The folder's names that are no names, so not among its rows.
     passed_over: u16 = 0,
+
+    /// The first page's rows: every source, as it stands.
+    pub fn offer(self: *View, now: Sources) void {
+        for (Source.all, 0..) |source, i| self.rows[i] = now.row(source);
+        self.count = Source.all.len;
+    }
+
+    /// The page the screen draws: a view into this one.
+    pub fn page(self: *const View) core.browser.Page {
+        return .{
+            .generation = self.generation,
+            .state = self.state,
+            .path = if (self.place == null) null else self.path.slice(),
+            .up = self.up,
+            .before = self.before,
+            .after = self.after,
+            .rows = self.rows[0..self.count],
+            .stands = self.stands,
+            .passed_over = self.passed_over,
+        };
+    }
 };
 
 /// A source's name, as the first page and the path show it.
@@ -123,7 +168,7 @@ const Window = core.listing.Window(config.browser.window);
 
 pub const Browser = struct {
     view: View,
-    present: Present,
+    now: Sources,
     /// Whether the sources have been told once: the first page is made then.
     told: bool,
     /// The source entered, none on the first page; and the folder of it listed.
@@ -149,7 +194,7 @@ pub const Browser = struct {
     /// in the program's image, to be copied from.
     pub fn init(self: *Browser) void {
         self.view = .{};
-        self.present = .{};
+        self.now = .{};
         self.told = false;
         self.place = null;
         self.path = .{};
@@ -159,18 +204,23 @@ pub const Browser = struct {
         self.job = null;
     }
 
-    /// Which sources are there now. A source that leaves while it is entered sends the
-    /// browser back to the first page; the first page is made again whenever one comes or
-    /// goes.
-    pub fn sources(self: *Browser, present: Present) void {
-        if (self.told and std.meta.eql(self.present, present)) return;
+    /// How the sources stand now. A source that leaves while it is entered sends the browser
+    /// back to the first page. The first page is made again when what may be entered or pulled
+    /// changes; any other change is written in its row, the page staying the one a press names.
+    /// True when the first page's rows changed so, and the view is to be published again.
+    pub fn sources(self: *Browser, now: Sources) bool {
+        if (self.told and std.meta.eql(self.now, now)) return false;
+        const same = self.told and self.now.alike(now);
         self.told = true;
-        self.present = present;
+        self.now = now;
         if (self.place) |place| {
-            if (present.of(place)) return;
+            if (now.opens(place)) return false;
             self.place = null;
+            self.restart();
+            return false;
         }
-        self.restart();
+        if (same) self.view.offer(now) else self.restart();
+        return same;
     }
 
     /// An ask made on this page is answered by one of a new generation, which its asker waits
@@ -196,7 +246,7 @@ pub const Browser = struct {
                 if (self.place == null) {
                     if (selection.row >= Source.all.len) return self.again();
                     const source = Source.all[selection.row];
-                    if (!self.present.of(source)) return self.again();
+                    if (!self.now.opens(source)) return self.again();
                     self.place = source;
                     self.path = Path.of(root(source)).?;
                 } else {
@@ -267,15 +317,9 @@ pub const Browser = struct {
         self.view = .{
             .generation = self.view.generation +% 1,
             .place = self.place,
-            .present = self.present,
             .up = self.place != null,
         };
-        const place = self.place orelse {
-            // the first page: the sources, each a folder when it may be entered
-            for (Source.all, 0..) |source, i| self.view.rows[i] = .{ .name = .cut(label(source)), .directory = self.present.of(source) };
-            self.view.count = Source.all.len;
-            return;
-        };
+        const place = self.place orelse return self.view.offer(self.now);
         self.view.state = .reading;
         // the source's name and the folders below its root, cut as a name is
         const below = self.path.slice()[root(place).len..];
@@ -299,7 +343,7 @@ pub const Browser = struct {
         self.view.count = @intCast(end - first);
         for (self.view.rows[0..self.view.count], first..) |*row, i| {
             const entry = self.window.row(i);
-            row.* = .{ .name = .cut(entry.name), .directory = entry.directory };
+            row.* = .{ .name = .cut(entry.name), .what = if (entry.directory) .folder else .file };
         }
         self.view.before = self.window.before(first);
         self.view.after = self.window.after(end);
@@ -390,12 +434,6 @@ pub const Browser = struct {
 const testing = std.testing;
 const fake_file: files.File = .{ .slot = 1, .generation = 2 };
 
-/// The first page's row of a source.
-fn rowOf(source: Source) u8 {
-    for (Source.all, 0..) |s, i| if (std.meta.eql(s, source)) return @intCast(i);
-    unreachable;
-}
-
 /// A page asked for on the page shown.
 fn press(b: *Browser, what: enum { up, refresh, previous, next }) void {
     b.ask(switch (what) {
@@ -407,7 +445,7 @@ fn press(b: *Browser, what: enum { up, refresh, previous, next }) void {
 fn enteredAt(source: Source) Browser {
     var b: Browser = undefined;
     b.init();
-    b.sources(.{ .drives = @splat(true), .peer = true });
+    _ = b.sources(.{ .drives = @splat(.present), .peer = true });
     b.ask(.{ .enter = .{ .generation = b.view.generation, .row = rowOf(source) } });
     return b;
 }
@@ -441,15 +479,15 @@ test "the first page is the sources, each a folder when it is there; entering on
     b.init();
     try testing.expectEqual(@as(?Source, null), b.view.place);
     // told that nothing is there, it is the first page all the same
-    b.sources(.{});
+    _ = b.sources(.{});
     try testing.expectEqual(@as(u8, Source.all.len), b.view.count);
-    try testing.expect(!b.view.rows[rowOf(.peer)].directory);
-    b.sources(.{ .drives = .{ true, false }, .peer = true });
+    try testing.expect(!b.view.rows[rowOf(.peer)].opens());
+    _ = b.sources(.{ .drives = .{ .present, .absent }, .peer = true });
     try testing.expectEqual(.ready, std.meta.activeTag(b.view.state));
     try testing.expectEqual(@as(u8, Source.all.len), b.view.count);
     try testing.expectEqualStrings("USB 1", b.view.rows[0].name.slice());
-    try testing.expect(b.view.rows[rowOf(.{ .drive = .usb_1 })].directory);
-    try testing.expect(!b.view.rows[rowOf(.{ .drive = .usb_2 })].directory);
+    try testing.expect(b.view.rows[rowOf(.{ .drive = .usb_1 })].opens());
+    try testing.expect(!b.view.rows[rowOf(.{ .drive = .usb_2 })].opens());
     try testing.expectEqualStrings("DESKTOP", b.view.rows[rowOf(.peer)].name.slice());
     // nothing is listed on the first page, and no row of it is a file to load
     try testing.expect(b.next() == null);
@@ -504,11 +542,84 @@ test "UP climbs to the source's root and then to the first page; the peer is ent
 
 test "a source that leaves while it is entered sends the browser back to the first page; another's leaving keeps it" {
     var b = enteredAt(.{ .drive = .usb_1 });
-    b.sources(.{ .drives = .{ true, false }, .peer = true });
+    _ = b.sources(.{ .drives = .{ .present, .absent }, .peer = true });
     try testing.expect(std.meta.eql(b.view.place.?, Source{ .drive = .usb_1 }));
-    b.sources(.{ .drives = .{ false, false }, .peer = true });
+    _ = b.sources(.{ .drives = .{ .absent, .absent }, .peer = true });
     try testing.expectEqual(@as(?Source, null), b.view.place);
-    try testing.expect(!b.view.rows[rowOf(.{ .drive = .usb_1 })].directory);
+    try testing.expect(!b.view.rows[rowOf(.{ .drive = .usb_1 })].opens());
+}
+
+test "on the first page a drive looked at or refused changes its row alone: a press on the page is still good; one come, ejected or gone makes a new page" {
+    var b: Browser = undefined;
+    b.init();
+    try testing.expect(!b.sources(.{ .drives = .{ .present, .absent } }));
+    const page = b.view.generation;
+    const other = rowOf(.{ .drive = .usb_2 });
+    for ([_]Standing{ .checking, .refused, .checking, .mounting, .absent, .leaving, .stuck }) |standing| {
+        try testing.expect(b.sources(.{ .drives = .{ .present, standing } }));
+        try testing.expectEqual(page, b.view.generation);
+        try testing.expectEqual(standing, b.view.rows[other].what.drive);
+        // said once
+        try testing.expect(!b.sources(.{ .drives = .{ .present, standing } }));
+    }
+    for ([_]Standing{ .present, .leaving, .ejected, .absent }) |standing| {
+        const before = b.view.generation;
+        try testing.expect(!b.sources(.{ .drives = .{ .present, standing } }));
+        try testing.expect(b.view.generation != before);
+        try testing.expectEqual(standing, b.view.rows[other].what.drive);
+    }
+    // a press on the page shown while the other drive is checked enters
+    const shown = b.view.generation;
+    try testing.expect(b.sources(.{ .drives = .{ .present, .checking } }));
+    b.ask(.{ .enter = .{ .generation = shown, .row = rowOf(.{ .drive = .usb_1 }) } });
+    try testing.expect(std.meta.eql(b.view.place.?, Source{ .drive = .usb_1 }));
+}
+
+test "while the program stops a present drive is given as leaving: its folder gives way to the first page and it cannot be entered; the others are given as they stand" {
+    var b = enteredAt(.{ .drive = .usb_1 });
+    const now: Sources = .{ .drives = .{ .present, .ejected }, .peer = true };
+    try testing.expect(!b.sources(now.stopping()));
+    try testing.expectEqual(@as(?Source, null), b.view.place);
+    try testing.expectEqual(Standing.leaving, b.view.rows[rowOf(.{ .drive = .usb_1 })].what.drive);
+    try testing.expectEqual(Standing.ejected, b.view.rows[rowOf(.{ .drive = .usb_2 })].what.drive);
+    try testing.expect(b.view.rows[rowOf(.peer)].opens());
+    b.ask(.{ .enter = .{ .generation = b.view.generation, .row = rowOf(.{ .drive = .usb_1 }) } });
+    try testing.expectEqual(@as(?Source, null), b.view.place);
+}
+
+test "in a folder another source's coming, going or ejecting changes nothing shown, and the first page has it when it is shown again" {
+    var b = enteredAt(.{ .drive = .usb_1 });
+    const folder = b.view.generation;
+    for (std.enums.values(Standing)) |standing| {
+        try testing.expect(!b.sources(.{ .drives = .{ .present, standing }, .peer = false }));
+        try testing.expectEqual(folder, b.view.generation);
+    }
+    press(&b, .up);
+    try testing.expectEqual(Standing.stuck, b.view.rows[rowOf(.{ .drive = .usb_2 })].what.drive);
+    try testing.expect(!b.view.rows[rowOf(.peer)].opens());
+}
+
+test "the page drawn is the view's: no path on the first page, a folder's with where it stands and what is passed over" {
+    var b: Browser = undefined;
+    b.init();
+    _ = b.sources(.{ .drives = .{ .absent, .ejected }, .peer = true });
+    var page = b.view.page();
+    try testing.expectEqual(@as(?[]const u8, null), page.path);
+    try testing.expectEqual(@as(usize, Source.all.len), page.rows.len);
+    try testing.expectEqualStrings("USB 1", page.rows[0].name.slice());
+    try testing.expectEqual(core.browser.What{ .drive = .ejected }, page.rows[1].what);
+    try testing.expectEqual(core.browser.What{ .desktop = true }, page.rows[2].what);
+    var folder: View = .{ .generation = 4, .state = .{ .failed = .late }, .place = .peer, .path = .cut("DESKTOP/lib"), .up = true, .after = true, .count = 2, .stands = .{ .first = 32, .total = 34 }, .passed_over = 3 };
+    folder.rows[0] = .{ .name = .cut("a folder"), .what = .folder };
+    folder.rows[1] = .{ .name = .cut("a.wav"), .what = .file };
+    page = folder.page();
+    try testing.expectEqual(@as(u32, 4), page.generation);
+    try testing.expectEqualStrings("DESKTOP/lib", page.path.?);
+    try testing.expectEqual(core.browser.State{ .failed = .late }, page.state);
+    try testing.expectEqual(core.browser.Stands{ .first = 32, .total = 34 }, page.stands.?);
+    try testing.expectEqual(@as(u16, 3), page.passed_over);
+    try testing.expect(page.up and page.after and !page.before);
+    try testing.expectEqualStrings("a.wav", page.rows[1].name.slice());
 }
 
 test "a path is held to the one cap: one of exactly its length is taken, a byte more is not" {
@@ -608,7 +719,7 @@ test "a folder is listed once however it is paged: each turn a new generation, i
         // past the folder's ends the same page is given again
         try testing.expectEqual(old +% 1, b.view.generation);
         try expectNumbered(&b, .{}, first, total);
-        try testing.expectEqual(Stands{ .first = first, .total = total }, b.view.stands.?);
+        try testing.expectEqual(core.browser.Stands{ .first = first, .total = total }, b.view.stands.?);
         try testing.expect(b.chosen(.{ .generation = old, .row = 0 }) == null);
         var buf: [128]u8 = undefined;
         try testing.expectEqualStrings((Numbered{}).name(&buf, first + 1), b.chosen(.{ .generation = b.view.generation, .row = 1 }).?.path.slice()["lib/".len..]);
@@ -632,7 +743,7 @@ test "a folder larger than the window is listed again at the window's edge and n
         var first: usize = 0;
         while (b.view.after) {
             try expectNumbered(&b, n, first, total);
-            try testing.expectEqual(@as(?Stands, null), b.view.stands);
+            try testing.expectEqual(@as(?core.browser.Stands, null), b.view.stands);
             first += config.browser.entries;
             press(&b, .next);
             if (b.waiting()) {
@@ -683,7 +794,7 @@ test "a folder that shrank is shown from its start when nothing is left beyond t
     try giveNumbered(&b, n, names, total);
     try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
     try giveNumbered(&b, n, names, total);
-    try testing.expectEqual(Stands{ .first = 0, .total = 40 }, b.view.stands.?);
+    try testing.expectEqual(core.browser.Stands{ .first = 0, .total = 40 }, b.view.stands.?);
     press(&b, .next);
     try testing.expectEqual(@as(u8, 8), b.view.count);
     // a folder emptied is empty, with nowhere to turn
@@ -705,8 +816,8 @@ test "a navigator preserves an outstanding open's borrowed path and volume throu
     const open = b.next().?;
     b.asked();
     press(&b, .up);
-    b.sources(.{ .drives = @splat(true), .peer = false });
-    b.sources(.{ .drives = @splat(true), .peer = true });
+    _ = b.sources(.{ .drives = @splat(.present), .peer = false });
+    _ = b.sources(.{ .drives = @splat(.present), .peer = true });
     try testing.expectEqualStrings("lib/album", open.open.path);
     try testing.expectEqual(io.peer, open.open.volume);
     try testing.expect(b.next() == null);
@@ -735,7 +846,7 @@ test "a name that is no name is passed over and counted, a hidden one only passe
     try testing.expectEqual(@as(u8, 1), b.view.count);
     try testing.expectEqualStrings("tone.wav", b.view.rows[0].name.slice());
     try testing.expectEqual(@as(u16, 2), b.view.passed_over);
-    try testing.expectEqual(Stands{ .first = 0, .total = 1 }, b.view.stands.?);
+    try testing.expectEqual(core.browser.Stands{ .first = 0, .total = 1 }, b.view.stands.?);
     press(&b, .refresh);
     try testing.expectEqual(@as(u16, 0), b.view.passed_over);
     try startPage(&b);
@@ -807,7 +918,7 @@ test "a navigator fails a listing whose bytes are no entry and closes it; a sour
     @memset(op.list.into[0..7], 0xff);
     b.asked();
     b.done(.{ .listed = 7 });
-    try testing.expectEqual(State{ .failed = .refused }, b.view.state);
+    try testing.expectEqual(core.browser.State{ .failed = .refused }, b.view.state);
     try testing.expectEqual(fake_file, b.next().?.close);
     b.asked();
     b.done(.ok);
@@ -817,7 +928,7 @@ test "a navigator fails a listing whose bytes are no entry and closes it; a sour
     try endPage(&b);
     const selection: Selection = .{ .generation = b.view.generation, .row = 0 };
     try testing.expect(b.chosen(selection) != null);
-    b.sources(.{ .drives = .{ false, true }, .peer = true });
+    _ = b.sources(.{ .drives = .{ .absent, .present }, .peer = true });
     try testing.expect(b.chosen(selection) == null);
 }
 
@@ -832,7 +943,7 @@ test "a navigator refuses an overlong child path visibly and can still go up" {
     const generation = b.view.generation;
     const length = b.path.len;
     b.ask(.{ .enter = .{ .generation = generation, .row = 0 } });
-    try testing.expectEqual(State{ .failed = .refused }, b.view.state);
+    try testing.expectEqual(core.browser.State{ .failed = .refused }, b.view.state);
     try testing.expectEqual(generation +% 1, b.view.generation);
     try testing.expectEqual(length, b.path.len);
     try testing.expect(!b.waiting());

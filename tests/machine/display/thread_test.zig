@@ -378,8 +378,8 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     far.pixel(value_x, value_y, label);
     try far.caughtUp();
     var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .place = .peer, .path = .cut("DESKTOP/library/audio"), .count = 2 };
-    file_page.rows[0] = .{ .name = .cut("FIRST.WAV"), .directory = false };
-    file_page.rows[1] = .{ .name = .cut("CHOSEN.WAV"), .directory = false };
+    file_page.rows[0] = .{ .name = .cut("FIRST.WAV"), .what = .file };
+    file_page.rows[1] = .{ .name = .cut("CHOSEN.WAV"), .what = .file };
     browser.publish(&file_page);
     said.browser = .{ .generation = 7, .selected = 1 };
     controls.publish(&said);
