@@ -142,7 +142,8 @@ start under a host load over the lease's limit.
 
 Not run and void are the runner's status 75, with a last line that says nothing was a
 failure. `zig build` reports the step as failed with its own status, so a caller that is to
-tell 75 from a failure reads that line.
+tell 75 from a failure runs the area through `tools/test-deck`, which reads that line and
+takes the same options (`tools/test-deck -Dtest-area=AREA`).
 
 Not measured, of a start on the host's clock: the load one machine alone leaves at its end,
 so whether a binary that spins to its budget on an otherwise quiet host can itself carry the

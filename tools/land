@@ -13,7 +13,8 @@
 # place through the umbrella's tools/wide at the figure it gives (ZLKTR_HOLDER names the
 # session; a place held by another wide build ends 75, a refusal of tools/wide 64, nothing
 # landed either way), an area's compile with them and its run after, outside the place
-# (tools/test-deck: a run refused the emulator, or void, ends 75 too, nothing landed);
+# (tools/test-deck: a run in which nothing failed and a start was refused the emulator ends
+# 75 too, nothing landed);
 # elsewhere with -j at half the host's processors. docs/landing.md.
 #
 # ZLKTR_LAND_AS_IS=1 (the umbrella's tools/land sets it: it has read the checks of the very
@@ -146,7 +147,7 @@ if [ -n "$builds" ]; then
         # the build place, so there the run starts one job at a time
         status=0
         "$(dirname "$0")/test-deck" "-j$([ -n "$wide" ] && echo 1 || echo "$half")" "${area_flags[@]}" || status=$?
-        [ "$status" -ne 75 ] || echo "land: an area's run was refused the emulator or is void (above): nothing was landed; land again" >&2
+        [ "$status" -ne 75 ] || echo "land: nothing failed in the area's run and not all of it was run (above): nothing was landed; land again" >&2
         [ "$status" -eq 0 ] || exit "$status"
     fi
 else

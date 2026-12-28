@@ -21,7 +21,8 @@ For local validation use the direct build commands in [README.md](../README.md).
 The lock is shared across umbrella worktrees. Python 3 acquires a kernel lock
 before checking for local edits. Set `ZLKTR_LAND_TIMEOUT` in seconds to change
 the 60 second wait, or use zero to fail immediately. Exit 75 reports contention
-for that lock, for the build place or for the emulator (below); its last line says which. Exit 68 is a landing asked for as it is whose main had moved (below).
+for that lock, for the build place or for the emulator (below); its last line says
+which. Exit 68 is a landing asked for as it is whose main had moved (below).
 Use `lsof` on the reported path to check holders. Keep the lock file in place
 even if the recorded PID has exited. The kernel releases it on the last close.
 Run `python3 tools/test-land-lock` to check contention and crash recovery locally.
@@ -64,9 +65,10 @@ umbrella (the single quotes leave the figure to the inner shell), or the umbrell
 and a failing check locally; CI runs it with the lock's and the as-is cases.
 
 The machine tests a landing adds run through `tools/test-deck`, and anything but a pass stops
-the landing. A run in which nothing failed and a start was not made, since the emulator was
-held, or is void ([unit.md](unit.md#the-emulator)) ends it with 75, nothing landed: land again.
-A failure ends it with the build's own status, also where a start was refused beside it.
+the landing. Where nothing failed and a start was not made, since the emulator was held
+([unit.md](unit.md#the-emulator)), it ends 75, nothing landed: land again. A failure ends it with
+the build's own status, also where a start was refused beside it. A landing's starts are on the
+emulator's counted clock, so none is void.
 
 ## One landing command
 

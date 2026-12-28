@@ -9,20 +9,22 @@
 # `zig build test-deck` cannot say 75: it ends 1 for a run step that failed, whatever status
 # the step's program gave. The runner's last line says it instead (emu_test.zig, the end of
 # main), and it is that line, with the build's summary showing that one step alone failed, that
-# is read here. The build's two streams are read as one, so they are passed on as one.
+# is read here. The summary is asked for whole and plain, and zig for its usual statuses, whatever
+# the environment asks (CLICOLOR_FORCE, ZIG_BUILD_ERROR_STYLE). The build's two streams are read as
+# one, so they are passed on as one.
 # tools/land and the umbrella's `tools/test machine` run an area through this.
 set -eu
-kept=$(mktemp -d)
+kept=$(mktemp -d "${TMPDIR:-/tmp}/test-deck.XXXXXX")     # named: on macOS a bare mktemp -d does not look at TMPDIR
 trap 'rm -rf "$kept"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
-{ zig build test-deck --summary all "$@" 2>&1 && echo 0 > "$kept/status" || echo $? > "$kept/status"; } | tee "$kept/said"
+{ zig build test-deck --summary all --color off --error-style verbose "$@" 2>&1 && echo 0 > "$kept/status" || echo $? > "$kept/status"; } | tee "$kept/said"
 # interrupted before zig's status was kept, or a status that could not be written: a failure, on purpose
 status=$(cat "$kept/status" 2>/dev/null || echo 1)
 status=${status:-1}
 if [ "$status" = 1 ] &&
-    [ "$(grep -E '^test-deck: |^[a-z0-9-]*: FAILED' "$kept/said" | tail -n 1 | cut -c1-55)" = "test-deck: status 75: nothing here is a failure; what w" ] &&
-    grep -q -E '^Build Summary: [0-9]+/[0-9]+ steps succeeded(; | \()([0-9]+ skipped[,;] )?1 failed' "$kept/said"; then
+    [ "$(grep -a -E '^test-deck: |^[a-z0-9-]*: FAILED' "$kept/said" | tail -n 1 | cut -c1-55)" = "test-deck: status 75: nothing here is a failure; what w" ] &&
+    grep -a -q -E '^Build Summary: [0-9]+/[0-9]+ steps succeeded(; | \()([0-9]+ skipped[,;] )?1 failed' "$kept/said"; then
     status=75
 fi
 exit "$status"
