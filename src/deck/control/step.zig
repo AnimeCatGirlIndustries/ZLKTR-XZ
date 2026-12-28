@@ -510,10 +510,10 @@ fn touched(state: *State, at: touch.Point, down: bool, t_ns: u64, effects: *Effe
             .button => |button| switch (button) {
                 .close => state.browser = null,
                 .open => enter(state, effects),
-                .up => if (state.listing.up) askBrowse(state, effects, .up),
-                .previous => if (state.listing.before) askBrowse(state, effects, .previous),
-                .next => if (state.listing.after) askBrowse(state, effects, .next),
-                .refresh => if (state.listing.place != null) askBrowse(state, effects, .refresh),
+                .up => if (state.listing.up) askBrowse(state, effects, .{ .up = b.generation }),
+                .previous => if (state.listing.before) askBrowse(state, effects, .{ .previous = b.generation }),
+                .next => if (state.listing.after) askBrowse(state, effects, .{ .next = b.generation }),
+                .refresh => if (state.listing.place != null) askBrowse(state, effects, .{ .refresh = b.generation }),
             },
         }
         return;
@@ -833,6 +833,23 @@ test "the navigator highlights by encoder and touch, and LOAD names that page an
     _ = step(&state, changed(.browse, 0x7ff0));
     try testing.expectEqual(@as(u8, 0), state.browser.?.selected);
     try testing.expectEqual(@as(u8, 0), state.browser.?.scroll);
+}
+
+test "each of the navigator's page buttons names the page it was touched on" {
+    var state: State = .{};
+    var page = listedPage(41);
+    page.up = true;
+    page.before = true;
+    page.after = true;
+    var ns: u64 = 1;
+    inline for (.{ .up, .previous, .next, .refresh }) |button| {
+        _ = step(&state, .{ .listing = &page });
+        openBrowser(&state);
+        const b = targets.browserButton(button);
+        try expectDisk(.{ .browse = @unionInit(disk.browser.Action, @tagName(button), 41) }, tap(&state, touchAt(b.x + 5, b.y + 5, ns)));
+        _ = step(&state, lifted(ns + 1));
+        ns += 2;
+    }
 }
 
 test "the navigator enters directories, blocks loads while navigation waits, and discards a stale highlight" {

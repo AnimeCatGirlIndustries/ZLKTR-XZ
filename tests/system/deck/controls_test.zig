@@ -77,7 +77,7 @@ test "the navigator publication reaches controls and the chosen row reaches disk
     try testing.expect(made.requests.pop(&request));
     try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .right, .request = 1, .choice = .{ .generation = 9, .row = 1 } } }, request);
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
-    const filler: deck.disk.Request = .{ .browse = .up };
+    const filler: deck.disk.Request = .{ .browse = .{ .up = 0 } };
     while (made.requests.push(&filler)) {}
     const refresh = deck.scene.targets.browserButton(.refresh);
     for (0..deck.config.control.touch_settle) |_| made.controls.feed(.{ .touch = .{ .at = .{ .x = refresh.x + 5, .y = refresh.y + 5 }, .t_ns = 1 } });

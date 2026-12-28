@@ -315,7 +315,7 @@ pub fn browse(shared: *Disk.Shared, action: browser.Action, generation: u32) !br
 /// waited for until it is there, then entered.
 pub fn browseTo(shared: *Disk.Shared, source: browser.Source) !browser.View {
     var view = try awaitPage(shared, null);
-    while (view.place != null) view = try browse(shared, .up, view.generation);
+    while (view.place != null) view = try browse(shared, .{ .up = view.generation }, view.generation);
     const until = os.sys.monotonicNs() + within_ns;
     while (!view.present.of(source)) {
         if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;

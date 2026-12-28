@@ -42,7 +42,7 @@ test "requests are taken in the order they were asked; a full ring refuses and k
         const request: Request = .{ .load = .{ .deck = .left, .request = @intCast(i), .choice = .{ .generation = 1, .row = 0 } } };
         try testing.expect(ring.push(&request));
     }
-    const one_more: Request = .{ .browse = .refresh };
+    const one_more: Request = .{ .browse = .{ .refresh = 0 } };
     try testing.expect(!ring.push(&one_more));
     var taken: Request = undefined;
     for (0..waiting) |i| {

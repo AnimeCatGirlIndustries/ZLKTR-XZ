@@ -20,7 +20,8 @@ const sockets = board.usb.sockets;
 pub const Source = io.Source;
 
 pub const Selection = struct { generation: u32, row: u8 };
-pub const Action = union(enum) { up, refresh, previous, next, enter: Selection };
+/// What is asked of the browser, each with the generation of the page it was asked on.
+pub const Action = union(enum) { up: u32, refresh: u32, previous: u32, next: u32, enter: Selection };
 pub const Row = struct { name: lane.Name, directory: bool };
 
 /// Which sources may be entered now: each socket's drive present, the peer reached; and
@@ -172,10 +173,17 @@ pub const Browser = struct {
         self.restart();
     }
 
+    /// An ask made on this page is answered by one of a new generation, which its asker waits
+    /// for. One made on an older page does nothing: this page has answered it.
     pub fn ask(self: *Browser, action: Action) void {
+        const asked_on = switch (action) {
+            .enter => |selection| selection.generation,
+            inline else => |generation| generation,
+        };
+        if (asked_on != self.view.generation) return;
         switch (action) {
             .up => {
-                const place = self.place orelse return;
+                const place = self.place orelse return self.again();
                 if (std.mem.eql(u8, self.path.slice(), root(place))) {
                     self.place = null;
                 } else {
@@ -186,14 +194,14 @@ pub const Browser = struct {
             .refresh => {},
             .enter => |selection| {
                 if (self.place == null) {
-                    if (selection.generation != self.view.generation or selection.row >= Source.all.len) return;
+                    if (selection.row >= Source.all.len) return self.again();
                     const source = Source.all[selection.row];
-                    if (!self.present.of(source)) return;
+                    if (!self.present.of(source)) return self.again();
                     self.place = source;
                     self.path = Path.of(root(source)).?;
                 } else {
-                    const entry = self.selected(selection) orelse return;
-                    if (!entry.directory) return;
+                    const entry = self.selected(selection) orelse return self.again();
+                    if (!entry.directory) return self.again();
                     self.path = self.path.child(entry.name) orelse {
                         self.restart();
                         self.view.state = .{ .failed = .refused };
@@ -202,7 +210,7 @@ pub const Browser = struct {
                 }
             },
             .previous => {
-                if (self.view.state != .ready or !self.view.before) return;
+                if (self.view.state != .ready or !self.view.before) return self.again();
                 // a page the window's start would cut short is listed for, where names were left out
                 if (self.first >= config.browser.entries or !self.window.before(0)) {
                     const end = self.first;
@@ -211,7 +219,7 @@ pub const Browser = struct {
                 return self.list(self.window.row(self.first).name, true);
             },
             .next => {
-                if (self.view.state != .ready or !self.view.after) return;
+                if (self.view.state != .ready or !self.view.after) return self.again();
                 const from = self.first + self.view.count;
                 const end = from + config.browser.entries;
                 if (end <= self.window.count or !self.window.after(self.window.count))
@@ -220,6 +228,13 @@ pub const Browser = struct {
             },
         }
         self.restart();
+    }
+
+    /// An ask with nothing to do: the same page, or the folder's listing begun again when it
+    /// is still being read.
+    fn again(self: *Browser) void {
+        if (self.view.state == .reading) return self.restart();
+        self.view.generation +%= 1;
     }
 
     /// The file a row names, with its source. The full path stays on the disk thread; the
@@ -378,6 +393,13 @@ fn rowOf(source: Source) u8 {
     unreachable;
 }
 
+/// A page asked for on the page shown.
+fn press(b: *Browser, what: enum { up, refresh, previous, next }) void {
+    b.ask(switch (what) {
+        inline else => |tag| @unionInit(Action, @tagName(tag), b.view.generation),
+    });
+}
+
 /// A browser with every source present, entered at `source`.
 fn enteredAt(source: Source) Browser {
     var b: Browser = undefined;
@@ -458,22 +480,22 @@ test "UP climbs to the source's root and then to the first page; the peer is ent
     try testing.expectEqualStrings("DESKTOP/", b.view.path.slice());
     try testing.expectEqual(io.peer, b.next().?.open.volume);
     b.path = Path.of("lib/a library/audio").?;
-    b.ask(.refresh);
+    press(&b, .refresh);
     try testing.expectEqualStrings("DESKTOP/a library/audio", b.view.path.slice());
-    b.ask(.up);
+    press(&b, .up);
     try testing.expectEqualStrings("lib/a library", b.path.slice());
-    b.ask(.up);
+    press(&b, .up);
     try testing.expectEqualStrings("lib", b.path.slice());
-    b.ask(.up);
+    press(&b, .up);
     try testing.expectEqual(@as(?Source, null), b.view.place);
     try testing.expect(!b.view.up);
     var d = enteredAt(.{ .drive = .usb_2 });
     d.path = Path.of("one/two").?;
-    d.ask(.up);
+    press(&d, .up);
     try testing.expectEqualStrings("one", d.path.slice());
-    d.ask(.up);
+    press(&d, .up);
     try testing.expectEqualStrings("", d.path.slice());
-    d.ask(.up);
+    press(&d, .up);
     try testing.expectEqual(@as(?Source, null), d.view.place);
 }
 
@@ -574,25 +596,22 @@ test "a folder is listed once however it is paged: each turn a new generation, i
     const total = 2 * config.browser.entries + 3;
     try giveNumbered(&b, .{}, 0, total);
     try expectNumbered(&b, .{}, 0, total);
-    const actions: []const Action = &.{ .next, .next, .next, .previous, .previous, .previous };
     const firsts = [_]u16{ 32, 64, 64, 32, 0, 0 };
-    var at: u16 = 0;
-    for (actions, firsts) |action, first| {
+    for (firsts, 0..) |first, i| {
         const old = b.view.generation;
-        b.ask(action);
+        if (i < 3) press(&b, .next) else press(&b, .previous);
         try testing.expect(b.next() == null);
         try testing.expect(!b.waiting());
-        // past the folder's ends nothing moves
-        try testing.expectEqual(old +% @intFromBool(first != at), b.view.generation);
-        at = first;
+        // past the folder's ends the same page is given again
+        try testing.expectEqual(old +% 1, b.view.generation);
         try expectNumbered(&b, .{}, first, total);
         try testing.expectEqual(Stands{ .first = first, .total = total }, b.view.stands.?);
-        if (old != b.view.generation) try testing.expect(b.chosen(.{ .generation = old, .row = 0 }) == null);
+        try testing.expect(b.chosen(.{ .generation = old, .row = 0 }) == null);
         var buf: [128]u8 = undefined;
         try testing.expectEqualStrings((Numbered{}).name(&buf, first + 1), b.chosen(.{ .generation = b.view.generation, .row = 1 }).?.path.slice()["lib/".len..]);
     }
     // refresh lists it again, from its start
-    b.ask(.refresh);
+    press(&b, .refresh);
     try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
     try giveNumbered(&b, .{}, 0, total + 1);
     try expectNumbered(&b, .{}, 0, total + 1);
@@ -612,7 +631,7 @@ test "a folder larger than the window is listed again at the window's edge and n
             try expectNumbered(&b, n, first, total);
             try testing.expectEqual(@as(?Stands, null), b.view.stands);
             first += config.browser.entries;
-            b.ask(.next);
+            press(&b, .next);
             if (b.waiting()) {
                 listings += 1;
                 try giveNumbered(&b, n, 0, total);
@@ -621,7 +640,7 @@ test "a folder larger than the window is listed again at the window's edge and n
         try expectNumbered(&b, n, first, total);
         while (b.view.before) {
             first -= config.browser.entries;
-            b.ask(.previous);
+            press(&b, .previous);
             if (b.waiting()) {
                 listings += 1;
                 try giveNumbered(&b, n, 0, total);
@@ -639,32 +658,32 @@ test "a folder that shrank is shown from its start when nothing is left beyond t
     const total = names + 40;
     var b = enteredAt(.peer);
     try giveNumbered(&b, n, 0, total);
-    while (!b.waiting()) b.ask(.next);
+    while (!b.waiting()) press(&b, .next);
     // those after the edge gone
     try giveNumbered(&b, n, 0, names);
     try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
     try giveNumbered(&b, n, 0, names);
     try expectNumbered(&b, n, 0, names);
     // and those before it, going back
-    b.ask(.refresh);
+    press(&b, .refresh);
     try giveNumbered(&b, n, 0, total);
-    while (!b.waiting()) b.ask(.next);
+    while (!b.waiting()) press(&b, .next);
     try giveNumbered(&b, n, 0, total);
     try expectNumbered(&b, n, names, total);
-    b.ask(.previous);
+    press(&b, .previous);
     try giveNumbered(&b, n, names, total);
     try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
     try giveNumbered(&b, n, names, total);
     try testing.expectEqual(Stands{ .first = 0, .total = 40 }, b.view.stands.?);
-    b.ask(.next);
+    press(&b, .next);
     try testing.expectEqual(@as(u8, 8), b.view.count);
     // a folder emptied is empty, with nowhere to turn
-    b.ask(.refresh);
+    press(&b, .refresh);
     try giveNumbered(&b, n, 0, 0);
     try testing.expectEqual(.ready, std.meta.activeTag(b.view.state));
     try testing.expect(b.view.count == 0 and !b.view.before and !b.view.after);
-    b.ask(.next);
-    b.ask(.previous);
+    press(&b, .next);
+    press(&b, .previous);
     try testing.expect(!b.waiting());
 }
 
@@ -676,7 +695,7 @@ test "a navigator preserves an outstanding open's borrowed path and volume throu
     b.ask(.{ .enter = .{ .generation = b.view.generation, .row = 0 } });
     const open = b.next().?;
     b.asked();
-    b.ask(.up);
+    press(&b, .up);
     b.sources(.{ .drives = @splat(true), .peer = false });
     b.sources(.{ .drives = @splat(true), .peer = true });
     try testing.expectEqualStrings("lib/album", open.open.path);
@@ -708,13 +727,63 @@ test "a name that is no name is passed over and counted, a hidden one only passe
     try testing.expectEqualStrings("tone.wav", b.view.rows[0].name.slice());
     try testing.expectEqual(@as(u16, 2), b.view.passed_over);
     try testing.expectEqual(Stands{ .first = 0, .total = 1 }, b.view.stands.?);
-    b.ask(.refresh);
+    press(&b, .refresh);
     try testing.expectEqual(@as(u16, 0), b.view.passed_over);
     try startPage(&b);
     try giveEntry(&b, "a/b", false);
     try endPage(&b);
     try testing.expectEqual(@as(u8, 0), b.view.count);
     try testing.expectEqual(@as(u16, 1), b.view.passed_over);
+}
+
+test "an ask is answered by a page of a new generation, one there is nothing to do for by the same page; one made on an older page does nothing" {
+    var b = enteredAt(.{ .drive = .usb_1 });
+    try startPage(&b);
+    // while the folder is read: a listing is begun again, and ends
+    var was = b.view.generation;
+    press(&b, .next);
+    try testing.expect(b.view.generation != was);
+    try testing.expectEqual(fake_file, b.next().?.close);
+    b.asked();
+    b.done(.ok);
+    try startPage(&b);
+    try giveEntry(&b, "tone.wav", false);
+    try endPage(&b);
+    // no page before or after; a file, no row
+    for ([_]Action{
+        .{ .previous = b.view.generation },
+        .{ .next = b.view.generation +% 1 },
+        .{ .enter = .{ .generation = b.view.generation +% 2, .row = 0 } },
+        .{ .enter = .{ .generation = b.view.generation +% 3, .row = 9 } },
+    }) |action| {
+        was = b.view.generation;
+        b.ask(action);
+        try testing.expectEqual(was +% 1, b.view.generation);
+        try testing.expectEqual(.ready, std.meta.activeTag(b.view.state));
+        try testing.expectEqualStrings("tone.wav", b.view.rows[0].name.slice());
+        try testing.expect(b.next() == null);
+    }
+    // on the first page: nothing above it, and a source that is not there
+    press(&b, .up);
+    for ([_]Action{ .{ .up = b.view.generation }, .{ .enter = .{ .generation = b.view.generation +% 1, .row = Source.all.len } } }) |action| {
+        was = b.view.generation;
+        b.ask(action);
+        try testing.expectEqual(was +% 1, b.view.generation);
+        try testing.expectEqual(@as(u8, Source.all.len), b.view.count);
+    }
+    // two asks made on one page: the second finds the first's answer
+    b.ask(.{ .enter = .{ .generation = b.view.generation, .row = rowOf(.peer) } });
+    try giveNumbered(&b, .{}, 0, 3 * config.browser.entries);
+    const on = b.view.generation;
+    for (0..2) |_| {
+        b.ask(.{ .next = on });
+        try testing.expectEqual(on +% 1, b.view.generation);
+        try testing.expectEqual(@as(u32, config.browser.entries), b.view.stands.?.first);
+    }
+    for ([_]Action{ .{ .up = on }, .{ .refresh = on }, .{ .previous = on }, .{ .enter = .{ .generation = on, .row = 0 } } }) |action| {
+        b.ask(action);
+        try testing.expectEqual(on +% 1, b.view.generation);
+    }
 }
 
 test "a navigator fails a listing whose bytes are no entry and closes it; a source gone leaves nothing to load" {
@@ -728,7 +797,7 @@ test "a navigator fails a listing whose bytes are no entry and closes it; a sour
     try testing.expectEqual(fake_file, b.next().?.close);
     b.asked();
     b.done(.ok);
-    b.ask(.refresh);
+    press(&b, .refresh);
     try startPage(&b);
     try giveEntry(&b, "tone.wav", false);
     try endPage(&b);
@@ -742,7 +811,7 @@ test "a navigator refuses an overlong child path visibly and can still go up" {
     var b = enteredAt(.peer);
     const name: [255]u8 = @splat('a');
     for (0..15) |_| b.path = b.path.child(&name).?;
-    b.ask(.refresh);
+    press(&b, .refresh);
     try startPage(&b);
     try giveEntry(&b, &name, true);
     try endPage(&b);
@@ -753,7 +822,7 @@ test "a navigator refuses an overlong child path visibly and can still go up" {
     try testing.expectEqual(generation +% 1, b.view.generation);
     try testing.expectEqual(length, b.path.len);
     try testing.expect(!b.waiting());
-    b.ask(.up);
+    press(&b, .up);
     try testing.expectEqual(.reading, std.meta.activeTag(b.view.state));
     try testing.expectEqual(length - name.len - 1, b.path.len);
 }

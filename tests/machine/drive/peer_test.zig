@@ -481,7 +481,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     far_end.far.gone.store(false, .release);
 
     // A refresh makes the old row stale. It cannot replace the existing left cache.
-    page = try browse(shared, .refresh, page.generation);
+    page = try browse(shared, .{ .refresh = page.generation }, page.generation);
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 31, .choice = choice } }));
     os.sys.signal(shared.wake);
     const stale = try awaitLane(shared, left, .refused);
