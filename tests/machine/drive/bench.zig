@@ -191,6 +191,14 @@ pub fn putFile(comptime path: [*:0]const u8, bytes: []const u8) !void {
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.syncfs(fd)));
 }
 
+/// Give a file the test put the time a computer with a clock would have: this machine has
+/// none, and a stick's file system stamps every file written without one 1 January 1980.
+pub fn stampFile(comptime path: [*:0]const u8, seconds: i64) !void {
+    const times = [2]linux.timespec{ .{ .sec = @intCast(seconds), .nsec = 0 }, .{ .sec = @intCast(seconds), .nsec = 0 } };
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.utimensat(linux.AT.FDCWD, path, &times, 0)));
+    linux.sync();
+}
+
 /// Take a file the test put away again, and have the drive hold that.
 pub fn takeFile(comptime path: [*:0]const u8) !void {
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlink(path)));

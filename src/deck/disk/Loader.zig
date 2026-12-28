@@ -564,7 +564,13 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
         .open => switch (result) {
             .opened => |opened| {
                 load.file = opened.file;
-                if (load.refill) return self.refillOpened(l, opened.bytes);
+                if (load.refill) {
+                    if (@as(u32, @truncate(opened.version)) == lane.held_version) return self.refillOpened(l, opened.bytes);
+                    // the points and the header are the file's that was loaded: another
+                    // file's bytes at them are other audio under this track's waveform
+                    log.warn("lane {d}: its file has changed since it was loaded, and is not read for a refill: what is held plays on", .{l});
+                    return self.lost(l);
+                }
                 lane.holder = if (lane.source == .peer) self.peer_uid else null;
                 lane.version = @truncate(opened.version);
                 // an empty file has nothing to read and nothing to wait for

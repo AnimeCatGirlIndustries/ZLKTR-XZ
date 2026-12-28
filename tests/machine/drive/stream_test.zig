@@ -28,6 +28,18 @@ fn awaitReady(shared: *Disk.Shared, l: u8, request: u32) !lane.Track {
     return error.TestUnexpectedResult;
 }
 
+/// Wait until a lane says the track of this request is gone from its source.
+fn awaitGone(shared: *Disk.Shared, l: u8, request: u32) !void {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+        var said: lane.Said = undefined;
+        if (shared.lane[l].read(&said) == null) continue;
+        if (said.held == .gone and said.held.gone.request == request) return;
+    }
+    std.debug.print("lane {d}: request {d} not gone\n", .{ l, request });
+    return error.TestUnexpectedResult;
+}
+
 /// How long the overview may go without a column filling while a first pass makes it: the
 /// pass goes on while its columns keep filling, and is stuck when none has for this long.
 const still_ns = 15 * std.time.ns_per_s;
@@ -75,8 +87,9 @@ fn pageValue(p: usize) i16 {
 /// A 16-bit stereo FLAC at 44,100 Hz of `pages` blocks of 4,096 samples, a page each, every
 /// sample of block p `pageValue(p)` on the left and its negative on the right: FLAC's
 /// constant subframes, so an 18-minute track is a few hundred kB on the stick and each page
-/// says which it is.
-fn makeConstantFlac(buf: []u8, pages: u32) []const u8 {
+/// says which it is. `other` is added to each page's number for its value: a file as long
+/// that sounds different.
+fn makeConstantFlac(buf: []u8, pages: u32, other: u32) []const u8 {
     const block = 4096;
     const frames = pages * block;
     @memcpy(buf[0..4], "fLaC");
@@ -112,7 +125,7 @@ fn makeConstantFlac(buf: []u8, pages: u32) []const u8 {
         buf[at] = bench.crc8(buf[start..at]);
         at += 1;
         // two constant subframes, no wasted bits: the value, 16 bits
-        const v = pageValue(p);
+        const v = pageValue(p + other);
         buf[at] = 0x00;
         std.mem.writeInt(i16, buf[at + 1 ..][0..2], v, .big);
         buf[at + 3] = 0x00;
@@ -153,7 +166,7 @@ fn awaitPages(arena: *Arena, of: deck.arena.Loaded, first: u32, end: u32, within
     }
 }
 
-test "a track longer than its lane's share is streamed: its first pass keeps the share and makes the whole overview; the window follows the playhead forwards and back, the cue's pages kept wherever the cue is and the pages round each point the deck says, each page its own" {
+test "a track longer than its lane's share is streamed: its first pass keeps the share and makes the whole overview; the window follows the playhead forwards and back, the cue's pages kept wherever the cue is and the pages round each point the deck says, each page its own; its file replaced, nothing of the other is made and what is held stays" {
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
@@ -172,7 +185,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.clearRoot("/run/stick/1");
-    try bench.putFile(path, makeConstantFlac(&stream_file, stream_pages));
+    try bench.putFile(path, makeConstantFlac(&stream_file, stream_pages, 0));
     try bench.forgetFiles();
     const began = os.sys.monotonicNs();
     try bench.loadNamed(shared, .left, 71, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
@@ -260,6 +273,20 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     // still the load the deck was given, and ready
     try testing.expect(arena.isLoaded(ready.loaded));
     _ = try awaitReady(shared, left, 71);
+
+    // the window whole, so nothing of the file is being read; the file then replaced by one
+    // as long that sounds different, and the playhead near the end, which asks a refill: the
+    // lane says its track is gone, none of the other file is made, and the cue's pages are
+    // still the track's
+    try awaitPages(arena, ready.loaded, 0, window, wait);
+    try bench.putFile(path, makeConstantFlac(&stream_file, stream_pages, 1));
+    // 1 December 2026, in seconds since 1970
+    try bench.stampFile(path, 1_796_083_200);
+    running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, cue_page));
+    try awaitGone(shared, left, 71);
+    try testing.expect(arena.isLoaded(ready.loaded));
+    try testing.expect(!try pageIs(arena, ready.loaded, far_page));
+    try awaitPages(arena, ready.loaded, cue_page, cue_page + cue_pages, 0);
 
     try bench.takeFile(path);
     far.stickPull(.usb_1);
