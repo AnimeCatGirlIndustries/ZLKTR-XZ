@@ -58,8 +58,8 @@ The kernel's link driver is xz-linux's (`drivers/misc/mculink/`; its spec
 | One reader a node | a second open for reading is refused (`EBUSY`). Writers are not counted: one thread reads a node while another writes it, on one file or two |
 | What goes out | zeros on every transfer until the first write since the driver bound; then the frame last written, on every transfer, until the next write, across every close and open |
 | When a write is taken | only while no frame written before it waits to go out: the node is writable (`EPOLLOUT`) exactly then, and a non-blocking write is otherwise refused with `EAGAIN` |
-| Pacing | `power` is polled every 2 ms from the driver's binding. `mixer` and the jogs exchange once each time their microcontroller asserts its ready line, with no least gap: measured on the unit with the deck up and the jogs still, 2,231 transfers a second on `mixer` and 1,547 and 1,549 on the jogs. Based on analysis of the stock firmware, neither microcontroller has a timer or a least period on its line (it is taken away at a frame's last byte and given again when the next reply is armed), and the stock host paced each of these links at 1 ms, start to start (997.6 to 997.7 transfers a second, measured from stock). A period for these links is proposed and not built, and its value is a choice still to be made by runs on the unit (xz-linux, `xz/docs/mculink/spec/README.md`, "The jogs' rate is ours to choose"): a jog's is the longest that passes that run and that the hand does not tell from no period, for the system time and interrupts it saves; the deck's bounds on it are in [controls.md](controls.md), "The jog's reply". A write starts no exchange |
-| What is read | a reply only when it differs from the last delivered, once after every open, and once after the device answers again. A reader needs to write nothing to be answered |
+| Pacing | `erp` is polled every 2 ms from the driver's binding. `mixer` and the jogs exchange once each time their microcontroller asserts its ready line, with no least gap: measured on the unit with the deck up and the jogs still, 2,231 transfers a second on `mixer` and 1,547 and 1,549 on the jogs. Based on analysis of the stock firmware, neither microcontroller has a timer or a least period on its line (it is taken away at a frame's last byte and given again when the next reply is armed), and the stock host paced each of these links at 1 ms, start to start (997.6 to 997.7 transfers a second, measured from stock). A period for these links is proposed and not built, and its value is a choice still to be made by runs on the unit (xz-linux, `xz/docs/mculink/spec/README.md`, "The jogs' rate is ours to choose"): a jog's is the longest that passes that run and that the hand does not tell from no period, for the system time and interrupts it saves; the deck's bounds on it are in [controls.md](controls.md), "The jog's reply". A write starts no exchange |
+| What is read | an open for reading starts from the present: the device's state, then its present reply, and nothing queued before the open. After that a reply only when it differs from the last delivered, and once after the device answers again. A reader needs to write nothing to be answered |
 | A node that goes | its driver unbound: a read gives `ENODEV` or nothing, a write `ENODEV`, a poll `EPOLLHUP` |
 | The check | CRC-16/X-25 (reflected `0x8408`, initial and final XOR `0xffff`), big endian, over every byte but the last four of a frame or reply; the last two are zero. The driver stamps it on every frame it sends to the mixer and the jogs, whatever the program wrote there, and drops a reply that fails it |
 | The frame counter | the mixer's bytes 8–9 and a jog's 78–79, big endian: the driver's, stamped on every transfer. 1 on the first transfer with a frame written since the driver bound, one more on each transfer while a file is open for writing on the node, standing while none is; `/sys/class/misc/mcu-<label>/counter` says the last sent. The program leaves those bytes zero |
@@ -68,7 +68,7 @@ The kernel's link driver is xz-linux's (`drivers/misc/mculink/`; its spec
 
 | Link | Node | Read | Written | Pacing | Opened by, for |
 |---|---:|---:|---:|---|---|
-| `power` | `/dev/mcu-power` | 36 | 116 | polled | the controls thread: read, and the outputs call |
+| `erp` | `/dev/mcu-erp` | 36 | 116 | polled | the controls thread: read, and the outputs call |
 | `mixer` | `/dev/mcu-mixer` | 56 | 96 | gated | the controls thread: read and write |
 | `jog-l`, `jog-r` | `/dev/mcu-jog-l`, `/dev/mcu-jog-r` | 24 | 148 | gated | its deck's thread, read; the controls thread, write-only |
 
@@ -163,7 +163,7 @@ program's settled frame or the one with its lights dark. The dark-lights frame i
 down" by name only: it darkens the lights and does not close the mute. The controls thread makes
 the call ([machine.md](machine.md)). While no program asks, the
 driver sends the lights dark and asks no release. The driver also composes the frame from the fields it is
-given by its state call (`Link.powerSet`), which the charting probe uses and the program does
+given by its state call (`Link.erpSet`), which the charting probe uses and the program does
 not yet.
 
 The stock program's frame moves at its start only in byte 51 bit 0, a light of the left
@@ -242,7 +242,7 @@ From a bus trace of the stock software's cold start with nothing touched. Agains
 | Link | The stock start | This program |
 |---|---|---|
 | all | zeros on every link from the driver's binding until the first frame | the same |
-| `power` | 116 bytes a transfer, the release of the mute asked in its first frame; byte 51 bit 0, a light, toggling for some 5 s; then the driver's settled frame byte for byte | nothing; the outputs call makes the driver send that frame |
+| `erp` | 116 bytes a transfer, the release of the mute asked in its first frame; byte 51 bit 0, a light, toggling for some 5 s; then the driver's settled frame byte for byte | nothing; the outputs call makes the driver send that frame |
 | the panel's update port | one frame of twelve `a5`, from its first frame to its last, which the panel's firmware only echoes | nothing: not opened |
 | `mixer` | the frame above with its counter from 1, the second player's tempo its own speed (byte 33 `0x10`) in the first 49 frames | that frame, the tempo 0 |
 | the jogs | the first five or six frames with header byte 0 `02`, bytes 6–7 `00 80`, bytes 83–84 and 93–94 zero; then byte 0 `00`, 6–7 `0c 83`, 83–84 `01 01`, 93–94 `7f 7f`, and from about 30 ms on the display's records every 10 to 15 ms. Byte 12 is `10` on the left jog's link and `20` on the right's | at rest with nothing loaded, the stock frame at rest but for the record's number and bytes 35–36 ([jog-display.md](jog-display.md)) |
@@ -561,7 +561,7 @@ Under this program, with the charting probe:
   blocks are not charted light by light; the mixer section's lights and the USB access lights
   have no known route.
 - The power controller's lights and the standby light are the driver's fields
-  (`Link.powerSet`). The charting probe sets them; the program does not yet, and asks by the
+  (`Link.erpSet`). The charting probe sets them; the program does not yet, and asks by the
   outputs call.
 - The mixer's standby, startup and test bits, and the reply's standby prepared, are read from
   the stock host's code and not tried on the unit. The program never asks standby; when it

@@ -114,17 +114,17 @@ test "the charting probe: a slider moved at the power controller's far end and a
     // the probe opens the links. The power controller is made to stand at a reply with its
     // left TEMPO slider's two bytes at 0x1f 0xdc, the switch on; the left jog is sent a reply
     // with its byte 10 at 0x01; each taken before anything is moved
-    const opened = @max(try probe_said.await(0, " power open\n"), try probe_said.await(0, " jog-l open\n"));
-    far.reply(.power, &replyOf(.power, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
+    const opened = @max(try probe_said.await(0, " erp open\n"), try probe_said.await(0, " jog-l open\n"));
+    far.reply(.erp, &replyOf(.erp, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
     far.reply(.jog_l, &replyOf(.jog_l, &.{.{ 10, 0x01 }}));
-    _ = try probe_said.awaitReply(opened, "power", sliderAt1fdc);
+    _ = try probe_said.awaitReply(opened, "erp", sliderAt1fdc);
     _ = try probe_said.awaitReply(opened, "jog-l", jogAt01);
 
     // the operator says what is about to be moved, and moves it, once the mark is said: the
     // slider to 0x20 0x00
     _ = os.sys.write(input[1], "the left TEMPO slider, up\n");
     const slider_marked = try probe_said.await(0, " mark the left TEMPO slider, up\n");
-    far.reply(.power, &replyOf(.power, &.{ .{ 2, 0x20 }, .{ 3, 0x00 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
+    far.reply(.erp, &replyOf(.erp, &.{ .{ 2, 0x20 }, .{ 3, 0x00 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
     const slider_moved = try probe_said.await(slider_marked, " 2:1f>20 3:dc>00\n");
     // then the left jog: its byte 10 to 0x40
     _ = os.sys.write(input[1], "the left jog, turned\n");
@@ -142,12 +142,12 @@ test "the charting probe: a slider moved at the power controller's far end and a
     const said = probe_said.sofar();
 
     // every link was opened, the two asked of among them
-    _ = try after(said, 0, " power open\n");
+    _ = try after(said, 0, " erp open\n");
     _ = try after(said, 0, " jog-l open\n");
     // the slider's mark, then the power controller's reply with exactly its two bytes changed
     const slider = try after(said, 0, " mark the left TEMPO slider, up\n");
     const moved = try after(said, slider, " 2:1f>20 3:dc>00\n");
-    try testing.expect(std.mem.lastIndexOf(u8, said[0..moved], " power reply ").? > slider);
+    try testing.expect(std.mem.lastIndexOf(u8, said[0..moved], " erp reply ").? > slider);
     // the jog's mark, then the left jog's reply with its one byte changed
     const jog = try after(said, moved, " mark the left jog, turned\n");
     const turned = try after(said, jog, " 10:01>40\n");
@@ -161,8 +161,8 @@ test "the charting probe: a slider moved at the power controller's far end and a
 
 /// The power controller's frame as the driver makes it of these lights: with its own level
 /// for them, the mute's release not asked, and its check.
-fn powerFrame(state: *const lights.State) [links.of(.power).write]u8 {
-    var frame: [links.of(.power).write]u8 = @splat(0);
+fn erpFrame(state: *const lights.State) [links.of(.erp).write]u8 {
+    var frame: [links.of(.erp).write]u8 = @splat(0);
     frame[0..52].* = state.lights[0];
     frame[52..104].* = state.lights[1];
     frame[105] = 0x80;
@@ -185,7 +185,7 @@ fn transfers(id: links.Id) !u64 {
 
 /// A reply of `id` with this in its byte 2: the power controller's with its switch on.
 fn walkReply(comptime id: links.Id, value: u8) [links.of(id).read]u8 {
-    if (id != .power) return replyOf(id, &.{.{ 2, value }});
+    if (id != .erp) return replyOf(id, &.{.{ 2, value }});
     return replyOf(id, &.{ .{ 2, value }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
 }
 
@@ -194,11 +194,11 @@ test "the charting probe's walks: each step is what the link is sent, the power 
     const output = try pipe();
     const run = try std.Thread.spawn(.{}, probe.run, .{ input[0], output[1] });
     var said: Said = .{ .fd = output[0] };
-    const opened = @max(try said.await(0, " power open\n"), @max(try said.await(0, " jog-l open\n"), try said.await(0, " mixer open\n")));
+    const opened = @max(try said.await(0, " erp open\n"), @max(try said.await(0, " jog-l open\n"), try said.await(0, " mixer open\n")));
 
     // each link has given a reply, and so been sent the frame it is written at the open
     var at = opened;
-    inline for (.{ links.Id.power, .jog_l, .mixer }) |id| {
+    inline for (.{ links.Id.erp, .jog_l, .mixer }) |id| {
         far.reply(id, &walkReply(id, 0x70));
         var name: [24]u8 = undefined;
         _ = try said.await(opened, try std.fmt.bufPrint(&name, " {s} reply ", .{links.of(id).label}));
@@ -207,9 +207,9 @@ test "the charting probe's walks: each step is what the link is sent, the power 
     // the same lines through the same walk here say what each link is to be sent
     var held: lights.Held = .{};
     const typed = [_]struct { line: []const u8, link: links.Id }{
-        .{ .line = ":groups 1", .link = .power }, .{ .line = "pad 1, red", .link = .power },
-        .{ .line = ":jog 1", .link = .jog_l },    .{ .line = "half", .link = .jog_l },
-        .{ .line = ":mixer", .link = .mixer },    .{ .line = "nothing", .link = .mixer },
+        .{ .line = ":groups 1", .link = .erp }, .{ .line = "pad 1, red", .link = .erp },
+        .{ .line = ":jog 1", .link = .jog_l },  .{ .line = "half", .link = .jog_l },
+        .{ .line = ":mixer", .link = .mixer },  .{ .line = "nothing", .link = .mixer },
     };
     for (typed) |one| {
         _ = os.sys.write(input[1], one.line);
@@ -218,7 +218,7 @@ test "the charting probe's walks: each step is what the link is sent, the power 
         var buf: [96]u8 = undefined;
         at = try said.await(at, held.walk.?.say(&held, &buf));
         switch (one.link) {
-            inline .power, .jog_l, .mixer => |id| {
+            inline .erp, .jog_l, .mixer => |id| {
                 // the step is set by the time it is said: of two more transfers the second
                 // began after that, and carried it. A gated link's are made by its replies
                 const before = try transfers(id);
@@ -229,7 +229,7 @@ test "the charting probe's walks: each step is what the link is sent, the power 
                     far.sleepMs(1);
                 }
                 switch (id) {
-                    .power => far.sent(id, &powerFrame(&held.power)),
+                    .erp => far.sent(id, &erpFrame(&held.erp)),
                     .jog_l => far.sent(id, &held.jogs[0].frame(.left)),
                     else => far.sent(id, &lights.mixerFrame(held.mixer)),
                 }

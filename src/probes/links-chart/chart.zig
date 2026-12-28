@@ -142,12 +142,12 @@ test "a later reply names each byte that changed: its place, what it was, what i
     var buf: [line_max]u8 = undefined;
     // the power controller's reply with its left TEMPO slider's two bytes at 0x1f 0xdc,
     // then at 0x20 0x00: both bytes change, and the byte at 27 does not
-    const before = replyOf(.power, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ 27, 1 } });
-    const after = replyOf(.power, &.{ .{ 2, 0x20 }, .{ 3, 0x00 }, .{ 27, 1 } });
-    _ = chart.reply(&buf, .power, .{ .t_ns = at(0, 5), .seq = 1, .bytes = &before });
-    const line = chart.reply(&buf, .power, .{ .t_ns = at(2, 40), .seq = 2, .bytes = &after });
-    try testing.expectEqualStrings("     2.040 power reply 2 2:1f>20 3:dc>00\n", line);
-    try testing.expectEqual(@as(u32, 1), chart.changed[@backingInt(links.Id.power)]);
+    const before = replyOf(.erp, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ 27, 1 } });
+    const after = replyOf(.erp, &.{ .{ 2, 0x20 }, .{ 3, 0x00 }, .{ 27, 1 } });
+    _ = chart.reply(&buf, .erp, .{ .t_ns = at(0, 5), .seq = 1, .bytes = &before });
+    const line = chart.reply(&buf, .erp, .{ .t_ns = at(2, 40), .seq = 2, .bytes = &after });
+    try testing.expectEqualStrings("     2.040 erp reply 2 2:1f>20 3:dc>00\n", line);
+    try testing.expectEqual(@as(u32, 1), chart.changed[@backingInt(links.Id.erp)]);
 }
 
 test "a reply's check is not a change: a reply that differs only there is the same" {

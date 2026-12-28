@@ -195,9 +195,9 @@ test "a node's add and remove are read from the kernel's text" {
     try testing.expectEqualStrings("mcu-jog-l", a.devname);
     try testing.expectEqualStrings("/devices/virtual/misc/mcu-jog-l", a.devpath);
 
-    const r = parse("remove@/devices/virtual/misc/mcu-power\x00ACTION=remove\x00SUBSYSTEM=misc\x00DEVNAME=mcu-power\x00").?;
+    const r = parse("remove@/devices/virtual/misc/mcu-erp\x00ACTION=remove\x00SUBSYSTEM=misc\x00DEVNAME=mcu-erp\x00").?;
     try testing.expectEqual(Action.remove, r.action);
-    try testing.expectEqualStrings("mcu-power", r.devname);
+    try testing.expectEqualStrings("mcu-erp", r.devname);
 }
 
 test "a change, another action, an event with no device name, and what is not an event" {

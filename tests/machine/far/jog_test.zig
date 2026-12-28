@@ -546,12 +546,12 @@ test "the jog's link lost while CUE is held is CUE let go: the deck is back on i
 /// `01 00` at 28 and 29 (the kernel's power-controller.md), and read back through the link
 /// until it stands: no other opener holds the node while it is read.
 fn powerAtRest() !void {
-    var rest: [board.links.of(.power).read]u8 = @splat(0);
+    var rest: [board.links.of(.erp).read]u8 = @splat(0);
     rest[board.links.power_switch_byte] = 1;
     rest[28] = 0x01;
     board.links.stamp(&rest);
-    far.reply(.power, &rest);
-    var link = deck.links.Link.init(.power, .read_write);
+    far.reply(.erp, &rest);
+    var link = deck.links.Link.init(.erp, .read_write);
     try testing.expect(link.open());
     defer link.close();
     const limit = os.sys.monotonicNs() + patience_ns;

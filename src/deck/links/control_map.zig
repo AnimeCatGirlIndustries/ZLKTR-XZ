@@ -124,8 +124,8 @@ pub const Row = struct {
 /// source only, never seen by us).
 pub const map = [_]Row{
     // Left TEMPO slider, Right TEMPO slider: validated
-    .{ .link = .power, .offset = 2, .field = .word, .reads = .{ .control = .{ .tempo = .left } } },
-    .{ .link = .power, .offset = 14, .field = .word, .reads = .{ .control = .{ .tempo = .right } } },
+    .{ .link = .erp, .offset = 2, .field = .word, .reads = .{ .control = .{ .tempo = .left } } },
+    .{ .link = .erp, .offset = 14, .field = .word, .reads = .{ .control = .{ .tempo = .right } } },
     // The mixer's standby prepared, 1 once it has done the first of what a standby request asks:
     // the stock host's own field, read from its code (xz-linux's mculink spec, the mixer's), not
     // yet seen on the unit. Bound when the program asks standby (spec/links.md, "The mixer")
@@ -171,95 +171,95 @@ pub const map = [_]Row{
     // SHIFT, JOG MODE, TEMPO RESET: each 1 while it is down, pressed twice a second apart;
     // the right deck's each the left's byte plus 12. SHIFT before VINYL SPEED ADJUST, so
     // that SHIFT and the knob in one reply are told SHIFT first
-    .{ .link = .power, .offset = links.power_shift_bytes[0], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .left } } },
-    .{ .link = .power, .offset = links.power_shift_bytes[1], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .right } } },
-    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .left } } },
-    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .right } } },
-    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .tempo_range = .left } } },
-    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .tempo_range = .right } } },
-    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
-    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
+    .{ .link = .erp, .offset = links.power_shift_bytes[0], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .left } } },
+    .{ .link = .erp, .offset = links.power_shift_bytes[1], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .right } } },
+    .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .left } } },
+    .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .right } } },
+    .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .tempo_range = .left } } },
+    .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .tempo_range = .right } } },
+    .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
+    .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
     // LOOP IN, LOOP OUT, RELOOP/EXIT: candidates, each 1 while it is down, the right deck's
     // the left's byte plus 12
-    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .left } } },
-    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .right } } },
-    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .left } } },
-    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .right } } },
-    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .left } } },
-    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .right } } },
+    .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .left } } },
+    .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .right } } },
+    .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .left } } },
+    .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .right } } },
+    .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .left } } },
+    .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .right } } },
     // SLIP: a candidate, 1 while it is down, bit 1 of RELOOP/EXIT's byte
-    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .left } } },
-    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .right } } },
+    .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .left } } },
+    .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .right } } },
     // The pad mode keys (HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP), the eight pads, 4 BEAT,
     // CUE/LOOP CALL next and previous, MEMORY and DELETE: candidates, each 1 while it is down,
     // the right deck's the left's byte plus 12. The mode keys before the pads, so
     // that a mode key and a pad in one reply are told the mode first; the pads in their order
-    .{ .link = .power, .offset = 6, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .hot_cue } } } },
-    .{ .link = .power, .offset = 18, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .hot_cue } } } },
-    .{ .link = .power, .offset = 6, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } } } },
-    .{ .link = .power, .offset = 18, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .beat_loop } } } },
-    .{ .link = .power, .offset = 6, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } } } },
-    .{ .link = .power, .offset = 18, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .slip_loop } } } },
-    .{ .link = .power, .offset = 6, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } } } },
-    .{ .link = .power, .offset = 18, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .beat_jump } } } },
-    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 0 } } } },
-    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 1 } } } },
-    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 2 } } } },
-    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 3 } } } },
-    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 4 } } } },
-    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 5 } } } },
-    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 6 } } } },
-    .{ .link = .power, .offset = 7, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 7 } } } },
-    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 0 } } } },
-    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 1 } } } },
-    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 2 } } } },
-    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 3 } } } },
-    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 4 } } } },
-    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 5 } } } },
-    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 6 } } } },
-    .{ .link = .power, .offset = 19, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 7 } } } },
-    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .four_beat = .left } } },
-    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .four_beat = .right } } },
-    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .call_next = .left } } },
-    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .call_next = .right } } },
-    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .call_previous = .left } } },
-    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .call_previous = .right } } },
-    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .memory = .left } } },
-    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .memory = .right } } },
-    .{ .link = .power, .offset = 8, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .left } } },
-    .{ .link = .power, .offset = 20, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .right } } },
+    .{ .link = .erp, .offset = 6, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .hot_cue } } } },
+    .{ .link = .erp, .offset = 18, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .hot_cue } } } },
+    .{ .link = .erp, .offset = 6, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } } } },
+    .{ .link = .erp, .offset = 18, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .beat_loop } } } },
+    .{ .link = .erp, .offset = 6, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } } } },
+    .{ .link = .erp, .offset = 18, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .slip_loop } } } },
+    .{ .link = .erp, .offset = 6, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } } } },
+    .{ .link = .erp, .offset = 18, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .beat_jump } } } },
+    .{ .link = .erp, .offset = 7, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 0 } } } },
+    .{ .link = .erp, .offset = 7, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 1 } } } },
+    .{ .link = .erp, .offset = 7, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 2 } } } },
+    .{ .link = .erp, .offset = 7, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 3 } } } },
+    .{ .link = .erp, .offset = 7, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 4 } } } },
+    .{ .link = .erp, .offset = 7, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 5 } } } },
+    .{ .link = .erp, .offset = 7, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 6 } } } },
+    .{ .link = .erp, .offset = 7, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .pad = .{ .deck = .left, .n = 7 } } } },
+    .{ .link = .erp, .offset = 19, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 0 } } } },
+    .{ .link = .erp, .offset = 19, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 1 } } } },
+    .{ .link = .erp, .offset = 19, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 2 } } } },
+    .{ .link = .erp, .offset = 19, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 3 } } } },
+    .{ .link = .erp, .offset = 19, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 4 } } } },
+    .{ .link = .erp, .offset = 19, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 5 } } } },
+    .{ .link = .erp, .offset = 19, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 6 } } } },
+    .{ .link = .erp, .offset = 19, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .pad = .{ .deck = .right, .n = 7 } } } },
+    .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .four_beat = .left } } },
+    .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .four_beat = .right } } },
+    .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .call_next = .left } } },
+    .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .call_next = .right } } },
+    .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .call_previous = .left } } },
+    .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .call_previous = .right } } },
+    .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .memory = .left } } },
+    .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .memory = .right } } },
+    .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .left } } },
+    .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .right } } },
     // A deck's keys with no function yet, candidates as the keys above, each 1 while it is
     // down, the right deck's the left's byte plus 12: MASTER, BEAT SYNC and MASTER
     // TEMPO; TRACK SEARCH forward and back. Each is known and
     // bound to nothing, and gets its control in the change that binds it
-    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x70 }, .reads = .charted },
-    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x70 }, .reads = .charted },
+    .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x70 }, .reads = .charted },
+    .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x70 }, .reads = .charted },
     // REV, of that group, bound: the deck's direction and its censor (Core's deck spec,
     // "Reverse", "Censor"). Its bit is from analysis, to be seen on a unit
-    .{ .link = .power, .offset = 9, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .left } } },
-    .{ .link = .power, .offset = 21, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .right } } },
-    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x0c }, .reads = .charted },
-    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x0c }, .reads = .charted },
+    .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .left } } },
+    .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .right } } },
+    .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x0c }, .reads = .charted },
+    .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x0c }, .reads = .charted },
     // SEARCH forward and back, of that group, bound: the deck's own to hold and time
     // (Core's deck spec, "Search")
-    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .search_forward = .left } } },
-    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .search_forward = .right } } },
-    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .search_back = .left } } },
-    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .search_back = .right } } },
+    .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .search_forward = .left } } },
+    .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .search_forward = .right } } },
+    .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .search_back = .left } } },
+    .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .search_back = .right } } },
     // USB STOP: published, the stock host's table alone; not pressed at the sitting
-    .{ .link = .power, .offset = 10, .field = .{ .bits = 0x10 }, .reads = .charted },
-    .{ .link = .power, .offset = 22, .field = .{ .bits = 0x10 }, .reads = .charted },
+    .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x10 }, .reads = .charted },
+    .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x10 }, .reads = .charted },
     // The standby key (REC), 1 while pressed (after 20 ms), and one more key, which not
     // known: the power controller's firmware (xz-linux's mculink spec, power-controller.md,
     // "The reply"); the stock host's reading names byte 24 "USB REC"
-    .{ .link = .power, .offset = links.power_second_key_byte, .field = .{ .bits = 0x01 }, .reads = .{ .control = .standby } },
-    .{ .link = .power, .offset = 25, .field = .{ .bits = 0x01 }, .reads = .charted },
+    .{ .link = .erp, .offset = links.power_second_key_byte, .field = .{ .bits = 0x01 }, .reads = .{ .control = .standby } },
+    .{ .link = .erp, .offset = 25, .field = .{ .bits = 0x01 }, .reads = .charted },
     // 01 at byte 28 and 00 at 29 in every reply the controller makes (power-controller.md)
-    .{ .link = .power, .offset = 28, .field = .byte, .reads = .charted },
+    .{ .link = .erp, .offset = 28, .field = .byte, .reads = .charted },
     // VINYL SPEED ADJUST: 10 bits, high byte first, 0 at one stop and about 1,023 at the
     // other, turned slowly to each and back. Which stop is 0 is not recorded
-    .{ .link = .power, .offset = 0, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .left } } },
-    .{ .link = .power, .offset = 12, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .right } } },
+    .{ .link = .erp, .offset = 0, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .left } } },
+    .{ .link = .erp, .offset = 12, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .right } } },
 };
 
 /// The bytes of a link's reply before its check.
@@ -399,8 +399,8 @@ fn onTheWire(comptime spelled: []const u8) [spelled.len / 2]u8 {
 
 /// The power controller's reply with the left TEMPO slider at `left` and the right at
 /// `right`, and nothing else in it.
-fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
-    return reply(.power, &.{
+fn sliders(left: u16, right: u16) [links.of(.erp).read]u8 {
+    return reply(.erp, &.{
         .{ 2, @intCast(left >> 8) },
         .{ 3, @truncate(left) },
         .{ 14, @intCast(right >> 8) },
@@ -408,14 +408,14 @@ fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
     });
 }
 
-const power = @backingInt(links.Id.power);
+const power = @backingInt(links.Id.erp);
 
 test "a reply off the unit passes the check and gives both tempo sliders where the capture read them" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     const first = onTheWire(unit_reply);
     try testing.expect(links.checked(&first));
-    const levels = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
+    const levels = d.feed(.erp, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
     // the link's first reply: every control on it as it stands, the sliders first
     try testing.expectEqual(@as(usize, 61), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
@@ -429,17 +429,17 @@ test "a slider moved is told as that slider's change, with its value and the rep
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     // both at rest near their centres
-    _ = d.feed(.power, .{ .t_ns = 5, .seq = 40, .bytes = &sliders(8156, 8095) }, &out);
+    _ = d.feed(.erp, .{ .t_ns = 5, .seq = 40, .bytes = &sliders(8156, 8095) }, &out);
     // the left one down to its bottom stop's reading, then up to its top stop's: the ends of
     // the 14 bits it uses
-    const lowest = d.feed(.power, .{ .t_ns = 6, .seq = 41, .bytes = &sliders(20, 8095) }, &out);
+    const lowest = d.feed(.erp, .{ .t_ns = 6, .seq = 41, .bytes = &sliders(20, 8095) }, &out);
     try testing.expectEqual(@as(usize, 1), lowest.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 20, .t_ns = 6, .level = false }, lowest[0]);
-    const highest = d.feed(.power, .{ .t_ns = 7, .seq = 42, .bytes = &sliders(16354, 8095) }, &out);
+    const highest = d.feed(.erp, .{ .t_ns = 7, .seq = 42, .bytes = &sliders(16354, 8095) }, &out);
     try testing.expectEqual(@as(usize, 1), highest.len);
     try testing.expectEqual(@as(u16, 16354), highest[0].value);
     // and the right one alone
-    const right = d.feed(.power, .{ .t_ns = 8, .seq = 43, .bytes = &sliders(16354, 15) }, &out);
+    const right = d.feed(.erp, .{ .t_ns = 8, .seq = 43, .bytes = &sliders(16354, 15) }, &out);
     try testing.expectEqual(@as(usize, 1), right.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 15, .t_ns = 8, .level = false }, right[0]);
     try testing.expectEqual(@as(u32, 4), d.ok[power]);
@@ -450,10 +450,10 @@ test "a reply that repeats tells nothing; a reply after a gap tells levels" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     const same = sliders(8156, 8095);
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &same }, &out);
-    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &same }, &out).len);
+    _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &same }, &out);
+    try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &same }, &out).len);
     // seq 2 was never read: nothing is known of what happened between
-    const after = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &same }, &out);
+    const after = d.feed(.erp, .{ .t_ns = 3, .seq = 3, .bytes = &same }, &out);
     try testing.expectEqual(@as(usize, 61), after.len);
     for (after) |change| try testing.expect(change.level);
 }
@@ -461,19 +461,19 @@ test "a reply that repeats tells nothing; a reply after a gap tells levels" {
 test "a reply that fails its check changes nothing" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, &out);
+    _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, &out);
     // the left slider moved, and a bit of the reply flipped after its check was taken
     var bad = sliders(20, 8095);
     bad[3] ^= 1;
-    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &bad }, &out).len);
+    try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &bad }, &out).len);
     try testing.expectEqual(@as(u32, 1), d.bad_check[power]);
     // the good reply that follows is compared with the last good one, and seq 1 counts as lost
     const good = sliders(20, 8095);
-    const next = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &good }, &out);
+    const next = d.feed(.erp, .{ .t_ns = 2, .seq = 2, .bytes = &good }, &out);
     try testing.expectEqual(@as(u16, 20), next[0].value);
     try testing.expect(next[0].level);
     // a reply that is not this link's length is no good reply either
-    try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = good[0..33] }, &out).len);
+    try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 3, .seq = 3, .bytes = good[0..33] }, &out).len);
     try testing.expectEqual(@as(u32, 2), d.bad_check[power]);
 }
 
@@ -518,81 +518,81 @@ test "the browse encoder and QUANTIZE are told; a byte the map knows and binds t
 /// known and bound to nothing. A row of the map at another byte or bit, or bound to another
 /// control, disagrees with its line here.
 const placed = [_]struct { links.Id, u8, Field, ?Control }{
-    .{ .power, 0, .word, .{ .vinyl_speed = .left } },
-    .{ .power, 2, .word, .{ .tempo = .left } },
-    .{ .power, 6, .{ .bits = 0x01 }, .{ .pad_mode = .{ .deck = .left, .key = .hot_cue } } },
-    .{ .power, 6, .{ .bits = 0x02 }, .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } } },
-    .{ .power, 6, .{ .bits = 0x04 }, .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } } },
-    .{ .power, 6, .{ .bits = 0x08 }, .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } } },
-    .{ .power, 7, .{ .bits = 0x01 }, .{ .pad = .{ .deck = .left, .n = 0 } } },
-    .{ .power, 7, .{ .bits = 0x02 }, .{ .pad = .{ .deck = .left, .n = 1 } } },
-    .{ .power, 7, .{ .bits = 0x04 }, .{ .pad = .{ .deck = .left, .n = 2 } } },
-    .{ .power, 7, .{ .bits = 0x08 }, .{ .pad = .{ .deck = .left, .n = 3 } } },
-    .{ .power, 7, .{ .bits = 0x10 }, .{ .pad = .{ .deck = .left, .n = 4 } } },
-    .{ .power, 7, .{ .bits = 0x20 }, .{ .pad = .{ .deck = .left, .n = 5 } } },
-    .{ .power, 7, .{ .bits = 0x40 }, .{ .pad = .{ .deck = .left, .n = 6 } } },
-    .{ .power, 7, .{ .bits = 0x80 }, .{ .pad = .{ .deck = .left, .n = 7 } } },
-    .{ .power, 8, .{ .bits = 0x01 }, .{ .loop_in = .left } },
-    .{ .power, 8, .{ .bits = 0x02 }, .{ .loop_out = .left } },
-    .{ .power, 8, .{ .bits = 0x04 }, .{ .four_beat = .left } },
-    .{ .power, 8, .{ .bits = 0x08 }, .{ .tempo_range = .left } },
-    .{ .power, 8, .{ .bits = 0x10 }, .{ .call_next = .left } },
-    .{ .power, 8, .{ .bits = 0x20 }, .{ .call_previous = .left } },
-    .{ .power, 8, .{ .bits = 0x40 }, .{ .memory = .left } },
-    .{ .power, 8, .{ .bits = 0x80 }, .{ .delete = .left } },
-    .{ .power, 9, .{ .bits = 0x01 }, .{ .reloop = .left } },
-    .{ .power, 9, .{ .bits = 0x02 }, .{ .slip = .left } },
-    .{ .power, 9, .{ .bits = 0x04 }, .{ .reverse = .left } },
-    .{ .power, 9, .{ .bits = 0x08 }, .{ .jog_mode = .left } },
-    .{ .power, 9, .{ .bits = 0x10 }, null }, // MASTER
-    .{ .power, 9, .{ .bits = 0x20 }, null }, // BEAT SYNC
-    .{ .power, 9, .{ .bits = 0x40 }, null }, // MASTER TEMPO
-    .{ .power, 9, .{ .bits = 0x80 }, .{ .tempo_reset = .left } },
-    .{ .power, 10, .{ .bits = 0x01 }, .{ .search_forward = .left } },
-    .{ .power, 10, .{ .bits = 0x02 }, .{ .search_back = .left } },
-    .{ .power, 10, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
-    .{ .power, 10, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
-    .{ .power, 10, .{ .bits = 0x10 }, null }, // USB STOP
-    .{ .power, 11, .{ .bits = 0x01 }, .{ .shift = .left } },
-    .{ .power, 12, .word, .{ .vinyl_speed = .right } },
-    .{ .power, 14, .word, .{ .tempo = .right } },
-    .{ .power, 18, .{ .bits = 0x01 }, .{ .pad_mode = .{ .deck = .right, .key = .hot_cue } } },
-    .{ .power, 18, .{ .bits = 0x02 }, .{ .pad_mode = .{ .deck = .right, .key = .beat_loop } } },
-    .{ .power, 18, .{ .bits = 0x04 }, .{ .pad_mode = .{ .deck = .right, .key = .slip_loop } } },
-    .{ .power, 18, .{ .bits = 0x08 }, .{ .pad_mode = .{ .deck = .right, .key = .beat_jump } } },
-    .{ .power, 19, .{ .bits = 0x01 }, .{ .pad = .{ .deck = .right, .n = 0 } } },
-    .{ .power, 19, .{ .bits = 0x02 }, .{ .pad = .{ .deck = .right, .n = 1 } } },
-    .{ .power, 19, .{ .bits = 0x04 }, .{ .pad = .{ .deck = .right, .n = 2 } } },
-    .{ .power, 19, .{ .bits = 0x08 }, .{ .pad = .{ .deck = .right, .n = 3 } } },
-    .{ .power, 19, .{ .bits = 0x10 }, .{ .pad = .{ .deck = .right, .n = 4 } } },
-    .{ .power, 19, .{ .bits = 0x20 }, .{ .pad = .{ .deck = .right, .n = 5 } } },
-    .{ .power, 19, .{ .bits = 0x40 }, .{ .pad = .{ .deck = .right, .n = 6 } } },
-    .{ .power, 19, .{ .bits = 0x80 }, .{ .pad = .{ .deck = .right, .n = 7 } } },
-    .{ .power, 20, .{ .bits = 0x01 }, .{ .loop_in = .right } },
-    .{ .power, 20, .{ .bits = 0x02 }, .{ .loop_out = .right } },
-    .{ .power, 20, .{ .bits = 0x04 }, .{ .four_beat = .right } },
-    .{ .power, 20, .{ .bits = 0x08 }, .{ .tempo_range = .right } },
-    .{ .power, 20, .{ .bits = 0x10 }, .{ .call_next = .right } },
-    .{ .power, 20, .{ .bits = 0x20 }, .{ .call_previous = .right } },
-    .{ .power, 20, .{ .bits = 0x40 }, .{ .memory = .right } },
-    .{ .power, 20, .{ .bits = 0x80 }, .{ .delete = .right } },
-    .{ .power, 21, .{ .bits = 0x01 }, .{ .reloop = .right } },
-    .{ .power, 21, .{ .bits = 0x02 }, .{ .slip = .right } },
-    .{ .power, 21, .{ .bits = 0x04 }, .{ .reverse = .right } },
-    .{ .power, 21, .{ .bits = 0x08 }, .{ .jog_mode = .right } },
-    .{ .power, 21, .{ .bits = 0x10 }, null }, // MASTER
-    .{ .power, 21, .{ .bits = 0x20 }, null }, // BEAT SYNC
-    .{ .power, 21, .{ .bits = 0x40 }, null }, // MASTER TEMPO
-    .{ .power, 21, .{ .bits = 0x80 }, .{ .tempo_reset = .right } },
-    .{ .power, 22, .{ .bits = 0x01 }, .{ .search_forward = .right } },
-    .{ .power, 22, .{ .bits = 0x02 }, .{ .search_back = .right } },
-    .{ .power, 22, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
-    .{ .power, 22, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
-    .{ .power, 22, .{ .bits = 0x10 }, null }, // USB STOP
-    .{ .power, 23, .{ .bits = 0x01 }, .{ .shift = .right } },
-    .{ .power, 24, .{ .bits = 0x01 }, .standby },
-    .{ .power, 25, .{ .bits = 0x01 }, null }, // a key not known
-    .{ .power, 28, .byte, null }, // 01 in every reply
+    .{ .erp, 0, .word, .{ .vinyl_speed = .left } },
+    .{ .erp, 2, .word, .{ .tempo = .left } },
+    .{ .erp, 6, .{ .bits = 0x01 }, .{ .pad_mode = .{ .deck = .left, .key = .hot_cue } } },
+    .{ .erp, 6, .{ .bits = 0x02 }, .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } } },
+    .{ .erp, 6, .{ .bits = 0x04 }, .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } } },
+    .{ .erp, 6, .{ .bits = 0x08 }, .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } } },
+    .{ .erp, 7, .{ .bits = 0x01 }, .{ .pad = .{ .deck = .left, .n = 0 } } },
+    .{ .erp, 7, .{ .bits = 0x02 }, .{ .pad = .{ .deck = .left, .n = 1 } } },
+    .{ .erp, 7, .{ .bits = 0x04 }, .{ .pad = .{ .deck = .left, .n = 2 } } },
+    .{ .erp, 7, .{ .bits = 0x08 }, .{ .pad = .{ .deck = .left, .n = 3 } } },
+    .{ .erp, 7, .{ .bits = 0x10 }, .{ .pad = .{ .deck = .left, .n = 4 } } },
+    .{ .erp, 7, .{ .bits = 0x20 }, .{ .pad = .{ .deck = .left, .n = 5 } } },
+    .{ .erp, 7, .{ .bits = 0x40 }, .{ .pad = .{ .deck = .left, .n = 6 } } },
+    .{ .erp, 7, .{ .bits = 0x80 }, .{ .pad = .{ .deck = .left, .n = 7 } } },
+    .{ .erp, 8, .{ .bits = 0x01 }, .{ .loop_in = .left } },
+    .{ .erp, 8, .{ .bits = 0x02 }, .{ .loop_out = .left } },
+    .{ .erp, 8, .{ .bits = 0x04 }, .{ .four_beat = .left } },
+    .{ .erp, 8, .{ .bits = 0x08 }, .{ .tempo_range = .left } },
+    .{ .erp, 8, .{ .bits = 0x10 }, .{ .call_next = .left } },
+    .{ .erp, 8, .{ .bits = 0x20 }, .{ .call_previous = .left } },
+    .{ .erp, 8, .{ .bits = 0x40 }, .{ .memory = .left } },
+    .{ .erp, 8, .{ .bits = 0x80 }, .{ .delete = .left } },
+    .{ .erp, 9, .{ .bits = 0x01 }, .{ .reloop = .left } },
+    .{ .erp, 9, .{ .bits = 0x02 }, .{ .slip = .left } },
+    .{ .erp, 9, .{ .bits = 0x04 }, .{ .reverse = .left } },
+    .{ .erp, 9, .{ .bits = 0x08 }, .{ .jog_mode = .left } },
+    .{ .erp, 9, .{ .bits = 0x10 }, null }, // MASTER
+    .{ .erp, 9, .{ .bits = 0x20 }, null }, // BEAT SYNC
+    .{ .erp, 9, .{ .bits = 0x40 }, null }, // MASTER TEMPO
+    .{ .erp, 9, .{ .bits = 0x80 }, .{ .tempo_reset = .left } },
+    .{ .erp, 10, .{ .bits = 0x01 }, .{ .search_forward = .left } },
+    .{ .erp, 10, .{ .bits = 0x02 }, .{ .search_back = .left } },
+    .{ .erp, 10, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
+    .{ .erp, 10, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
+    .{ .erp, 10, .{ .bits = 0x10 }, null }, // USB STOP
+    .{ .erp, 11, .{ .bits = 0x01 }, .{ .shift = .left } },
+    .{ .erp, 12, .word, .{ .vinyl_speed = .right } },
+    .{ .erp, 14, .word, .{ .tempo = .right } },
+    .{ .erp, 18, .{ .bits = 0x01 }, .{ .pad_mode = .{ .deck = .right, .key = .hot_cue } } },
+    .{ .erp, 18, .{ .bits = 0x02 }, .{ .pad_mode = .{ .deck = .right, .key = .beat_loop } } },
+    .{ .erp, 18, .{ .bits = 0x04 }, .{ .pad_mode = .{ .deck = .right, .key = .slip_loop } } },
+    .{ .erp, 18, .{ .bits = 0x08 }, .{ .pad_mode = .{ .deck = .right, .key = .beat_jump } } },
+    .{ .erp, 19, .{ .bits = 0x01 }, .{ .pad = .{ .deck = .right, .n = 0 } } },
+    .{ .erp, 19, .{ .bits = 0x02 }, .{ .pad = .{ .deck = .right, .n = 1 } } },
+    .{ .erp, 19, .{ .bits = 0x04 }, .{ .pad = .{ .deck = .right, .n = 2 } } },
+    .{ .erp, 19, .{ .bits = 0x08 }, .{ .pad = .{ .deck = .right, .n = 3 } } },
+    .{ .erp, 19, .{ .bits = 0x10 }, .{ .pad = .{ .deck = .right, .n = 4 } } },
+    .{ .erp, 19, .{ .bits = 0x20 }, .{ .pad = .{ .deck = .right, .n = 5 } } },
+    .{ .erp, 19, .{ .bits = 0x40 }, .{ .pad = .{ .deck = .right, .n = 6 } } },
+    .{ .erp, 19, .{ .bits = 0x80 }, .{ .pad = .{ .deck = .right, .n = 7 } } },
+    .{ .erp, 20, .{ .bits = 0x01 }, .{ .loop_in = .right } },
+    .{ .erp, 20, .{ .bits = 0x02 }, .{ .loop_out = .right } },
+    .{ .erp, 20, .{ .bits = 0x04 }, .{ .four_beat = .right } },
+    .{ .erp, 20, .{ .bits = 0x08 }, .{ .tempo_range = .right } },
+    .{ .erp, 20, .{ .bits = 0x10 }, .{ .call_next = .right } },
+    .{ .erp, 20, .{ .bits = 0x20 }, .{ .call_previous = .right } },
+    .{ .erp, 20, .{ .bits = 0x40 }, .{ .memory = .right } },
+    .{ .erp, 20, .{ .bits = 0x80 }, .{ .delete = .right } },
+    .{ .erp, 21, .{ .bits = 0x01 }, .{ .reloop = .right } },
+    .{ .erp, 21, .{ .bits = 0x02 }, .{ .slip = .right } },
+    .{ .erp, 21, .{ .bits = 0x04 }, .{ .reverse = .right } },
+    .{ .erp, 21, .{ .bits = 0x08 }, .{ .jog_mode = .right } },
+    .{ .erp, 21, .{ .bits = 0x10 }, null }, // MASTER
+    .{ .erp, 21, .{ .bits = 0x20 }, null }, // BEAT SYNC
+    .{ .erp, 21, .{ .bits = 0x40 }, null }, // MASTER TEMPO
+    .{ .erp, 21, .{ .bits = 0x80 }, .{ .tempo_reset = .right } },
+    .{ .erp, 22, .{ .bits = 0x01 }, .{ .search_forward = .right } },
+    .{ .erp, 22, .{ .bits = 0x02 }, .{ .search_back = .right } },
+    .{ .erp, 22, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
+    .{ .erp, 22, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
+    .{ .erp, 22, .{ .bits = 0x10 }, null }, // USB STOP
+    .{ .erp, 23, .{ .bits = 0x01 }, .{ .shift = .right } },
+    .{ .erp, 24, .{ .bits = 0x01 }, .standby },
+    .{ .erp, 25, .{ .bits = 0x01 }, null }, // a key not known
+    .{ .erp, 28, .byte, null }, // 01 in every reply
     .{ .mixer, 0, .{ .bits = 0x80 }, null }, // standby prepared
     .{ .mixer, 0, .{ .bits = 0x10 }, null }, // the test mode
     .{ .mixer, 0, .{ .bits = 0x08 }, null }, // idle
@@ -657,11 +657,11 @@ test "a deck's pad mode key and its pads down in one reply are told the key firs
     var out: [max_changes]Change = undefined;
     for ([_]board.Deck{ .left, .right }, [_]usize{ 6, 18 }) |deck, at| {
         var d: Decoder = .{};
-        var bytes = reply(.power, &.{});
-        _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &bytes }, &out);
+        var bytes = reply(.erp, &.{});
+        _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &bytes }, &out);
         bytes[at..][0..2].* = .{ 0x08, 0xff };
         links.stamp(&bytes);
-        const told = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &bytes }, &out);
+        const told = d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &bytes }, &out);
         try testing.expectEqual(@as(usize, 1 + pads), told.len);
         try testing.expectEqual(Control{ .pad_mode = .{ .deck = deck, .key = .beat_jump } }, told[0].control);
         for (told[1..], 0..) |pad, n| try testing.expectEqual(Control{ .pad = .{ .deck = deck, .n = @intCast(n) } }, pad.control);
@@ -671,10 +671,10 @@ test "a deck's pad mode key and its pads down in one reply are told the key firs
 test "SHIFT and VINYL SPEED ADJUST moved in one reply are told SHIFT first" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, &out);
+    _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, &out);
     // the right deck's SHIFT down and its knob at its far stop, the sliders where they were
-    const keys = reply(.power, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ 12, 0x03 }, .{ 13, 0xff }, .{ 14, 0x1f }, .{ 15, 0x9f }, .{ 23, 0x01 } });
-    const told = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &keys }, &out);
+    const keys = reply(.erp, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ 12, 0x03 }, .{ 13, 0xff }, .{ 14, 0x1f }, .{ 15, 0x9f }, .{ 23, 0x01 } });
+    const told = d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &keys }, &out);
     try testing.expectEqual(@as(usize, 2), told.len);
     try testing.expectEqual(Change{ .control = .{ .shift = .right }, .value = 1, .t_ns = 1, .level = false }, told[0]);
     try testing.expectEqual(Change{ .control = .{ .vinyl_speed = .right }, .value = 0x3ff, .t_ns = 1, .level = false }, told[1]);

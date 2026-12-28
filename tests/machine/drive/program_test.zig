@@ -186,7 +186,7 @@ test "LOAD pressed on both decks, the second ready before the first is whole, an
     try mixer(null);
     // both TEMPO sliders at their centres: each track at its own speed
     const centres = deck.config.control.sliders;
-    far.reply(.power, &far.sliders(centres[0].centre, centres[1].centre));
+    far.reply(.erp, &far.sliders(centres[0].centre, centres[1].centre));
 
     const argv = [_:null]?[*:0]const u8{program};
     const envp = [_:null]?[*:0]const u8{};

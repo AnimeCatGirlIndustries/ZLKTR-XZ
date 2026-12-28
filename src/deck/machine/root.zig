@@ -15,7 +15,7 @@
 //!
 //! What the outputs call does, by the power controller's firmware (the kernel's project):
 //! "open" asks the controller to release its mute, and the driver says when the mute is open
-//! (`OUTPUTS_STATE` bit 2); when it opens is the controller's and the driver's. "muted" is
+//! (`MUTE_STATE` bit 2); when it opens is the controller's and the driver's. "muted" is
 //! the wound-down frame, which darkens lights and closes nothing: once released the mute
 //! closes only at the controller's power-down. So on a warm path (a restart of the program
 //! or the machine, a kexec) the mute is open, and silence is the audio path's: the decks'
@@ -73,9 +73,9 @@ pub const Seen = struct {
     /// The power controller's node is open: the outputs call can be made.
     power_open: bool = false,
     /// The power controller's frame carried by a transfer, as the driver says
-    /// (`OUTPUTS_STATE` bit 1): the driver's own, the release not asked, from its binding.
+    /// (`MUTE_STATE` bit 1): the driver's own, the release not asked, from its binding.
     power_carried: bool = false,
-    /// The power controller's mute open, by the driver's word (`OUTPUTS_STATE` bit 2): by
+    /// The power controller's mute open, by the driver's word (`MUTE_STATE` bit 2): by
     /// the controller's own rule once the release is carried, or already open at a warm start.
     mute_open: bool = false,
     /// The mixer's frame written last gone out on the wire (its node writable again: the

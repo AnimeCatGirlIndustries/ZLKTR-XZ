@@ -32,7 +32,7 @@ const deck = @import("deck");
 const jog_display = deck.links.jog_display;
 const mixer_frame = deck.links.mixer_frame;
 
-pub const State = deck.links.Link.PowerState;
+pub const State = deck.links.Link.ErpState;
 const lights_len = State.lights_len;
 /// The levels of a deck's block: its bytes before the flags.
 const levels = 48;
@@ -125,8 +125,8 @@ pub const Walk = struct {
         var out: std.Io.Writer = .fixed(buf);
         out.print("links-chart: step {d} of {d}: ", .{ walk.step + 1, walk.steps() }) catch unreachable;
         (switch (walk.over) {
-            .groups, .bytes => |of| sayBlock(&out, of, &held.power.lights[of]),
-            .level => |level| sayBlock(&out, level.deck, &held.power.lights[level.deck]),
+            .groups, .bytes => |of| sayBlock(&out, of, &held.erp.lights[of]),
+            .level => |level| sayBlock(&out, level.deck, &held.erp.lights[level.deck]),
             .jog => |of| out.print("jog {d} buttons {d} display {d} ring {d}\n", .{ @as(u8, of) + 1, held.jogs[of].buttons, held.jogs[of].display, held.jogs[of].ring }),
             .mixer => out.print("mixer buttons {d}\n", .{held.mixer}),
         }) catch unreachable;
@@ -170,7 +170,7 @@ fn groupStep(block: *[lights_len]u8, step: u8) void {
 
 /// Every light field the probe sets, as it stands.
 pub const Held = struct {
-    power: State = rest,
+    erp: State = rest,
     jogs: [2]Jog = @splat(.{}),
     mixer: u2 = mixer_rest,
     walk: ?Walk = null,
@@ -180,9 +180,9 @@ pub const Held = struct {
         const walk = held.walk.?;
         held.* = .{ .walk = walk };
         switch (walk.over) {
-            .groups => |of| groupStep(&held.power.lights[of], walk.step),
-            .bytes => |of| held.power.lights[of][walk.step] = lit[walk.step % 4],
-            .level => |level| held.power.lights[level.deck][level.index] = level_values[walk.step],
+            .groups => |of| groupStep(&held.erp.lights[of], walk.step),
+            .bytes => |of| held.erp.lights[of][walk.step] = lit[walk.step % 4],
+            .level => |level| held.erp.lights[level.deck][level.index] = level_values[walk.step],
             .jog => |of| {
                 held.jogs[of].lit = true;
                 var value = walk.step;
@@ -232,17 +232,17 @@ pub const Held = struct {
                 const value = try number(&words, 0, 0xff);
                 // a light set by hand ends a walk, and leaves nothing of it but, for `add`,
                 // the power controller's
-                held.* = .{ .power = if (word == .add) held.power else .{ .lights = rest.lights, .mute_off = 0, .standby_light = held.power.standby_light } };
-                held.power.lights[of][index] = value;
+                held.* = .{ .erp = if (word == .add) held.erp else .{ .lights = rest.lights, .mute_off = 0, .standby_light = held.erp.standby_light } };
+                held.erp.lights[of][index] = value;
             },
             .all => {
                 const value = try number(&words, 0, 0xff);
-                held.* = .{ .power = .{ .lights = rest.lights, .mute_off = 0, .standby_light = held.power.standby_light } };
-                for (&held.power.lights) |*block| @memset(block[0..levels], value);
+                held.* = .{ .erp = .{ .lights = rest.lights, .mute_off = 0, .standby_light = held.erp.standby_light } };
+                for (&held.erp.lights) |*block| @memset(block[0..levels], value);
             },
             .standby => {
                 const value = try number(&words, 0, 1);
-                held.* = .{ .power = .{ .lights = rest.lights, .mute_off = 0, .standby_light = value } };
+                held.* = .{ .erp = .{ .lights = rest.lights, .mute_off = 0, .standby_light = value } };
             },
             .stop => held.* = .{},
             .groups => walked = .{ .over = .{ .groups = try deckOf(&words) } },
@@ -297,18 +297,18 @@ test "a line that begins with a colon sets the state; another is a mark; a comma
     try testing.expectEqual(Result.mark, held.apply("pressing LOAD 1"));
     try testing.expectEqual(Result.mark, held.apply("light 2 0x10 255"));
     try testing.expectEqual(Result.set, held.apply(":light 2 0x10 255"));
-    try testing.expectEqual(255, held.power.lights[1][16]);
+    try testing.expectEqual(255, held.erp.lights[1][16]);
     try testing.expectEqual(Result.set, held.apply(":add 1 49 0x80"));
-    try testing.expectEqual(255, held.power.lights[1][16]);
-    try testing.expectEqual(0x80, held.power.lights[0][49]);
+    try testing.expectEqual(255, held.erp.lights[1][16]);
+    try testing.expectEqual(0x80, held.erp.lights[0][49]);
     // light: the rest dark again
     try testing.expectEqual(Result.set, held.apply(":light 1 0 1"));
-    try testing.expectEqual(0, held.power.lights[1][16]);
+    try testing.expectEqual(0, held.erp.lights[1][16]);
     try testing.expectEqual(Result.set, held.apply(":all 0x20"));
-    try testing.expectEqual(0x20, held.power.lights[0][47]);
-    try testing.expectEqual(0, held.power.lights[0][49]);
+    try testing.expectEqual(0x20, held.erp.lights[0][47]);
+    try testing.expectEqual(0, held.erp.lights[0][49]);
     try testing.expectEqual(Result.set, held.apply(":standby 1"));
-    try testing.expectEqual(1, held.power.standby_light);
+    try testing.expectEqual(1, held.erp.standby_light);
     const before = held;
     for ([_][]const u8{ ":light 3 0 1", ":light 0 0 1", ":light 1 52 1", ":light 1 0 256", ":light 1 0", ":light 1 0 1 lit", ":standby 2", ":all", ":levels 1 48", ":levels 1", ":groups", ":back", ":step 1", ":dark", ":" }) |bad| {
         try testing.expectEqual(Result.bad, held.apply(bad));
@@ -346,21 +346,21 @@ test "a deck's walk over its groups: pad 1's four alone and together, each group
         &.{ .{ 16, 30 }, .{ 17, 30 }, .{ 18, 90 }, .{ 19, 0 } }, &.{ .{ 16, 30 }, .{ 17, 30 }, .{ 18, 90 } },
     };
     for (first) |want| {
-        try testing.expectEqualSlices([2]u8, want, changed(&held.power.lights[1], &buf));
-        try testing.expectEqual(dark, held.power.lights[0]);
+        try testing.expectEqualSlices([2]u8, want, changed(&held.erp.lights[1], &buf));
+        try testing.expectEqual(dark, held.erp.lights[0]);
         // what was seen moves it on
         try testing.expectEqual(Result.set, held.apply("pad 1, red"));
     }
     for (0..groups) |group| {
         const at: u8 = @intCast(group * 4);
-        try testing.expectEqualSlices([2]u8, &.{ .{ at, 30 }, .{ at + 1, 30 }, .{ at + 2, 90 }, .{ at + 3, 0 } }, changed(&held.power.lights[1], &buf));
+        try testing.expectEqualSlices([2]u8, &.{ .{ at, 30 }, .{ at + 1, 30 }, .{ at + 2, 90 }, .{ at + 3, 0 } }, changed(&held.erp.lights[1], &buf));
         _ = held.apply("");
     }
     for (0..8) |bit| {
-        try testing.expectEqualSlices([2]u8, &.{.{ 49, @as(u8, 1) << @intCast(bit) }}, changed(&held.power.lights[1], &buf));
+        try testing.expectEqualSlices([2]u8, &.{.{ 49, @as(u8, 1) << @intCast(bit) }}, changed(&held.erp.lights[1], &buf));
         _ = held.apply("");
     }
-    try testing.expectEqualSlices([2]u8, &.{.{ 51, 1 }}, changed(&held.power.lights[1], &buf));
+    try testing.expectEqualSlices([2]u8, &.{.{ 51, 1 }}, changed(&held.erp.lights[1], &buf));
     _ = held.apply("");
     try testing.expectEqual(Held{}, held);
     // with no walk on the same lines are marks
@@ -372,7 +372,7 @@ test "a deck's walk over its bytes changes each level alone, once" {
     var buf: [lights_len][2]u8 = undefined;
     _ = held.apply(":bytes 1");
     for (0..levels) |at| {
-        try testing.expectEqualSlices([2]u8, &.{.{ @intCast(at), lit[at % 4] }}, changed(&held.power.lights[0], &buf));
+        try testing.expectEqualSlices([2]u8, &.{.{ @intCast(at), lit[at % 4] }}, changed(&held.erp.lights[0], &buf));
         _ = held.apply("");
     }
     try testing.expectEqual(Held{}, held);

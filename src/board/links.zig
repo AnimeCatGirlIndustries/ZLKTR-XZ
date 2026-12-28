@@ -14,7 +14,7 @@
 const std = @import("std");
 
 pub const Id = enum(u3) {
-    power,
+    erp,
     mixer,
     jog_l,
     jog_r,
@@ -48,7 +48,7 @@ pub const Link = struct {
 };
 
 pub const table = [count]Link{
-    .{ .id = .power, .label = "power", .node = "/dev/mcu-power", .read = 36, .write = 116, .pacing = .polled },
+    .{ .id = .erp, .label = "erp", .node = "/dev/mcu-erp", .read = 36, .write = 116, .pacing = .polled },
     .{ .id = .mixer, .label = "mixer", .node = "/dev/mcu-mixer", .read = 56, .write = 96, .pacing = .gated, .counter = 8 },
     .{ .id = .jog_l, .label = "jog-l", .node = "/dev/mcu-jog-l", .read = 24, .write = 148, .pacing = .gated, .counter = 78 },
     .{ .id = .jog_r, .label = "jog-r", .node = "/dev/mcu-jog-r", .read = 24, .write = 148, .pacing = .gated, .counter = 78 },

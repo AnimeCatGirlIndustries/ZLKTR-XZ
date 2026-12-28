@@ -118,17 +118,17 @@ pub fn next(self: *Link) Reader.Next {
 /// the later of the request and its own 12 s from power-up; "down" (the wound-down frame)
 /// darkens lights and closes nothing. Once released, the mute closes only at the
 /// controller's power-down (the spec, "The outputs call").
-const ioc_outputs = os.ioctl.number(.write, 0xd8, 1, @sizeOf(i32));
-const ioc_outputs_state = os.ioctl.number(.read, 0xd8, 2, @sizeOf(i32));
+const ioc_mute = os.ioctl.number(.write, 0xd8, 1, @sizeOf(i32));
+const ioc_mute_state = os.ioctl.number(.read, 0xd8, 2, @sizeOf(i32));
 
 /// Ask the mute's release ("up"), or send the wound-down frame ("down"). The call returns
 /// when the frame is what the link is sent, not when it has gone out. False, and said, when the node is not
 /// open or the driver refuses.
 pub fn outputs(self: *Link, up: bool) bool {
-    std.debug.assert(self.reader.link == .power);
+    std.debug.assert(self.reader.link == .erp);
     const fd = self.node orelse return false;
     var value: i32 = @intFromBool(up);
-    const e = os.sys.ioctl(fd, ioc_outputs, @intFromPtr(&value));
+    const e = os.sys.ioctl(fd, ioc_mute, @intFromPtr(&value));
     if (e == .SUCCESS) return true;
     log.err("{s}: the outputs were not {s}: {t}", .{ self.of().node, if (up) "brought up" else "taken down", e });
     return false;
@@ -141,7 +141,7 @@ pub fn goneOut(self: *const Link) bool {
     return os.sys.writable(fd);
 }
 
-/// What the driver holds of the outputs call (`MCULINK_IOC_OUTPUTS_STATE`): what was asked,
+/// What the driver holds of the outputs call (`MCULINK_IOC_MUTE_STATE`): what was asked,
 /// whether a transfer has carried it to the power controller, and the controller's mute as
 /// the driver knows it. When the mute opens is the controller's and the driver's; a release
 /// taken back closes nothing.
@@ -162,17 +162,17 @@ pub const OutputsState = struct {
 /// What the driver holds of the outputs call. Null when the node is not open or the driver
 /// does not say.
 pub fn outputsState(self: *const Link) ?OutputsState {
-    std.debug.assert(self.reader.link == .power);
+    std.debug.assert(self.reader.link == .erp);
     const fd = self.node orelse return null;
     var value: i32 = 0;
-    if (os.sys.ioctl(fd, ioc_outputs_state, @intFromPtr(&value)) != .SUCCESS) return null;
+    if (os.sys.ioctl(fd, ioc_mute_state, @intFromPtr(&value)) != .SUCCESS) return null;
     return .{ .up = value & 1 != 0, .carried = value & 2 != 0, .mute_open = value & 4 != 0, .warm = value & 8 != 0 };
 }
 
 /// Every field of the power controller's frame the driver lets its holder set
-/// (`struct mculink_power_state`, the argument of `MCULINK_IOC_POWER_SET`): the
+/// (`struct mculink_erp_state`, the argument of `MCULINK_IOC_ERP_SET`): the
 /// driver composes the frame from them, with its check.
-pub const PowerState = extern struct {
+pub const ErpState = extern struct {
     /// Each deck's lights, the frame's bytes 0 to 51 and 52 to 103: 48 levels, a byte not
     /// read, eight on/off flags, a byte not read, one more flag in bit 0.
     lights: [board.decks][lights_len]u8,
@@ -186,18 +186,18 @@ pub const PowerState = extern struct {
     pub const lights_len = 52;
 };
 
-const ioc_power_set = os.ioctl.number(.write, 0xd8, 3, @sizeOf(PowerState));
+const ioc_erp_set = os.ioctl.number(.write, 0xd8, 3, @sizeOf(ErpState));
 
 /// Every field of the power controller's frame at once. The kernel's error: SUCCESS when
 /// the state is what the link is sent from its next transfer.
-pub fn powerSet(self: *Link, state: *const PowerState) std.os.linux.E {
-    std.debug.assert(self.reader.link == .power);
+pub fn erpSet(self: *Link, state: *const ErpState) std.os.linux.E {
+    std.debug.assert(self.reader.link == .erp);
     const fd = self.node orelse return .BADF;
-    return os.sys.ioctl(fd, ioc_power_set, @intFromPtr(state));
+    return os.sys.ioctl(fd, ioc_erp_set, @intFromPtr(state));
 }
 
 test "the power controller's calls are the link driver's request numbers" {
-    try std.testing.expectEqual(@as(u32, 0x4004d801), ioc_outputs);
-    try std.testing.expectEqual(@as(u32, 0x8004d802), ioc_outputs_state);
-    try std.testing.expectEqual(@as(u32, 0x406cd803), ioc_power_set);
+    try std.testing.expectEqual(@as(u32, 0x4004d801), ioc_mute);
+    try std.testing.expectEqual(@as(u32, 0x8004d802), ioc_mute_state);
+    try std.testing.expectEqual(@as(u32, 0x406cd803), ioc_erp_set);
 }

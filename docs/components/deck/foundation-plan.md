@@ -183,7 +183,7 @@ count. A stretcher that cannot meet the budget does not land.
    PLAY, CUE and the loop lights move from `control/jog_view.zig`. Pad
    modes take stock's colours.
 2. This program routes the state: the jog header, the power frame's
-   groups and flags through `MCULINK_IOC_POWER_SET`, and the GPIO lights.
+   groups and flags through `MCULINK_IOC_ERP_SET`, and the GPIO lights.
    One encoder turns a colour into a group with stock's scaling.
 3. The emulator's power model decodes the groups and flags so a machine
    case reads a deck's lights by name.

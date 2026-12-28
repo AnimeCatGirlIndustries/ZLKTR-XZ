@@ -138,13 +138,13 @@ test "a state says the device is answering, or why it is not" {
 test "what is not a record of this link is malformed; a kind not known is passed over" {
     var buf: [max_len]u8 = undefined;
     // shorter than a header
-    try testing.expectEqual(Read.malformed, parse(.power, buf[0..15]));
+    try testing.expectEqual(Read.malformed, parse(.erp, buf[0..15]));
     // a length that is not what was read
-    const short = written(&buf, 0, 0, kind_frame, board.links.of(.power).read);
-    try testing.expectEqual(Read.malformed, parse(.power, short[0 .. short.len - 1]));
+    const short = written(&buf, 0, 0, kind_frame, board.links.of(.erp).read);
+    try testing.expectEqual(Read.malformed, parse(.erp, short[0 .. short.len - 1]));
     // another link's reply
-    try testing.expectEqual(Read.malformed, parse(.power, written(&buf, 0, 0, kind_frame, board.links.of(.jog_l).read)));
+    try testing.expectEqual(Read.malformed, parse(.erp, written(&buf, 0, 0, kind_frame, board.links.of(.jog_l).read)));
     // a state of the wrong length
-    try testing.expectEqual(Read.malformed, parse(.power, written(&buf, 0, 0, kind_state, state_len + 1)));
-    try testing.expectEqual(Read.unknown, parse(.power, written(&buf, 0, 0, 2, 4)));
+    try testing.expectEqual(Read.malformed, parse(.erp, written(&buf, 0, 0, kind_state, state_len + 1)));
+    try testing.expectEqual(Read.unknown, parse(.erp, written(&buf, 0, 0, 2, 4)));
 }

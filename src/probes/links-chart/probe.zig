@@ -73,7 +73,7 @@ pub fn run(in: i32, out_fd: i32) void {
             .mixer => _ = link.write(&lights.mixerFrame(lights.mixer_rest)),
             .jog_l => _ = link.write(&(lights.Jog{}).frame(.left)),
             .jog_r => _ = link.write(&(lights.Jog{}).frame(.right)),
-            .power => {},
+            .erp => {},
         };
         out.say(said.note(&buf, of.id, os.sys.monotonicNs(), if (opened) "open" else "not open"));
         if (opened) poll(&io, link.node.?, @backingInt(of.id)) catch return out.print("links-chart: the ring is full\n", .{});
@@ -163,7 +163,7 @@ pub fn run(in: i32, out_fd: i32) void {
 /// The lights and levels set as `held` has them: the power controller's, and the jog's and
 /// the mixer's that are not as `before`.
 fn light(out: Out, all: *[links.count]Link, before: *const lights.Held, held: *const lights.Held) void {
-    const e = all[@backingInt(links.Id.power)].powerSet(&held.power);
+    const e = all[@backingInt(links.Id.erp)].erpSet(&held.erp);
     if (e != .SUCCESS) out.print("links-chart: the lights were not set ({t})\n", .{e});
     for ([_]links.Id{ .jog_l, .jog_r }, [_]board.Deck{ .left, .right }, before.jogs, held.jogs) |id, side, was, now| {
         if (!std.meta.eql(was, now)) level(out, &all[@backingInt(id)], &now.frame(side));

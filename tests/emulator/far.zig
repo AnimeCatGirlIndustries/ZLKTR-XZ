@@ -68,8 +68,8 @@ fn port(socket: board.usb.Socket) u8 {
 
 /// The power controller's reply with the left TEMPO slider at `left` and the right at
 /// `right`, the power switch on, and nothing else in it.
-pub fn sliders(left: u16, right: u16) [board.links.of(.power).read]u8 {
-    var frame: [board.links.of(.power).read]u8 = @splat(0);
+pub fn sliders(left: u16, right: u16) [board.links.of(.erp).read]u8 {
+    var frame: [board.links.of(.erp).read]u8 = @splat(0);
     std.mem.writeInt(u16, frame[2..4], left, .big);
     std.mem.writeInt(u16, frame[14..16], right, .big);
     frame[board.links.power_switch_byte] = 1;

@@ -237,12 +237,12 @@ test "the controls thread: a slider moved at the power controller's far end is w
 
     // The left slider at its top stop (16,354), the right at rest in its centre (7,678):
     // the left deck sent the whole of its travel, slower; the right 0, the track's own speed
-    far.reply(.power, &far.sliders(16354, 7678));
+    far.reply(.erp, &far.sliders(16354, 7678));
     try running.awaitLevels(.left, sliderAt, -1_000_000);
     try running.awaitLevels(.right, sliderAt, 0);
     // The left slider to its bottom stop (17): the whole of its travel, faster, to the left
     // deck alone
-    far.reply(.power, &far.sliders(17, 7678));
+    far.reply(.erp, &far.sliders(17, 7678));
     try running.awaitLevels(.left, sliderAt, 1_000_000);
     far.sleepMs(50);
     // nothing but the levels reached either ring, and the right deck's slider is as it was
@@ -300,7 +300,7 @@ test "the controls thread: a slider moved at the power controller's far end is w
     // it is lent to or, as here, by whoever comes after. (A poll left waiting in the
     // thread's ring keeps a node open past its close, and the driver gives a node to one
     // opener: unless the ring lets go first, this open is refused one run in three.)
-    var power = deck.links.Link.init(.power, .read_write);
+    var power = deck.links.Link.init(.erp, .read_write);
     try testing.expect(power.open());
     // and the driver holds no release asked: the thread took it back at its stop, and its
     // close left the node to the next opener unheld
@@ -312,7 +312,7 @@ test "the controls thread: a slider moved at the power controller's far end is w
 /// switch on, as every reply of it is in these cases.
 fn replyWith(link: links.Id, row: ?deck.links.control_map.Row) [links.max_read]u8 {
     var frame: [links.max_read]u8 = @splat(0);
-    if (link == .power) {
+    if (link == .erp) {
         frame[links.power_switch_byte] = 1;
         frame[28] = 0x01;
     }
@@ -415,11 +415,11 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
 /// the same as the one standing is read or not by whether the thread's open came after
 /// it, and the wait below meets that race (one whole run in three).
 fn powerRead(running: *Running, frame: []const u8) !void {
-    const before = try repliesOf(running, .power);
-    far.reply(.power, frame);
+    const before = try repliesOf(running, .erp);
+    far.reply(.erp, frame);
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
-        if (try repliesOf(running, .power) != before) return;
+        if (try repliesOf(running, .erp) != before) return;
         far.sleepMs(2);
     }
     return error.TestUnexpectedResult;
@@ -437,14 +437,14 @@ test "the standby key (REC) at the power controller's far end: alone it does not
     try running.awaitMachine(.running, 20_000);
     const key = try rowOf(.standby);
     const shift = try rowOf(.{ .shift = .left });
-    const len = links.of(.power).read;
+    const len = links.of(.erp).read;
     // the key alone, pressed and let go: nothing asked
-    try powerRead(&running, replyWith(.power, null)[0..len]);
-    try powerRead(&running, replyWith(.power, key)[0..len]);
-    try powerRead(&running, replyWith(.power, null)[0..len]);
+    try powerRead(&running, replyWith(.erp, null)[0..len]);
+    try powerRead(&running, replyWith(.erp, key)[0..len]);
+    try powerRead(&running, replyWith(.erp, null)[0..len]);
     try testing.expect(!(try running.said()).standby_asked);
     // SHIFT down, then the key with it
-    var held = replyWith(.power, shift);
+    var held = replyWith(.erp, shift);
     try powerRead(&running, held[0..len]);
     held[key.offset] |= key.field.bits;
     links.stamp(held[0..len]);
@@ -457,7 +457,7 @@ test "the standby key (REC) at the power controller's far end: alone it does not
     // the test has no supervisor: the machine runs on, its outputs up
     try testing.expectEqual(deck.machine.State.running, (try running.said()).machine);
     // SHIFT is not left held at the far end for the cases after
-    try powerRead(&running, replyWith(.power, null)[0..len]);
+    try powerRead(&running, replyWith(.erp, null)[0..len]);
 }
 
 test "each jog is written its deck's display: the left, holding a track, the records of a load and then its status; the right, empty, the status of no track" {
@@ -725,8 +725,8 @@ test "the right jog's device removed while its display's frame waits to go out, 
 
 /// The power controller's reply with the left deck's VINYL SPEED ADJUST at `reading`, its
 /// switch on, the rest at 0.
-fn knobReply(reading: u16) [links.of(.power).read]u8 {
-    var frame: [links.of(.power).read]u8 = @splat(0);
+fn knobReply(reading: u16) [links.of(.erp).read]u8 {
+    var frame: [links.of(.erp).read]u8 = @splat(0);
     std.mem.writeInt(u16, frame[0..2], reading, .big);
     frame[links.power_switch_byte] = 1;
     // the controller's 01 00 at bytes 28 and 29, as every reply of its carries
@@ -878,7 +878,7 @@ fn rowOf(control: deck.links.control_map.Control) !deck.links.control_map.Row {
 /// by the thread; with none, the reply at rest.
 fn powerKey(running: *Running, control: ?deck.links.control_map.Control) !void {
     const row = if (control) |c| try rowOf(c) else null;
-    try powerRead(running, replyWith(.power, row)[0..links.of(.power).read]);
+    try powerRead(running, replyWith(.erp, row)[0..links.of(.erp).read]);
 }
 
 /// Whether a deck was sent an event that is no level's.

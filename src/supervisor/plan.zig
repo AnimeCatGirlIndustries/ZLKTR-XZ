@@ -143,7 +143,7 @@ pub const Plan = struct {
     /// period (the kernel driver's 60 s) and a fifth of the heartbeat's limit.
     kick_period_ms: u64 = 2000,
     /// The power switch's level, as the link driver shows it: `off` starts the stop.
-    switch_level: [:0]const u8 = "/sys/class/misc/mcu-" ++ board.links.of(.power).label ++ "/switch",
+    switch_level: [:0]const u8 = "/sys/class/misc/mcu-" ++ board.links.of(.erp).label ++ "/switch",
     /// What is unmounted before the power-off: everything mounted under it.
     sticks_dir: []const u8 = board.usb.sticks_dir,
     /// The NAND's writable volumes, unmounted at the stop after the sticks, in the reverse
@@ -275,7 +275,7 @@ const interfaces = [_][:0]const u8{ "lo", identity.interface };
 
 /// The nodes of the microcontroller links the program opens, in the links' order. The
 /// panel's update port (`/dev/mcu-panel-update`) is not one: the program has no link to it.
-const power_node = board.links.of(.power).node;
+const power_node = board.links.of(.erp).node;
 const program_nodes = blk: {
     var nodes: [board.links.count][:0]const u8 = undefined;
     for (board.links.table, &nodes) |link, *node| node.* = link.node;
@@ -529,7 +529,7 @@ test "recovery starts the network, SSH and the shell, and has no program, no aud
         };
         // the one node it waits for is the power controller's
         try testing.expectEqual(first(plan, .expect).?, last(plan, .expect).?);
-        try testing.expectEqualStrings("/dev/mcu-power", plan.steps[first(plan, .expect).?].expect);
+        try testing.expectEqualStrings("/dev/mcu-erp", plan.steps[first(plan, .expect).?].expect);
     }
 }
 

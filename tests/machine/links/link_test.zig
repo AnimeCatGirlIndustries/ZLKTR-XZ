@@ -51,34 +51,29 @@ fn expectAnswering(link: *Link) !void {
     try testing.expectEqual(State.answering, link.reader.state.?);
 }
 
-test "the power controller's node: an open is told the state, then the present reply, then nothing" {
-    var link = Link.init(.power, .read_write);
+test "the power controller's node: an open is told the state, then the present reply alone, whatever an earlier open left unread, then nothing" {
+    {
+        // an earlier open, closed with its replies unread
+        var earlier = Link.init(.erp, .read_write);
+        try testing.expect(earlier.open());
+        sleepMs(quiet_ms);
+        earlier.close();
+    }
+    var link = Link.init(.erp, .read_write);
     try testing.expect(link.open());
     defer link.close();
     try expectAnswering(&link);
-    // the reply standing on the link, as the driver checked it; a second may follow at
-    // once, the one that was waiting from before the open
-    var replies: u32 = 0;
-    while (true) {
-        switch (await(&link, quiet_ms)) {
-            .record => |r| {
-                try testing.expectEqual(@as(usize, board.links.of(.power).read), r.frame.bytes.len);
-                try testing.expect(board.links.checked(r.frame.bytes));
-                replies += 1;
-            },
-            .nothing, .skipped => break,
-            .gone => return error.TestUnexpectedResult,
-        }
-    }
-    try testing.expect(replies >= 1);
-    try testing.expectEqual(replies, link.reader.frames);
+    // the reply standing on the link, as the driver checked it, and none from before the open
+    const present = (await(&link, quiet_ms)).record.frame;
+    try testing.expectEqual(@as(usize, board.links.of(.erp).read), present.bytes.len);
+    try testing.expect(board.links.checked(present.bytes));
+    try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
+    try testing.expectEqual(@as(u32, 1), link.reader.frames);
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
     try testing.expectEqual(@as(u32, 0), link.reader.malformed);
     try testing.expectEqual(@as(u32, 0), link.reader.unknown);
     // and it was written nothing
     try testing.expectEqual(@as(u32, 0), link.written);
-    // a device at rest: the reply is polled every 2 ms and told only when it changes
-    try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
 }
 
 /// The outputs' state once a transfer has carried what was asked, waited for: the link is
@@ -94,8 +89,8 @@ fn awaitCarried(link: *const Link) !Link.OutputsState {
 }
 
 test "the outputs call: the release not asked since the driver bound, then asked and carried, then taken back and carried" {
-    try far.rebound(.power);
-    var link = Link.init(.power, .read_write);
+    try far.rebound(.erp);
+    var link = Link.init(.erp, .read_write);
     try testing.expect(link.open());
     defer link.close();
     // from binding the driver sends the controller a frame it accepts, no release asked
@@ -113,8 +108,8 @@ test "the outputs call: the release not asked since the driver bound, then asked
 }
 
 test "a node has one reader: a second open is refused until the first is closed" {
-    var first = Link.init(.power, .read_write);
-    var second = Link.init(.power, .read_write);
+    var first = Link.init(.erp, .read_write);
+    var second = Link.init(.erp, .read_write);
     try testing.expect(first.open());
     try testing.expect(!second.open());
     try testing.expect(!second.isOpen());
@@ -224,7 +219,7 @@ test "the right jog's first open, its device unbound under its reader: the link 
     try testing.expectEqual(@as(u32, 2), link.written);
 
     // and the device that was not touched is as it was
-    var power = Link.init(.power, .read_write);
+    var power = Link.init(.erp, .read_write);
     try testing.expect(power.open());
     defer power.close();
     try expectAnswering(&power);

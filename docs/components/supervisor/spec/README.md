@@ -65,8 +65,8 @@ The steps, in this order (`plan.steps`). A step that fails is said and the start
 | 9 | Ethernet | all | the interface run by the driver `fec` (`board.ethernet_drivers`) is found by `/sys/class/net/<name>/device/driver`; `@ethernet` in a later step or a service's arguments is its name |
 | 10 | identity | all | below |
 | 11 | links up | all | `lo`, then the Ethernet interface. Addresses are the services' to get |
-| 12 | device nodes | release, utility | `/dev/mcu-power`, `/dev/mcu-mixer`, `/dev/mcu-jog-l`, `/dev/mcu-jog-r` (not the panel's update port, `/dev/mcu-panel-update`, which the program never opens), each waited for up to 3 s (`main.expect_ns`) and said when missing |
-| | | recovery | `/dev/mcu-power` alone |
+| 12 | device nodes | release, utility | `/dev/mcu-erp`, `/dev/mcu-mixer`, `/dev/mcu-jog-l`, `/dev/mcu-jog-r` (not the panel's update port, `/dev/mcu-panel-update`, which the program never opens), each waited for up to 3 s (`main.expect_ns`) and said when missing |
+| | | recovery | `/dev/mcu-erp` alone |
 | 13 | wakes | all | below. Before anything is started that can exit |
 | 14 | services, program | all | handed to the loop, which starts them at its first turn |
 
@@ -163,7 +163,7 @@ read.
 | 2 | kicks the watchdog, or not; takes each exit; finds what is due | `Loop.begin` |
 | 3 | says the turn's lines, writes the exit file | `turn.carryOut` |
 | 4 | for each process due: looks at its hold and path files, starts it, puts it in its group | `Supervised.launch`, `turn.spawn` |
-| 5 | reads the switch's level (`/sys/class/misc/mcu-power/switch` reading `off`), takes the end a signal asked; steps the stop; sends its signals; at its end, finishes | `Loop.end`, `turn.finish` |
+| 5 | reads the switch's level (`/sys/class/misc/mcu-erp/switch` reading `off`), takes the end a signal asked; steps the stop; sends its signals; at its end, finishes | `Loop.end`, `turn.finish` |
 | 6 | sleeps until the soonest of: `kick_period_ms` on, a restart that is due, the stop's deadline | `wake.deadline`, `wakes.wait` |
 
 A turn's report holds 20 lines and 8 file writes; what does not fit is counted and the
@@ -385,7 +385,7 @@ what the supervisor and the program open:
 | DRM/KMS (`/dev/dri/card*`) and the GPU's 2D | the screen |
 | ALSA's PCM (`/dev/snd/pcmC*D*p`, `/sys/class/sound`) | the decks' outputs |
 | evdev (`/dev/input/event*`, their names in sysfs) | the touch screen and the power switch |
-| the misc attribute `mcu-power/switch` and the `/dev/mcu-*` nodes | the switch's level and the links |
+| the misc attribute `mcu-erp/switch` and the `/dev/mcu-*` nodes | the switch's level and the links |
 | USB host, mass storage, the uevent netlink socket | the sticks |
 | `fec`, IPv4 with multicast, TCP and UDP, `/sys/class/net/*`; IPv6, built into the release and utility kernels, its addresses unmanaged here until the stable secret is written ([net.md](../../deck/spec/net.md), "Proposed: IPv6") | the network and discovery |
 | `/sys/class/thermal/thermal_zone0` | INFO's temperature |

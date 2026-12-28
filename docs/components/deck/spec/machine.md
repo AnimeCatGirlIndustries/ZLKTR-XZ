@@ -9,7 +9,7 @@ lights, the screen and the jogs' displays. One owner decides all of it.
 kernel in it. The controls thread runs it on its tick (`runMachine`) and carries out what
 it says, since that thread holds the links, which carry the outputs and the mixer, and the
 decks' command rings. The thread hands in what it reads of each part as it is (`Seen`: the
-power controller's node and `OUTPUTS_STATE`, the mixer's node, each deck's report, the
+power controller's node and `MUTE_STATE`, the mixer's node, each deck's report, the
 draw thread's frames) and decides nothing. `app/lifecycle.zig` only creates the threads
 and joins them.
 
@@ -37,7 +37,7 @@ The parts are looked at together on every tick; each is said once when it is rea
 
 | Part | Ready when | Line, after `machine: ` |
 |---|---|---|
-| The power controller | the driver's frame carried (`OUTPUTS_STATE` bit 1): its own, sent from binding with no release asked. The program writes this node nothing | `power controller: the driver's frame carried, …` |
+| The power controller | the driver's frame carried (`MUTE_STATE` bit 1): its own, sent from binding with no release asked. The program writes this node nothing | `power controller: the driver's frame carried, …` |
 | The mixer | its frame (`links/mixer_frame.zig`: its settings, the startup flag set, no standby asked) written until the driver takes it, and gone out on the wire (its node writable again, `EPOLLOUT`). No reply is waited for: the mixer's reply follows its inputs, not our frame | `mixer: its frame gone out` |
 | The streams | every deck's report says `running`, its last block silent, and the sound processor's clock taking its frames (the bit and frame clocks are the processor's, the SoC's port answers them, so frames taken are the stream running in fact) | `streams: every deck running silent, …` |
 | The screen | the draw thread has shown a frame (`Draw.Said.frames`). It holds nothing: the screen is not part of the sound | `screen: its first frame shown` |
@@ -48,12 +48,12 @@ asked again at each tick until the call is made (a refused call is said once,
 `outputs: the call could not be made; …`). A deck no longer ready before the call is made
 stops the asking until it is ready again. Two moments are said: the release asked
 (`outputs: the release asked: …`) and the mute open (`running: the mute open, by the
-driver's word`), on `OUTPUTS_STATE` bit 2, waited for with no limit. When the mute opens is
+driver's word`), on `MUTE_STATE` bit 2, waited for with no limit. When the mute opens is
 the power controller's rule, which the driver follows (the kernel's project,
 `xz/docs/mculink/spec/power-controller.md`, "The release"). At a warm start whose last run
 left the mute open the driver says so from its binding (bit 3 warm, bit 2 open), and
 `running` follows the release at once. The mute is read at the tick, not by the blocking
-`OUTPUTS_WAIT` 2: the thread that reads it holds the jogs and the mixer, which must not stop
+`MUTE_WAIT` 2: the thread that reads it holds the jogs and the mixer, which must not stop
 for it.
 
 The backlight: at the draw thread's first frame a level of 0, which a stop of the program before left, is given the default light, 89/248 of the greatest level the kernel says the backlight has (`max_brightness`; `config.display.backlight_default`): 89 on a tree of 248 levels, 23,517 on one of 65,531. A level that lights is left as it is, and so is a dark one once the stop's dark word has been given ([screen.md](screen.md), "Dark"). With no greatest level to be read it is left dark, and said. Nothing else in the program sets a level but the stop and the loss of the display, which write 0: no key, slider or saved setting does. The share is checked on the host for both trees (`display/xdj_xz/Backlight.zig`). The emulator's display area checks that a start lights a dark backlight (`tests/machine/display/thread_test.zig`), on a tree of 248 levels: a start on one of 65,531 has not been run.

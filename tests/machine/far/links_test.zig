@@ -40,7 +40,7 @@ fn firmwareOf(comptime id: links.Id) []const struct { usize, u8 } {
     return switch (id) {
         .mixer => &.{ .{ 48, 0x01 }, .{ 49, 0x16 } },
         .jog_l, .jog_r => &.{ .{ 2, 0x44 }, .{ 16, 0x04 }, .{ 17, 0x08 } },
-        .power => &.{},
+        .erp => &.{},
     };
 }
 
@@ -141,28 +141,23 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
 }
 
 test "the power controller: a slider moved at its far end is a change of that deck's tempo control" {
-    var link = Link.init(.power, .read_write);
+    var link = Link.init(.erp, .read_write);
     try testing.expect(link.open());
     defer link.close();
     var decoder: control_map.Decoder = .{};
     var out: [control_map.max_changes]control_map.Change = undefined;
     // the reply standing: every control on the link as it stands, the sliders first, all at 0
-    const levels = decoder.feed(.power, try awaitFrame(&link, reply_ms), &out);
+    const levels = decoder.feed(.erp, try awaitFrame(&link, reply_ms), &out);
     try testing.expectEqual(@as(usize, control_map.max_changes), levels.len);
     for (levels) |level| try testing.expect(level.level and level.value == 0);
 
-    // the right deck's slider, bytes 14 and 15, with the switch still on. Every reply is
-    // given to the decoder, as the program gives them: the one that was waiting from
-    // before the open may come first, and changes nothing
+    // the right deck's slider, bytes 14 and 15, with the switch still on, and
     // with the controller's 01 00 at bytes 28 and 29, as every reply of its carries
-    const moved = replyOf(.power, &.{ .{ 14, 0x12 }, .{ 15, 0x34 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
-    far.reply(.power, &moved);
-    var frame = try awaitFrame(&link, reply_ms);
-    while (!std.mem.eql(u8, frame.bytes, &moved)) {
-        try testing.expectEqual(@as(usize, 0), decoder.feed(.power, frame, &out).len);
-        frame = try awaitFrame(&link, reply_ms);
-    }
-    const changes = decoder.feed(.power, frame, &out);
+    const moved = replyOf(.erp, &.{ .{ 14, 0x12 }, .{ 15, 0x34 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
+    far.reply(.erp, &moved);
+    const frame = try awaitFrame(&link, reply_ms);
+    try testing.expectEqualSlices(u8, &moved, frame.bytes);
+    const changes = decoder.feed(.erp, frame, &out);
     try testing.expectEqual(@as(usize, 1), changes.len);
     try testing.expectEqual(control_map.Control{ .tempo = .right }, changes[0].control);
     try testing.expectEqual(@as(u16, 0x1234), changes[0].value);

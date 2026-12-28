@@ -590,7 +590,7 @@ fn onTick(self: *Controls) void {
                 jog_of.fault_said = false;
             },
             .mixer => self.runMachine(.mixer_reopened),
-            .power => {},
+            .erp => {},
         };
     }
     // a mixer setting changed since its frame was taken: written again, one write that the
@@ -653,7 +653,7 @@ pub fn look(self: *Controls) void {
     self.seeLevels();
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
-    const power = &self.links[@backingInt(board.links.Id.power)];
+    const power = &self.links[@backingInt(board.links.Id.erp)];
     // what the driver holds of the outputs call: the frame carried, and the release asked
     const held = if (power.isOpen()) power.outputsState() else null;
     var drawn: Draw.Said = undefined;
@@ -752,7 +752,7 @@ fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
 /// read by its deck (spec/controls.md, "The node's two opens").
 fn useOf(id: board.links.Id) Link.Use {
     return switch (id) {
-        .power, .mixer => .read_write,
+        .erp, .mixer => .read_write,
         .jog_l, .jog_r => .write,
     };
 }
@@ -761,7 +761,7 @@ fn deckOfJog(id: board.links.Id) board.Deck {
     return switch (id) {
         .jog_l => .left,
         .jog_r => .right,
-        .power, .mixer => unreachable,
+        .erp, .mixer => unreachable,
     };
 }
 
@@ -923,7 +923,7 @@ fn ask(self: *Controls, request: loader.Request) void {
 /// The outputs asked open or muted on the power controller's link, and said, with how long
 /// the call took; the owner told whether it was made. Asking again is the owner's.
 fn outputs(self: *Controls, open: bool) void {
-    const power = &self.links[@backingInt(board.links.Id.power)];
+    const power = &self.links[@backingInt(board.links.Id.erp)];
     const began = os.sys.monotonicNs();
     if (power.isOpen() and power.outputs(open)) {
         const now = os.sys.monotonicNs();

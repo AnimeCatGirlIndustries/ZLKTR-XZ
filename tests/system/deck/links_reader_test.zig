@@ -66,7 +66,7 @@ test "what is not a record of the link is counted and said as passed over, one a
     defer for (fds) |fd| {
         _ = linux.close(fd);
     };
-    var reader: Reader = .{ .link = .power };
+    var reader: Reader = .{ .link = .erp };
     // another link's reply, a kind not known, then a reply of this link
     try send(fds[1], 0, 0, 24, 0);
     try send(fds[1], 0, 9, 4, 0);

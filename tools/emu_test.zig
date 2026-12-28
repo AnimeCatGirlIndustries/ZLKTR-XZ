@@ -45,7 +45,7 @@
 //! start's machine writes there, as the recovery's start does, is that start's alone.
 //!
 //! Every start has this program at the far end of each of the deck's microcontroller links
-//! (the run directory's sockets `power`, `mixer`, `jog-l`, `jog-r`), standing in for the
+//! (the run directory's sockets `erp`, `mixer`, `jog-l`, `jog-r`), standing in for the
 //! microcontrollers. The panel's update port has a socket too, which nothing here speaks on:
 //! the deck has no link to it. The power controller's reply says the power switch is on from
 //! the start, and off once what the start is for has been said. The machine's first program
@@ -790,7 +790,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         };
         connected += 1;
     }
-    const power = &far[@backingInt(links.Id.power)];
+    const power = &far[@backingInt(links.Id.erp)];
     try power.reply(&powerReply(.on));
 
     // until what the start is for has been said; then the switch off, and until the power goes
@@ -1402,8 +1402,8 @@ const FarEnd = struct {
 /// The power controller's reply with its switch on or off: the reply at rest, all zeros but
 /// the switch, with its check. The kernel's driver drops a reply whose check fails, which is
 /// why a machine with nobody at this far end reads its switch as unknown.
-fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
-    var bytes: [links.of(.power).read]u8 = @splat(0);
+fn powerReply(level: enum { on, off }) [links.of(.erp).read]u8 {
+    var bytes: [links.of(.erp).read]u8 = @splat(0);
     bytes[links.power_switch_byte] = @intFromBool(level == .on);
     links.stamp(&bytes);
     return bytes;
@@ -1411,8 +1411,8 @@ fn powerReply(level: enum { on, off }) [links.of(.power).read]u8 {
 
 /// The power controller's reply with its switch on and these keys down: a deck's SHIFT (the
 /// left's) and the second key, labelled REC.
-fn powerKeys(down: struct { shift: bool = false, second: bool = false }) [links.of(.power).read]u8 {
-    var bytes: [links.of(.power).read]u8 = @splat(0);
+fn powerKeys(down: struct { shift: bool = false, second: bool = false }) [links.of(.erp).read]u8 {
+    var bytes: [links.of(.erp).read]u8 = @splat(0);
     bytes[links.power_switch_byte] = 1;
     bytes[links.power_shift_bytes[0]] = @intFromBool(down.shift);
     bytes[links.power_second_key_byte] = @intFromBool(down.second);
@@ -3775,13 +3775,13 @@ test "on a link with the driver's counter, a frame was sent whatever the counter
     var whole: [116]u8 = @splat(0);
     var other = whole;
     other[8] = 1;
-    try testing.expect(!wasSent(links.of(.power), &other, &whole));
+    try testing.expect(!wasSent(links.of(.erp), &other, &whole));
     whole[8] = 1;
-    try testing.expect(wasSent(links.of(.power), &other, &whole));
+    try testing.expect(wasSent(links.of(.erp), &other, &whole));
 }
 
 test "a frame was sent when it is one of the whole frames received; the last is what is shown when it was not" {
-    const power = links.of(.power);
+    const power = links.of(.erp);
     const received = [_]u8{ 0, 0, 0, 0, 1, 2, 3, 4, 9, 9 };
     try testing.expect(wasSent(power, &received, &.{ 1, 2, 3, 4 }));
     try testing.expect(wasSent(power, &received, &.{ 0, 0, 0, 0 }));
