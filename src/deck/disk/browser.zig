@@ -356,12 +356,12 @@ pub const Browser = struct {
     fn listed(self: *Browser, bytes: []const u8) core.listing.Error!void {
         var at: usize = 0;
         while (try core.listing.next(bytes, &at)) |stat| {
+            // hidden: a Mac's `._name` files, `.Trashes`, `.zlktr` and the like
+            if (core.listing.hidden(stat.name)) continue;
             if (!files.op.isName(stat.name)) {
                 self.passed_over +|= 1;
                 continue;
             }
-            // hidden: a Mac's `._name` files, `.Trashes`, `.zlktr` and the like
-            if (core.listing.hidden(stat.name)) continue;
             // a name the rule takes is no longer than the window's
             std.debug.assert(self.window.add(stat));
         }
@@ -692,13 +692,15 @@ test "a navigator preserves an outstanding open's borrowed path and volume throu
     try testing.expectEqualStrings("lib", b.next().?.open.path);
 }
 
-test "a name that is no name is passed over and counted, and the folder's others shown; a listing after it counts anew" {
+test "a name that is no name is passed over and counted, a hidden one only passed over, and the folder's others shown; a listing after it counts anew" {
     var b = enteredAt(.{ .drive = .usb_1 });
     try startPage(&b);
-    try giveEntry(&b, "../outside.wav", false);
+    try giveEntry(&b, "out/side.wav", false);
     try giveEntry(&b, "tone.wav", false);
     try giveEntry(&b, "", false);
+    // hidden, a name or not: not counted
     try giveEntry(&b, ".hidden", false);
+    try giveEntry(&b, "../outside.wav", false);
     try testing.expectEqual(@as(u16, 0), b.view.passed_over);
     try endPage(&b);
     try testing.expectEqual(.ready, std.meta.activeTag(b.view.state));

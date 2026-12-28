@@ -690,7 +690,8 @@ pub const browser = struct {
     /// Choices: what is kept of the folder shown (Core's `listing.Window`), 327 KiB. The
     /// names, and the bytes they share: 4,096 names of 64 bytes. A batch is more than the
     /// 327 entries of a one-byte name that fill `load.listing_bytes`, and the slack that
-    /// buffer's bytes, so a buffer is merged once and the text closed up at most once.
+    /// buffer's bytes, so a buffer is merged once, at its end, and at most once more, where
+    /// the text is full and closed up.
     pub const window: @import("zlktr_core").listing.Shape = .{
         .entries = 4096,
         .text = 256 * 1024,
