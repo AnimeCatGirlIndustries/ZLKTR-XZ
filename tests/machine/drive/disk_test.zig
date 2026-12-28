@@ -421,20 +421,25 @@ test "settings changed, then all turned back to their defaults, each kept at a s
     changed.deck[1].brake_ms = 700;
     var running: Running = undefined;
     try running.beginWith(.{ .held = &held });
+    var going = true;
+    defer if (going) running.end();
     far.stickPlug(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .present);
     held.publish(&changed);
     os.sys.signal(running.shared.wake);
     running.end();
+    going = false;
 
     try running.beginWith(.{ .held = &held });
+    going = true;
     try testing.expectEqual(changed, try awaitRead(&running.shared));
     held.publish(&.{});
     os.sys.signal(running.shared.wake);
     running.end();
+    going = false;
 
     try running.beginWith(.{ .held = &held });
-    defer running.end();
+    going = true;
     try testing.expectEqual(Preferences{}, try awaitRead(&running.shared));
 
     far.stickPull(.usb_1);

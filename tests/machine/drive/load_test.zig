@@ -273,6 +273,45 @@ test "a file at 48,000 Hz is converted as it is loaded: its length is in the are
     _ = try bench.awaitState(shared, .usb_2, .absent);
 }
 
+test "a drive ejected with a change owed it while a slow load reads it: the change is saved, and the load is let go unfinished, not waited for" {
+    var held: deck.core.rt.Published(deck.disk.preferences.Preferences) = .{};
+    held.publish(&.{});
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .held = &held });
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left);
+
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try bench.putFile("/run/stick/1/a long tone.wav", makeWav(&file_bytes, 44_100, long_frames));
+    try bench.slowStick(.usb_1, "/run/stick/1/a long tone.wav", 200_000);
+    try bench.loadNamed(shared, .left, 12, .{ .drive = .usb_1 }, "a long tone.wav");
+    const ready = (try awaitLane(shared, left, .ready, 12)).held.ready;
+
+    var changed: deck.disk.preferences.Preferences = .{};
+    changed.deck[1].brake_ms = 700;
+    held.publish(&changed);
+    try ask(shared, .{ .eject = .{ .socket = .usb_1 } });
+    _ = try bench.awaitState(shared, .usb_1, .ejected);
+    _ = try awaitLane(shared, left, .gone, 12);
+    try testing.expect(!resident(running.arena(), ready.loaded, (long_frames - 1) / 4096));
+
+    // in again: the change is on it
+    far.stickSlow(.usb_1, 0, 0);
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+    far.stickPlug(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
+    try bench.takeFile("/run/stick/1/a long tone.wav");
+    try bench.takeFile("/run/stick/1/deck.conf");
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}
+
 test "a track is made from its start whatever its deck's playhead: moved far into a track a slow stick is still giving, the pages before it are made first; the detail rows follow the playhead" {
     var running: bench.Running = undefined;
     try running.begin();

@@ -328,6 +328,11 @@ pub const Keeper = struct {
         self.hurried[@backingInt(socket)] = true;
     }
 
+    /// Whether the stop or an eject waits for what is owed.
+    pub fn pressed(self: *const Keeper) bool {
+        return self.stopping or self.hurried[0] or self.hurried[1];
+    }
+
     /// The drive a write goes to: the one kept on, else the first present.
     fn goesTo(self: *const Keeper, present: [sockets]bool) ?Socket {
         return self.drive orelse for (std.enums.values(Socket)) |socket| {
@@ -733,7 +738,9 @@ test "an eject hurries what is owed: written at once, not after the wait; the dr
     try testing.expect(!k.holds(.usb_2, both));
     try testing.expectEqual(@as(?files.Op, null), k.next(11 * sec, both, none));
     // the other's eject hurries nothing of this one's; its own waits for no load either
+    try testing.expect(!k.pressed());
     k.hurry(.usb_2);
+    try testing.expect(k.pressed());
     try testing.expectEqual(@as(?files.Op, null), k.next(11 * sec, both, none));
     k.hurry(.usb_1);
     const op = k.next(11 * sec, both, .{ true, false }).?;
@@ -750,6 +757,7 @@ test "an eject with nothing owed hurries no later save: the next drive's change 
     k.hurry(.usb_1);
     try testing.expectEqual(@as(?files.Op, null), k.next(2 * sec, usb_1_only, none));
     try testing.expectEqual(@as(?files.Op, null), k.next(3 * sec, none, none));
+    try testing.expect(!k.pressed());
     try noneHaveFiles(&k, 4 * sec, usb_1_only);
     k.heard(&brake(700), 2, 5 * sec);
     try testing.expectEqual(@as(?files.Op, null), k.next(6 * sec, usb_1_only, none));

@@ -371,6 +371,10 @@ fn turn(self: *Disk, all: *Files) !void {
     // goes to whoever asked as any result does
     try all.overdue(os.sys.monotonicNs());
     self.loader.playheads(&self.shared.report, &self.shared.points);
+    // a drive takes one op at a time, and a load asks its next read as the last ends: a save
+    // that the stop or an eject waits for asks first, or a steady load keeps it out
+    const pressed = self.keeper.pressed();
+    if (pressed) try self.keep(all);
     try self.loader.turn();
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
@@ -388,7 +392,7 @@ fn turn(self: *Disk, all: *Files) !void {
             }
         }
     }
-    try self.keep(all);
+    if (!pressed) try self.keep(all);
     try self.eject(all);
     try self.reach(all);
     try self.browse(all);

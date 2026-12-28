@@ -427,7 +427,8 @@ The stop gives a write `config.preferences.at_stop_within_ms` (3,000): syncs slo
 330 ms each do not fit. A write cut there reads back whole, as it was or as it was to be, and the
 last change may be lost. An eject waits for a write in hand to its end. How long a stick's syncs
 take on the unit, alone and beside a load, is not measured. A drive takes one op at a time, so
-a listing or a load's read may wait behind one of a save's syncs.
+a listing or a load's read may wait behind one of a save's syncs. A save the stop or an eject
+waits for asks before the loads do. A save beside a track played as it is read has no test.
 
 A drive no longer saved to is told in the log alone: nothing on the screen says so yet. A
 write-protected stick is not known to mount: the mounter asks for one it can write and does not
