@@ -171,15 +171,11 @@ closing: [sockets]bool = @splat(false),
 owed: [sockets]?Mounter.Request = @splat(null),
 /// Asked of the helper and not yet answered, a socket each.
 asked: [sockets]bool = @splat(false),
-/// The stick in each socket has had a device overlooked, and the log said so: once a stick.
-overlooked: [sockets]bool = @splat(false),
 /// A device with a name the kernel does not give was met, and the log said so: once.
 nameless_said: bool = false,
-/// Device events were lost and the sockets are still to be looked at afresh: set at the
-/// loss, and kept while the devices there cannot be listed whole.
-look_owed: bool = false,
-/// The last look could not list them, and said so: not said again until one can.
-look_failed: bool = false,
+/// Device events were lost and the sockets are still to be looked at afresh: owed at the
+/// loss, and until a look lists the devices there whole.
+look: volume.Look = .{},
 /// What each drive was last said to be, so that a state is logged when it is come to.
 said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
 /// What each drive was last published to be of its settings' saves.
@@ -355,7 +351,7 @@ fn run(self: *Disk, thread: *Thread) !void {
                 .give_up => {},
             },
         };
-        if (self.look_owed) try self.lookAfresh(&all);
+        if (self.look.owed) try self.lookAfresh(&all);
         try self.taken(&all);
     }
     log.info("stopped", .{});
@@ -691,7 +687,7 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
 
 /// Whether anything is owed that no completion will bring.
 fn owes(self: *const Disk) bool {
-    if (self.browser.waiting() or self.lists_owed or self.plays.waiting() or self.look_owed) return true;
+    if (self.browser.waiting() or self.lists_owed or self.plays.waiting() or self.look.owed) return true;
     // a peer being reached has a deadline no completion marks, and one let go a socket to close
     if (self.peer.state != .idle and self.peer.state != .present) return true;
     for (std.enums.values(Socket)) |socket| {
@@ -748,7 +744,7 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
     if (lost) {
         const times = self.shared.events_lost.fetchAdd(1, .monotonic) + 1;
         log.warn("device events were lost ({d} times): each socket is looked at afresh", .{times});
-        self.look_owed = true;
+        self.look.owed = true;
     }
 }
 
@@ -774,9 +770,7 @@ fn plugOf(socket: Socket) u32 {
 /// read again at the next turn.
 fn lookAfresh(self: *Disk, all: *Files) !void {
     var present = os.uevent.Present.open("/sys/class/block") orelse {
-        if (!self.look_failed) log.err("the block devices there could not be listed: looked at again until they can", .{});
-        self.look_failed = true;
-        return;
+        return self.looked(.unlisted);
     };
     defer present.close();
     var there: [sockets][volume.Drive.there_most]volume.Name = undefined;
@@ -822,10 +816,7 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
             count[s] += 1;
         }
     }
-    if (left_out != 0 and !self.look_failed) log.warn("{d} block devices beside those a look afresh holds were not looked at", .{left_out});
-    self.look_owed = present.cutShort();
-    if (self.look_owed and !self.look_failed) log.err("the block devices there were not all listed: looked at again until they are", .{});
-    self.look_failed = self.look_owed;
+    self.looked(if (present.cutShort()) .cut_short else .{ .whole = left_out });
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
         var events: volume.Drive.Afresh = undefined;
@@ -840,6 +831,15 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
             }
             try self.apply(all, socket, self.drives[s].on(event));
         }
+    }
+}
+
+fn looked(self: *Disk, went: volume.Look.Went) void {
+    switch (self.look.did(went)) {
+        .nothing => {},
+        .unlisted => log.err("the block devices there could not be listed: looked at again until they can", .{}),
+        .cut_short => log.err("the block devices there were not all listed: looked at again until they are", .{}),
+        .left_out => |count| log.warn("{d} block devices beside those a look afresh holds were not looked at", .{count}),
     }
 }
 
@@ -871,16 +871,12 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
             self.closeRoot(socket);
             self.owed[s] = .{ .unmount = .{ .socket = socket, .gone = asked.gone } };
         },
-        .overlook => |device| if (!self.overlooked[s]) {
-            self.overlooked[s] = true;
-            log.warn("USB {d}: {s} is not looked at, and others may not be either: {d} wait already", .{ socket.label(), device.slice(), volume.Drive.waiting_most });
-        },
+        .overlook => |device| log.warn("USB {d}: {s} is not looked at, and others may not be either: {d} wait already", .{ socket.label(), device.slice(), volume.Drive.waiting_most }),
     };
     const state = &self.drives[s].state;
     self.say(socket);
     if (self.said[s] == std.meta.activeTag(state.*)) return;
     self.said[s] = std.meta.activeTag(state.*);
-    if (state.* == .absent) self.overlooked[s] = false;
     switch (state.*) {
         .present => |device| log.info("USB {d}: {s} is present", .{ socket.label(), device.slice() }),
         .refused => |refused| log.info("USB {d}: {s} is not a drive ({t})", .{ socket.label(), refused.name.slice(), refused.why }),

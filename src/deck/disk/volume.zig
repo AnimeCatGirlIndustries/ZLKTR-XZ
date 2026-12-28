@@ -128,7 +128,8 @@ pub const Effect = union(enum) {
     /// Unmount it (`unmounted`). `gone`: its stick has been pulled, so it may be detached if
     /// it will not unmount.
     unmount: struct { gone: bool },
-    /// It came with no room to wait: it is not looked at unless it is said again.
+    /// It came with no room to wait: it is not looked at unless it is said again. The first
+    /// such of a stick alone.
     overlook: Name,
 };
 
@@ -156,6 +157,8 @@ pub const Drive = struct {
     state: State = .absent,
     waiting: [waiting_most]Name = undefined,
     waiting_len: u8 = 0,
+    /// A device of the stick was overlooked, and that was said.
+    overlooked: bool = false,
 
     pub fn on(self: *Drive, event: Event) Effects {
         var effects: Effects = .{};
@@ -169,6 +172,8 @@ pub const Drive = struct {
             .eject => self.letGo(.ejected, &effects),
             .stop => self.letGo(.stopping, &effects),
         }
+        // the stick is gone: the next one's first overlooked is said
+        if (self.state == .absent) self.overlooked = false;
         // a socket with nothing in hand takes the next device that was waiting
         if (self.state == .absent or self.state == .refused) {
             if (self.next()) |name| {
@@ -400,7 +405,11 @@ pub const Drive = struct {
             have.* = name;
             return;
         };
-        if (self.waiting_len == waiting_most) return effects.add(.{ .overlook = name });
+        if (self.waiting_len == waiting_most) {
+            if (!self.overlooked) effects.add(.{ .overlook = name });
+            self.overlooked = true;
+            return;
+        }
         self.waiting[self.waiting_len] = name;
         self.waiting_len += 1;
     }
@@ -421,6 +430,37 @@ pub const Drive = struct {
         std.mem.copyForwards(Name, self.waiting[0 .. self.waiting_len - 1], self.waiting[1..self.waiting_len]);
         self.waiting_len -= 1;
         return first;
+    }
+};
+
+/// The looks at every socket that lost events ask for: whether one is owed, and what of each
+/// is worth a line. One that fails is made again at the next turn, so it is said once and not
+/// again until one was whole.
+pub const Look = struct {
+    owed: bool = false,
+    failed: bool = false,
+
+    pub const Went = union(enum) {
+        /// The kernel would not list the block devices.
+        unlisted,
+        /// It listed some of them.
+        cut_short,
+        /// It listed them all; so many had no room in the look.
+        whole: u32,
+    };
+
+    pub const Said = union(enum) { nothing, unlisted, cut_short, left_out: u32 };
+
+    pub fn did(self: *Look, went: Went) Said {
+        const before = self.failed;
+        self.failed = went != .whole;
+        self.owed = self.failed;
+        return switch (went) {
+            .unlisted => if (before) .nothing else .unlisted,
+            .cut_short => if (before) .nothing else .cut_short,
+            // one cut short is made again, and tells then
+            .whole => |left_out| if (left_out == 0) .nothing else .{ .left_out = left_out },
+        };
     }
 };
 
@@ -729,7 +769,7 @@ test "a stick that would not unmount, four devices waiting: a fifth is overlooke
     try expectEffects(&.{.{ .check = waits[0] }}, d.on(.{ .unmounted = true }));
 }
 
-test "events lost: as many devices as a look is given are all told, and those with no room to wait are each said" {
+test "events lost: as many devices as a look is given are all told, and the first with no room to wait is said" {
     var d: Drive = .{};
     var there: [Drive.there_most]Name = undefined;
     var text: [8]u8 = undefined;
@@ -740,7 +780,48 @@ test "events lost: as many devices as a look is given are all told, and those wi
     // one in hand, four waiting
     try expectEffects(&.{.{ .check = there[0] }}, d.on(told[0]));
     for (told[1..Drive.known_most]) |event| try expectEffects(&.{}, d.on(event));
-    for (told[Drive.known_most..], there[Drive.known_most..]) |event, name| try expectEffects(&.{.{ .overlook = name }}, d.on(event));
+    // the first without room is said, and no other of the stick
+    try expectEffects(&.{.{ .overlook = there[Drive.known_most] }}, d.on(told[Drive.known_most]));
+    for (told[Drive.known_most + 1 ..]) |event| try expectEffects(&.{}, d.on(event));
+}
+
+test "a device overlooked is said once a stick: again for the next, though its first device waited while the one before was let go" {
+    const waits = [_]Name{ Name.of("sdb").?, sdb1, Name.of("sdb2").?, Name.of("sdb3").? };
+    const fifth = Name.of("sdb4").?;
+    const sixth = Name.of("sdb5").?;
+    var d: Drive = .{};
+    _ = d.on(.{ .added = sda1 });
+    for (waits) |name| try expectEffects(&.{}, d.on(.{ .added = name }));
+    try expectEffects(&.{.{ .overlook = fifth }}, d.on(.{ .added = fifth }));
+    try expectEffects(&.{}, d.on(.{ .added = sixth }));
+    // mounted and pulled, the next one's devices heard before it is let go
+    _ = d.on(.{ .checked = .{ .name = sda1, .holds = .exfat } });
+    _ = d.on(.{ .mounted = true });
+    _ = d.on(.{ .removed = sda1 });
+    for (waits) |name| try expectEffects(&.{}, d.on(.{ .added = name }));
+    _ = d.on(.quiet);
+    try expectEffects(&.{.{ .check = waits[0] }}, d.on(.{ .unmounted = true }));
+    // one has been taken from those waiting: room for one more, and none for the next
+    try expectEffects(&.{}, d.on(.{ .added = fifth }));
+    try expectEffects(&.{.{ .overlook = sixth }}, d.on(.{ .added = sixth }));
+}
+
+test "a look that failed is said once and owed until one is whole; what a whole one left out is said then" {
+    var look: Look = .{};
+    try testing.expect(!look.owed);
+    look.owed = true;
+    try testing.expectEqual(Look.Said.unlisted, look.did(.unlisted));
+    try testing.expectEqual(Look.Said.nothing, look.did(.unlisted));
+    try testing.expectEqual(Look.Said.nothing, look.did(.cut_short));
+    try testing.expect(look.owed);
+    // the first whole one after a failure tells what it left out
+    try testing.expectEqual(Look.Said{ .left_out = 3 }, look.did(.{ .whole = 3 }));
+    try testing.expect(!look.owed);
+    // and a failure after it is a new one
+    try testing.expectEqual(Look.Said.cut_short, look.did(.cut_short));
+    try testing.expect(look.owed);
+    try testing.expectEqual(Look.Said.nothing, look.did(.{ .whole = 0 }));
+    try testing.expect(!look.owed);
 }
 
 test "events lost: a mounted stick pulled unseen and another plugged is let go, and the other waits its turn" {
