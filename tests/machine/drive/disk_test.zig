@@ -460,6 +460,45 @@ test "settings changed just before the stop are written at the stop, the wait no
     far.stickClean(.usb_1);
 }
 
+test "while a slow save holds the stop, a drive still present is a row that is leaving and cannot be entered" {
+    const events = try os.uevent.open(null);
+    defer os.sys.close(events);
+    var held: deck.core.rt.Published(Preferences) = .{};
+    held.publish(&.{});
+    var running: Running = undefined;
+    try running.beginWith(.{ .held = &held });
+    var going = true;
+    defer if (going) running.end();
+    const shared = &running.shared;
+    const name = try bench.plugged(events, .usb_1);
+    _ = try awaitState(shared, .usb_1, .present);
+    const row = deck.disk.browser.rowOf(.{ .drive = .usb_1 });
+    var view = try bench.awaitPage(shared, null);
+    while (view.rows[row].what.drive != .present) view = try bench.awaitPage(shared, view.generation);
+
+    // a sector a second, for a save of nine syncs: it outlasts what is looked at below
+    far.stickSlow(.usb_1, 0, 512);
+    errdefer far.stickSlow(.usb_1, 0, 0);
+    try far.caughtUp();
+    var changed: Preferences = .{};
+    changed.deck[0].start_ms = 1300;
+    held.publish(&changed);
+    running.disk.thread.askToStop();
+    os.sys.signal(shared.wake);
+    view = try bench.awaitPage(shared, view.generation);
+    // looked at after the page: the drive had not been let go when the page was made
+    try testing.expectEqual(State.present, std.meta.activeTag(said(shared, .usb_1).?));
+    try testing.expectEqual(deck.core.browser.Standing.leaving, view.rows[row].what.drive);
+    try testing.expect(!view.rows[row].opens());
+
+    far.stickSlow(.usb_1, 0, 0);
+    running.end();
+    going = false;
+    try testing.expect(!mountedAt("/run/stick/1"));
+    try bench.pulled(events, .usb_1, &name);
+    far.stickClean(.usb_1);
+}
+
 test "settings changed, then all turned back to their defaults, each kept at a stop: the next start finds the defaults, not the settings before" {
     var held: deck.core.rt.Published(Preferences) = .{};
     held.publish(&.{});
