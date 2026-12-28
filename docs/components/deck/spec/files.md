@@ -144,8 +144,8 @@ cannot start or ends by itself the program ends with status 7. It is the arena's
 | A drive says `check` | opens the device under `/dev` as a `device`, reads 512 bytes, closes, each op within 10 s (`check_within_ns`), and answers what the sector holds |
 | A drive says `mount`, `unmount` | asks the helper and feeds its answer back |
 | A drive says `attach`, `detach` | attaches its root to `Files`; or tells the loader the drive left, then detaches it |
-| It is woken | pops every request: `browse` to the navigator, `load` with its choice resolved by the navigator, `eject` of a present drive marked owed, and the settings' keeper hurried (`Keeper.hurry`: what is owed written now, not after its wait) |
-| An eject is owed | once the keeper holds nothing of that drive (`Keeper.holds`: its read or write in hand, or a write owed going to it), the drive is told `eject`: let go as at a pull, its files closed, unmounted, and `ejected`. A load reading it is let go as at a pull: a track whole in the arena plays on, one still loading is gone |
+| It is woken | pops every request: `browse` to the navigator, `load` with its choice resolved by the navigator, `eject` of a present drive marked owed, and the settings' keeper hurried (`Keeper.hurry`: what is owed that drive written now, with no wait and no load waited for) |
+| An eject is owed | once the keeper holds nothing of that drive (`Keeper.holds`: its read or write in hand, or a write owed going to it; not a cut save, which its next mount finishes), the drive is told `eject`: let go as at a pull, its files closed, unmounted, and `ejected`. A load reading it is let go as at a pull: a track whole in the arena plays on, one still loading is gone |
 | It is asked to stop | writes owed settings, for at most `config.preferences.at_stop_within_ms` (3,000); then tells each drive `stop` and lets the peer go; ends when every drive is at rest or `config.disk.stop_within_ms` (4,000) has passed; stops the helper |
 
 `Disk.Shared`, placed once by the program. Every `rt.Published` is written by the disk
@@ -413,20 +413,25 @@ A value both decks share is one line; one they do not is a line a deck
 | A write fails | its files are let go; not tried again on that drive until the next change. Where a sync failed, not until the drive is mounted anew, at the stop and at an eject too: the kernel lets go of what it could not write, and a later sync may answer well without it. Changes made meanwhile are not kept on that drive; the log says so once |
 | A change while a write is under way | one more write, of the last value, the wait after it |
 | The drive kept on leaves | what is owed goes to the next present drive |
-| The program stops | what is owed is written at once, no wait and no load waited for; nothing more is read |
+| The program stops | what is owed is written at once, and a cut save finished, no wait and no load waited for; nothing more is read |
 
 **Made whole** (zlktr-core's `files.whole`, its drive.md's rule), an op at a time through `Files`,
 each within `config.preferences.op_within_ms` (10,000):
 
 | | Steps |
 |---|---|
-| Write | the bytes into `deck.conf.copy`; an empty `deck.conf.ready`, which says that the copy is whole; `deck.conf` removed, made again and written; `.ready` removed, then the copy. Each file is synced, and the directory before the first of these and after each: nine syncs. A failing op lets the files go |
+| Write | the bytes into `deck.conf.copy`; an empty `deck.conf.ready`, which says that the copy is whole; `deck.conf` removed, made again and written; `.ready` removed, then the copy. The copy and `deck.conf` are synced, and the directory before the first of these and after each: nine syncs. Settings all at their defaults are a file of no bytes. A failing op lets the files go |
 | Read | the copy where it and `.ready` are there, else `deck.conf`. Reading writes nothing. A file read from the copy is a write a pull cut: the bytes read are written again at once, but not while a load reads that drive, which finishes it |
 
 The stop gives a write `config.preferences.at_stop_within_ms` (3,000): syncs slower than about
 330 ms each do not fit. A write cut there reads back whole, as it was or as it was to be, and the
 last change may be lost. An eject waits for a write in hand to its end. How long a stick's syncs
-take on the unit, alone and beside a load, is not measured.
+take on the unit, alone and beside a load, is not measured. A drive takes one op at a time, so
+a listing or a load's read may wait behind one of a save's syncs.
+
+A drive no longer saved to is told in the log alone: nothing on the screen says so yet. A
+write-protected stick is not known to mount: the mounter asks for one it can write and does not
+ask again for reading alone, though the drive's rule has a read-only drive play.
 
 ## Measured on the unit
 
@@ -471,7 +476,7 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned, a session's flushes gone with it | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
-| The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped while the thread is held, with nothing changed, a pull, a plug, and a pull and plug in one hold; `deck.conf` written after the wait and at the stop, and a pull's leavings repaired | `tests/machine/drive/disk_test.zig` |
+| The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped while the thread is held, with nothing changed, a pull, a plug, and a pull and plug in one hold; `deck.conf` written after the wait and at the stop, turned back to the defaults, and a save a pull cut finished | `tests/machine/drive/disk_test.zig` |
 | exFAT under the ring, a file written whole and read back after a pull, a pull under an open file | `tests/machine/drive/stick_test.zig` |
 | A file written whole, cut at every step and read back after each | zlktr-core's `src/files/whole.zig` |
 | The keeper | `disk/preferences.zig` |

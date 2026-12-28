@@ -354,9 +354,10 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
-/// Bytes a second a stick writes in the case below: a sector takes an eighth of a second of
-/// the host's time, and each of a save's nine syncs writes one at least.
-const slow_write = 4096;
+/// Bytes a second a stick writes in the case below while a save is to stay under way: a
+/// sector takes a second of the host's time, and each of a save's nine syncs writes one at
+/// least. An op of eight sectors is still inside its deadline.
+const slow_write = 512;
 
 /// Whether a save of the settings is under way: its copy is there.
 fn saving() bool {
@@ -404,15 +405,24 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     var d: Deck = .{};
     try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
 
-    // a hand's change; the deck set playing once its save is under way
+    d.play();
+    try d.until(playing, "that it was playing");
+
+    // a hand's change, its save the wait after it
     far.stickSlow(.usb_1, 0, slow_write);
     var changed: deck.disk.preferences.Preferences = .{};
     changed.deck[1].brake_ms = 700;
     held.publish(&changed);
     os.sys.signal(shared.wake);
     try awaitSaving(true);
-    d.play();
-    try d.until(playing, "that it was playing");
+    // a tenth of a second heard with no stall while it is written, much less than it takes
+    far.soundTake(.left);
+    try d.cleanRun(clean_frames, .playing);
+    if (!saving()) {
+        std.debug.print("the deck had no tenth of a second without a stall while the save was under way\n", .{});
+        return error.TestUnexpectedResult;
+    }
+    far.soundTone(.left, judged_frames, heard(0));
     // more changes, close together, while it is written
     for ([_]u16{ 800, 900, 1000 }) |ms| {
         changed.deck[1].brake_ms = ms;
@@ -420,26 +430,30 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
         os.sys.signal(shared.wake);
         far.sleepMs(20);
     }
-    far.soundTake(.left);
-    try d.cleanRun(clean_frames, .playing);
-    far.soundTone(.left, judged_frames, heard(0));
     try testing.expect(saving());
+    far.stickSlow(.usb_1, 0, 0);
     try awaitSaving(false);
     d.look();
     try testing.expect(playing(&d.report));
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
     var buf: [256]u8 = undefined;
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
-    // the wait after the last change over: one more, of the last
-    try awaitSaving(true);
-    try awaitSaving(false);
-    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 1000\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
+    // the wait after the last change over: one more, of the last, too short now to be seen
+    const limit = os.sys.monotonicNs() + 3 * patience_ns;
+    while (true) : (far.sleepMs(20)) {
+        switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
+            .whole => |text| if (!saving() and std.mem.eql(u8, text, "deck2.vinyl.brake_ms = 1000\n")) break,
+            else => {},
+        }
+        if (os.sys.monotonicNs() < limit) continue;
+        std.debug.print("the last of the changes was not saved\n", .{});
+        return error.TestUnexpectedResult;
+    }
     left.stop();
     deck_going = false;
     d.look();
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
 
-    far.stickSlow(.usb_1, 0, 0);
     try bench.takeFile("/run/stick/1/a tone to play.wav");
     try bench.takeFile("/run/stick/1/deck.conf");
     far.stickPull(.usb_1);

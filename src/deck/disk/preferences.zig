@@ -209,8 +209,9 @@ pub const Keeper = struct {
     job: ?Job = null,
     /// The program is stopping: what is owed is written now, and nothing more read.
     stopping: bool = false,
-    /// A drive is to be ejected: what is owed is written now, without the wait.
-    hurried: bool = false,
+    /// Each present drive to be ejected: what is owed it is written now, with no wait and no
+    /// load waited for, and a cut save there is left to its next mount.
+    hurried: [sockets]bool = @splat(false),
     /// `next` last held a write back for what no word will end (the wait after a change, or
     /// its drive read for a load), or an op was answered since `next` last looked. The
     /// thread looks again on its tick.
@@ -275,9 +276,11 @@ pub const Keeper = struct {
     /// its being read for a load.
     pub fn next(self: *Keeper, now_ns: u64, present: [sockets]bool, reading: [sockets]bool) ?files.Op {
         self.held_back = false;
-        for (present, &self.looked, &self.unsynced) |there, *looked, *unsynced| {
-            if (!there) looked.* = false;
-            if (!there) unsynced.* = false;
+        for (present, &self.looked, &self.unsynced, &self.hurried) |there, *looked, *unsynced, *hurried| {
+            if (there) continue;
+            looked.* = false;
+            unsynced.* = false;
+            hurried.* = false;
         }
         // the drive kept on, let go: what it holds is no longer known
         if (self.drive) |d| if (!present[@backingInt(d)]) {
@@ -295,25 +298,17 @@ pub const Keeper = struct {
             self.job = .{ .socket = socket, .work = .{ .reading = .init(io.volumeOf(socket), file_name, &self.buffer) } };
             return self.job.?.next();
         };
+        const d = self.goesTo(present) orelse return null;
         const owes = self.owed();
-        if (!owes and self.cut == null) return null;
-        if (owes and !self.stopping and !self.hurried and now_ns < self.changed_ns + wait_ns) {
-            self.held_back = true;
-            return null;
-        }
-        // a drive with no file: the first present
-        const d = self.drive orelse first: {
-            const socket = for (std.enums.values(Socket)) |socket| {
-                if (present[@backingInt(socket)]) break socket;
-            } else return null;
-            self.drive = socket;
-            break :first socket;
-        };
+        const hurried = self.hurried[@backingInt(d)];
+        if (!owes and (self.cut == null or hurried)) return null;
         if (self.barred(d)) return null;
-        if (!self.stopping and reading[@backingInt(d)]) {
+        const waits = owes and now_ns < self.changed_ns + wait_ns;
+        if (!self.stopping and !hurried and (waits or reading[@backingInt(d)])) {
             self.held_back = true;
             return null;
         }
+        self.drive = d;
         const values = self.held.values();
         const defaults: Table.Values = .defaults();
         // the table's lines, a deck each at most, are far under the file's most
@@ -328,20 +323,24 @@ pub const Keeper = struct {
         self.stopping = true;
     }
 
-    /// A drive is to be ejected: what is owed is written at once, not after the wait.
-    pub fn hurry(self: *Keeper) void {
-        self.hurried = true;
+    /// A present drive is to be ejected: what is owed it is written at once.
+    pub fn hurry(self: *Keeper, socket: Socket) void {
+        self.hurried[@backingInt(socket)] = true;
+    }
+
+    /// The drive a write goes to: the one kept on, else the first present.
+    fn goesTo(self: *const Keeper, present: [sockets]bool) ?Socket {
+        return self.drive orelse for (std.enums.values(Socket)) |socket| {
+            if (present[@backingInt(socket)]) break socket;
+        } else null;
     }
 
     /// Whether a socket's drive has the keeper's read or write in hand, or is the drive a
-    /// write owed now goes to: an eject of it waits for that.
+    /// write owed now goes to: an eject of it waits for that. Not for a cut save, whose copy
+    /// is whole and read again at the next mount.
     pub fn holds(self: *const Keeper, socket: Socket, present: [sockets]bool) bool {
         if (self.job) |j| return j.socket == socket;
-        if ((!self.owed() and self.cut == null) or self.barred(socket)) return false;
-        const d = self.drive orelse for (std.enums.values(Socket)) |s| {
-            if (present[@backingInt(s)]) break s;
-        } else return false;
-        return d == socket;
+        return self.owed() and !self.barred(socket) and self.goesTo(present) == socket;
     }
 
     /// The op `next` named is in flight.
@@ -366,7 +365,6 @@ pub const Keeper = struct {
                 if (result == .failed and w.machine.next().? == .sync) self.unsynced[@backingInt(j.socket)] = true;
                 w.machine.done(result);
                 if (w.machine.next() != null) return null;
-                self.hurried = false;
                 break :ended switch (w.machine.outcome) {
                     .going => unreachable, // a machine with no op left has ended
                     .done => kept: {
@@ -646,7 +644,13 @@ test "a save a pull cut, read from its copy, is finished at once with the bytes 
     const read = try through(&k, op, 1 * sec, usb_1_only, &cutSave);
     try testing.expectEqual(brake(700), read.read.preferences);
     try testing.expectEqual(@as(?files.Op, null), k.next(2 * sec, usb_1_only, .{ true, false }));
-    try testing.expect(k.waiting() and k.holds(.usb_1, usb_1_only));
+    try testing.expect(k.waiting());
+    // an eject does not wait for it, nor begins it
+    try testing.expect(!k.holds(.usb_1, usb_1_only));
+    var ejected = k;
+    ejected.hurry(.usb_1);
+    try testing.expectEqual(@as(?files.Op, null), ejected.next(3 * sec, usb_1_only, none));
+    try testing.expect(!ejected.waiting());
     const write = k.next(3 * sec, usb_1_only, none).?;
     try testing.expectEqualStrings(says, k.job.?.work.writing.machine.bytes);
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&k, write, 3 * sec, usb_1_only, &cutSave));
@@ -728,14 +732,28 @@ test "an eject hurries what is owed: written at once, not after the wait; the dr
     try testing.expect(k.holds(.usb_1, both));
     try testing.expect(!k.holds(.usb_2, both));
     try testing.expectEqual(@as(?files.Op, null), k.next(11 * sec, both, none));
-    k.hurry();
-    const op = k.next(11 * sec, both, none).?;
+    // the other's eject hurries nothing of this one's; its own waits for no load either
+    k.hurry(.usb_2);
+    try testing.expectEqual(@as(?files.Op, null), k.next(11 * sec, both, none));
+    k.hurry(.usb_1);
+    const op = k.next(11 * sec, both, .{ true, false }).?;
     try testing.expect(k.holds(.usb_1, both));
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&k, op, 11 * sec, both, &noFile));
-    // written: nothing is owed, and the next change waits again
+    // written: nothing is owed
     try testing.expect(!k.holds(.usb_1, both));
-    k.heard(&brake(800), 3, 12 * sec);
-    try testing.expectEqual(@as(?files.Op, null), k.next(13 * sec, both, none));
+}
+
+test "an eject with nothing owed hurries no later save: the next drive's change waits" {
+    var k: Keeper = .{};
+    k.heard(&.{}, 1, 0);
+    try noneHaveFiles(&k, 1 * sec, usb_1_only);
+    k.hurry(.usb_1);
+    try testing.expectEqual(@as(?files.Op, null), k.next(2 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?files.Op, null), k.next(3 * sec, none, none));
+    try noneHaveFiles(&k, 4 * sec, usb_1_only);
+    k.heard(&brake(700), 2, 5 * sec);
+    try testing.expectEqual(@as(?files.Op, null), k.next(6 * sec, usb_1_only, none));
+    try testing.expect(k.waiting());
 }
 
 test "a drive's file is read at the start for the controller, and its drive kept on; nothing is written back until a hand changes something" {

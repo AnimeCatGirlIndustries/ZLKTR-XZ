@@ -371,6 +371,22 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
         if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
     }
 
+    // every setting turned back to its default: a file of nothing, not the settings before
+    held.publish(&.{});
+    os.sys.signal(running.shared.wake);
+    const back_by = os.sys.monotonicNs() + (wait_ms + found_within_ms) * std.time.ns_per_ms;
+    while (true) : (far.sleepMs(50)) {
+        switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
+            .whole => |whole| if (whole.len == 0 and !there("deck.conf.copy") and !there("deck.conf.ready")) break,
+            else => {},
+        }
+        if (os.sys.monotonicNs() < back_by) continue;
+        std.debug.print("settings turned back to their defaults were not written\n", .{});
+        return error.TestUnexpectedResult;
+    }
+
+    // the save's last sync may be under way: all of it on the stick before the pull
+    linux.sync();
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);
     far.stickClean(.usb_1);
@@ -461,6 +477,7 @@ test "a stick pulled in the middle of a save: the settings are read from the cop
     var buf: [256]u8 = undefined;
     try testing.expectEqualStrings("deck2.vinyl.locked = on\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
 
+    linux.sync(); // the save's last may be under way
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);
     far.stickClean(.usb_1);

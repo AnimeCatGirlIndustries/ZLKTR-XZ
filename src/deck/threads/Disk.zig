@@ -418,7 +418,7 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
         .eject => |r| if (self.drives[@backingInt(r.socket)].state == .present) {
             self.ejecting[@backingInt(r.socket)] = true;
             // what is owed is written now, not after its wait
-            self.keeper.hurry();
+            self.keeper.hurry(r.socket);
         },
         .played => |r| self.counted(r.deck, r.request),
     }
