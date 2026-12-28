@@ -2,7 +2,7 @@
 """tools/land's checks and their job cap, against a generated origin with stand-ins for `zig`
 and for the umbrella's `tools/wide`: with no umbrella the builds take -j at half the host's
 processors; in an umbrella with a store they run once through `tools/wide` at the figure it
-gives, an area's compile with them and its run after; a build place held ends 75 and a
+gives, an area's compile with them and its run after; a build place not given ends 75 and a
 refusal of `tools/wide` ends 64, each with nothing landed; an area's run in which nothing
 failed and a start was not made ends 75, and one that failed as the build does; a check that fails ends with its
 own status, whatever that is; ZLKTR_HOLDER unset is refused by name before anything is built
@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
     plain = ["zig build fmt", f"zig build -j{HALF}", f"zig build -j{HALF} test"]
     wrapped = ["zig in wide build fmt", "zig in wide build -j3", "zig in wide build -j3 test"]
     REFUSED = "land: the umbrella's tools/wide refused to start the checks (its reason is above): nothing was built or landed"
-    HELD = "land: the build place is held by another wide build: nothing was landed; land again"
+    HELD = "land: the build place was not given (the reason is above): nothing was landed"
 
     # no umbrella: the format's check, then the builds at half the host's processors, an
     # area's run too
@@ -165,7 +165,7 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
     assert calls[1:] == wrapped + ["zig in wide build -j3 test-deck-compile -Dtest-area=deck -Dtest-area=links",
                                    f"{DECK} -j1 -Dtest-area=deck -Dtest-area=links"], calls
 
-    # the build place held by another wide build: 75, nothing built or landed
+    # the build place not given: 75, the reason left to tools/wide, nothing built or landed
     code, out, calls, landed = landing(root / "held", True, WIDE_ENDS="75", **held)
     assert code == 75 and not landed, (code, out)
     assert out.strip().splitlines()[-1] == HELD, out
@@ -211,7 +211,7 @@ with tempfile.TemporaryDirectory(prefix="land checks ") as temp:
 
     # and a landing's: 75, nothing landed, the landing's last line saying so
     ONE, TWO = "Build Summary: 16/18 steps succeeded (1 failed)", "Build Summary: 15/18 steps succeeded (2 failed)"
-    NOT_MADE = "land: nothing failed in the area's run and not all of it was run (above): nothing was landed; land again"
+    NOT_MADE = "land: nothing failed in the area's run and not all of it was run (the reason is above): nothing was landed"
     for name, says, ends in (("refused", f"{NOT_RUN}\n{ONE}", 75), ("a failure", f"links: FAILED (status=1)\n{ONE}", 1),
                              ("another step", f"{NOT_RUN}\n{TWO}", 1)):
         for umbrella in (True, False):
