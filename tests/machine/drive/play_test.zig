@@ -329,7 +329,6 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     far.soundTone(.left, judged_frames, heard(0));
     // the tempo 8% up: 1,080 Hz
     d.tempo(80_000);
-    far.sleepMs(100);
     far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
     try testing.expectEqual(@as(i32, 80_000), d.report.view.tempo);
@@ -337,7 +336,6 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     // PLAY again: paused, silent
     d.play();
     try d.until(stopped, "that it had stopped");
-    far.sleepMs(100);
     far.soundTake(.left);
     try d.cleanRun(clean_frames, .stopped);
     far.soundSilence(.left, judged_frames);

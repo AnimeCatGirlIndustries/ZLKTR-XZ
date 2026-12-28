@@ -1980,6 +1980,9 @@ const Toned = struct {
     /// tone. So what follows a stretch's first broken cycle is not judged, and is not
     /// counted towards what a take was to hold either.
     frames: usize,
+    /// Frames before the first crossing beyond the one cycle a tone going on can take to it:
+    /// 0, or how late the tone came.
+    late: usize,
 };
 
 /// Null when the stretch crosses zero going up fewer than three times: no tone.
@@ -1997,12 +2000,14 @@ fn toneOf(arena: std.mem.Allocator, stretch: []const Heard, channel: u1) !?Toned
     const sorted = try arena.dupe(f64, lengths);
     std.mem.sort(f64, sorted, {}, std.sort.asc(f64));
     const middle = sorted[sorted.len / 2];
+    // a frame more than a cycle, for where the crossing lies between two frames
+    const late: usize = @intFromFloat(@max(0, crossings.items[0] - middle - 1));
     for (lengths, 0..) |length, i| {
         if (@abs(length - middle) <= middle / 100) continue;
         // the tone is one tone up to the crossing this cycle begins at
-        return .{ .cycles = 1 / middle, .frames = @intFromFloat(crossings.items[i]) };
+        return .{ .cycles = 1 / middle, .frames = @intFromFloat(crossings.items[i]), .late = late };
     }
-    return .{ .cycles = 1 / middle, .frames = stretch.len };
+    return .{ .cycles = 1 / middle, .frames = stretch.len, .late = late };
 }
 
 /// Why a take is not what it was to be, or null when it is.
@@ -2035,6 +2040,7 @@ fn judge(arena: std.mem.Allocator, heard: []const Heard, is: Expect) !?[]const u
                     var peak: u32 = 0;
                     for (stretch[0..frames]) |h| peak = @max(peak, @abs(if (channel == 0) h.left else h.right));
                     const tone_of = t orelse return try std.fmt.allocPrint(arena, "the {d} frames from frame {d} hold no tone on the {s} channel (greatest sample {d})", .{ frames, stretch[0].frame, name, peak });
+                    if (tone_of.late != 0) return try std.fmt.allocPrint(arena, "the tone on the {s} channel came {d} frames late in the {d} frames from frame {d}", .{ name, tone_of.late, stretch.len, stretch[0].frame });
                     const millihertz = tone_of.cycles * sound_rate * 1000;
                     if (@abs(millihertz - @as(f64, @floatFromInt(tone.millihertz))) > @as(f64, @floatFromInt(tone.within))) return try std.fmt.allocPrint(arena, "the {d} frames from frame {d} are a tone of {d:.1} Hz on the {s} channel", .{ frames, stretch[0].frame, millihertz / 1000, name });
                     if (peak < tone.low or peak > tone.high) return try std.fmt.allocPrint(arena, "the {d} frames from frame {d} have a greatest sample of {d} on the {s} channel", .{ frames, stretch[0].frame, peak, name });
@@ -2310,16 +2316,20 @@ const Sound = struct {
         defer s.lock.unlock(s.io);
         var lines: std.ArrayList([]const u8) = .empty;
         const fell_behind = if (s.dropped == 0) "" else try std.fmt.allocPrint(arena, "; this program fell behind the far end, which dropped {d} records", .{s.dropped});
+        // each link's takes are told apart by their number, in the order the console has them
+        var begun: [2]u32 = .{ 0, 0 };
         for (s.takes.items) |take| {
             const n = @as(u8, take.link) + 1;
+            begun[take.link] += 1;
+            const nth = begun[take.link];
             const is = take.is orelse {
-                try lines.append(arena, try std.fmt.allocPrint(arena, "a take of the sound path's link {d} was begun and never said what it was to be", .{n}));
+                try lines.append(arena, try std.fmt.allocPrint(arena, "take {d} of the sound path's link {d} was begun and never said what it was to be", .{ nth, n }));
                 continue;
             };
             const why = try judge(arena, take.heard.items, is) orelse continue;
             try lines.append(arena, switch (is) {
-                .silence => |silence| try std.fmt.allocPrint(arena, "a take of the sound path's link {d} was to be at least {d} frames of silence: {s}{s}", .{ n, silence.frames, why, fell_behind }),
-                .tone => |tone| try std.fmt.allocPrint(arena, "a take of the sound path's link {d} was to be at least {d} frames of a tone within {d}.{d:0>3} Hz of {d}.{d:0>3} Hz, its greatest sample from {d} to {d}: {s}{s}", .{ n, tone.frames, tone.within / 1000, tone.within % 1000, tone.millihertz / 1000, tone.millihertz % 1000, tone.low, tone.high, why, fell_behind }),
+                .silence => |silence| try std.fmt.allocPrint(arena, "take {d} of the sound path's link {d} was to be at least {d} frames of silence: {s}{s}", .{ nth, n, silence.frames, why, fell_behind }),
+                .tone => |tone| try std.fmt.allocPrint(arena, "take {d} of the sound path's link {d} was to be at least {d} frames of a tone within {d}.{d:0>3} Hz of {d}.{d:0>3} Hz, its greatest sample from {d} to {d}: {s}{s}", .{ nth, n, tone.frames, tone.within / 1000, tone.within % 1000, tone.millihertz / 1000, tone.millihertz % 1000, tone.low, tone.high, why, fell_behind }),
             });
         }
         return lines.items;
@@ -3448,6 +3458,33 @@ test "an underrun breaks a take into stretches, each judged alone; a take with t
     try testing.expectEqualStrings("it held 7000 frames of one tone going on, in stretches of at least 1024 (7500 frames in 3 stretches in all)", (try judge(arena, heard, is)).?);
     // nothing sent at all
     try testing.expectEqualStrings("it held 0 frames of one tone going on, in stretches of at least 1024 (0 frames in 0 stretches in all)", (try judge(arena, &.{}, is)).?);
+}
+
+test "a take begun before the link carries what it is to be is no tone: the break of a jump at its start, silence before a tone that comes late, silence alone" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const is: Expect = .{ .tone = .{ .frames = 2205, .millihertz = 1_000_000, .within = 500, .low = 1_900_000, .high = 2_100_000 } };
+    // 200 frames of the tone, then the same tone from another place, half a cycle on
+    const before = try toneHeard(arena, 10_000, 200, 1000.0 / 44_100.0, 2_000_000);
+    const from = try toneHeard(arena, 0, 17_500, 1000.0 / 44_100.0, 2_000_000);
+    for (from[22..], 10_200..) |*h, frame| h.frame = frame;
+    const jumped = try std.mem.concat(arena, Heard, &.{ before, from[22..] });
+    try testing.expectEqualStrings("it held 0 frames of one tone going on, in stretches of at least 1024 (17678 frames in 1 stretches in all)", (try judge(arena, jumped, is)).?);
+    // the same take begun after the jump is the tone
+    try testing.expectEqual(@as(?[]const u8, null), try judge(arena, jumped[200..], is));
+    // a tenth of a second of silence, then the tone; and silence alone
+    const late = try toneHeard(arena, 10_000, 17_640, 1000.0 / 44_100.0, 2_000_000);
+    for (late[0..4410]) |*h| {
+        h.left = 0;
+        h.right = 0;
+    }
+    try testing.expect(std.mem.startsWith(u8, (try judge(arena, late, is)).?, "the tone on the left channel came 4"));
+    for (late) |*h| {
+        h.left = 0;
+        h.right = 0;
+    }
+    try testing.expectEqualStrings("the 17640 frames from frame 10000 hold no tone on the left channel (greatest sample 0)", (try judge(arena, late, is)).?);
 }
 
 test "what the card plays once the machine has stood still is not judged: a stretch is the tone as far as its first broken cycle" {

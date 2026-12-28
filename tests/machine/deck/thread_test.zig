@@ -314,7 +314,6 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     far.soundTone(.left, judged_frames, heard(0));
     // the tempo 8% up: 1,080 Hz
     run.tempo(80_000);
-    far.sleepMs(100);
     far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
     try testing.expectEqual(engine.deck.stepOf(80_000), run.report.step);
@@ -322,7 +321,6 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     far.soundTone(.left, judged_frames, heard(80_000));
     // 8% down: 920 Hz
     run.tempo(-80_000);
-    far.sleepMs(100);
     far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
     far.soundTone(.left, judged_frames, heard(-80_000));
@@ -330,7 +328,6 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     run.play();
     try run.until(stopped, "that it had stopped");
     const paused_at = run.report.view.at;
-    far.sleepMs(100);
     far.soundTake(.left);
     try run.cleanRun(clean_frames, .stopped);
     try testing.expectEqual(paused_at, run.report.view.at);

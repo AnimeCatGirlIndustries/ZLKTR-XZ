@@ -91,9 +91,17 @@ pub fn soundClock(deck: board.Deck, to: enum { run, stop }) void {
 /// where the far end's clock is when it does.
 const take_settle_ms = 300;
 
+/// How long after a deck says it plays, jumped or changed its tempo its link has carried the
+/// last of what was before, on the machine's clock: a deck says what it writes, which waits
+/// behind what the device's buffer holds, 6 ms. Far more than that, for a start's ramp and a
+/// stream begun again.
+const link_has_it_ms = 100;
+
 /// What a deck's sound link is sent from here on is a take, until the line that says what
-/// it was to be.
+/// it was to be. Said only once the link carries what the deck now says it plays: a take is
+/// judged up to its first broken cycle, so one that began before a jump holds nothing.
 pub fn soundTake(deck: board.Deck) void {
+    sleepMs(link_has_it_ms);
     say("sound take {d}", .{soundLink(deck)});
     sleepMs(take_settle_ms);
 }
