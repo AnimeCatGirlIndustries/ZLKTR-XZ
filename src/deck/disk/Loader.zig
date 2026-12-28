@@ -23,6 +23,7 @@ const os = @import("os");
 const board = @import("board");
 const core = @import("zlktr_core");
 const rt = core.rt;
+const form = core.audio.form;
 const config = @import("config");
 const files = @import("../files/root.zig");
 const arena_module = @import("../arena/root.zig");
@@ -110,9 +111,11 @@ const Lane = struct {
     /// page's resume point noted, once `indexed`.
     streamed: bool = false,
     indexed: bool = false,
-    /// What a streamed track's refills read again: its header, its path on its source, and
-    /// the peer's count of comings and goings when it was chosen.
+    /// What a streamed track's refills read again: its header, its mark when its file is in
+    /// the page form, its path on its source, and the peer's count of comings and goings
+    /// when it was chosen.
     held_info: core.audio.Header = undefined,
+    held_mark: ?form.Mark = null,
     held_path: [config.browser.path_bytes:0]u8 = undefined,
     held_path_len: u16 = 0,
     held_peer_epoch: u32 = 0,
@@ -194,6 +197,8 @@ const Load = struct {
     failures: u8 = 0,
     /// Its header, once parsed: the lane is committed from then.
     info: ?core.audio.Header = null,
+    /// Its mark, when its file is in the arena's page form already: its pages are its bytes.
+    mark: ?form.Mark = null,
     /// No page can be made until more of the file arrives.
     stalled: bool = false,
     /// The next page of the track to make, and the page it stops before: the track's end for
@@ -206,8 +211,8 @@ const Load = struct {
     find: ?core.audio.picture.Find = null,
     /// The file's tags, while the track's marks are still looked for in them.
     marks: ?Tags = null,
-    /// The page being made, a block at a time across turns: its plan, its frames and its
-    /// page of the arena.
+    /// The page being made: where it is made from and its page of the arena. A converted one
+    /// is made a block at a time across turns.
     making: ?Making = null,
     /// What the load's work on the disk thread took, for the log.
     spent: Spent = .{},
@@ -220,17 +225,22 @@ const Tags = struct {
     place: ?core.tags.Place = null,
 };
 
-/// A page of the load being made: what `Convert.needs` gave for it, the frames it named (held
-/// by the decoding, untouched until the page is made), its page of the arena, and its next
-/// block to make.
+/// A page of the load being made: what it is made from, and its page of the arena.
 const Making = struct {
     page: u32,
-    named: core.audio.convert.Frames,
-    source: []const [2]i32,
+    from: From,
     /// Null for a page a streamed track's first pass makes past the share: made in the
     /// loader's own page, for the overview and the rows, and not kept.
     ticket: ?arena_module.Ticket,
-    block: u32 = 0,
+
+    const From = union(enum) {
+        /// A page-form file's: the window's bytes of its frames, the page's own words. It is
+        /// made in the turn it is begun.
+        stored: []const u8,
+        /// Any other's: what `Convert.needs` gave for the page, the frames it named (held by
+        /// the decoding, untouched until the page is made), and its next block to make.
+        converted: struct { named: core.audio.convert.Frames, source: []const [2]i32, block: u32 = 0 },
+    };
 };
 
 /// Time a load's work took on the disk thread, by its part: what the log says of where a
@@ -241,7 +251,7 @@ const Spent = struct {
     /// The longest one frame of a compressed file took to decode, the least that cannot be
     /// divided.
     decode_frame_most_ns: u64 = 0,
-    /// Its pages made of them: stored, or converted.
+    /// Its pages made: of them, or stored as they came.
     convert_ns: u64 = 0,
     /// Its pages read back and taken into the overview and the rows.
     waveform_ns: u64 = 0,
@@ -664,11 +674,15 @@ fn readMarks(self: *Loader, l: u8) void {
         .none => return self.showMarks(l),
         .wait => return if (load.read_end) self.showMarks(l),
     };
-    const said = core.model.marks.read(arrived, tags.place.?, info.rate(), info.frames(), &self.marks_room, &self.marks_read) catch {
+    // the tags are the source's, so a converted file's are read at its source's rate, as
+    // they are from the source itself
+    const file_rate = if (load.mark) |form_mark| form_mark.source_rate else info.rate();
+    const file_frames = if (load.mark) |form_mark| form_mark.source_frames else info.frames();
+    const said = core.model.marks.read(arrived, tags.place.?, file_rate, file_frames, &self.marks_room, &self.marks_read) catch {
         // the tags' bytes have not all arrived: read again when more have
         return if (load.read_end) self.showMarks(l);
     };
-    const left_out = said.left_out + self.marks_read.at(info.rate(), config.arena.rate, lane.frames, &self.marks_out.marks);
+    const left_out = said.left_out + self.marks_read.at(file_rate, config.arena.rate, lane.frames, &self.marks_out.marks);
     const points = &self.marks_out.marks.points;
     var hot: u8 = 0;
     var loops: u8 = 0;
@@ -697,6 +711,29 @@ fn window(self: *const Loader, load: *const Load) core.audio.decoding.Window {
     return .{ .bytes = self.region[0..@intCast(load.arrived - load.base)], .base = load.base, .file_bytes = load.file_bytes, .read_end = load.read_end };
 }
 
+/// The mark of the load's file when it is in the arena's page form and the mark is true of
+/// it; null for any other file. `later` when the bytes that say have not arrived.
+fn formOf(self: *const Loader, load: *const Load) union(enum) { is: ?form.Mark, later, refused: core.Refusal } {
+    comptime {
+        // the words of the form are the arena's
+        std.debug.assert(core.constants.audio_form.rate_hz == config.arena.rate);
+        std.debug.assert(form.frame_bytes == arena_module.sample.frame_bytes);
+        // what lies before its audio is in the window whole
+        std.debug.assert(form.head_bytes + core.constants.audio_form.tags_bytes_max + 32 <= config.load.window_bytes);
+    }
+    const arrived = self.window(load).bytes;
+    if (arrived.len < form.head_bytes) return if (load.read_end) .{ .is = null } else .later;
+    const form_mark = (form.markOf(arrived[0..form.head_bytes]) catch |e| return .{ .refused = switch (e) {
+        error.UnknownLayout => .unsupported_encoding,
+        error.BadMark => .incomplete,
+    } }) orelse return .{ .is = null };
+    // a file cut short, or still being written, is not what its mark says
+    if (form_mark.fileBytes() != load.file_bytes) return .{ .refused = .incomplete };
+    const at: usize = @intCast(form_mark.dataHeadAt());
+    if (arrived.len < at + 8) return if (load.read_end) .{ .refused = .incomplete } else .later;
+    return if (form_mark.isDataHead(arrived[at..][0..8])) .{ .is = form_mark } else .{ .refused = .incomplete };
+}
+
 /// Run the header's parser over what has arrived of the file.
 fn parse(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
@@ -704,6 +741,11 @@ fn parse(self: *Loader, l: u8) void {
     // the window still starts at the file's start: nothing is moved before the header is
     // known
     std.debug.assert(load.base == 0);
+    const form_mark = switch (self.formOf(load)) {
+        .is => |is| is,
+        .later => return,
+        .refused => |why| return self.refuse(l, why),
+    };
     const info = core.audio.parse(self.window(load)) catch |e| {
         // the parser wanted bytes that have not arrived: it is run again when more have,
         // unless the window is full of what is before the audio
@@ -714,6 +756,9 @@ fn parse(self: *Loader, l: u8) void {
         }
         return self.refuse(l, core.audio.refusal(e));
     };
+    // the picture and the marks are looked for by the header, the pages by the mark: a file
+    // whose two name different audio is refused
+    if (form_mark) |m| if (info.audioOffset() != m.audio_offset or info.frames() != m.frames) return self.refuse(l, .incomplete);
     if (!takes(info.rate())) return self.refuse(l, .unsupported_rate);
     // a file longer than the conversion counts is refused by name
     if (!Convert.fits(info.rate(), info.frames())) return self.refuse(l, .too_long);
@@ -736,6 +781,7 @@ fn parse(self: *Loader, l: u8) void {
         .out_of_memory, .below_use => return self.refuse(l, .out_of_memory),
     }
     load.info = info;
+    load.mark = form_mark;
     load.next_page = 0;
     load.end_page = pages;
     load.find = .of(info);
@@ -761,6 +807,7 @@ fn parse(self: *Loader, l: u8) void {
     lane.held_version = lane.version;
     lane.held_file_bytes = lane.file_bytes;
     lane.held_info = info;
+    lane.held_mark = form_mark;
     @memcpy(lane.held_path[0 .. lane.path_len + 1], lane.path[0 .. lane.path_len + 1]);
     lane.held_path_len = lane.path_len;
     lane.held_peer_epoch = if (lane.chosen) |c| c.peer_epoch else self.peer_epoch;
@@ -810,35 +857,7 @@ fn makePages(self: *Loader, until: u64) void {
                 return;
             }
             const p = load.next_page;
-            // the page's plan, worked once
-            const named = Convert.needs(p, info.rate(), info.frames());
-            const began = os.sys.monotonicNs();
-            // a compressed file's frames are decoded one a call, the clock looked at between:
-            // the turn ends at `until` with the page's frames still wanted, to go on at the next
-            var frame_began = began;
-            const supplied = while (true) {
-                const decoded = self.decoding.frames_decoded;
-                const supply = self.decoding.frames(info, self.window(load), named, 1);
-                const now = os.sys.monotonicNs();
-                if (self.decoding.frames_decoded != decoded) load.spent.decode_frame_most_ns = @max(load.spent.decode_frame_most_ns, now - frame_began);
-                if (supply != .later or now >= until) break supply;
-                frame_began = now;
-            };
-            load.spent.decode_ns += os.sys.monotonicNs() - began;
-            const source = switch (supplied) {
-                .ready => |frames| frames,
-                .wait => {
-                    load.stalled = true;
-                    return;
-                },
-                .later => return,
-                .lost => {
-                    if (self.decoding.failed) |failed| log.warn("lane {d}: the frame at byte {d} does not decode ({t}): nothing more of the file is read", .{ l, failed.at, failed.why });
-                    return self.lost(l);
-                },
-            };
-            // the first pass notes where each page's frames can be had again
-            if (!load.refill) self.points[l][p] = self.decoding.noted orelse from_start;
+            const from = (if (load.mark) |form_mark| self.storedPage(load, form_mark, p) else self.convertedPage(load, info, p, until)) orelse return;
             // a streamed track's first pass keeps the share; a page past it is made for the
             // overview and the rows alone
             const kept = load.refill or p < Arena.share;
@@ -859,7 +878,7 @@ fn makePages(self: *Loader, until: u64) void {
                     return;
                 },
             };
-            load.making = .{ .page = p, .named = named, .source = source, .ticket = ticket };
+            load.making = .{ .page = p, .from = from, .ticket = ticket };
         }
         const making = &load.making.?;
         const kept_page: ?[]u8 = if (making.ticket) |ticket| self.arena.bytes(ticket) else &self.scratch;
@@ -868,19 +887,25 @@ fn makePages(self: *Loader, until: u64) void {
             return;
         };
         var began = os.sys.monotonicNs();
-        while (making.block < blocks) {
-            Convert.make(making.page, making.block, making.source, making.named, info.rate(), info.frames(), &self.made);
-            // the block's frames to the page's 24 bits; what is beyond full scale held, counted
-            const from = if (blocks == 1) 0 else making.block * core.audio.convert.block;
-            const to = if (blocks == 1) page_frames else from + core.audio.convert.block;
-            load.clipped +|= arena_module.sample.putFloats(page, from, self.made[from..to]);
-            making.block += 1;
-            if (making.block == blocks) break;
-            const now = os.sys.monotonicNs();
-            if (now >= until) {
-                load.spent.convert_ns += now - began;
-                return;
-            }
+        switch (making.from) {
+            .stored => |bytes| {
+                @memcpy(page[0..bytes.len], bytes);
+                @memset(page[bytes.len..], 0);
+            },
+            .converted => |*from| while (from.block < blocks) {
+                Convert.make(making.page, from.block, from.source, from.named, info.rate(), info.frames(), &self.made);
+                // the block's frames to the page's 24 bits; what is beyond full scale held, counted
+                const first = if (blocks == 1) 0 else from.block * core.audio.convert.block;
+                const end = if (blocks == 1) page_frames else first + core.audio.convert.block;
+                load.clipped +|= arena_module.sample.putFloats(page, first, self.made[first..end]);
+                from.block += 1;
+                if (from.block == blocks) break;
+                const now = os.sys.monotonicNs();
+                if (now >= until) {
+                    load.spent.convert_ns += now - began;
+                    return;
+                }
+            },
         }
         const p = making.page;
         const ticket = making.ticket;
@@ -911,7 +936,7 @@ fn makePages(self: *Loader, until: u64) void {
             // a streamed track's resume points are all noted: its refills may begin
             if (lane.streamed) lane.indexed = true;
             const ms = @max((now - lane.asked_ns) / std.time.ns_per_ms, 1);
-            log.info("lane {d}: the whole track {s} {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, if (lane.streamed) "passed, its share resident," else "resident", ms, load.arrived, load.arrived / ms });
+            log.info("lane {d}: the whole track, {s}, {s} {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, if (load.mark != null) "stored as it came" else "decoded", if (lane.streamed) "passed, its share resident," else "resident", ms, load.arrived, load.arrived / ms });
             const spent = load.spent;
             log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.decode_frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
             const clipped = load.clipped +| self.decoding.clipped;
@@ -921,6 +946,58 @@ fn makePages(self: *Loader, until: u64) void {
         }
         if (now >= until) return;
     }
+}
+
+/// Where a page's first frame is in a page-form file.
+fn storedAt(form_mark: form.Mark, page: u32) u64 {
+    return form_mark.audio_offset + @as(u64, page) * Arena.page_bytes;
+}
+
+/// A page of a page-form file: its frames' bytes, from the window, the track's frames alone
+/// for its last. Null when they have not all arrived; when no more will, the lane is `lost`,
+/// and what arrived of the page is not made into a page with silence after it.
+fn storedPage(self: *Loader, load: *Load, form_mark: form.Mark, page: u32) ?Making.From {
+    const at = storedAt(form_mark, page);
+    const end = @min(at + Arena.page_bytes, form_mark.audio_offset + form_mark.audioBytes());
+    if (load.arrived >= end) return .{ .stored = self.region[@intCast(at - load.base)..@intCast(end - load.base)] };
+    if (load.read_end) self.lost(load.lane) else load.stalled = true;
+    return null;
+}
+
+/// A page of any other file: the frames the conversion names for it, unpacked or decoded.
+/// Null when they are not to be had now: their bytes have not arrived, the turn ended first,
+/// or the file does not give them, and the lane is `lost`.
+fn convertedPage(self: *Loader, load: *Load, info: core.audio.Header, page: u32, until: u64) ?Making.From {
+    const named = Convert.needs(page, info.rate(), info.frames());
+    const began = os.sys.monotonicNs();
+    // a compressed file's frames are decoded one a call, the clock looked at between: the
+    // turn ends at `until` with the page's frames still wanted, to go on at the next
+    var frame_began = began;
+    const supplied = while (true) {
+        const decoded = self.decoding.frames_decoded;
+        const supply = self.decoding.frames(info, self.window(load), named, 1);
+        const now = os.sys.monotonicNs();
+        if (self.decoding.frames_decoded != decoded) load.spent.decode_frame_most_ns = @max(load.spent.decode_frame_most_ns, now - frame_began);
+        if (supply != .later or now >= until) break supply;
+        frame_began = now;
+    };
+    load.spent.decode_ns += os.sys.monotonicNs() - began;
+    const source = switch (supplied) {
+        .ready => |frames| frames,
+        .wait => {
+            load.stalled = true;
+            return null;
+        },
+        .later => return null,
+        .lost => {
+            if (self.decoding.failed) |failed| log.warn("lane {d}: the frame at byte {d} does not decode ({t}): nothing more of the file is read", .{ load.lane, failed.at, failed.why });
+            self.lost(load.lane);
+            return null;
+        },
+    };
+    // the first pass notes where each page's frames can be had again
+    if (!load.refill) self.points[load.lane][page] = self.decoding.noted orelse from_start;
+    return .{ .converted = .{ .named = named, .source = source } };
 }
 
 /// A lane's file is no longer read from, its track not whole: what is resident plays on.
@@ -1100,7 +1177,7 @@ fn beginRefill(self: *Loader, l: u8) bool {
 /// A refill's file is open again, and is the one loaded: the pages held outside the window,
 /// the cue's pages and the points' are given up, which they are not for a file that did not
 /// open or has changed; the next run is read from where its first page's frames can be had,
-/// the decoding resumed there.
+/// the decoding resumed there: a page-form file's at the page's own bytes.
 fn refillOpened(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
     const load = &self.active.?;
@@ -1118,10 +1195,11 @@ fn refillOpened(self: *Loader, l: u8) void {
     load.end_page = run.end;
     const file_bytes = lane.held_file_bytes;
     const info = lane.held_info;
-    const point = self.points[l][load.next_page];
-    self.decoding.resumeAt(info, if (point.byte == from_start.byte) null else point);
-    const needs = Convert.needs(load.next_page, info.rate(), info.frames());
-    const from = @min(self.decoding.keepFrom(info, needs), file_bytes);
+    const from = @min(file_bytes, if (lane.held_mark) |form_mark| storedAt(form_mark, run.first) else from: {
+        const point = self.points[l][run.first];
+        self.decoding.resumeAt(info, if (point.byte == from_start.byte) null else point);
+        break :from self.decoding.keepFrom(info, Convert.needs(run.first, info.rate(), info.frames()));
+    });
     load.file_bytes = file_bytes;
     load.base = from;
     load.arrived = from;
@@ -1130,6 +1208,7 @@ fn refillOpened(self: *Loader, l: u8) void {
     load.stalled = false;
     load.find = null;
     load.info = info;
+    load.mark = lane.held_mark;
 }
 
 /// A refill's run made, or given up: its turn of the region ends, and the next run of the
@@ -1228,6 +1307,8 @@ fn room(self: *Loader, load: *Load) usize {
         // last bytes is less than a move takes, so it never holds a move up
         std.debug.assert(config.load.source_frames * core.audio.pcm.Depth.s24.frameBytes() <= config.load.window_move_most);
         std.debug.assert(core.constants.audio.flac_max_block * core.audio.pcm.Depth.s24.frameBytes() + 1024 <= config.load.window_move_most);
+        // nor does a page stored as it came
+        std.debug.assert(Arena.page_bytes <= config.load.window_move_most);
     }
     const free = self.region.len - @as(usize, @intCast(load.arrived - load.base));
     if (free >= config.load.read_bytes or load.info == null) return free;
@@ -1238,7 +1319,7 @@ fn room(self: *Loader, load: *Load) usize {
     const keep_from = if (load.next_page >= load.end_page) switch (load.info.?) {
         .pcm => |info| @min(load.arrived, info.audio_offset + info.audio_bytes),
         .flac, .mp3 => load.arrived,
-    } else @min(load.arrived, self.decoding.keepFrom(load.info.?, Convert.needs(load.next_page, load.info.?.rate(), load.info.?.frames())));
+    } else if (load.mark) |form_mark| @min(load.arrived, storedAt(form_mark, load.next_page)) else @min(load.arrived, self.decoding.keepFrom(load.info.?, Convert.needs(load.next_page, load.info.?.rate(), load.info.?.frames())));
     // moved once what is still to be used is little: until then the reads fill the room
     // there is and the pages use what is held, so a byte is moved once at most
     if (keep_from > load.base and load.arrived - keep_from <= config.load.window_move_most) {

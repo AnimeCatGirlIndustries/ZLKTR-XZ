@@ -176,3 +176,37 @@ pub fn makeMpeg2(buf: []u8, count: u32, delay: u12, padding: u12) []const u8 {
     buf[tag + 12 + 23] = @intCast(padding & 0xFF);
     return buf[0 .. (count + 1) * frame_bytes];
 }
+
+/// An MP3 as `makeMp3`'s, heard: every frame holds its own notes, 360 lines of one step each
+/// in both granules of both channels, their signs from the frame's number.
+pub fn makeHeardMp3(buf: []u8, count: u32, delay: u12, padding: u12) []const u8 {
+    const mp3 = makeMp3(buf, count, delay, padding);
+    const frame_bytes = 417;
+    // a granule's channel: this many bytes of its lines, a byte each four
+    const lines_bytes = 90;
+    for (1..count + 1) |f| {
+        const frame = buf[f * frame_bytes ..][0..frame_bytes];
+        // the side information after the header: 20 bits of nothing (no bytes of the frame
+        // before, no scale factors shared), then 59 bits for each granule's channel: its
+        // bits (12), no pairs of big values (9), its gain, 2^-8 a step (8), and 30 bits
+        // that are 0 but for the last, which names the table of fours
+        const side = frame[4..36];
+        for (0..4) |part| {
+            const at = 20 + part * 59;
+            putBits(side, at, 12, lines_bytes * 8);
+            putBits(side, at + 21, 8, 210 - 4 * 8);
+            putBits(side, at + 58, 1, 1);
+        }
+        // a byte: four lines of one step (the table's code 0000), then their four signs
+        for (frame[36..][0 .. 4 * lines_bytes], 0..) |*lines, i| lines.* = @truncate((f *% 2_654_435_761 +% i *% 40_503) >> 9 & 0x0F);
+    }
+    return mp3;
+}
+
+/// `value` in the `count` bits of `bytes` from bit `at`, the first bit a byte's highest.
+fn putBits(bytes: []u8, at: usize, count: u5, value: u32) void {
+    for (0..count) |i| {
+        const bit: u8 = @intCast(value >> @intCast(count - 1 - i) & 1);
+        bytes[(at + i) / 8] |= bit << @intCast(7 - (at + i) % 8);
+    }
+}
