@@ -9,7 +9,8 @@
 //! stays so while it is present: with no drive kept on, each drive that is present has its
 //! file looked for. A file read is given to the controller,
 //! whose step applies it only if no hand has changed anything since the start. A file core's
-//! codec refuses is not applied, and its drive is still the one kept on.
+//! codec refuses is not applied, and its drive is still the one kept on. A file read from
+//! the copy of a save a pull cut is written again as it was read, which finishes that save.
 //!
 //! The controller publishes once at its start, and then only when a hand changes something:
 //! a knob's turn, a preset, the lock. The first value is the start's and writes nothing.
@@ -195,6 +196,9 @@ pub const Keeper = struct {
     on_drive: ?Preferences = null,
     /// Each present drive whose file has been looked for.
     looked: [sockets]bool = @splat(false),
+    /// The drive kept on was read from the copy of a save a pull cut: how many bytes of the
+    /// buffer to write there again, which finishes it (core's drive.md).
+    cut: ?usize = null,
     /// The drive a write failed on: not tried again until the next change.
     failed_on: ?Socket = null,
     /// Each present drive a sync failed on: not written again until it is mounted anew. The
@@ -221,7 +225,7 @@ pub const Keeper = struct {
         flying: bool = false,
         work: union(enum) {
             reading: whole.Read,
-            writing: struct { machine: whole.Write, of: Preferences },
+            writing: struct { machine: whole.Write, of: ?Preferences },
         },
 
         fn next(self: *const Job) ?files.Op {
@@ -246,8 +250,8 @@ pub const Keeper = struct {
         self.failed_on = null;
     }
 
-    /// Whether the drive is to be written: a hand changed something and the drive does not
-    /// hold what is held.
+    /// Whether what is held is to be written: a hand changed something and the drive does not
+    /// hold it.
     fn owed(self: *const Keeper) bool {
         if (!self.changed) return false;
         const on = self.on_drive orelse return true;
@@ -279,6 +283,7 @@ pub const Keeper = struct {
         if (self.drive) |d| if (!present[@backingInt(d)]) {
             self.drive = null;
             self.on_drive = null;
+            self.cut = null;
             if (self.failed_on == d) self.failed_on = null;
         };
         if (self.job) |*j| return if (j.flying) null else j.next();
@@ -290,8 +295,9 @@ pub const Keeper = struct {
             self.job = .{ .socket = socket, .work = .{ .reading = .init(io.volumeOf(socket), file_name, &self.buffer) } };
             return self.job.?.next();
         };
-        if (!self.owed()) return null;
-        if (!self.stopping and !self.hurried and now_ns < self.changed_ns + wait_ns) {
+        const owes = self.owed();
+        if (!owes and self.cut == null) return null;
+        if (owes and !self.stopping and !self.hurried and now_ns < self.changed_ns + wait_ns) {
             self.held_back = true;
             return null;
         }
@@ -311,8 +317,9 @@ pub const Keeper = struct {
         const values = self.held.values();
         const defaults: Table.Values = .defaults();
         // the table's lines, a deck each at most, are far under the file's most
-        const text = Codec.write(&values, &defaults, self.buffer[0..core.config_file.max_bytes]).?;
-        self.job = .{ .socket = d, .work = .{ .writing = .{ .machine = .init(io.volumeOf(d), file_name, text), .of = self.held } } };
+        const text = if (owes) Codec.write(&values, &defaults, self.buffer[0..core.config_file.max_bytes]).? else self.buffer[0..self.cut.?];
+        self.job = .{ .socket = d, .work = .{ .writing = .{ .machine = .init(io.volumeOf(d), file_name, text), .of = if (owes) self.held else self.on_drive } } };
+        self.cut = null;
         return self.job.?.next();
     }
 
@@ -330,7 +337,7 @@ pub const Keeper = struct {
     /// write owed now goes to: an eject of it waits for that.
     pub fn holds(self: *const Keeper, socket: Socket, present: [sockets]bool) bool {
         if (self.job) |j| return j.socket == socket;
-        if (!self.owed() or self.barred(socket)) return false;
+        if ((!self.owed() and self.cut == null) or self.barred(socket)) return false;
         const d = self.drive orelse for (std.enums.values(Socket)) |s| {
             if (present[@backingInt(s)]) break s;
         } else return false;
@@ -353,7 +360,7 @@ pub const Keeper = struct {
             .reading => |*r| ended: {
                 r.done(result);
                 if (r.next() != null) return null;
-                break :ended self.found(j.socket, r.outcome);
+                break :ended self.found(j.socket, r.outcome, r.copied);
             },
             .writing => |*w| ended: {
                 if (result == .failed and w.machine.next().? == .sync) self.unsynced[@backingInt(j.socket)] = true;
@@ -380,8 +387,8 @@ pub const Keeper = struct {
         return ended;
     }
 
-    /// What a drive's file was found to be.
-    fn found(self: *Keeper, socket: Socket, got: whole.Read.Got) Ended {
+    /// What a drive's file was found to be; `copied` when it was read from the copy.
+    fn found(self: *Keeper, socket: Socket, got: whole.Read.Got, copied: bool) Ended {
         switch (got) {
             .going => unreachable, // a machine with no op left has ended
             .absent => return .{ .absent = socket },
@@ -389,6 +396,8 @@ pub const Keeper = struct {
             .read => |n| {
                 // a drive with a file is the drive the settings are kept on, whatever it says
                 self.drive = socket;
+                // a copy too long is no file of ours: it is not written cut short
+                if (copied and n <= core.config_file.max_bytes) self.cut = n;
                 const defaults: Table.Values = .defaults();
                 var values: Table.Values = undefined;
                 switch (Codec.parse(self.buffer[0..n], .drive, &defaults, &values)) {
@@ -619,6 +628,51 @@ test "a drive a sync failed on is not written again while it is in: not at a cha
     try testing.expectEqual(@as(?files.Op, null), k.next(31 * sec, none, none));
     try noneHaveFiles(&k, 32 * sec, usb_1_only);
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&k, k.next(32 * sec, usb_1_only, none).?, 32 * sec, usb_1_only, &noFile));
+}
+
+/// A drive a save was pulled on: its copy, whole, says `says`.
+fn cutSave(op: files.Op) files.Done {
+    return switch (op) {
+        .open => |o| if (std.mem.eql(u8, o.path, file_name)) noFile(op) else .{ .opened = .{ .file = a_file, .bytes = says.len, .version = 0 } },
+        else => hasFile(op),
+    };
+}
+
+test "a save a pull cut, read from its copy, is finished at once with the bytes read, no hand having changed anything; not while its drive is read for a load, and once" {
+    var k: Keeper = .{};
+    k.heard(&.{}, 1, 0);
+    says = "deck2.vinyl.brake_ms = 700\n";
+    const op = k.next(1 * sec, usb_1_only, none).?;
+    const read = try through(&k, op, 1 * sec, usb_1_only, &cutSave);
+    try testing.expectEqual(brake(700), read.read.preferences);
+    try testing.expectEqual(@as(?files.Op, null), k.next(2 * sec, usb_1_only, .{ true, false }));
+    try testing.expect(k.waiting() and k.holds(.usb_1, usb_1_only));
+    const write = k.next(3 * sec, usb_1_only, none).?;
+    try testing.expectEqualStrings(says, k.job.?.work.writing.machine.bytes);
+    try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&k, write, 3 * sec, usb_1_only, &cutSave));
+    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
+    try testing.expect(!k.waiting() and !k.holds(.usb_1, usb_1_only));
+
+    // a drive that takes no write is asked once
+    var f: Keeper = .{};
+    f.heard(&.{}, 1, 0);
+    _ = try through(&f, f.next(1 * sec, usb_1_only, none).?, 1 * sec, usb_1_only, &cutSave);
+    try testing.expect(try through(&f, f.next(2 * sec, usb_1_only, none).?, 2 * sec, usb_1_only, &readOnly) == .failed);
+    try testing.expectEqual(@as(?files.Op, null), f.next(60 * sec, usb_1_only, none));
+    // pulled before it was finished: what is in the buffer is no other drive's
+    var g: Keeper = .{};
+    g.heard(&.{}, 1, 0);
+    _ = try through(&g, g.next(1 * sec, usb_1_only, none).?, 1 * sec, usb_1_only, &cutSave);
+    try testing.expectEqual(@as(?files.Op, null), g.next(2 * sec, none, none));
+    try testing.expect(g.next(3 * sec, usb_2_only, none) != null);
+    try testing.expect(g.job.?.work == .reading);
+}
+
+fn readOnly(op: files.Op) files.Done {
+    return switch (op) {
+        .remove, .write, .sync => .{ .failed = .read_only },
+        else => cutSave(op),
+    };
 }
 
 test "at the stop what is owed is written at once, neither its wait nor a load waited for, and no drive is looked at; with nothing owed nothing is asked" {

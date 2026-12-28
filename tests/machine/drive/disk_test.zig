@@ -432,7 +432,7 @@ fn leave(comptime name: []const u8, bytes: []const u8) !void {
     try testing.expectEqual(@as(usize, 0), linux.fsync(fd));
 }
 
-test "a stick pulled in the middle of a save: the settings are read from the copy, half a deck.conf beside it, and nothing is written; the next change leaves deck.conf alone, whole" {
+test "a stick pulled in the middle of a save: the settings are read from the copy, half a deck.conf beside it, and the save is finished with no hand's change: deck.conf alone, whole" {
     // what a pull after deck.conf was begun again leaves, made on the stick mounted here
     // before the thread starts
     const events = try os.uevent.open(null);
@@ -448,26 +448,18 @@ test "a stick pulled in the middle of a save: the settings are read from the cop
     try leave("deck.conf", "deck2.vinyl.loc");
     try testing.expectEqual(linux.E.SUCCESS, os.mount.unmount("/run/stick/1"));
 
-    var held: deck.core.rt.Published(Preferences) = .{};
-    held.publish(&.{});
     var running: Running = undefined;
-    try running.beginWith(.{ .held = &held });
+    try running.begin();
     defer running.end();
     _ = try awaitState(&running.shared, .usb_1, .present);
     const read = try awaitRead(&running.shared);
     try testing.expect(read.deck[1].locked and !read.deck[0].locked);
-    try testing.expect(there("deck.conf.copy") and there("deck.conf.ready"));
-
-    var changed = read;
-    changed.deck[0].locked = true;
-    held.publish(&changed);
-    os.sys.signal(running.shared.wake);
-    const until = os.sys.monotonicNs() + (wait_ms + found_within_ms) * std.time.ns_per_ms;
+    const until = os.sys.monotonicNs() + found_within_ms * std.time.ns_per_ms;
     while (there("deck.conf.copy") or there("deck.conf.ready")) : (far.sleepMs(50)) {
         if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
     }
     var buf: [256]u8 = undefined;
-    try testing.expectEqualStrings("vinyl.locked = on\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
+    try testing.expectEqualStrings("deck2.vinyl.locked = on\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
 
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);

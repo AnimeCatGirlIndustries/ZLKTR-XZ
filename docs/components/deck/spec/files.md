@@ -421,7 +421,7 @@ each within `config.preferences.op_within_ms` (10,000):
 | | Steps |
 |---|---|
 | Write | the bytes into `deck.conf.copy`; an empty `deck.conf.ready`, which says that the copy is whole; `deck.conf` removed, made again and written; `.ready` removed, then the copy. Each file is synced, and the directory before the first of these and after each: nine syncs. A failing op lets the files go |
-| Read | the copy where it and `.ready` are there, else `deck.conf`. Nothing is written: what a pull left stays until the next write |
+| Read | the copy where it and `.ready` are there, else `deck.conf`. Reading writes nothing. A file read from the copy is a write a pull cut: the bytes read are written again at once, but not while a load reads that drive, which finishes it |
 
 The stop gives a write `config.preferences.at_stop_within_ms` (3,000): syncs slower than about
 330 ms each do not fit. A write cut there reads back whole, as it was or as it was to be, and the
