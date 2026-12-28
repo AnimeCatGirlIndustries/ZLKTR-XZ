@@ -416,13 +416,13 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     os.sys.signal(shared.wake);
     try awaitSaving(true);
     // a tenth of a second heard with no stall while it is written, much less than it takes
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
     if (!saving()) {
         std.debug.print("the deck had no tenth of a second without a stall while the save was under way\n", .{});
         return error.TestUnexpectedResult;
     }
-    far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, heard(0));
     // more changes, close together, while it is written
     for ([_]u16{ 800, 900, 1000 }) |ms| {
         changed.deck[1].brake_ms = ms;
