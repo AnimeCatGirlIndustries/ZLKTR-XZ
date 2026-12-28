@@ -129,7 +129,7 @@ pub const Effect = union(enum) {
     /// it will not unmount.
     unmount: struct { gone: bool },
     /// It came with no room to wait: it is not looked at unless it is said again. The first
-    /// such of a stick alone.
+    /// such of a plugging alone.
     overlook: Name,
 };
 
@@ -157,8 +157,9 @@ pub const Drive = struct {
     state: State = .absent,
     waiting: [waiting_most]Name = undefined,
     waiting_len: u8 = 0,
-    /// A device of the stick was overlooked, and that was said.
-    overlooked: bool = false,
+    /// The plugging (`Name.plug`) of the last device said to be overlooked: it is said once of
+    /// each, however the next stick's devices fall among this one's leaving.
+    overlooked: ?u32 = null,
 
     pub fn on(self: *Drive, event: Event) Effects {
         var effects: Effects = .{};
@@ -172,8 +173,6 @@ pub const Drive = struct {
             .eject => self.letGo(.ejected, &effects),
             .stop => self.letGo(.stopping, &effects),
         }
-        // the stick is gone: the next one's first overlooked is said
-        if (self.state == .absent) self.overlooked = false;
         // a socket with nothing in hand takes the next device that was waiting
         if (self.state == .absent or self.state == .refused) {
             if (self.next()) |name| {
@@ -406,8 +405,8 @@ pub const Drive = struct {
             return;
         };
         if (self.waiting_len == waiting_most) {
-            if (!self.overlooked) effects.add(.{ .overlook = name });
-            self.overlooked = true;
+            if (self.overlooked != name.plug) effects.add(.{ .overlook = name });
+            self.overlooked = name.plug;
             return;
         }
         self.waiting[self.waiting_len] = name;
@@ -682,7 +681,7 @@ test "a drive that will not unmount keeps its mount point; the next stick has it
     try testing.expectEqualStrings("sdb1", d.state.checking.slice());
 }
 
-test "a device that comes with no room to wait is said to be overlooked, once each time it comes" {
+test "a device that comes with no room to wait is said to be overlooked, once however often it comes" {
     var d: Drive = .{};
     _ = d.on(.{ .added = sda });
     for ([_][]const u8{ "sda1", "sda2", "sda3", "sda4" }) |text| try expectEffects(&.{}, d.on(.{ .added = Name.of(text).? }));
@@ -690,6 +689,7 @@ test "a device that comes with no room to wait is said to be overlooked, once ea
     try expectEffects(&.{}, d.on(.{ .added = sda1 }));
     const sda5 = Name.of("sda5").?;
     try expectEffects(&.{.{ .overlook = sda5 }}, d.on(.{ .added = sda5 }));
+    try expectEffects(&.{}, d.on(.{ .added = sda5 }));
 }
 
 fn expectEvents(want: []const Event, have: []const Event) !void {
@@ -785,25 +785,35 @@ test "events lost: as many devices as a look is given are all told, and the firs
     for (told[Drive.known_most + 1 ..]) |event| try expectEffects(&.{}, d.on(event));
 }
 
-test "a device overlooked is said once a stick: again for the next, though its first device waited while the one before was let go" {
-    const waits = [_]Name{ Name.of("sdb").?, sdb1, Name.of("sdb2").?, Name.of("sdb3").? };
-    const fifth = Name.of("sdb4").?;
-    const sixth = Name.of("sdb5").?;
-    var d: Drive = .{};
-    _ = d.on(.{ .added = sda1 });
-    for (waits) |name| try expectEffects(&.{}, d.on(.{ .added = name }));
-    try expectEffects(&.{.{ .overlook = fifth }}, d.on(.{ .added = fifth }));
-    try expectEffects(&.{}, d.on(.{ .added = sixth }));
-    // mounted and pulled, the next one's devices heard before it is let go
-    _ = d.on(.{ .checked = .{ .name = sda1, .holds = .exfat } });
-    _ = d.on(.{ .mounted = true });
-    _ = d.on(.{ .removed = sda1 });
-    for (waits) |name| try expectEffects(&.{}, d.on(.{ .added = name }));
-    _ = d.on(.quiet);
-    try expectEffects(&.{.{ .check = waits[0] }}, d.on(.{ .unmounted = true }));
-    // one has been taken from those waiting: room for one more, and none for the next
-    try expectEffects(&.{}, d.on(.{ .added = fifth }));
-    try expectEffects(&.{.{ .overlook = sixth }}, d.on(.{ .added = sixth }));
+test "a device overlooked is said once a plugging, wherever the next stick's devices fall among this one's leaving" {
+    const first = [_][]const u8{ "sda1", "sda2", "sda3", "sda4", "sda5", "sda6" };
+    const second = [_][]const u8{ "sdb", "sdb1", "sdb2", "sdb3", "sdb4", "sdb5", "sdb6" };
+    // the next stick's devices heard before the one mounted is let go: all, some and one of them
+    for ([_]usize{ second.len, 5, 4, 1 }) |before| {
+        for ([_]bool{ true, false }) |first_said| {
+            var d: Drive = .{};
+            var said: [2]u32 = @splat(0);
+            _ = d.on(.{ .added = sda.at(1) });
+            for (first[0..if (first_said) first.len else 1]) |text| said[0] += overlooks(d.on(.{ .added = Name.of(text).?.at(1) }));
+            _ = d.on(.{ .checked = .{ .name = sda.at(1), .holds = .exfat } });
+            _ = d.on(.{ .mounted = true });
+            _ = d.on(.{ .removed = sda });
+            for (second[0..before]) |text| said[1] += overlooks(d.on(.{ .added = Name.of(text).?.at(2) }));
+            _ = d.on(.quiet);
+            _ = d.on(.{ .unmounted = true });
+            for (second[before..]) |text| said[1] += overlooks(d.on(.{ .added = Name.of(text).?.at(2) }));
+            // the place left by the one looked at is taken, and the next has none
+            said[1] += overlooks(d.on(.{ .added = Name.of("sdb7").?.at(2) }));
+            said[1] += overlooks(d.on(.{ .added = Name.of("sdb8").?.at(2) }));
+            try testing.expectEqual([2]u32{ @intFromBool(first_said), 1 }, said);
+        }
+    }
+}
+
+fn overlooks(effects: Effects) u32 {
+    var count: u32 = 0;
+    for (effects.slice()) |effect| count += @intFromBool(effect == .overlook);
+    return count;
 }
 
 test "a look that failed is said once and owed until one is whole; what a whole one left out is said then" {
