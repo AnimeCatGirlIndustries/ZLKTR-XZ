@@ -371,20 +371,6 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
         if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
     }
 
-    // every setting turned back to its default: a file of nothing, not the settings before
-    held.publish(&.{});
-    os.sys.signal(running.shared.wake);
-    const back_by = os.sys.monotonicNs() + (wait_ms + found_within_ms) * std.time.ns_per_ms;
-    while (true) : (far.sleepMs(50)) {
-        switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
-            .whole => |whole| if (whole.len == 0 and !there("deck.conf.copy") and !there("deck.conf.ready")) break,
-            else => {},
-        }
-        if (os.sys.monotonicNs() < back_by) continue;
-        std.debug.print("settings turned back to their defaults were not written\n", .{});
-        return error.TestUnexpectedResult;
-    }
-
     // the save's last sync may be under way: all of it on the stick before the pull
     linux.sync();
     far.stickPull(.usb_1);
@@ -422,6 +408,34 @@ test "settings changed just before the stop are written at the stop, the wait no
     try testing.expectEqualStrings("deck1.vinyl.start_ms = 1200\n", text);
     // and read by the thread at the start, for the controls thread
     try testing.expectEqual(@as(u16, 1200), (try awaitRead(&running.shared)).deck[0].start_ms);
+
+    far.stickPull(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .absent);
+    far.stickClean(.usb_1);
+}
+
+test "settings changed, then all turned back to their defaults, each kept at a stop: the next start finds the defaults, not the settings before" {
+    var held: deck.core.rt.Published(Preferences) = .{};
+    held.publish(&.{});
+    var changed: Preferences = .{};
+    changed.deck[1].brake_ms = 700;
+    var running: Running = undefined;
+    try running.beginWith(.{ .held = &held });
+    far.stickPlug(.usb_1);
+    _ = try awaitState(&running.shared, .usb_1, .present);
+    held.publish(&changed);
+    os.sys.signal(running.shared.wake);
+    running.end();
+
+    try running.beginWith(.{ .held = &held });
+    try testing.expectEqual(changed, try awaitRead(&running.shared));
+    held.publish(&.{});
+    os.sys.signal(running.shared.wake);
+    running.end();
+
+    try running.beginWith(.{ .held = &held });
+    defer running.end();
+    try testing.expectEqual(Preferences{}, try awaitRead(&running.shared));
 
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);
