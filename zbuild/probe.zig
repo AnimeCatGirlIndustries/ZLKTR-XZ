@@ -1,8 +1,8 @@
 //! The probe image: what the unit boots into, from RAM, to run the charting probe
 //! (src/probes/links-chart/) with no deck program started, which would hold the links. It is
 //! every root's parts (zbuild/root.zig) and the probe, on the kernel's `recovery` variant,
-//! whose plan has no program and mounts nothing of the flash; it has none of the recovery
-//! image's tools that write the flash.
+//! whose plan has no program and mounts nothing of the flash; none of the recovery image's
+//! writers is in it.
 //!
 //!   zig build probe-root           the image and its manifest: root/probe/ under the prefix
 //!   zig build probe-root-publish   the same, copied to the root store under its SHA-256

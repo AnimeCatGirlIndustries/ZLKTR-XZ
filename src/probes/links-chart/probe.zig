@@ -2,11 +2,12 @@
 //! of each said as a line (chart.zig), until it is told to stop. A line read from its
 //! input is a mark: what the operator is about to do at the controls, said into the log
 //! with its time, so that a log says of itself which lines are which control.
-//! A line that begins with a light's word (lights.zig) also sets the power controller's
-//! lights or the jogs' and the mixer's levels, so that one sitting charts a light and the
-//! key under it. The levels are at rest again when it ends.
+//! A line that begins with a colon (lights.zig) also sets the power controller's lights or
+//! the jogs' and the mixer's levels, so that one sitting charts a light and the key under
+//! it. While it walks through them the replies are taken and not said, so that the step's
+//! line stays in sight. The lights and levels are at rest again when it ends.
 //!
-//! It ends when its input ends or it is sent TERM or INT, and then says what it counted.
+//! It ends when its input ends or it is sent TERM, INT or HUP, or its output goes, and then says what it counted.
 //! One wait, in a ring: the links' nodes, its input, its signals. It is run with the deck
 //! program not running: a link's node takes one reader.
 const std = @import("std");
@@ -29,7 +30,9 @@ const input_tag = links.count;
 const signal_tag = links.count + 1;
 const ring_entries = 16;
 
-const stops = [_]linux.SIG{ .TERM, .INT };
+/// PIPE among them, which a write to an output that has gone sends: the levels are put back
+/// before the end.
+const stops = [_]linux.SIG{ .TERM, .INT, .HUP, .PIPE };
 
 const Out = struct {
     fd: i32,
@@ -64,9 +67,14 @@ pub fn run(in: i32, out_fd: i32) void {
     for (&all, links.table) |*link, of| {
         link.* = .init(of.id, .read_write);
         const opened = link.open();
-        // the charting run sends the mixer its frame from the open, as the program did
-        // before its start was the machine's: a reply is asked for
-        if (opened and of.id == .mixer) _ = link.write(&deck.links.mixer_frame.of(.{}));
+        // the mixer is sent its frame from the open, so that a reply is asked for, and the
+        // jogs theirs, so that nothing a program left on them is taken for a step's
+        if (opened) switch (of.id) {
+            .mixer => _ = link.write(&lights.mixerFrame(lights.mixer_rest)),
+            .jog_l => _ = link.write(&(lights.Jog{}).frame(.left)),
+            .jog_r => _ = link.write(&(lights.Jog{}).frame(.right)),
+            .power => {},
+        };
         out.say(said.note(&buf, of.id, os.sys.monotonicNs(), if (opened) "open" else "not open"));
         if (opened) poll(&io, link.node.?, @backingInt(of.id)) catch return out.print("links-chart: the ring is full\n", .{});
     }
@@ -76,7 +84,6 @@ pub fn run(in: i32, out_fd: i32) void {
 
     // the lights and levels as the input's lines set them: nothing is asked until one does
     var held: lights.Held = .{};
-    defer if (!std.meta.eql(held, .{})) light(out, &all, &held, &.{});
 
     // a line of the input, as far as it has come
     var typed: [200]u8 = undefined;
@@ -105,7 +112,7 @@ pub fn run(in: i32, out_fd: i32) void {
                         const before = held;
                         switch (held.apply(typed[0..typed_len])) {
                             .mark => {},
-                            .bad => out.print("links-chart: that light's numbers are not understood; nothing set\n", .{}),
+                            .bad => out.print("links-chart: that is no command of the lights; nothing set\n", .{}),
                             .set => {
                                 light(out, &all, &before, &held);
                                 var step: [96]u8 = undefined;
@@ -126,7 +133,10 @@ pub fn run(in: i32, out_fd: i32) void {
                 while (taken < records_a_wake) : (taken += 1) {
                     switch (link.next()) {
                         .record => |r| switch (r) {
-                            .frame => |frame| out.say(said.reply(&buf, id, frame)),
+                            .frame => |frame| {
+                                const line = said.reply(&buf, id, frame);
+                                if (held.walk == null) out.say(line);
+                            },
                             .state => |s| out.say(said.state(&buf, id, s.t_ns, s.now)),
                         },
                         .skipped => {},
@@ -143,6 +153,7 @@ pub fn run(in: i32, out_fd: i32) void {
         }
     }
 
+    if (!std.meta.eql(held, .{})) light(out, &all, &held, &.{});
     for (&all, links.table) |*link, of| {
         const l = @backingInt(of.id);
         out.print("links-chart: {s}: {d} replies, {d} of them changed, {d} lost, {d} failed their check, {d} reads not a record\n", .{ of.label, link.reader.frames, said.changed[l], link.reader.lost, said.bad_check[l], link.reader.malformed });

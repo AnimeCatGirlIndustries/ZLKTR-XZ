@@ -176,7 +176,7 @@ fn walkReply(comptime id: links.Id, value: u8) [links.of(id).read]u8 {
     return replyOf(id, &.{ .{ 2, value }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
 }
 
-test "the charting probe's walks: each step is what the link is sent, the power controller's lights, a jog's levels and the mixer's; its end leaves them at rest" {
+test "the charting probe's walks: each step is what the link is sent, the power controller's lights, a jog's levels and the mixer's" {
     const input = try pipe();
     const output = try pipe();
     const run = try std.Thread.spawn(.{}, probe.run, .{ input[0], output[1] });
@@ -198,9 +198,9 @@ test "the charting probe's walks: each step is what the link is sent, the power 
     // set, so that transfer carried it
     var turn: u8 = 0x20;
     const typed = [_]struct { line: []const u8, link: links.Id }{
-        .{ .line = "groups 1", .link = .power }, .{ .line = "pad 1, red", .link = .power },
-        .{ .line = "jog 1", .link = .jog_l },    .{ .line = "half", .link = .jog_l },
-        .{ .line = "mixer", .link = .mixer },    .{ .line = "nothing", .link = .mixer },
+        .{ .line = ":groups 1", .link = .power }, .{ .line = "pad 1, red", .link = .power },
+        .{ .line = ":jog 1", .link = .jog_l },    .{ .line = "half", .link = .jog_l },
+        .{ .line = ":mixer", .link = .mixer },    .{ .line = "nothing", .link = .mixer },
     };
     for (typed) |one| {
         turn += 1;

@@ -28,7 +28,7 @@ leases and the flash writers).
 | deck | `src/deck/` | one process: the two decks' sound, the control surface, the screen, the drives and the network. It reads no arguments |
 | mtd-block-write, recovery-reboot | `src/recovery/` | the recovery image's two tools: one raw erase block of a NAND partition written, and a restart asked of the kernel with a word. Only in the recovery root image |
 | measure | `src/measure/` | times the deck's hot paths (`measure BLOCKS`, `measure load`). Run by hand on the unit with the deck program stopped; in no image |
-| links-chart | `src/probes/links-chart/` | says which bytes of which link's reply a control moves. Run by hand on the unit; in no image |
+| links-chart | `src/probes/links-chart/` | says which bytes of which link's reply a control moves, and sets the lights and levels one at a time. Run by hand on the unit; in the probe image alone (`zbuild/probe.zig`) |
 
 Two modules are shared. `src/os/` is the kernel as the programs call it: the kernel's own
 calls, with no C library. A program does not call the kernel itself where `os` has the call.
@@ -414,7 +414,7 @@ Both run on the host, in a Linux container. A machine test (`tests/machine/<area
 the whole machine and runs on the emulator only. The catalog is `zbuild/tests.zig`: 20 test
 binaries. `zig build test` also runs the build tools' own tests and checks the decoders
 against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
-32-bit machine under the emulator's lease, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is ten starts of the
+32-bit machine under the emulator's lease, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is eleven starts of the
 machine, one after another:
 
 1. The tests: every test binary, run by an init that ends any still running at its budget.
@@ -425,8 +425,9 @@ machine, one after another:
 6. The restart by SIGTERM, the switch never moved.
 7. The root: the utility root image, with an address by DHCP and questions asked over SSH.
 8. The recovery: the recovery root image on the kernel's `recovery` variant.
-9. The release's volumes laid out, on the `recovery` variant.
-10. The release: the system volume as the root, on the kernel's `release` variant.
+9. The probe: the probe image on the `recovery` variant, the charting probe run in it.
+10. The release's volumes laid out, on the `recovery` variant.
+11. The release: the system volume as the root, on the kernel's `release` variant.
 
 `-Dtest-area` narrows a run to named areas and `-Dtest-filter` to named cases. The emulator
 is not the unit: the links' microcontrollers are a test's own frames, the graphics core

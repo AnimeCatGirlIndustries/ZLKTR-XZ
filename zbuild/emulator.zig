@@ -469,23 +469,30 @@ fn recoveryAsks(b: *std.Build) []const Asked {
     return b.allocator.dupe(Asked, &asks) catch @panic("OOM");
 }
 
-/// What the probe's machine is asked over SSH: no deck program and nothing of the flash's
-/// tools; each walk run to its end, every step said and set, and none of them left on.
+/// What the probe's machine is asked over SSH: no deck program and none of the recovery
+/// image's writers; each walk run to its end, every step said and its calls and writes
+/// taken. The lines come at once, so a step may be replaced before the link has carried it:
+/// that a step is what a link is sent is the far case's (tests/machine/far/chart_test.zig).
 const probe_asks = [_]Asked{
-    .{ .command = "pidof deck >/dev/null && echo 'a deck runs'; for f in /usr/bin/deck /usr/sbin/ubiformat /usr/sbin/flash_erase /usr/sbin/nandwrite /sbin/mtd-block-write; do test -e $f && echo \"$f\"; done; command -v links-chart", .says = "/usr/bin/links-chart" },
+    .{ .command = "pidof deck >/dev/null && echo 'a deck runs'; for f in usr/bin/deck " ++ recovery.block_write_path ++ " " ++ recovery.reboot_path ++ "; do test -e /$f && echo \"$f\"; done; for p in " ++ flash_programs ++ "; do test -e /usr/sbin/$p && echo \"$p\"; done; command -v links-chart", .says = "/usr/bin/links-chart" },
     // the next image is loaded from this one
     .{ .command = "kexec --version | awk '{ print $1 }'; cat /sys/kernel/kexec_loaded", .says = "kexec-tools\n0" },
-    .{ .command = walked("groups 1", 27), .says = "27 steps, ended, none refused" },
-    .{ .command = walked("bytes 2", 48), .says = "48 steps, ended, none refused" },
-    .{ .command = walked("levels 1 16", 11), .says = "11 steps, ended, none refused" },
-    .{ .command = walked("jog 1", 14), .says = "14 steps, ended, none refused" },
-    .{ .command = walked("jog 2", 14), .says = "14 steps, ended, none refused" },
-    .{ .command = walked("mixer", 4), .says = "4 steps, ended, none refused" },
+    .{ .command = walked(":groups 1", 27), .says = "27 steps, ended, none refused" },
+    .{ .command = walked(":bytes 2", 48), .says = "48 steps, ended, none refused" },
+    .{ .command = walked(":levels 1 16", 11), .says = "11 steps, ended, none refused" },
+    .{ .command = walked(":jog 1", 14), .says = "14 steps, ended, none refused" },
+    .{ .command = walked(":jog 2", 14), .says = "14 steps, ended, none refused" },
+    .{ .command = walked(":mixer", 4), .says = "4 steps, ended, none refused" },
+};
+const flash_programs = names: {
+    var text: []const u8 = "";
+    for (recovery.flash_program_names) |name| text = text ++ " " ++ name;
+    break :names text;
 };
 
 /// The probe given a walk and then a line a step, and what came of it in a line.
 fn walked(comptime walk: []const u8, comptime steps: u8) []const u8 {
-    return std.fmt.comptimePrint("{{ echo '{s}'; i=0; while [ $i -lt {d} ]; do echo seen; i=$((i + 1)); done; }} | links-chart | awk '/: step [0-9]+ of {d}: / {{ n++ }} /the walk has ended/ {{ e = \", ended\" }} /not set|not understood|not open/ {{ bad++ }} END {{ print n \" steps\" e \", \" (bad ? bad : \"none\") \" refused\" }}'", .{ walk, steps, steps });
+    return std.fmt.comptimePrint("{{ echo '{s}'; i=0; while [ $i -lt {d} ]; do echo seen; i=$((i + 1)); done; }} | links-chart | awk '/: step [0-9]+ of {d}: / {{ n++ }} /the walk has ended/ {{ e = \", ended\" }} /not set|no command|not open/ {{ bad++ }} END {{ print n \" steps\" e \", \" (bad ? bad : \"none\") \" refused\" }}'", .{ walk, steps, steps });
 }
 
 /// Seconds the recovery's start may take to the last line it is to say: the root's, with
@@ -669,8 +676,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (asked_restart_says) |text| run.addArgs(&.{ "--says", text });
     }
 
-    // the key the two starts of a root image let in, made here for them alone, when either
-    // is run
+    // the key the starts of a root image let in, made here for them alone, when one is run
     const keygen = b.addSystemCommand(&.{ "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "zlktr-xz test-deck", "-f" });
     keygen.setName("make the root starts' SSH key");
     const private = keygen.addOutputFileArg("root_start_key");
@@ -787,7 +793,7 @@ fn separate(run: *std.Build.Step.Run, groups: *usize) void {
     groups.* += 1;
 }
 
-/// The kernel's variant every start boots but the recovery's.
+/// The kernel's variant of every start but the recovery's, the probe's and the release's.
 const utility = "utility";
 
 /// One start of the machine on a variant of the kernel and an initramfs: the arguments every

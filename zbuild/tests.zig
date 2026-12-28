@@ -209,7 +209,7 @@ comptime {
     // an area with no binary is a start of its own; every other has one, so that naming it
     // runs something
     for (std.enums.values(Area)) |area| {
-        if (area == .boot or area == .restart or area == .root or area == .release) continue;
+        if (area == .boot or area == .restart or area == .root or area == .probe or area == .release) continue;
         const has = for (specs) |spec| {
             if (spec.area == area) break true;
         } else false;

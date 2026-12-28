@@ -223,30 +223,31 @@ are not evidence about the wheel.
 
 Which field lights what, and what each level looks like, with the charting probe alone on
 the unit. `zig build probe-root` makes the probe image (`zbuild/probe.zig`): the kernel's
-`recovery` variant, no deck program and no tool that writes the flash. It is loaded by kexec
-as any image is, writes nothing that lasts, and ends with another load or a power cycle. The
-probe asks nothing of the analogue mute, never the jogs' or the mixer's standby, and puts
-the levels back when it ends.
+`recovery` variant, no deck program and none of the recovery image's writers. It is loaded
+by kexec as any image is, writes nothing that lasts, and ends with another load or a power
+cycle. The probe asks nothing of the analogue mute, never the jogs' or the mixer's standby,
+and puts the lights and levels back when it ends.
 
-In a shell on the unit, `links-chart | busybox tee /tmp/lights.log`; then a word for each part,
-and for each step a line with what is seen (the light, its colour, brighter or dimmer;
-`none`), which sets the next. `back` goes a step back, `stop` ends a part. The first part
-decides between the two descriptions of a deck's light block; the times are estimates at 8 s
-a step.
+In a shell on the unit, `links-chart | busybox tee /tmp/lights.log`. Each part is a command,
+which begins with a colon; then, for each step, a line with what is seen (the light, its
+colour, brighter or dimmer; `none`), which sets the next. `:back` goes a step back, `:step 20`
+to that step, `:stop` ends the part. The replies' lines stop while a part is on. The first
+part decides between the two descriptions of a deck's light block; the times are estimates
+at 8 s a step.
 
 | | Type | Steps | About | Settles |
 |---|---|---|---|---|
-| 1 | `groups 1` | 27 | 4 min | Steps 1 to 3 light one pad red, green and blue, and step 5 white: twelve lights of four bytes each. They light three different lights: 48 levels, one a light. Steps 4 and 6: what the fourth byte does. Then each group's light, and each on/off light's |
-| 2 | `levels 1 16`, `levels 1 18` | 22 | 3 min | how many steps of a level can be told apart, and where it stops growing |
-| 3 | `jog 1` | 14 | 2 min | the buttons', the display's and the ring's levels |
-| 4 | `mixer` | 4 | 1 min | whether the mixer's button level is seen, and on which lights |
-| 5 | `groups 2` | 27 | 4 min | deck 2's lights are deck 1's, 52 bytes on |
-| 6 | `jog 2` | 14 | 2 min | the right jog as the left |
-| 7 | `bytes 1` | 48 | 7 min | each byte's light: first in place of 5 and 6 if part 1 lit three lights |
+| 1 | `:groups 1` | 27 | 4 min | Steps 1 to 3 light one pad red, green and blue, and step 5 white: twelve lights of four bytes each. They light three different lights: 48 levels, one a light. Steps 4 and 6: what the fourth byte does. Then each group's light, and each on/off light's |
+| 2 | `:levels 1 16`, `:levels 1 18` | 22 | 3 min | how many steps of a level can be told apart, and where it stops growing |
+| 3 | `:jog 1` | 14 | 2 min | steps 1 to 5 the four buttons', which by the firmware are full at 3 and 4 and half at 1, 2 and 5; 6 to 10 the display's; 11 to 14 the ring's: off, dim, bright, bright |
+| 4 | `:mixer` | 4 | 1 min | whether the mixer's button level is seen, and on which lights |
+| 5 | `:groups 2` | 27 | 4 min | deck 2's lights are deck 1's, 52 bytes on |
+| 6 | `:jog 2` | 14 | 2 min | the right jog as the left |
+| 7 | `:bytes 1` | 48 | 7 min | each byte's light: first in place of 5 and 6 if part 1 lit three lights |
 
-Ctrl-D ends the probe. `/tmp/lights.log` is in RAM: it is copied off before anything else is
-loaded. The power controller's own level for its lights (byte 105) is not among these: the
-driver sends one value and has no field for it.
+Ctrl-D ends the probe, and not Ctrl-C, which ends the log too. `/tmp/lights.log` is in
+RAM: it is copied off before anything else is loaded. The power controller's own level for
+its lights (byte 105) is not among these: the driver sends one value and has no field for it.
 
 ### The desktop
 

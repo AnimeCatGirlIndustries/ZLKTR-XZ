@@ -162,8 +162,9 @@ Under the locked kernel the program asks the driver by its outputs call on this 
 program's settled frame or the one with its lights dark. The dark-lights frame is "outputs
 down" by name only: it darkens the lights and does not close the mute. The controls thread makes
 the call ([machine.md](machine.md)). Nothing written, the controller is sent zeros, which
-fail its check and are ignored. The driver that composes the frame from its fields and takes
-the program's fields in place of that call is the kernel's next key.
+fail its check and are ignored. The driver also composes the frame from the fields it is
+given by its state call (`Link.powerSet`), which the charting probe uses and the program does
+not yet.
 
 The stock program's frame moves at its start only in byte 51 bit 0, a light of the left
 deck's block, on and off every quarter second for some 5 s, then on.
@@ -561,9 +562,9 @@ Under this program, with the charting probe:
   GPIO 158); PLAY and CUE in a jog's byte 6 are candidates; the power controller's light
   blocks are not charted light by light; the mixer section's lights and the USB access lights
   have no known route.
-- The power controller's lights are the driver's fields under the kernel's next key: the
-  interface by which the program asks them, and the standby light, replaces the outputs call
-  when `kernel.lock` moves. Until then the program can light none of them.
+- The power controller's lights and the standby light are the driver's fields
+  (`Link.powerSet`). The charting probe sets them; the program does not yet, and asks by the
+  outputs call.
 - The mixer's standby, startup and test bits, and the reply's standby prepared, are read from
   the stock host's code and not tried on the unit. The program never asks standby; when it
   does, only before a power-down.

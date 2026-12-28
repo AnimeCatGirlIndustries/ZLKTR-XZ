@@ -1,28 +1,28 @@
-//! The charting probe's lights: a line of its input that begins with one of these words
-//! sets light fields, the power controller's through the driver's state call and the jogs'
-//! and the mixer's in the frame they are written, so that a sitting can say which field
-//! lights what (docs/components/deck/spec/links.md, "Who drives which light"). Pure: a line
-//! in, the state changed.
+//! The charting probe's lights: a line of its input that begins with a colon sets light
+//! fields, the power controller's through the driver's state call and the jogs' and the
+//! mixer's in the frame they are written, so that a sitting can say which field lights what
+//! (docs/components/deck/spec/links.md, "Who drives which light"). Pure: a line in, the state
+//! changed.
 //!
-//!   light DECK INDEX VALUE   every light dark, then that deck's byte INDEX (0 to 51) VALUE
-//!   add DECK INDEX VALUE     that byte VALUE, the rest as they are
-//!   all VALUE                every level (bytes 0 to 47) of both decks VALUE, the flags clear
-//!   dark                     every light dark
-//!   standby 0|1              the standby light
+//!   :light DECK INDEX VALUE   every light dark, then that deck's byte INDEX (0 to 51) VALUE
+//!   :add DECK INDEX VALUE     that byte VALUE, the rest as they are
+//!   :all VALUE                every level (bytes 0 to 47) of both decks VALUE, the flags clear
+//!   :standby 0|1              the standby light
+//!   :stop                     everything at rest, a walk ended
 //!
 //! And a walk, which sets one thing a step, everything else at rest:
 //!
-//!   groups DECK         whether four levels are one light: pad 1's four alone and together;
-//!                       then each group of four together, then each on/off light
-//!   bytes DECK          each of the 48 levels changed alone
-//!   levels DECK INDEX   that one level at each of `level_values`
-//!   jog DECK            the jog's buttons, display and ring, each at each of its levels
-//!   mixer               the mixer's buttons at each of their four levels
-//!   back                the step before
-//!   stop                the walk ended, everything at rest
+//!   :groups DECK         whether four levels are one light: pad 1's four alone and together;
+//!                        then each group of four together, then each on/off light
+//!   :bytes DECK          each of the 48 levels changed alone
+//!   :levels DECK INDEX   that one level at each of `level_values`
+//!   :jog DECK            the jog's buttons, display and ring, each at each of its levels
+//!   :mixer               the mixer's buttons at each of their four levels
+//!   :back                the step before
+//!   :step N              the walk's step N, from 1
 //!
-//! While a walk is on, a line that is none of these words is what was seen at its step: it
-//! is said as a mark and the next step is set, an empty one too.
+//! While a walk is on, a line with no colon is what was seen at its step: it is said as a
+//! mark and the next step is set, an empty one too. With no walk on it is a mark.
 //!
 //! DECK is 1 or 2; INDEX and VALUE are decimal, or hexadecimal after `0x`.
 const std = @import("std");
@@ -61,7 +61,7 @@ const lit = [4]u8{ 30, 30, 90, 0 };
 /// then its greatest for blue, then every bit.
 pub const level_values = [_]u8{ 1, 3, 6, 12, 18, 24, 30, 31, 60, 90, 255 };
 /// The two bytes of a block that hold on/off lights, and which bits of each.
-const flags = [_]struct { at: u8, bits: u4 }{ .{ .at = 49, .bits = 8 }, .{ .at = 51, .bits = 1 } };
+const flags = [_]struct { at: u8, bits: u8 }{ .{ .at = 49, .bits = 8 }, .{ .at = 51, .bits = 1 } };
 
 /// A jog's levels, as its frame's header holds them (xz-linux, xz/docs/mculink/spec/jog.md,
 /// "The header"): the buttons' (byte 4, low half), the display's (byte 5, high half) and the
@@ -70,11 +70,13 @@ pub const Jog = struct {
     buttons: u4 = 2,
     display: u4 = 2,
     ring: u4 = 2,
+    /// Its four button lights, lit while the jog is walked so that their level is seen.
+    lit: bool = false,
 
-    /// The jog's frame with these: its four button lights lit, on a deck with no track.
+    /// The jog's frame with these, on a deck with no track.
     pub fn frame(jog: Jog, side: board.Deck) [jog_display.frame_len]u8 {
         var out: [jog_display.frame_len]u8 = undefined;
-        jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, side, .info, .{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, false, &out);
+        jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, side, .info, .{ .play = jog.lit, .cue = jog.lit, .loop_in = jog.lit, .loop_out = jog.lit }, false, &out);
         out[4] = (out[4] & 0xf0) | jog.buttons;
         out[5] = @as(u8, jog.display) << 4 | jog.ring;
         return out;
@@ -82,7 +84,7 @@ pub const Jog = struct {
 };
 /// The levels a jog's walk goes through, a field at a time: the buttons' and the display's
 /// five, the ring's off, dim, bright and one more.
-const jog_levels = [_]struct { field: enum { buttons, display, ring }, count: u4 }{
+const jog_levels = [_]struct { field: enum { buttons, display, ring }, count: u8 }{
     .{ .field = .buttons, .count = 5 },
     .{ .field = .display, .count = 5 },
     .{ .field = .ring, .count = 4 },
@@ -182,6 +184,7 @@ pub const Held = struct {
             .bytes => |of| held.power.lights[of][walk.step] = lit[walk.step % 4],
             .level => |level| held.power.lights[level.deck][level.index] = level_values[walk.step],
             .jog => |of| {
+                held.jogs[of].lit = true;
                 var value = walk.step;
                 for (jog_levels) |level| {
                     if (value < level.count) {
@@ -199,121 +202,130 @@ pub const Held = struct {
 
     /// The lights as a line of the input leaves them.
     pub fn apply(held: *Held, line: []const u8) Result {
-        var words = std.mem.tokenizeAny(u8, line, " \t");
-        const word = words.next() orelse "";
-        const Word = enum { groups, bytes, levels, jog, mixer, back, stop };
-        if (std.meta.stringToEnum(Word, word)) |asked| {
-            switch (asked) {
-                .back => {
-                    if (held.walk == null) return .mark;
-                    held.walk.?.step -|= 1;
-                },
-                .stop => {
-                    if (held.walk == null) return .mark;
-                    held.* = .{};
-                    return .set;
-                },
-                .mixer => held.walk = .{ .over = .mixer },
-                .groups, .bytes, .levels, .jog => {
-                    const of = number(words.next(), 2) orelse return .bad;
-                    if (of == 0) return .bad;
-                    const side: u1 = @intCast(of - 1);
-                    held.walk = switch (asked) {
-                        .groups => .{ .over = .{ .groups = side } },
-                        .bytes => .{ .over = .{ .bytes = side } },
-                        .jog => .{ .over = .{ .jog = side } },
-                        else => .{ .over = .{ .level = .{ .deck = side, .index = @intCast(number(words.next(), levels - 1) orelse return .bad) } } },
-                    };
-                },
-            }
-            held.set();
+        const typed = std.mem.trim(u8, line, " \t\r");
+        if (std.mem.startsWith(u8, typed, ":")) {
+            var next = held.*;
+            next.command(typed[1..]) catch return .bad;
+            held.* = next;
             return .set;
         }
-        const result = one(&held.power, line);
-        switch (result) {
-            // a light set by hand ends a walk, and is not to be taken for one of its steps
-            .set => held.walk = null,
-            .bad => {},
-            .mark => if (held.walk) |*walk| {
-                walk.step += 1;
-                if (walk.step == walk.steps()) held.* = .{} else held.set();
-                return .set;
+        const walk = &(held.walk orelse return .mark);
+        const step = walk.step + 1;
+        if (step == walk.steps()) {
+            held.* = .{};
+        } else {
+            held.walk.?.step = step;
+            held.set();
+        }
+        return .set;
+    }
+
+    fn command(held: *Held, line: []const u8) error{NotUnderstood}!void {
+        var words = std.mem.tokenizeAny(u8, line, " \t");
+        const Word = enum { light, add, all, standby, stop, groups, bytes, levels, jog, mixer, back, step };
+        const word = std.meta.stringToEnum(Word, words.next() orelse "") orelse return error.NotUnderstood;
+        var walked: ?Walk = null;
+        switch (word) {
+            .light, .add => {
+                const of = try deckOf(&words);
+                const index = try number(&words, 0, lights_len - 1);
+                const value = try number(&words, 0, 0xff);
+                // a light set by hand ends a walk, and leaves nothing of it but, for `add`,
+                // the power controller's
+                held.* = .{ .power = if (word == .add) held.power else .{ .lights = rest.lights, .mute_off = 0, .standby_light = held.power.standby_light } };
+                held.power.lights[of][index] = value;
+            },
+            .all => {
+                const value = try number(&words, 0, 0xff);
+                held.* = .{ .power = .{ .lights = rest.lights, .mute_off = 0, .standby_light = held.power.standby_light } };
+                for (&held.power.lights) |*block| @memset(block[0..levels], value);
+            },
+            .standby => {
+                const value = try number(&words, 0, 1);
+                held.* = .{ .power = held.power };
+                held.power.standby_light = value;
+            },
+            .stop => held.* = .{},
+            .groups => walked = .{ .over = .{ .groups = try deckOf(&words) } },
+            .bytes => walked = .{ .over = .{ .bytes = try deckOf(&words) } },
+            .jog => walked = .{ .over = .{ .jog = try deckOf(&words) } },
+            .mixer => walked = .{ .over = .mixer },
+            .levels => {
+                const of = try deckOf(&words);
+                walked = .{ .over = .{ .level = .{ .deck = of, .index = try number(&words, 0, levels - 1) } } };
+            },
+            .back => {
+                walked = held.walk orelse return error.NotUnderstood;
+                walked.?.step -|= 1;
+            },
+            .step => {
+                walked = held.walk orelse return error.NotUnderstood;
+                walked.?.step = try number(&words, 1, walked.?.steps()) - 1;
             },
         }
-        return result;
+        if (words.next() != null) return error.NotUnderstood;
+        if (walked) |walk| {
+            held.walk = walk;
+            held.set();
+        }
     }
 };
 
 pub const Result = enum {
-    /// Not one of the words: a mark.
+    /// With no walk on, a line that sets nothing: a mark.
     mark,
     /// The state changed: to be set.
     set,
-    /// One of the words, its numbers not understood: nothing changed.
+    /// A colon, and no command after it that is understood whole: nothing changed.
     bad,
 };
 
-/// A word that sets the power controller's lights by hand.
-fn one(state: *State, line: []const u8) Result {
-    var words = std.mem.tokenizeAny(u8, line, " \t");
-    const word = words.next() orelse return .mark;
-    if (std.mem.eql(u8, word, "dark")) {
-        state.lights = rest.lights;
-        return .set;
-    }
-    if (std.mem.eql(u8, word, "all")) {
-        const value = number(words.next(), 0xff) orelse return .bad;
-        state.lights = rest.lights;
-        for (&state.lights) |*block| @memset(block[0..levels], @intCast(value));
-        return .set;
-    }
-    if (std.mem.eql(u8, word, "standby")) {
-        state.standby_light = @intCast(number(words.next(), 1) orelse return .bad);
-        return .set;
-    }
-    const only = std.mem.eql(u8, word, "light");
-    if (!only and !std.mem.eql(u8, word, "add")) return .mark;
-    const of = number(words.next(), 2) orelse return .bad;
-    if (of == 0) return .bad;
-    const index = number(words.next(), lights_len - 1) orelse return .bad;
-    const value = number(words.next(), 0xff) orelse return .bad;
-    if (only) state.lights = rest.lights;
-    state.lights[of - 1][index] = @intCast(value);
-    return .set;
+const Words = std.mem.TokenIterator(u8, .any);
+
+fn deckOf(words: *Words) error{NotUnderstood}!u1 {
+    return @intCast(try number(words, 1, 2) - 1);
 }
 
-fn number(text: ?[]const u8, most: usize) ?usize {
-    const value = std.fmt.parseInt(usize, text orelse return null, 0) catch return null;
-    return if (value <= most) value else null;
+fn number(words: *Words, least: u8, most: u8) error{NotUnderstood}!u8 {
+    const value = std.fmt.parseInt(u8, words.next() orelse return error.NotUnderstood, 0) catch return error.NotUnderstood;
+    return if (value >= least and value <= most) value else error.NotUnderstood;
 }
 
 const testing = std.testing;
 
-test "a line that begins with a light's word sets the state; another is a mark; numbers out of range change nothing" {
-    var s = rest;
-    try testing.expectEqual(Result.mark, one(&s, "pressing LOAD 1"));
-    try testing.expectEqual(Result.set, one(&s, "light 2 0x10 255"));
-    try testing.expectEqual(@as(u8, 255), s.lights[1][16]);
-    try testing.expectEqual(Result.set, one(&s, "add 1 49 0x80"));
-    try testing.expectEqual(@as(u8, 255), s.lights[1][16]);
-    try testing.expectEqual(@as(u8, 0x80), s.lights[0][49]);
+test "a line that begins with a colon sets the state; another is a mark; a command not understood whole changes nothing" {
+    var held: Held = .{};
+    try testing.expectEqual(Result.mark, held.apply("pressing LOAD 1"));
+    try testing.expectEqual(Result.mark, held.apply("light 2 0x10 255"));
+    try testing.expectEqual(Result.set, held.apply(":light 2 0x10 255"));
+    try testing.expectEqual(255, held.power.lights[1][16]);
+    try testing.expectEqual(Result.set, held.apply(":add 1 49 0x80"));
+    try testing.expectEqual(255, held.power.lights[1][16]);
+    try testing.expectEqual(0x80, held.power.lights[0][49]);
     // light: the rest dark again
-    try testing.expectEqual(Result.set, one(&s, "light 1 0 1"));
-    try testing.expectEqual(@as(u8, 0), s.lights[1][16]);
-    try testing.expectEqual(Result.set, one(&s, "all 0x20"));
-    try testing.expectEqual(@as(u8, 0x20), s.lights[0][47]);
-    try testing.expectEqual(@as(u8, 0), s.lights[0][49]);
-    try testing.expectEqual(Result.set, one(&s, "standby 1"));
-    try testing.expectEqual(@as(u8, 1), s.standby_light);
-    try testing.expectEqual(Result.set, one(&s, "dark"));
-    try testing.expectEqual(rest.lights, s.lights);
-    try testing.expectEqual(@as(u8, 1), s.standby_light);
-    const before = s;
-    for ([_][]const u8{ "light 3 0 1", "light 0 0 1", "light 1 52 1", "light 1 0 256", "light 1 0", "standby 2", "all" }) |bad| {
-        try testing.expectEqual(Result.bad, one(&s, bad));
+    try testing.expectEqual(Result.set, held.apply(":light 1 0 1"));
+    try testing.expectEqual(0, held.power.lights[1][16]);
+    try testing.expectEqual(Result.set, held.apply(":all 0x20"));
+    try testing.expectEqual(0x20, held.power.lights[0][47]);
+    try testing.expectEqual(0, held.power.lights[0][49]);
+    try testing.expectEqual(Result.set, held.apply(":standby 1"));
+    try testing.expectEqual(1, held.power.standby_light);
+    const before = held;
+    for ([_][]const u8{ ":light 3 0 1", ":light 0 0 1", ":light 1 52 1", ":light 1 0 256", ":light 1 0", ":light 1 0 1 lit", ":standby 2", ":all", ":levels 1 48", ":levels 1", ":groups", ":back", ":step 1", ":dark", ":" }) |bad| {
+        try testing.expectEqual(Result.bad, held.apply(bad));
+        try testing.expectEqual(before, held);
     }
-    try testing.expectEqual(before, s);
-    try testing.expectEqual(@as(u8, 0), rest.mute_off);
+    try testing.expectEqual(Result.set, held.apply(":stop"));
+    try testing.expectEqual(Held{}, held);
+}
+
+test "what is seen is never taken for a command" {
+    var held: Held = .{};
+    _ = held.apply(":groups 1");
+    for ([_][]const u8{ "dark", "back light off", "stop button lit", "mixer lights dimmer", "jog ring dim", "all pads white", "light blue", "standby light on" }, 1..) |seen, step| {
+        try testing.expectEqual(Result.set, held.apply(seen));
+        try testing.expectEqual(step, held.walk.?.step);
+    }
 }
 
 /// The bytes of a block that are not as in the dark one, with their values.
@@ -329,7 +341,7 @@ fn changed(block: *const [lights_len]u8, buf: *[lights_len][2]u8) []const [2]u8 
 test "a deck's walk over its groups: pad 1's four alone and together, each group, each on/off light once; then rest" {
     var held: Held = .{};
     var buf: [lights_len][2]u8 = undefined;
-    try testing.expectEqual(Result.set, held.apply("groups 2"));
+    try testing.expectEqual(Result.set, held.apply(":groups 2"));
     const first = [pad_steps][]const [2]u8{
         &.{.{ 16, 30 }},                                         &.{.{ 17, 30 }},                             &.{.{ 18, 90 }}, &.{.{ 19, 0 }},
         &.{ .{ 16, 30 }, .{ 17, 30 }, .{ 18, 90 }, .{ 19, 0 } }, &.{ .{ 16, 30 }, .{ 17, 30 }, .{ 18, 90 } },
@@ -354,13 +366,12 @@ test "a deck's walk over its groups: pad 1's four alone and together, each group
     try testing.expectEqual(Held{}, held);
     // with no walk on the same lines are marks
     try testing.expectEqual(Result.mark, held.apply("pad 1, red"));
-    try testing.expectEqual(Result.mark, held.apply("back"));
 }
 
 test "a deck's walk over its bytes changes each level alone, once" {
     var held: Held = .{};
     var buf: [lights_len][2]u8 = undefined;
-    _ = held.apply("bytes 1");
+    _ = held.apply(":bytes 1");
     for (0..levels) |at| {
         try testing.expectEqualSlices([2]u8, &.{.{ @intCast(at), lit[at % 4] }}, changed(&held.power.lights[0], &buf));
         _ = held.apply("");
@@ -368,28 +379,37 @@ test "a deck's walk over its bytes changes each level alone, once" {
     try testing.expectEqual(Held{}, held);
 }
 
-test "a walk goes back a step, says its step, and is ended by a stop or by a light set by hand" {
+test "a walk goes back a step or to one, says its step, and is ended by a stop or by a light set by hand" {
     var held: Held = .{};
     var buf: [96]u8 = undefined;
-    _ = held.apply("levels 1 6");
+    _ = held.apply(":levels 1 6");
     _ = held.apply("dim");
     try testing.expectEqualStrings("links-chart: step 2 of 11: deck 1 6:3\n", held.walk.?.say(&held, &buf));
-    _ = held.apply("back");
-    _ = held.apply("back");
+    _ = held.apply(":back");
+    _ = held.apply(":back");
     try testing.expectEqualStrings("links-chart: step 1 of 11: deck 1 6:1\n", held.walk.?.say(&held, &buf));
-    try testing.expectEqual(Result.bad, held.apply("levels 1 48"));
-    try testing.expectEqual(0, held.walk.?.step);
-    _ = held.apply("stop");
+    _ = held.apply(":step 11");
+    try testing.expectEqualStrings("links-chart: step 11 of 11: deck 1 6:255\n", held.walk.?.say(&held, &buf));
+    try testing.expectEqual(Result.bad, held.apply(":step 12"));
+    try testing.expectEqual(10, held.walk.?.step);
+    _ = held.apply(":stop");
     try testing.expectEqual(Held{}, held);
-    _ = held.apply("groups 1");
-    try testing.expectEqual(Result.set, held.apply("light 2 3 1"));
+    _ = held.apply(":groups 1");
+    try testing.expectEqual(Result.set, held.apply(":light 2 3 1"));
     try testing.expectEqual(null, held.walk);
+    // and leaves no level of a walk's behind
+    _ = held.apply(":jog 1");
+    _ = held.apply(":step 6");
+    try testing.expectEqual(0, held.jogs[0].display);
+    _ = held.apply(":light 2 3 1");
+    try testing.expectEqual(@as([2]Jog, @splat(.{})), held.jogs);
 }
 
 test "a jog's walk moves one level at a time in its frame, and the mixer's its two bits" {
     var held: Held = .{};
-    const still = (Jog{}).frame(.left);
-    _ = held.apply("jog 1");
+    const still = (Jog{ .lit = true }).frame(.left);
+    try testing.expectEqual(0, (Jog{}).frame(.left)[6]);
+    _ = held.apply(":jog 1");
     var seen: usize = 0;
     while (held.walk != null) : (seen += 1) {
         const now = held.jogs[0].frame(.left);
@@ -402,7 +422,7 @@ test "a jog's walk moves one level at a time in its frame, and the mixer's its t
         _ = held.apply("");
     }
     try testing.expectEqual(14, seen);
-    _ = held.apply("mixer");
+    _ = held.apply(":mixer");
     for ([_]u8{ 0x81, 0x91, 0xa1, 0xb1 }) |byte| {
         var want = mixer_frame.of(.{});
         want[mixer_frame.levels_at] = byte;

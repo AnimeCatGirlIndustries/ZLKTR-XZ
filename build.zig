@@ -12,7 +12,7 @@
 //!   zig build deck            the deck program's two builds, installed
 //!   zig build tools           the supervisor and the recovery image's two tools, installed
 //!   zig build probes          the probes, built for the deck, installed: run by hand on the
-//!                             unit, never put in a root image
+//!                             unit, in no image but the probe image
 //!   zig build measure         the measuring program, for the deck, installed: run by hand
 //!   zig build jog-replay      a deck's trace replayed on this machine, the deck's own code:
 //!                             pass -- TRACE and any THRESHOLD=VALUE (tools/jog-replay/)
@@ -136,8 +136,8 @@ pub fn build(b: *std.Build) void {
     run.addPassthruArgs();
     b.step("run", "Run the deck program on this machine (pass -- its arguments)").dependOn(&run.step);
 
-    // ---- the probes (src/probes/): programs run by hand on the unit, never put in a root
-    // image. Compiled with everything else, so that one cannot rot; installed only when asked
+    // ---- the probes (src/probes/): programs run by hand on the unit, in the probe
+    // image alone. Compiled with everything else, so that one cannot rot; installed only when asked
     const host_chart = program.linksChartModule(b, host_library, host_os, host_board);
     const deck_chart = program.linksChartModule(b, deck_library, deck_os, deck_board);
     const deck_chart_program = program.linksChart(b, deck_chart);
