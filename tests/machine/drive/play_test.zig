@@ -386,7 +386,7 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     var display = try show(.left);
     defer display.close();
     jogPlay(.jog_l, false);
-    far.sleepMs(30);
+    try far.replied(.jog_l);
     left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
     try left.start();
     var deck_going = true;
@@ -404,7 +404,7 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     var d: Deck = .{};
     try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
 
-    d.play();
+    try d.play();
     try d.until(playing, "that it was playing");
 
     // a hand's change, its save the wait after it
