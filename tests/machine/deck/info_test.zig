@@ -12,7 +12,7 @@ const info = deck.info;
 test "INFO reads the kernel's release, and finds the network's interface and its link's state" {
     const versions = info.readVersions();
     try testing.expect(versions.kernel.len > 0);
-    try testing.expectEqual(@as(u8, 12), versions.build.len);
+    try testing.expectEqual(@as(usize, 12), versions.build.slice().len);
     const network = info.readNetwork() orelse return error.NoInterface;
     try testing.expect(network.name.len > 0);
     switch (network.state) {

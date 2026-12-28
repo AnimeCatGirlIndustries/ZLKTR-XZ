@@ -56,6 +56,7 @@ it today:
 | `discovery`, `mdns` | finding devices on the local network | `threads/Net.zig`, `net/multicast.zig` |
 | `listing` | the form of a directory's entries, the same from a drive and a peer | `files/dir.zig`, `disk/browser.zig`, `disk/Loader.zig` |
 | `settings`, `config_file` | the settings table and the codec of `deck.conf` | `disk/preferences.zig` |
+| `text` | text held in a value: a version, a track's or a row's name, a block device's name | `app/info.zig`, `disk/lane.zig`, `disk/volume.zig` |
 | `ids` | a device's uid | `net/identity.zig`, `net/tree.zig`, `files/Files.zig` |
 | `model`, `units`, `constants`, `Refusal` | a waveform's column, the `Device` record, colours, a length converted between rates, shared limits, why a load or what is in a socket is refused | `waveform/`, `net/tree.zig`, `display/`, `disk/Loader.zig`, `disk/volume.zig`, `threads/screen_model.zig` |
 | `draw` | a frame as a list of draw commands, text placed against a face, the waveform's arithmetic, a frame's pacing, what a display is | `scene/`, `display/xdj_xz/`, `threads/Draw.zig` |
