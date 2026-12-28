@@ -85,7 +85,8 @@ pub const Said = struct {
     /// The panel's refresh, in microseconds: 0 until the display is open.
     refresh_us: u32 = 0,
     /// The panel dark, as the controls thread's `dark` asks: the backlight out and the ground
-    /// alone on the panel, no frame given after it. Not undone in a run.
+    /// alone on the panel, no frame given after it. Or the display lost, and the backlight
+    /// out. Not undone in a run.
     dark: bool = false,
 
     /// Whether this is to be logged, `logged` being what the log last said: a count of
@@ -261,7 +262,8 @@ pub fn stop(self: *Draw) void {
 
 fn body(self: *Draw, thread: *Thread) Thread.Ended {
     self.run(thread) catch |e| {
-        log.err("the display is lost ({t}): nothing is drawn from now", .{e});
+        // the main thread, whose program this ends, says it as an error (`cause`)
+        log.warn("the display is lost ({t}): nothing is drawn from now", .{e});
         self.failure = e;
         return .failed;
     };
@@ -285,6 +287,12 @@ fn run(self: *Draw, thread: *Thread) !void {
     self.readControls();
     if (!self.dark) self.backlight.lit();
     self.publish(display);
+    // the display lost from here on: no ground will be shown, and the stop waits for the word
+    errdefer {
+        self.backlight.off();
+        self.asleep = true;
+        self.publish(display);
+    }
     thread.inPlace();
     log.info("started: a frame every {d} us", .{display.periodNs() / std.time.ns_per_us});
 

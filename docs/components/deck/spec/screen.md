@@ -101,7 +101,7 @@ never on that stack. It is the only thread that has the display.
 | Each turn | draws a frame if the last was shown; waits on its ring for the card to be readable or the watch to end; then looks whether it was asked to stop. Asked, it draws nothing more, and ends once the frame it gave is shown or late: none is on its way to the panel then, but for one that is late. Its wait on the card is taken back before the card is closed, so the display can be opened again at once |
 | The watch | the panel's period times `config.display.watch_frames` (2); one that ends with no frame shown is a late period |
 | Lost | `config.display.late_limit` (64) late periods in a row end the thread with `NothingShown`. A wait on the card that ends with nothing to read, or a read of its events that fails, ends it at once with `EventsLost`: the card is read without waiting, so no error of its can hold the thread from the stop |
-| Its end | a display that cannot be opened, or is lost, ends the thread; the main thread then ends the program with its display status |
+| Its end | a display that cannot be opened, or is lost, ends the thread. One lost after its first frame was shown has its light put out and is said to be dark (`Said.dark`), so the machine's stop does not wait for a ground that will not come; the main thread then ends the program with its display status |
 
 What a frame is made from, each read once a frame with one attempt:
 
