@@ -152,7 +152,7 @@ thread and read by any thread with one attempt.
 
 | Field | Is |
 |---|---|
-| `drive[socket]` | `Drive`: its `volume.State`; and of a drive that is present `saving`, whether its settings are saved to it: `yes`, `failed`, `full` (failed for want of room) or `read_only` (it takes no writes). A failure is said until a save there is made or the drive goes, whatever is changed or tried meanwhile |
+| `drive[socket]` | `Drive`: its `volume.State`; and of a drive that is present `saving`, of the settings' saves to it: `yes`, none has failed, which is said too of a drive the settings are not kept on; `failed`; `full`, failed for want of room; or `read_only`, it takes no writes. A failure is said until a save there is made or the drive goes, whatever is changed or tried meanwhile. A cut save that could not be finished is one only once a hand has changed something: its copy holds the settings whole. A stick pulled during a save may be said to have failed for the moment before it is said to be gone |
 | `lane[l]`, `overview[l]`, `detail[l]`, `artwork[l]` | `lane.Said`, `waveform.Overview`, `waveform.Detail`, `lane.Artwork`; `l` is `lane.of(deck)` |
 | `requests` | the ring of `Request`: the controls thread alone pushes, then signals `wake` |
 | `report[deck]` | where each deck publishes its `engine.Report`; set by the program |

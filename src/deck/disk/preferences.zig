@@ -184,7 +184,7 @@ pub const Ended = union(enum) {
 
 /// Whether a drive's settings are saved to it, for whoever shows the drive.
 pub const Saving = enum {
-    /// They are, or a save is to come: nothing says it will not be made.
+    /// No save to it has failed: said of a drive the settings are not kept on, too.
     yes,
     /// The last save to it failed, and none has been made since.
     failed,
@@ -744,6 +744,10 @@ test "a save a pull cut, read from its copy, is finished at once with the bytes 
     _ = try through(&f, f.next(1 * sec, usb_1_only, none).?, 1 * sec, usb_1_only, &cutSave);
     try testing.expect(try through(&f, f.next(2 * sec, usb_1_only, none).?, 2 * sec, usb_1_only, &readOnly) == .failed);
     try testing.expectEqual(@as(?files.Op, null), f.next(60 * sec, usb_1_only, none));
+    // its copy holds the settings whole: not said to have failed until a hand changes one
+    try testing.expectEqual(Saving.yes, f.saving(.usb_1));
+    f.heard(&brake(800), 2, 61 * sec);
+    try testing.expectEqual(Saving.failed, f.saving(.usb_1));
     // pulled before it was finished: what is in the buffer is no other drive's
     var g: Keeper = .{};
     g.heard(&.{}, 1, 0);

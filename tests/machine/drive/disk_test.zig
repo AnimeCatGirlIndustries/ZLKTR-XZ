@@ -385,9 +385,15 @@ test "a save to a stick with no room is said to have failed for that; room made 
     try running.beginWith(.{ .held = &held });
     defer running.end();
     const shared = &running.shared;
+    var in = true;
+    errdefer if (in) takeOut(.usb_1);
     far.stickPlug(.usb_1);
-    errdefer far.stickPull(.usb_1);
     _ = try awaitState(shared, .usb_1, .present);
+    // room again for the cases after, whatever becomes of this one
+    errdefer if (in) {
+        _ = linux.unlink("/run/stick/1/all the room");
+        linux.sync();
+    };
     try bench.fillStick("/run/stick/1/all the room");
 
     var changed: Preferences = .{};
@@ -404,6 +410,7 @@ test "a save to a stick with no room is said to have failed for that; room made 
     var buf: [256]u8 = undefined;
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 800\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
     try bench.takeFile("/run/stick/1/deck.conf");
+    in = false;
     far.stickPull(.usb_1);
     _ = try awaitState(shared, .usb_1, .absent);
 }

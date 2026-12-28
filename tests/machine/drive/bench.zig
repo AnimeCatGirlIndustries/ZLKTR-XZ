@@ -92,7 +92,7 @@ pub fn said(shared: *Disk.Shared, socket: Socket) ?volume.State {
 }
 
 /// All the thread says of a socket's drive: one attempt, null when the read met a write.
-pub fn driveSaid(shared: *Disk.Shared, socket: Socket) ?Disk.Drive {
+fn driveSaid(shared: *Disk.Shared, socket: Socket) ?Disk.Drive {
     var is: Disk.Drive = undefined;
     return if (shared.drive[@backingInt(socket)].read(&is) != null) is else null;
 }
@@ -111,12 +111,17 @@ pub fn awaitSaving(shared: *Disk.Shared, socket: Socket, want: deck.disk.prefere
 
 /// Wait until the thread says a socket's drive is in this state.
 pub fn awaitState(shared: *Disk.Shared, socket: Socket, want: State) !volume.State {
+    return (try awaitDrive(shared, socket, want)).state;
+}
+
+/// As `awaitState`: all that was said in the value that first had the state.
+pub fn awaitDrive(shared: *Disk.Shared, socket: Socket, want: State) !Disk.Drive {
     const until = os.sys.monotonicNs() + within_ns;
     var last: ?State = null;
     while (os.sys.monotonicNs() < until) {
-        if (said(shared, socket)) |state| {
-            if (state == want) return state;
-            last = state;
+        if (driveSaid(shared, socket)) |is| {
+            if (is.state == want) return is;
+            last = is.state;
         }
         far.sleepMs(5);
     }
