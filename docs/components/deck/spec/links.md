@@ -161,8 +161,8 @@ Under the locked kernel the program asks the driver by its outputs call on this 
 (`Link.outputs`: `_IOW(0xd8, 1, int)`, 1 up, 0 down), which makes the driver send the stock
 program's settled frame or the one with its lights dark. The dark-lights frame is "outputs
 down" by name only: it darkens the lights and does not close the mute. The controls thread makes
-the call ([machine.md](machine.md)). Nothing written, the controller is sent zeros, which
-fail its check and are ignored. The driver also composes the frame from the fields it is
+the call ([machine.md](machine.md)). While no program asks, the
+driver sends the lights dark and asks no release. The driver also composes the frame from the fields it is
 given by its state call (`Link.powerSet`), which the charting probe uses and the program does
 not yet.
 

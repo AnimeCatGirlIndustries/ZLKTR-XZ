@@ -7,7 +7,7 @@
 //!   :light DECK INDEX VALUE   every light dark, then that deck's byte INDEX (0 to 51) VALUE
 //!   :add DECK INDEX VALUE     that byte VALUE, the rest as they are
 //!   :all VALUE                every level (bytes 0 to 47) of both decks VALUE, the flags clear
-//!   :standby 0|1              the standby light
+//!   :standby 0|1              the standby light, every other dark; the three above leave it
 //!   :stop                     everything at rest, a walk ended
 //!
 //! And a walk, which sets one thing a step, everything else at rest:
@@ -242,8 +242,7 @@ pub const Held = struct {
             },
             .standby => {
                 const value = try number(&words, 0, 1);
-                held.* = .{ .power = held.power };
-                held.power.standby_light = value;
+                held.* = .{ .power = .{ .lights = rest.lights, .mute_off = 0, .standby_light = value } };
             },
             .stop => held.* = .{},
             .groups => walked = .{ .over = .{ .groups = try deckOf(&words) } },

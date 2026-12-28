@@ -82,7 +82,7 @@ pub fn run(in: i32, out_fd: i32) void {
     poll(&io, in, input_tag) catch return;
     poll(&io, told, signal_tag) catch return;
 
-    // the lights and levels as the input's lines set them: nothing is asked until one does
+    // the lights and levels as the input's lines set them: at rest until one does
     var held: lights.Held = .{};
 
     // a line of the input, as far as it has come

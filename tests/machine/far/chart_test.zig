@@ -170,6 +170,19 @@ fn powerFrame(state: *const lights.State) [links.of(.power).write]u8 {
     return frame;
 }
 
+/// The transfers the link driver has made on a link.
+fn transfers(id: links.Id) !u64 {
+    var path: [64]u8 = undefined;
+    var buf: [256]u8 = undefined;
+    const text = switch (os.sys.readFile(try std.fmt.bufPrintSentinel(&path, "/sys/class/misc/mcu-{s}/stats", .{links.of(id).label}, 0), &buf)) {
+        .whole => |whole| whole,
+        .too_long, .err => return error.NoStats,
+    };
+    var words = std.mem.tokenizeScalar(u8, text, ' ');
+    if (!std.mem.eql(u8, words.next() orelse "", "transfers")) return error.NoStats;
+    return std.fmt.parseInt(u64, words.next() orelse "", 10);
+}
+
 /// A reply of `id` with this in its byte 2: the power controller's with its switch on.
 fn walkReply(comptime id: links.Id, value: u8) [links.of(id).read]u8 {
     if (id != .power) return replyOf(id, &.{.{ 2, value }});
@@ -183,8 +196,7 @@ test "the charting probe's walks: each step is what the link is sent, the power 
     var said: Said = .{ .fd = output[0] };
     const opened = @max(try said.await(0, " power open\n"), @max(try said.await(0, " jog-l open\n"), try said.await(0, " mixer open\n")));
 
-    // each link has given a reply, so that a change in the next is said as one. The power
-    // controller's keep its switch on
+    // each link has given a reply, and so been sent the frame it is written at the open
     var at = opened;
     inline for (.{ links.Id.power, .jog_l, .mixer }) |id| {
         far.reply(id, &walkReply(id, 0x70));
@@ -194,16 +206,12 @@ test "the charting probe's walks: each step is what the link is sent, the power 
 
     // the same lines through the same walk here say what each link is to be sent
     var held: lights.Held = .{};
-    // a reply changed once a step is said comes in a transfer that began after the step was
-    // set, so that transfer carried it
-    var turn: u8 = 0x20;
     const typed = [_]struct { line: []const u8, link: links.Id }{
         .{ .line = ":groups 1", .link = .power }, .{ .line = "pad 1, red", .link = .power },
         .{ .line = ":jog 1", .link = .jog_l },    .{ .line = "half", .link = .jog_l },
         .{ .line = ":mixer", .link = .mixer },    .{ .line = "nothing", .link = .mixer },
     };
     for (typed) |one| {
-        turn += 1;
         _ = os.sys.write(input[1], one.line);
         _ = os.sys.write(input[1], "\n");
         _ = held.apply(one.line);
@@ -211,9 +219,15 @@ test "the charting probe's walks: each step is what the link is sent, the power 
         at = try said.await(at, held.walk.?.say(&held, &buf));
         switch (one.link) {
             inline .power, .jog_l, .mixer => |id| {
-                far.reply(id, &walkReply(id, turn));
-                var to: [4]u8 = undefined;
-                at = try said.await(at, try std.fmt.bufPrint(&to, ">{x:0>2}", .{turn}));
+                // the step is set by the time it is said: of two more transfers the second
+                // began after that, and carried it. A gated link's are made by its replies
+                const before = try transfers(id);
+                for (0..2) |_| far.reply(id, &walkReply(id, 0x70));
+                const limit = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+                while (try transfers(id) < before + 2) {
+                    if (os.sys.monotonicNs() > limit) return error.NoTransfer;
+                    far.sleepMs(1);
+                }
                 switch (id) {
                     .power => far.sent(id, &powerFrame(&held.power)),
                     .jog_l => far.sent(id, &held.jogs[0].frame(.left)),
