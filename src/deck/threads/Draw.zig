@@ -262,7 +262,8 @@ pub fn stop(self: *Draw) void {
 
 fn body(self: *Draw, thread: *Thread) Thread.Ended {
     self.run(thread) catch |e| {
-        // the main thread, whose program this ends, says it as an error (`cause`)
+        // the main thread, whose program this ends, says it as an error (`cause`), unless it is
+        // stopping already
         log.warn("the display is lost ({t}): nothing is drawn from now", .{e});
         self.failure = e;
         return .failed;

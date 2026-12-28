@@ -562,7 +562,7 @@ test "the display lost after a frame was shown: the light is put out and the pan
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
     try awaitFrames(frames(), 3);
-    // the card's descriptor made another's, which takes no flip
+    // the card's descriptor made another's, which takes no flip and has no events to read
     const other = os.sys.open("/dev/null", .{ .ACCMODE = .RDWR }, 0) orelse return error.NoNull;
     defer os.sys.close(other);
     try testing.expect(!os.sys.failed(linux.dup3(other, thread.display.fd(), 0)));
