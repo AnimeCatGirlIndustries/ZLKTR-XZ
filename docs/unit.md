@@ -239,35 +239,47 @@ Check link loss, a new session and a replaced peer separately.
 #### A converted track's load, timed
 
 Not taken yet. It answers whether a whole track loads from the desktop in the owner's 2 to
-5 s. Nothing is written to the unit's flash or to a drive.
+5 s. The steps write nothing to the unit's flash; the start itself may, as any utility
+image's does. Change no setting while the stick is in: the deck saves settings to it.
 
-- **Builds:** a deck image with zlktr-xz `86edbd9` or later, and the Desktop application at
+The deck's own link to its switch is 100 Mbit/s, whatever the cable does, so four minutes
+converted, 63.5 MB, take at least 5.1 s, and about 5.4 s with the network's own framing. A
+track of about three minutes and forty seconds is the longest whose bytes alone can cross
+in 5 s. The reading says what is added to that, and when a track can play, which does not
+wait for the whole.
+
+- **Builds:** a deck image of the utility kind (`zig build root`) with zlktr-xz `86edbd9`
+  or later, since a release start has no shell for step 6; and the Desktop application at
   zlktr-desktop `bfdb85b` or later.
 - **Files:** in the shared folder, one track of about four minutes as a 320 kbit/s MP3 at
-  44,100 Hz (A), and any other track (B). A converted is 63.5 MB at four minutes, whatever
-  its own size. The same A in a stick's root, for the comparison.
+  44,100 Hz (A), and any other track of that length (B). The same A alone in a stick's root.
 
 1. Note whether the computer is on a cable, and the speed its own port and the router's or
-   switch's port to the deck say. The deck's INFO screen cannot tell: its Ethernet is fixed
-   to the board's own switch, whatever the cable does.
-2. Start the Desktop application afresh, so it holds nothing converted. With both decks
-   stopped, load A from the desktop on the left deck and wait until its waveform is whole.
-   This load has the desktop's converting in it.
-3. Load B on the left deck, wait, then load A again. The desktop holds A now, so this load
-   is the link and the deck alone.
-4. Play B on the right deck, load A on the left once more, wait until it is whole, then stop
-   the right deck: its start and its stop each write its line of counts.
-5. Load A from the stick on the left deck, the right one stopped.
-6. In a shell on the unit, `dmesg | busybox grep -E 'lane |underruns'`, and keep the output.
-   The kernel's log is a ring, so do this before anything else.
+   switch's port to the deck say. One at 10 Mbit/s, or a wireless hop, can make the loads
+   slower; none makes them faster than the deck's own link. The deck's INFO screen says that
+   link's 100 and nothing of the cable.
+2. Start the Desktop application afresh, so it holds nothing converted; share the folder and
+   pair again. With both decks stopped, load A from the desktop on the left deck and wait
+   until its waveform is whole. This load has the desktop's converting in it.
+3. Load B on the left deck and wait until its waveform is whole, then load A there again.
+   The desktop holds A converted now.
+4. Load B on the right deck and wait until its waveform is whole: loads run one at a time,
+   and a load's time counts from when it was asked. Play B. Load A on the left once more and
+   wait until it is whole. Stop the right deck.
+5. Load A from the stick on the left deck.
+6. At once, since the kernel's log keeps only its newest lines, in a shell on the unit (SSH
+   or the serial console): `dmesg | busybox grep -E 'lane |underruns'`. Keep the output.
+
+`lane 0` is the left deck, `lane 1` the right, and `deck-2` the right deck's counts. Each
+load has a line that names its file before its `ready`; A's on the left are steps 2, 3, 4
+and 5 in that order.
 
 | Read, for each load of A | Line |
 |---|---|
 | The time until it can play | `ready N ms after it was asked` |
-| The time of the whole track, the bytes and the rate | `the whole track, stored as it came, ... N ms after it was asked: ... kB/s`. From the stick it says `converted`. If a load from the desktop says that, the file did not come in the page form and the reading is not of this |
-| Where the deck's own time went | `on the disk thread: ...` |
-| Whether the playing deck was disturbed, step 4 | the right deck's `underruns` and `blocks starved`, at its start and at its stop |
+| The time of the whole track, the bytes and the rate | `the whole track, stored as it came, ... N ms after it was asked: ... kB/s`. From the stick it says `converted`, and its rate is of the MP3's own bytes, so only the times compare. If a load from the desktop says `converted`, the file did not come in the page form and the reading is not of this |
+| Where the deck's own time went | `on the disk thread: ...`. The rest of the whole time is the wait for bytes, from the desktop and the link |
+| Whether the playing deck was disturbed, step 4 | `deck-2: cuts: ...`, whose counts run from the start of the program: a line is written whenever `underruns` or `blocks starved` moves, so between B's start and its stop, no line with either higher than in the line before it means neither moved |
 
-At 100 Mbit/s the link alone takes at least 5.1 s for these 63.5 MB, so a whole track of
-four minutes is at the edge of the target there, and a longer one past it. The time until
-it can play is not bound by that.
+The stick's load of such a file has been timed with the deck program stopped, at 7,632 ms
+([files.md](components/deck/spec/files.md), "Measured on the unit").
