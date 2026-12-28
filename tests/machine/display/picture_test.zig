@@ -28,7 +28,7 @@ const linux = std.os.linux;
 const testing = std.testing;
 const Display = deck.display.xdj_xz.Display;
 const Colour = deck.core.units.Colour;
-const Step = @import("step.zig");
+const Step = far.Step;
 
 /// The inks of these cases: black, red, green, white.
 const black: draw.Ink = 0;

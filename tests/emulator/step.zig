@@ -1,12 +1,13 @@
-//! How a case that asks for a picture and the test runner keep in step. The runner acts on
-//! what a test asks in the order it was asked, and nothing comes back from it but what its
-//! far ends do. So a case asks, last, for a touch on the panel: when the touch arrives,
-//! everything asked before it has been done, the picture taken among it, and the case may
-//! draw again or let the display go. No case waits a length of time for the runner.
+//! How a case that asks for a picture or a sound take and the test runner keep in step. The
+//! runner acts on what a test asks in the order it was asked, and nothing comes back from it
+//! but what its far ends do. So a case asks, last, for a touch on the panel: when the touch
+//! arrives, everything asked before it has been done, the picture taken or the take begun
+//! among it, and the case may draw again, play, or let the display go. No such case waits a
+//! length of time for the runner.
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
-const far = @import("far");
+const far = @import("far.zig");
 
 const touch = deck.links.touch;
 const Step = @This();
@@ -50,4 +51,11 @@ pub fn caughtUp(self: *Step) !void {
     try self.awaitReport(.held);
     far.touchUp();
     try self.awaitReport(.lifted);
+}
+
+/// The same, for a case that keeps no `Step` of its own.
+pub fn once() !void {
+    var step = try open();
+    defer step.close();
+    try step.caughtUp();
 }

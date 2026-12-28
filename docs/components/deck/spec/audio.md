@@ -95,11 +95,14 @@ ends with `config.audio.periods` blocks of silence, and why the test runner judg
 at the far end only as far as its first broken cycle.
 
 A test begins a take 100 ms after the deck last said something new, so that the link carries
-it by then; a tone that is not there from the take's first frame fails as late, where the
-take begins with a stretch long enough to judge. The silence of a stream begun again within a
-take does not. A jump from one place of a tone to another
-that the link carries more than about 150 ms late is not told: the take has held enough of
-the tone by then, and what follows its break is not judged.
+it by then. The deck plays on; the test goes on once the runner has begun the take, and again
+once it has ended it: after each it asks for a touch on the panel and waits for that, since the
+runner acts in the order it is asked (`tests/emulator/step.zig`). A tone that is not there from
+the take's first frame fails as late, where the take begins with a stretch long enough to judge.
+The silence of a stream begun again within a take does not. A jump from one place of a tone to
+another that the link carries more than about 50 ms after the take began is not told: the take
+has held enough of the tone by then, and what follows its break is not judged. With a prompt
+runner that is a jump about 150 ms late; a late runner begins its take later by as much.
 
 ## How it is checked
 

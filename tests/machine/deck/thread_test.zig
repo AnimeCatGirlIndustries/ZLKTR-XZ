@@ -281,7 +281,7 @@ test "an empty deck's thread writes its link silence, a block a period, and says
     var run: Running = .{};
     defer run.stop();
     try run.begin(.left);
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try run.until(written, "that it had written a block");
     try run.cleanRun(clean_frames, .stopped);
     // an empty deck: no load, stopped, a step of nothing, and a device that runs
@@ -290,7 +290,7 @@ test "an empty deck's thread writes its link silence, a block a period, and says
     try testing.expectEqual(@as(i64, 0), run.report.step);
     try testing.expectEqual(engine.report.Phase.running, run.report.phase);
     try testing.expect(run.report.clock.edge_frames <= run.report.written);
-    far.soundSilence(.left, judged_frames);
+    try far.soundSilence(.left, judged_frames);
     // told to stop: it ends as asked, and its last report says done
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, run.end());
     try testing.expectEqual(engine.report.Phase.done, run.report.phase);
@@ -308,30 +308,30 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     try testing.expectEqual(@as(?arena.Loaded, run.cache.loaded(0)), run.report.view.of);
     try testing.expectEqual(@as(u32, track_frames), run.report.view.frames);
     // at the track's own speed: 1 kHz, at its level
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
     try testing.expectEqual(engine.deck.stepOf(0), run.report.step);
-    far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, heard(0));
     // the tempo 8% up: 1,080 Hz
     run.tempo(80_000);
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
     try testing.expectEqual(engine.deck.stepOf(80_000), run.report.step);
     try testing.expectEqual(@as(i32, 80_000), run.report.view.tempo);
-    far.soundTone(.left, judged_frames, heard(80_000));
+    try far.soundTone(.left, judged_frames, heard(80_000));
     // 8% down: 920 Hz
     run.tempo(-80_000);
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
-    far.soundTone(.left, judged_frames, heard(-80_000));
+    try far.soundTone(.left, judged_frames, heard(-80_000));
     // PLAY again: paused, silent, the playhead where it was
     run.play();
     try run.until(stopped, "that it had stopped");
     const paused_at = run.report.view.at;
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try run.cleanRun(clean_frames, .stopped);
     try testing.expectEqual(paused_at, run.report.view.at);
-    far.soundSilence(.left, judged_frames);
+    try far.soundSilence(.left, judged_frames);
     // and PLAY once more: on from there
     run.play();
     try run.until(playing, "that it was playing again");
@@ -363,10 +363,10 @@ test "a link whose clock is held: the deck says it is suspended and holds its pl
     // the clock back: running, and the track goes on from where it was held
     far.soundClock(.left, .run);
     try run.until(running, "that it was running again");
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try run.cleanRun(clean_frames, .playing);
     try testing.expect(run.report.view.at.frame > held_at.frame);
-    far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, heard(0));
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, run.end());
 }
 
@@ -381,12 +381,12 @@ test "both decks' threads at once, each on its own link: deck 2 plays while deck
     right.tempo(80_000);
     right.play();
     try right.until(playing, "that it was playing");
-    far.soundTake(.left);
-    far.soundTake(.right);
+    try far.soundTake(.left);
+    try far.soundTake(.right);
     try left.cleanRun(clean_frames, .stopped);
     try right.cleanRun(clean_frames, .playing);
-    far.soundSilence(.left, judged_frames);
-    far.soundTone(.right, judged_frames, heard(80_000));
+    try far.soundSilence(.left, judged_frames);
+    try far.soundTone(.right, judged_frames, heard(80_000));
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, right.end());
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, left.end());
 }

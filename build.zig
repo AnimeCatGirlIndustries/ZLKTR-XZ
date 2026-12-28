@@ -221,7 +221,7 @@ pub fn build(b: *std.Build) void {
     const probe_parts: probe.Parts = .{ .supervisor = deck_supervisor_installed, .chart = deck_chart_program };
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
-    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = program.far(b, host_os, host_board), .links_chart = host_chart }, filters, .host);
+    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = program.far(b, host_os, host_board, host_library), .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     const all_compile = b.step("test-compile", "Compile the pure and the system tests for the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
@@ -251,7 +251,7 @@ pub fn build(b: *std.Build) void {
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const emulator_wait = b.option(u32, "emulator-wait", "Seconds test-deck may queue for a place of the emulator's lease (default 120; 0: refused at once when none is free)") orelse 120;
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .zlktr_core = deck_core, .deck = deck_library, .supervisor = deck_supervisor, .recovery = deck_recovery, .far = program.far(b, deck_os, deck_board), .links_chart = deck_chart }, filters, .deck);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .zlktr_core = deck_core, .deck = deck_library, .supervisor = deck_supervisor, .recovery = deck_recovery, .far = program.far(b, deck_os, deck_board, deck_library), .links_chart = deck_chart }, filters, .deck);
     // the pure tests built for the deck's processor, in an ARMv7 container: what a 32-bit
     // build changes of a pure test is seen without the emulator
     const pure_on_deck = b.step("test-pure-deck", "Run the pure tests built for the deck's processor (32-bit), in an ARMv7 container");

@@ -13,7 +13,7 @@ const deck = @import("deck");
 const draw = @import("zlktr_core").draw;
 const far = @import("far");
 const rt = deck.core.rt;
-const Step = @import("step.zig");
+const Step = far.Step;
 
 const testing = std.testing;
 const Draw = deck.threads.Draw;

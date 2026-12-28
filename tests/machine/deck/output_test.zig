@@ -159,9 +159,8 @@ test "a deck's device is found by the card's id, opened and prepared: a first st
 test "a tone written to deck 1's device is what the far end says its link was sent, and the device says how far it is" {
     var out = try open(.left);
     defer out.close();
-    // the take begins before anything is written, and the runner is given the time to see
-    // the line: it looks at the console every 10 ms
-    far.soundTake(.left);
+    // the take begins before anything is written
+    try far.soundTake(.left);
     const before = os.sys.monotonicNs();
     const played = try play(&out, 1000, clean_run, 4 * second, .play_on);
     // where it is: the stream's frames written, of which the device has taken some but
@@ -178,16 +177,16 @@ test "a tone written to deck 1's device is what the far end says its link was se
     // what is still in the device's buffer goes out; then the take is to be the tone, in
     // at least half of the run that was taken with no stall
     far.sleepMs(300);
-    far.soundTone(.left, judged_frames, heard_1k);
+    try far.soundTone(.left, judged_frames, heard_1k);
 }
 
 test "deck 2's device is deck 2's link, and a tone a tenth up is told from deck 1's" {
     var out = try open(.right);
     defer out.close();
-    far.soundTake(.right);
+    try far.soundTake(.right);
     _ = try play(&out, 1100, clean_run, 4 * second, .play_on);
     far.sleepMs(300);
-    far.soundTone(.right, judged_frames, .{ .millihertz = 1_100_000, .within = 500, .low = 4_150_000, .high = 4_240_000 });
+    try far.soundTone(.right, judged_frames, .{ .millihertz = 1_100_000, .within = 500, .low = 4_150_000, .high = 4_240_000 });
 }
 
 test "a device written with no room says so and takes nothing; one left to run empty says underrun, and prepared is a new stream" {
@@ -229,17 +228,19 @@ test "a link whose clock is held is a stream the driver suspends; prepared once 
     _ = try play(&out, 1000, 2 * deck.config.audio.periods, second, .play_on);
     far.soundClock(.left, .stop);
     // the driver suspends a stream 8 to 12 of its periods after its last interrupt: written
-    // on for up to three seconds, the stream is refused as suspended, and says so
-    const held = try play(&out, 1000, 3 * second, 3 * second, .end);
+    // on until the runner has held the clock, so that it is held under a stream that runs,
+    // the stream is refused as suspended, and says so. Twenty seconds of blocks is how long
+    // the case stands for the runner, not a time anything is measured by
+    const held = try play(&out, 1000, 20 * second, 20 * second, .end);
     try testing.expectEqual(true, held.suspended);
     try testing.expectEqual(Output.Said.suspended, out.write(&tone(1000, 0)));
     try testing.expectEqual(deck.audio.pcm.State.suspended, (try statusOf(&out)).state);
     // the clock back: prepared, the stream takes blocks again and is heard
     far.soundClock(.left, .run);
-    far.sleepMs(100);
+    try far.Step.once();
     try testing.expectEqual(Output.Said.done, out.prepare());
-    far.soundTake(.left);
+    try far.soundTake(.left);
     _ = try play(&out, 1000, clean_run, 4 * second, .play_on);
     far.sleepMs(300);
-    far.soundTone(.left, judged_frames, heard_1k);
+    try far.soundTone(.left, judged_frames, heard_1k);
 }

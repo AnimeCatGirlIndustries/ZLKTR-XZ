@@ -9,6 +9,10 @@ const board = @import("board");
 
 const linux = std.os.linux;
 
+/// How a case keeps in step with the runner: it returns when the runner has done what was
+/// asked before it.
+pub const Step = @import("step.zig");
+
 fn say(comptime format: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;
     const line = std.fmt.bufPrint(&buf, "\nzlktr-far: " ++ format ++ "\n", args) catch unreachable;
@@ -85,12 +89,6 @@ pub fn soundClock(deck: board.Deck, to: enum { run, stop }) void {
     say("sound clock {d} {t}", .{ soundLink(deck), to });
 }
 
-/// How long the runner is given to act on a line that begins or ends a take, before the
-/// test goes on to change what the link carries: it reads the machine's lines a few
-/// milliseconds after they are said, later on a busy host, and a take begins and ends
-/// where the far end's clock is when it does.
-const take_settle_ms = 300;
-
 /// How long after a deck says it plays or jumped, or is told a tempo, its link has carried the
 /// last of what was before, on the machine's clock: a deck says what it writes, which waits
 /// behind what the device's buffer holds, 6 ms. Far more than that, for a stream its driver
@@ -101,20 +99,24 @@ const link_has_it_ms = 100;
 /// What a deck's sound link is sent from here on is a take, until the line that says what
 /// it was to be. Said a fixed time after the test's last word to the deck, so that the link
 /// carries what the deck now says it plays: a take is judged up to its first broken cycle, so
-/// one that began just before a jump would hold nothing. A jump the link carries later than
-/// this fails its take only while less of the old tone was taken than the take is to hold:
-/// with 2,205 frames wanted, a jump some 100 to 150 ms late fails, one later still is not told.
-pub fn soundTake(deck: board.Deck) void {
+/// one that began just before a jump would hold nothing. A jump the link carries after the
+/// take began fails it only while less of the old tone was taken than the take is to hold:
+/// 2,205 frames are 50 ms, so with a prompt runner a jump some 100 to 150 ms late fails and
+/// one later still is not told, and a later runner tells only of a jump later by as much.
+/// Returns once the runner has begun it, which a touch on the panel's middle says
+/// (`Step.once`; so do the ends below): a case whose program reads the panel is not to use
+/// these. A take begins where the far end's clock is when the runner acts, however late.
+pub fn soundTake(deck: board.Deck) !void {
     sleepMs(link_has_it_ms);
     say("sound take {d}", .{soundLink(deck)});
-    sleepMs(take_settle_ms);
+    try Step.once();
 }
 
 /// The take ends here: the run fails unless it holds at least `frames` frames and every
 /// word of it is 0.
-pub fn soundSilence(deck: board.Deck, frames: u32) void {
+pub fn soundSilence(deck: board.Deck, frames: u32) !void {
     say("sound silence {d} {d}", .{ soundLink(deck), frames });
-    sleepMs(take_settle_ms);
+    try Step.once();
 }
 
 /// A tone a take is to be: its pitch at 44,100 frames a second and how far from it a
@@ -130,9 +132,9 @@ pub const Tone = struct {
 /// long enough to judge (1,024 frames with no underrun in them), each that tone on both
 /// channels, and the tone there from the first frame of a stretch the take begins with. An
 /// underrun breaks a take into stretches and fails nothing by itself.
-pub fn soundTone(deck: board.Deck, frames: u32, tone: Tone) void {
+pub fn soundTone(deck: board.Deck, frames: u32, tone: Tone) !void {
     say("sound tone {d} {d} {d} {d} {d} {d}", .{ soundLink(deck), frames, tone.millihertz, tone.within, tone.low, tone.high });
-    sleepMs(take_settle_ms);
+    try Step.once();
 }
 
 /// How long after a flip's event the panel has the frame it was for, whichever way the event

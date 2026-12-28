@@ -324,21 +324,21 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     try d.until(playing, "that it was playing");
     // past the pages it was ready on: heard at the tone's own pitch
     try d.until(pastReady, "that it had played past the pages its track was ready on");
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
-    far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, heard(0));
     // the tempo 8% up: 1,080 Hz
     d.tempo(80_000);
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
     try testing.expectEqual(@as(i32, 80_000), d.report.view.tempo);
-    far.soundTone(.left, judged_frames, heard(80_000));
+    try far.soundTone(.left, judged_frames, heard(80_000));
     // PLAY again: paused, silent
     d.play();
     try d.until(stopped, "that it had stopped");
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try d.cleanRun(clean_frames, .stopped);
-    far.soundSilence(.left, judged_frames);
+    try far.soundSilence(.left, judged_frames);
 
     // every frame the deck played was in the arena when it was wanted, and none clipped
     left.stop();
@@ -483,9 +483,9 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.send(.{ .pad = cue_pad });
     try d.until(atCue, "that it played from its hot cue, the cue point there");
     try d.send(.{ .pad_up = cue_pad });
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
-    far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, heard(0));
 
     // a pad with no point: one is set where the deck is, between where it was seen before
     // the press and after the deck said the point, and the deck plays on
@@ -583,9 +583,9 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.send(.{ .pad_up = one_beat_pad });
     try d.until(slipOver, "that slip was over, the loop left");
     try testing.expect(d.report.view.at.frame >= under);
-    far.soundTake(.left);
+    try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
-    far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, heard(0));
 
     // SLIP pressed, as the controls send it, and the file's hot cue's pad
     // held: the deck plays from the point, ten seconds in, while its motor's place goes on;

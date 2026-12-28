@@ -11,7 +11,7 @@ const os = @import("os");
 const deck = @import("deck");
 const draw = @import("zlktr_core").draw;
 const far = @import("far");
-const Step = @import("step.zig");
+const Step = far.Step;
 
 const linux = std.os.linux;
 const testing = std.testing;

@@ -156,13 +156,14 @@ pub fn jogReplay(b: *std.Build, library: *std.Build.Module) *std.Build.Step.Comp
 }
 
 /// What a machine test asks of the emulator's runner (tests/emulator/far.zig), over the
-/// kernel's calls and the board's numbers, for the target the tests are built for.
-pub fn far(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {
+/// kernel's calls, the board's numbers and the deck's touch device, by which a case sees that
+/// the runner has done what was asked, for the target the tests are built for.
+pub fn far(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module, library: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("tests/emulator/far.zig"),
         .target = os_module.resolved_target,
         .optimize = os_module.optimize,
-        .imports = &.{ .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module } },
+        .imports = &.{ .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module }, .{ .name = "deck", .module = library } },
     });
 }
 
