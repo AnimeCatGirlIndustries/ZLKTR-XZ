@@ -493,8 +493,8 @@ Pure tests sit beside the code and run in the `deck` binary; system tests in
 `deck-system`; machine tests in `drive-machine` (the loads, the disk thread, the helper)
 and `files-machine` (a stick under the ring, the desktop's volume), and `stream-machine` (a track longer than the share), on a stick the runner plugs into the
 emulator (`zbuild/stick.zig`: an empty 31 MiB exFAT volume made by the pinned
-`mkfs.exfat`, behind a partition table; `zig build stick`). `zig build test` runs the
-pure and system tests and `codec-encoded`; `zig build test-deck -Dtest-area=drive`, `files` and `stream` the
+`mkfs.exfat`, behind a partition table; `zig build stick`). `stream-desktop-machine` (a desktop's converted track longer than the share) needs no stick. `zig build test` runs the
+pure and system tests and `codec-encoded`; `zig build test-deck -Dtest-area=drive`, `files`, `stream` and `stream_desktop` the
 machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 32 bits.
 
 | Part | Tests |
