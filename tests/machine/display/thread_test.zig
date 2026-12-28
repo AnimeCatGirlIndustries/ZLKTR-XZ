@@ -129,7 +129,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
-    thread.init(&shared, .{ .{ .report = &reports[0], .points = &points[0] }, .{ .report = &reports[1], .points = &points[1] } }, .{ .lanes = &lanes, .marks = &marks, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls, .{ .versions = &versions, .status = &status }, &pairing);
+    make();
     try putOut();
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
@@ -460,4 +460,56 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // soon its pictures are done. How long a picture takes is not judged here: the graphics
     // cores work on the host's clock
     try testing.expect(times.begun_us < drawn.refresh_us);
+}
+
+/// The case's thread, made anew over what is published.
+fn make() void {
+    thread.init(&shared, .{ .{ .report = &reports[0], .points = &points[0] }, .{ .report = &reports[1], .points = &points[1] } }, .{ .lanes = &lanes, .marks = &marks, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls, .{ .versions = &versions, .status = &status }, &pairing);
+}
+
+/// The backlight's level, as the kernel has it.
+fn light() !u16 {
+    var buf: [16]u8 = undefined;
+    return switch (os.sys.readFile(deck.config.display.backlight_path, &buf)) {
+        .whole => |whole| std.fmt.parseInt(u16, std.mem.trim(u8, whole, " \n"), 10),
+        .too_long, .err => error.NoLevel,
+    };
+}
+
+test "stopped while it draws, at any place in a refresh, it ends with no frame on its way" {
+    try os.sched.lockAllMemory();
+    try shared.init();
+    defer shared.deinit();
+    // stops an eighth of a refresh apart over the watch's two, every other with the dark word
+    // given just before it
+    for (0..16) |eighth| {
+        controls.publish(&.{});
+        make();
+        try thread.start();
+        errdefer if (thread.thread.current() != .ended) thread.stop();
+        try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+        try awaitFrames(frames(), 3);
+        var said: Draw.Said = undefined;
+        while (shared.said.read(&said) == null) {}
+        const until = os.sys.monotonicNs() + eighth * said.refresh_us * std.time.ns_per_us / 8;
+        while (os.sys.monotonicNs() < until) {}
+        if (eighth % 2 == 1) controls.publish(&.{ .dark = true });
+        thread.stop();
+        try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
+        try testing.expect(shared.said.read(&said) != null);
+        try testing.expectEqual(said.frames, said.shown);
+    }
+}
+
+test "started with the dark word given, it leaves the light out" {
+    try os.sched.lockAllMemory();
+    try shared.init();
+    defer shared.deinit();
+    controls.publish(&.{ .dark = true });
+    make();
+    try thread.start();
+    defer thread.stop();
+    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try awaitDark();
+    try testing.expectEqual(@as(u16, 0), try light());
 }

@@ -20,7 +20,7 @@ test "a shared mapping is the descriptor's bytes" {
     const fd = sys.open("/dev/zero", .{ .ACCMODE = .RDWR }, 0).?;
     defer sys.close(fd);
     const bytes = sys.mapShared(fd, 4096, 0).?;
-    defer _ = linux.munmap(bytes.ptr, bytes.len);
+    defer sys.unmap(bytes);
     try testing.expectEqual(@as(u8, 0), bytes[4095]);
 }
 

@@ -80,6 +80,8 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
 
     try controls_shared.init();
     defer controls_shared.deinit();
+    try draw_shared.init();
+    defer draw_shared.deinit();
     const disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
     defer os.sys.close(disk_wake);
     var of_decks: [board.decks]Controls.Deck = undefined;
@@ -93,8 +95,6 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
 
     var from_decks: [board.decks]Draw.FromDeck = undefined;
     for (&from_decks, &reports, &points) |*d, *report, *of_points| d.* = .{ .report = report, .points = of_points };
-    try draw_shared.init();
-    defer draw_shared.deinit();
     drawing.init(&draw_shared, from_decks, .{ .lanes = &lanes, .marks = &marks, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls_shared.said, .{ .versions = &versions, .status = &status }, null);
     drawing.start() catch |e| {
         controls.stop();

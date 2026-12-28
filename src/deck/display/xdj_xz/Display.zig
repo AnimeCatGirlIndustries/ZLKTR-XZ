@@ -144,8 +144,11 @@ pub fn open(self: *Display, face: *const draw_.Face, page: draw_.text.Page, pale
     self.committed_ns = null;
 }
 
-/// Give the display back: both cards, and with them every buffer.
+/// Give the display back: both cards, and with them every buffer. A mapping holds its card
+/// open, so they go first.
 pub fn close(self: *Display) void {
+    os.sys.unmap(std.mem.sliceAsBytes(self.atlas));
+    os.sys.unmap(std.mem.sliceAsBytes(self.vertices));
     self.gpu.close();
     self.card.close();
     self.* = undefined;
