@@ -1,8 +1,9 @@
 //! The draw thread: the one thread that has the display. It reads what the decks and the
 //! disk thread publish, makes the screen's frame from it, and gives the frame to the
 //! display; then it waits, in one place, for the frame to be shown or for a frame's time
-//! to pass, and looks then whether it was told to stop. Nothing waits on it: whatever time
-//! the graphics core's kernel calls take is spent here and nowhere else.
+//! to pass, and looks then whether it was told to stop. With the panel dark it gives none,
+//! and waits for the stop alone. Nothing waits on it: whatever time the graphics core's
+//! kernel calls take is spent here and nowhere else.
 //!
 //! A frame is drawn when the one before was shown, and at no other time (`draw.pace`). What
 //! it reads is read once a frame, one attempt each; a read that meets a write keeps last
@@ -127,15 +128,37 @@ pub const Info = struct {
 /// What every other thread reaches of this one. Placed once, by whoever starts it.
 pub const Shared = struct {
     said: rt.Published(Said) = .{},
+    /// The counter `stop` adds to, which the thread waits on while the panel is dark.
+    wake: i32,
+
+    pub fn init(self: *Shared) error{NoCounter}!void {
+        self.* = .{ .wake = os.sys.eventfd() orelse return error.NoCounter };
+    }
+
+    pub fn deinit(self: *Shared) void {
+        os.sys.close(self.wake);
+    }
 };
 
 /// The ring's words.
 const card_tag = 0;
 const watch_tag = 1;
-/// With the panel dark, the turn in which the thread looks whether it was told to stop. The
-/// ring holds a power of two entries, as io_uring asks.
-const look_tag = 2;
+/// The stop, waited for with the panel dark. The ring holds a power of two entries, as
+/// io_uring asks.
+const stop_tag = 2;
 const ring_entries = 4;
+
+/// What a wait on the card's descriptor ended with (the kernel's poll events, or an error
+/// below 0) says there is to read. One that ends otherwise would end so at once for ever.
+fn readable(result: i32) error{EventsLost}!void {
+    if (result < 0 or result & linux.POLL.IN == 0) return error.EventsLost;
+}
+
+test "a wait on the card that ends with nothing to read is a lost display" {
+    try readable(linux.POLL.IN);
+    try readable(linux.POLL.IN | linux.POLL.ERR);
+    for ([_]i32{ linux.POLL.ERR, linux.POLL.HUP, linux.POLL.NVAL, 0, -@as(i32, @backingInt(linux.E.BADF)) }) |result| try std.testing.expectError(error.EventsLost, readable(result));
+}
 
 shared: *Shared,
 decks: [board.decks]FromDeck,
@@ -219,10 +242,12 @@ pub fn start(self: *Draw) std.Thread.SpawnError!void {
 }
 
 /// Ask the thread to stop and wait for it: it looks once a turn, and a turn is a frame
-/// shown or the watch's time at the longest. The display is given back, and the panel
-/// keeps nothing of the program's.
+/// shown or the watch's time at the longest; with the panel dark, this wakes it. So it ends,
+/// but for a frame that is late, with none on its way to the panel. The display is given
+/// back, and the panel keeps nothing of the program's.
 pub fn stop(self: *Draw) void {
     self.thread.askToStop();
+    os.sys.signal(self.shared.wake);
     self.thread.join();
 }
 
@@ -255,10 +280,7 @@ fn run(self: *Draw, thread: *Thread) !void {
     // a frame is given this long to be shown before the wait is counted as late
     const watch_ns = display.periodNs() * config.display.watch_frames;
     const watch: linux.kernel_timespec = .{ .sec = @intCast(watch_ns / std.time.ns_per_s), .nsec = @intCast(watch_ns % std.time.ns_per_s) };
-    // with the panel dark, a turn is a refresh
-    const look_ns = display.periodNs();
-    const look: linux.kernel_timespec = .{ .sec = @intCast(look_ns / std.time.ns_per_s), .nsec = @intCast(look_ns % std.time.ns_per_s) };
-    var armed: struct { card: bool = false, watch: bool = false, look: bool = false } = .{};
+    var armed: struct { card: bool = false, watch: bool = false, stop: bool = false } = .{};
     // whether a frame was shown since the watch was last set: a watch that ends with none is late
     var shown_since = false;
     // the frame given last was the ground alone, made while the panel was dark
@@ -278,9 +300,9 @@ fn run(self: *Draw, thread: *Thread) !void {
         next = .wait;
 
         if (self.asleep) {
-            if (!armed.look) {
-                _ = try io.timeout(look_tag, &look, 0, 0);
-                armed.look = true;
+            if (!armed.stop) {
+                _ = try io.poll_add(stop_tag, self.shared.wake, linux.POLL.IN);
+                armed.stop = true;
             }
         } else {
             if (!armed.card) {
@@ -299,7 +321,8 @@ fn run(self: *Draw, thread: *Thread) !void {
         for (cqes[0..n]) |cqe| switch (cqe.user_data) {
             card_tag => {
                 armed.card = false;
-                if (display.shown()) |s| {
+                try readable(cqe.res);
+                if (try display.shown()) |s| {
                     self.last_shown = s;
                     shown_since = true;
                     next = draw.pace.turn(&self.pace, .shown, config.display.late_limit);
@@ -315,7 +338,7 @@ fn run(self: *Draw, thread: *Thread) !void {
                 // asleep, no frame is given, so none is late
                 if (!self.asleep and !shown_since and draw.pace.turn(&self.pace, .period, config.display.late_limit) == .lost) next = .lost;
             },
-            look_tag => armed.look = false,
+            stop_tag => armed.stop = false,
             else => unreachable,
         };
         self.publish(display);

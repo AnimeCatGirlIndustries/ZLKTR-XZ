@@ -200,9 +200,9 @@ pub fn draw(self: *Display, list: anytype, waves: []const draw_.wave.Source) Err
 }
 
 /// A frame was shown, if the card says so: when, and the panel's count of refreshes then.
-/// Called when the card's descriptor is readable.
-pub fn shown(self: *Display) ?draw_.display.Shown {
-    if (!self.card.events()) return null;
+/// It never waits: null when the card has nothing to say.
+pub fn shown(self: *Display) Error!?draw_.display.Shown {
+    if (!try self.card.events()) return null;
     const at = self.card.last_flip_ns.?;
     if (self.committed_ns) |committed| Times.longest(&self.times.shown_us, committed, at);
     return .{ .at_ns = at, .count = self.card.last_sequence.? };

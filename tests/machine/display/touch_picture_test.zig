@@ -36,7 +36,7 @@ var controls_shared: Controls.Shared = undefined;
 var controls: Controls = undefined;
 var versions: deck.info.Versions = .{ .build = .of("0123456789ab"), .changed = false, .kernel = .of("test"), .loader = null };
 var status: rt.Published(deck.info.Status) = .{};
-var draw_shared: Draw.Shared = .{};
+var draw_shared: Draw.Shared = undefined;
 var drawing: Draw = undefined;
 
 /// The touch controller's raw X and Y for a pixel of the panel: the measured line run
@@ -97,6 +97,8 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
 
     var from_decks: [board.decks]Draw.FromDeck = undefined;
     for (&from_decks, &reports, &points) |*d, *report, *of_points| d.* = .{ .report = report, .points = of_points };
+    try draw_shared.init();
+    defer draw_shared.deinit();
     drawing.init(&draw_shared, from_decks, .{ .lanes = &lanes, .marks = &marks, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls_shared.said, .{ .versions = &versions, .status = &status }, null);
     drawing.start() catch |e| {
         controls.stop();

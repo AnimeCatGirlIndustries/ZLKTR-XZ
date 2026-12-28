@@ -20,12 +20,12 @@ const Gpu = xz.etnaviv.Gpu;
 const Stream = xz.vivante.Stream;
 
 /// The card's next flip shown, waited for; false when none came in `ms`.
-fn shown(card: *Card, ms: i32) bool {
+fn shown(card: *Card, ms: i32) !bool {
     var fds = [1]linux.pollfd{.{ .fd = card.fd, .events = linux.POLL.IN, .revents = 0 }};
     const until = os.sys.monotonicNs() + @as(u64, @intCast(ms)) * std.time.ns_per_ms;
     while (os.sys.monotonicNs() < until) {
         if (os.sys.failed(linux.poll(&fds, 1, ms))) continue;
-        if (fds[0].revents & linux.POLL.IN != 0 and card.events()) return true;
+        if (fds[0].revents & linux.POLL.IN != 0 and try card.events()) return true;
     }
     return false;
 }
@@ -72,7 +72,7 @@ test "a frame's path: a stream submitted gives a fence, a flip carrying it is sh
         try testing.expectEqual(@as(?u8, index), card.queued);
 
         // the flip is shown: well inside a second, where a refresh is 16 ms
-        try testing.expect(shown(&card, 1000));
+        try testing.expect(try shown(&card, 1000));
         try testing.expectEqual(index, card.on_screen);
         try testing.expectEqual(@as(?u8, null), card.queued);
         // at a refresh after the last flip's, and the event says when

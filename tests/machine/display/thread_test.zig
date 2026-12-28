@@ -37,7 +37,7 @@ var versions: deck.info.Versions = .{ .build = .of("0123456789AB"), .changed = f
 var status: rt.Published(deck.info.Status) = .{};
 /// And what the deck-net thread would say of pairing.
 var pairing: rt.Published(deck.scene.pairing.Pairing) = .{};
-var shared: Draw.Shared = .{};
+var shared: Draw.Shared = undefined;
 var thread: Draw = undefined;
 
 /// A deck's report with this load, transport and tempo: what the case says a deck is.
@@ -95,10 +95,26 @@ fn frames() u32 {
     return said.frames;
 }
 
+/// How many times the draw thread has gone to sleep and been woken, by the kernel's count.
+fn wakes() !u64 {
+    var path: [48]u8 = undefined;
+    const at = try std.fmt.bufPrintSentinel(&path, "/proc/self/task/{d}/status", .{thread.thread.handle.getHandle()}, 0);
+    var buf: [4096]u8 = undefined;
+    const text = switch (os.sys.readFile(at, &buf)) {
+        .whole => |whole| whole,
+        .too_long, .err => return error.NoStatus,
+    };
+    const label = "\nvoluntary_ctxt_switches:";
+    const line = text[(std.mem.indexOf(u8, text, label) orelse return error.NoCount) + label.len ..];
+    return std.fmt.parseInt(u64, std.mem.trim(u8, line[0 .. std.mem.indexOfScalar(u8, line, '\n') orelse line.len], " \t"), 10);
+}
+
 test "the draw thread: in place with its first frame shown, a frame each refresh from what the decks say, stopped when asked" {
     var step = try Step.open();
     defer step.close();
     try os.sched.lockAllMemory();
+    try shared.init();
+    defer shared.deinit();
 
     const left = lane.of(.left);
     const first: Loaded = .{ .lane = left, .load = 1 };
@@ -438,8 +454,13 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     far.picture();
     far.pixel(300, 50, 0x101010);
     try step.caughtUp();
+    // and nothing wakes the thread but the stop. A watch set before the last frame was shown
+    // may end first
+    far.sleepMs(100);
+    const slept_at = try wakes();
     far.sleepMs(500);
     try testing.expectEqual(asleep_at, frames());
+    try testing.expectEqual(slept_at, try wakes());
 
     thread.stop();
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
