@@ -133,7 +133,7 @@ const restart_off_says = [_][]const u8{
 const asked_restart_says = [_][]const u8{
     "supervisor: the loop wakes on child exits and the power switch's key",
     "standin: mounted /run/stick/standin",
-    "standin: sent the supervisor TERM",
+    "standin: sends the supervisor TERM",
     "supervisor: TERM: the program is told to stop, then the machine restarts",
     "standin: told to stop",
     "supervisor: deck exited with status 0",

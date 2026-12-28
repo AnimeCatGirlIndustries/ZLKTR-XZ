@@ -44,11 +44,12 @@ pub fn main() u8 {
         os.heartbeat.touch();
         beats += 1;
         if (beats == beats_before_asking) {
+            // said before it is sent: the supervisor's own line may come at once after it
+            say("sends the supervisor TERM");
             if (os.process.signal(1, .TERM) != .SUCCESS) {
                 say("could not send the supervisor TERM");
                 return 1;
             }
-            say("sent the supervisor TERM");
         }
         const nap: linux.timespec = .{ .sec = 0, .nsec = beat_ms * std.time.ns_per_ms };
         _ = linux.nanosleep(&nap, null);
