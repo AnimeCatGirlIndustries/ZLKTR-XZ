@@ -378,6 +378,36 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
     far.stickClean(.usb_1);
 }
 
+test "a save to a stick with no room is said to have failed for that; room made and another change, it is saved and said to be" {
+    var held: deck.core.rt.Published(Preferences) = .{};
+    held.publish(&.{});
+    var running: Running = undefined;
+    try running.beginWith(.{ .held = &held });
+    defer running.end();
+    const shared = &running.shared;
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try awaitState(shared, .usb_1, .present);
+    try bench.fillStick("/run/stick/1/all the room");
+
+    var changed: Preferences = .{};
+    changed.deck[1].brake_ms = 700;
+    held.publish(&changed);
+    os.sys.signal(shared.wake);
+    try bench.awaitSaving(shared, .usb_1, .full, wait_ms + found_within_ms);
+
+    try bench.takeFile("/run/stick/1/all the room");
+    changed.deck[1].brake_ms = 800;
+    held.publish(&changed);
+    os.sys.signal(shared.wake);
+    try bench.awaitSaving(shared, .usb_1, .yes, wait_ms + found_within_ms);
+    var buf: [256]u8 = undefined;
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 800\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
+    try bench.takeFile("/run/stick/1/deck.conf");
+    far.stickPull(.usb_1);
+    _ = try awaitState(shared, .usb_1, .absent);
+}
+
 test "settings changed just before the stop are written at the stop, the wait not waited for; started again, the stick holds them" {
     var held: deck.core.rt.Published(Preferences) = .{};
     held.publish(&.{});

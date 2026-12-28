@@ -268,6 +268,8 @@ test "a stick that is write-protected is a drive: its settings are read, a track
 
     far.stickPlugProtected(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
+    // said with the state, in one value
+    try testing.expectEqual(deck.disk.preferences.Saving.read_only, bench.driveSaid(shared, .usb_1).?.saving);
     var read: deck.disk.preferences.Preferences = undefined;
     const read_by = os.sys.monotonicNs() + within_ns;
     while ((shared.read.read(&read) orelse before) == before) : (far.sleepMs(5)) {

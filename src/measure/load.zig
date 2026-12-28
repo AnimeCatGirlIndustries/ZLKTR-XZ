@@ -103,9 +103,9 @@ fn present() ?board.usb.Socket {
     const until = os.sys.monotonicNs() + drive_within_ns;
     while (os.sys.monotonicNs() < until) : (os.sys.sleepNs(look_ns)) {
         for (std.enums.values(board.usb.Socket)) |socket| {
-            var state: deck.disk.volume.State = undefined;
-            if (shared.drive[@backingInt(socket)].read(&state) == null) continue;
-            if (state == .present) return socket;
+            var drive: deck.threads.Disk.Drive = undefined;
+            if (shared.drive[@backingInt(socket)].read(&drive) == null) continue;
+            if (drive.state == .present) return socket;
         }
     }
     return null;

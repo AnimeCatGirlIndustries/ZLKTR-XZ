@@ -88,8 +88,25 @@ const within_ns = 15 * std.time.ns_per_s;
 /// What the thread says a socket's drive is: one attempt, as any reader makes; null when
 /// the read met a write.
 pub fn said(shared: *Disk.Shared, socket: Socket) ?volume.State {
-    var state: volume.State = undefined;
-    return if (shared.drive[@backingInt(socket)].read(&state) != null) state else null;
+    return if (driveSaid(shared, socket)) |is| is.state else null;
+}
+
+/// All the thread says of a socket's drive: one attempt, null when the read met a write.
+pub fn driveSaid(shared: *Disk.Shared, socket: Socket) ?Disk.Drive {
+    var is: Disk.Drive = undefined;
+    return if (shared.drive[@backingInt(socket)].read(&is) != null) is else null;
+}
+
+/// Wait until the thread says this of the saves of a present drive's settings.
+pub fn awaitSaving(shared: *Disk.Shared, socket: Socket, want: deck.disk.preferences.Saving, within_ms: u64) !void {
+    const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
+    var last: ?Disk.Drive = null;
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+        last = driveSaid(shared, socket) orelse continue;
+        if (last.?.state == .present and last.?.saving == want) return;
+    }
+    std.debug.print("socket {s}: wanted its saves {t}, last said {?}\n", .{ socket.device(), want, last });
+    return error.TestUnexpectedResult;
 }
 
 /// Wait until the thread says a socket's drive is in this state.
@@ -188,6 +205,19 @@ pub fn putFile(comptime path: [*:0]const u8, bytes: []const u8) !void {
     defer os.sys.close(fd);
     var at: usize = 0;
     while (at < bytes.len) at += os.sys.write(fd, bytes[at..]).wrote;
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.syncfs(fd)));
+}
+
+/// Fill a mounted stick with one file, until the kernel says there is no room.
+pub fn fillStick(comptime path: [*:0]const u8) !void {
+    const fd = os.sys.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) orelse return error.TestUnexpectedResult;
+    defer os.sys.close(fd);
+    const some: [64 * 1024]u8 = @splat(0);
+    while (true) {
+        const rc = linux.write(fd, &some, some.len);
+        if (linux.errno(rc) == .NOSPC) break;
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+    }
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.syncfs(fd)));
 }
 

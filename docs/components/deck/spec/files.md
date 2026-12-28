@@ -153,7 +153,7 @@ thread and read by any thread with one attempt.
 
 | Field | Is |
 |---|---|
-| `drive[socket]` | `volume.State` |
+| `drive[socket]` | `Drive`: its `volume.State`; and of a drive that is present `saving`, whether its settings are saved to it: `yes`, `failed`, `full` (failed for want of room) or `read_only` (it takes no writes). A failure is said until a save there is made or the drive goes, whatever is changed or tried meanwhile |
 | `lane[l]`, `overview[l]`, `detail[l]`, `artwork[l]` | `lane.Said`, `waveform.Overview`, `waveform.Detail`, `lane.Artwork`; `l` is `lane.of(deck)` |
 | `requests` | the ring of `Request`: the controls thread alone pushes, then signals `wake` |
 | `report[deck]` | where each deck publishes its `engine.Report`; set by the program |
@@ -459,8 +459,8 @@ take on the unit, alone and beside a load, is not measured. A drive takes one op
 a listing or a load's read may wait behind one of a save's syncs. A save the stop or an eject
 waits for asks before the loads do. A save beside a track played as it is read has no test.
 
-A drive that is not saved to, one that takes no writes or one a sync failed on, is told in the
-log alone: nothing on the screen says so yet. A write-protected stick has been mounted on the
+A drive that is not saved to is said in the log and in `Shared.drive`'s `saving`: nothing on
+the screen shows it yet. A write-protected stick has been mounted on the
 emulator's machine alone, not on the unit.
 
 ## Measured on the unit
@@ -506,7 +506,7 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned, a session's flushes gone with it | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
-| The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped while the thread is held, with nothing changed, a pull, a plug, and a pull and plug in one hold; `deck.conf` written after the wait and at the stop, turned back to the defaults, and a save a pull cut finished | `tests/machine/drive/disk_test.zig` |
+| The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped while the thread is held, with nothing changed, a pull, a plug, and a pull and plug in one hold; `deck.conf` written after the wait and at the stop, turned back to the defaults, and a save a pull cut finished; a save to a full stick said to have failed for that, and one made once there is room | `tests/machine/drive/disk_test.zig` |
 | A write-protected stick: present, its settings read, a track loaded whole, ejected with a change owed and its file as it was; a change saved to the stick beside it that takes writes | `tests/machine/drive/load_test.zig` |
 | exFAT under the ring, a file written whole and read back after a pull, a pull under an open file | `tests/machine/drive/stick_test.zig` |
 | A file written whole, cut at every step and read back after each | zlktr-core's `src/files/whole.zig` |

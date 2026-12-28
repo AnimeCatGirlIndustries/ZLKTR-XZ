@@ -518,8 +518,8 @@ fn gather(g: *Gathered) void {
         status.repeated = drawn.repeated;
     }
     for (&status.drives, &shared.drive) |*drive, *published| {
-        var state: @TypeOf(drive.*) = undefined;
-        if (published.read(&state) != null) drive.* = state;
+        var its: Disk.Drive = undefined;
+        if (published.read(&its) != null) drive.* = its.state;
     }
     status.temperature_mc = info.readTemperature();
     status.network = info.readNetwork();

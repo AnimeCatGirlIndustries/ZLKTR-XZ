@@ -46,10 +46,17 @@ const Disk = @This();
 /// The thread's name, as the kernel shows it.
 pub const name = "deck-disk";
 
+/// A socket's drive, as the thread last knew it.
+pub const Drive = struct {
+    state: volume.State = .absent,
+    /// Of a drive that is present; `yes` of any other.
+    saving: preferences.Saving = .yes,
+};
+
 /// What every other thread reaches of the disk thread. Placed once, by the program's start.
 pub const Shared = struct {
     /// Each socket's drive, as the thread last knew it: read by any thread, one attempt.
-    drive: [sockets]rt.Published(volume.State) = @splat(.{}),
+    drive: [sockets]rt.Published(Drive) = @splat(.{}),
     /// What each lane says of the track it holds, and that track's overview.
     lane: [Loader.lanes]rt.Published(lane.Said) = @splat(.{}),
     overview: [Loader.lanes]rt.Published(waveform.Overview) = @splat(.{}),
@@ -172,6 +179,8 @@ look_owed: bool = false,
 look_failed: bool = false,
 /// What each drive was last said to be, so that a state is logged when it is come to.
 said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
+/// What each drive was last published to be of its settings' saves.
+saving_said: [sockets]preferences.Saving = @splat(.yes),
 /// The settings kept on a drive.
 keeper: preferences.Keeper = .{},
 /// An eject asked of a socket's drive, carried out once nothing owed it is in hand.
@@ -248,7 +257,7 @@ fn run(self: *Disk, thread: *Thread) !void {
     _ = self.mounter.ask(.sweep);
     self.loader.init(self.tracks, &all, &self.drives, &self.shared.lane, &self.shared.overview, &self.shared.detail, &self.shared.artwork, &self.shared.marks, self.region);
 
-    for (std.enums.values(Socket)) |socket| self.shared.drive[@backingInt(socket)].publish(&self.drives[@backingInt(socket)].state);
+    for (std.enums.values(Socket)) |socket| self.say(socket);
     // every block device there is, said again: a stick already in is met as one plugged now
     if (os.uevent.replay("/sys/class/block") == null) log.warn("the block devices already there could not be asked for again", .{});
     thread.inPlace();
@@ -407,6 +416,8 @@ fn turn(self: *Disk, all: *Files) !void {
     try all.pump();
     // what this turn ended without the ring: an op given up before it was begun
     try self.taken(all);
+    // a save made or failed moves no drive's state
+    for (std.enums.values(Socket)) |socket| if (self.saving(socket) != self.saving_said[@backingInt(socket)]) self.say(socket);
 }
 
 fn dispatchRequest(self: *Disk, asked: asking.Request) void {
@@ -856,7 +867,7 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
         },
     };
     const state = &self.drives[s].state;
-    self.shared.drive[s].publish(state);
+    self.say(socket);
     if (self.said[s] == std.meta.activeTag(state.*)) return;
     self.said[s] = std.meta.activeTag(state.*);
     switch (state.*) {
@@ -866,6 +877,17 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
         .ejected => |device| log.info("USB {d}: {s} is let go and may be pulled", .{ socket.label(), device.slice() }),
         .absent, .checking, .mounting, .leaving => {},
     }
+}
+
+/// Publish a socket's drive: its state, and whether its settings are saved to it.
+fn say(self: *Disk, socket: Socket) void {
+    const s = @backingInt(socket);
+    self.saving_said[s] = self.saving(socket);
+    self.shared.drive[s].publish(&.{ .state = self.drives[s].state, .saving = self.saving_said[s] });
+}
+
+fn saving(self: *const Disk, socket: Socket) preferences.Saving {
+    return if (self.drives[@backingInt(socket)].state == .present) self.keeper.saving(socket) else .yes;
 }
 
 fn closeRoot(self: *Disk, socket: Socket) void {

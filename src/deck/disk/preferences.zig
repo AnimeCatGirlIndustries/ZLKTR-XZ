@@ -182,6 +182,18 @@ pub const Ended = union(enum) {
     failed: struct { socket: Socket, why: files.Fault, until: enum { change, mounted } },
 };
 
+/// Whether a drive's settings are saved to it, for whoever shows the drive.
+pub const Saving = enum {
+    /// They are, or a save is to come: nothing says it will not be made.
+    yes,
+    /// The last save to it failed, and none has been made since.
+    failed,
+    /// As `failed`, for want of room.
+    full,
+    /// Its device takes no writes.
+    read_only,
+};
+
 pub const Keeper = struct {
     /// What the controller last published, and its generation: null before the first.
     held: Preferences = .{},
@@ -205,6 +217,8 @@ pub const Keeper = struct {
     /// kernel lets go of what it could not write, and a later sync may answer well without it
     /// (core's drive.md).
     unsynced: [sockets]bool = @splat(false),
+    /// Why the last save to each present drive failed: until one is made, or the drive goes.
+    unsaved: [sockets]?files.Fault = @splat(null),
     /// Each present drive whose device takes no writes: read as any, and never written.
     read_only: [sockets]bool = @splat(false),
     /// The read or the write in hand: one at a time.
@@ -267,6 +281,18 @@ pub const Keeper = struct {
         return self.failed_on == socket or self.unsynced[s] or self.read_only[s];
     }
 
+    /// Whether a present drive's settings are saved to it. A cut save that could not be
+    /// finished is not a failure here until a hand changes something: its copy is read whole.
+    pub fn saving(self: *const Keeper, socket: Socket) Saving {
+        const s = @backingInt(socket);
+        if (self.read_only[s]) return .read_only;
+        if (!self.changed) return .yes;
+        return switch (self.unsaved[s] orelse return .yes) {
+            .no_space => .full,
+            else => .failed,
+        };
+    }
+
     /// Whether the thread is to look again on its tick: a job is in hand, or `next` held a
     /// write back that nothing will wake the thread for. It is what `next` last decided, by
     /// the time `next` was given: a second reading of the clock here could find the wait
@@ -279,10 +305,11 @@ pub const Keeper = struct {
     /// its being read for a load.
     pub fn next(self: *Keeper, now_ns: u64, present: [sockets]bool, reading: [sockets]bool) ?files.Op {
         self.held_back = false;
-        for (present, &self.looked, &self.unsynced, &self.hurried, &self.read_only) |there, *looked, *unsynced, *hurried, *read_only| {
+        for (present, &self.looked, &self.unsynced, &self.unsaved, &self.hurried, &self.read_only) |there, *looked, *unsynced, *unsaved, *hurried, *read_only| {
             if (there) continue;
             looked.* = false;
             unsynced.* = false;
+            unsaved.* = null;
             hurried.* = false;
             read_only.* = false;
         }
@@ -378,12 +405,14 @@ pub const Keeper = struct {
                     .going => unreachable, // a machine with no op left has ended
                     .done => kept: {
                         if (self.drive == j.socket) self.on_drive = w.of;
+                        self.unsaved[@backingInt(j.socket)] = null;
                         break :kept .{ .kept = .{ .socket = j.socket, .bytes = w.machine.bytes.len } };
                     },
                     .failed => |why| failed: {
                         if (self.drive == j.socket) {
                             self.failed_on = j.socket;
                             self.on_drive = null;
+                            self.unsaved[@backingInt(j.socket)] = why;
                         }
                         break :failed .{ .failed = .{ .socket = j.socket, .why = why, .until = if (self.unsynced[@backingInt(j.socket)]) .mounted else .change } };
                     },
@@ -596,6 +625,8 @@ test "a write is not begun while its drive is read for a load; one that fails is
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
     // a write that failed waits for the next change, which wakes the thread: no tick
     try testing.expect(!k.waiting());
+    try testing.expectEqual(Saving.full, k.saving(.usb_1));
+    try testing.expectEqual(Saving.yes, k.saving(.usb_2));
     // a drive that comes with a write owed and the wait over, its file's first op refused as
     // it was asked: the look that asked it is behind, and the next begins the write
     var late: Keeper = .{};
@@ -606,7 +637,11 @@ test "a write is not begun while its drive is read for a load; one that fails is
     try testing.expect(late.job == null and late.waiting());
     try testing.expect(late.next(60 * sec, usb_1_only, none) != null);
     k.heard(&brake(800), 3, 61 * sec);
-    try testing.expect(k.next(66 * sec, usb_1_only, none) != null);
+    // said until a save is made, not until one is tried
+    const more = k.next(66 * sec, usb_1_only, none).?;
+    try testing.expectEqual(Saving.full, k.saving(.usb_1));
+    try testing.expect(try through(&k, more, 66 * sec, usb_1_only, &noFile) == .kept);
+    try testing.expectEqual(Saving.yes, k.saving(.usb_1));
 }
 
 /// A drive with no deck.conf on which a sync fails.
@@ -628,11 +663,13 @@ test "a drive a sync failed on is not written again while it is in: not at a cha
     try testing.expectEqual(@as(?files.Op, null), k.next(30 * sec, usb_1_only, none));
     try testing.expect(!k.waiting());
     try testing.expect(!k.holds(.usb_1, usb_1_only));
+    try testing.expectEqual(Saving.failed, k.saving(.usb_1));
     var stopped = k;
     stopped.stop();
     try testing.expectEqual(@as(?files.Op, null), stopped.next(30 * sec, usb_1_only, none));
     // pulled and in again: looked at, and what is owed written
     try testing.expectEqual(@as(?files.Op, null), k.next(31 * sec, none, none));
+    try testing.expectEqual(Saving.yes, k.saving(.usb_1));
     try noneHaveFiles(&k, 32 * sec, usb_1_only);
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&k, k.next(32 * sec, usb_1_only, none).?, 32 * sec, usb_1_only, &noFile));
 }
@@ -658,6 +695,8 @@ test "a drive that takes no writes: its settings are read, nothing is asked of i
     try noneHaveFiles(&k, 1 * sec, both);
     k.heard(&brake(800), 2, 3 * sec);
     try testing.expect(!k.holds(.usb_1, both) and k.holds(.usb_2, both));
+    try testing.expectEqual(Saving.read_only, k.saving(.usb_1));
+    try testing.expectEqual(Saving.yes, k.saving(.usb_2));
     const op = k.next(10 * sec, both, none).?;
     try testing.expectEqual(io.volumeOf(.usb_2), op.open.volume);
     // pulled, and one that takes writes put in: it is written
