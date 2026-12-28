@@ -145,9 +145,9 @@ test "a stick in a socket: found at high speed, mounted, a file written whole; p
     try stick.begin(socket, &second);
     const tone = (try stick.open("tone.bin", .read)).opened;
     try testing.expectEqual(@as(u64, written.len), tone.bytes);
-    // the part's name and the staged name went with the renames
-    try testing.expectEqual(Done{ .failed = .not_found }, try stick.open("tone.bin.part", .read));
-    try testing.expectEqual(Done{ .failed = .not_found }, try stick.open("tone.bin.new", .read));
+    // the names a write keeps beside the file are gone
+    try testing.expectEqual(Done{ .failed = .not_found }, try stick.open("tone.bin.copy", .read));
+    try testing.expectEqual(Done{ .failed = .not_found }, try stick.open("tone.bin.ready", .read));
     var at: usize = 0;
     while (at < read_back.len) {
         const n = @min(read_back.len - at, 64 * 1024);

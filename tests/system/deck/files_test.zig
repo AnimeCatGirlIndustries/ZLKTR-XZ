@@ -223,34 +223,25 @@ test "a volume has no more in flight than it may" {
     try testing.expectEqual(Done.ok, try bench.do(.{ .close = file }));
 }
 
-test "a file written whole: made, written, synced, given its name over the old one, its directory synced" {
+test "a file written whole over the old one and read back, each op core's machines name performed; nothing left beside it" {
     var bench: Bench = undefined;
     try bench.begin();
-    defer bench.end(&.{ "deck.conf", "deck.conf.part" });
+    defer bench.end(&.{ "deck.conf", "deck.conf.copy", "deck.conf.ready" });
     try bench.put("deck.conf", "old");
     const bytes = pattern(70_000);
+    var write: files.whole.Write = .init(drive, "deck.conf", &bytes);
+    while (write.next()) |op| write.done(try bench.do(op));
+    try testing.expectEqual(files.whole.Outcome.done, write.outcome);
 
-    const part = (try bench.open("deck.conf.part", .write_new)).opened;
-    try testing.expectEqual(@as(u64, 0), part.bytes);
-    try testing.expectEqual(Done.wrote, try bench.do(.{ .write = .{ .file = part.file, .offset = 0, .bytes = bytes[0..50_000] } }));
-    try testing.expectEqual(Done.wrote, try bench.do(.{ .write = .{ .file = part.file, .offset = 50_000, .bytes = bytes[50_000..] } }));
-    try testing.expectEqual(Done.ok, try bench.do(.{ .sync = part.file }));
-    try testing.expectEqual(Done.ok, try bench.do(.{ .close = part.file }));
-    try testing.expectEqual(Done.ok, try bench.do(.{ .rename = .{ .volume = drive, .from = "deck.conf.part", .to = "deck.conf" } }));
-    const root = (try bench.open(files.op.root, .directory)).opened;
-    try testing.expectEqual(Done.ok, try bench.do(.{ .sync = root.file }));
-    try testing.expectEqual(Done.ok, try bench.do(.{ .close = root.file }));
+    var back: [70_001]u8 = undefined;
+    var read: files.whole.Read = .init(drive, "deck.conf", &back);
+    while (read.next()) |op| read.done(try bench.do(op));
+    try testing.expectEqual(files.whole.Read.Got{ .read = 70_000 }, read.outcome);
+    try testing.expectEqualSlices(u8, &bytes, back[0..70_000]);
+    try testing.expectEqual(Done{ .failed = .not_found }, try bench.open("deck.conf.copy", .read));
+    try testing.expectEqual(Done{ .failed = .not_found }, try bench.open("deck.conf.ready", .read));
 
-    // the file is the new one, whole, and the part's name is gone
-    const now = (try bench.open("deck.conf", .read)).opened;
-    try testing.expectEqual(@as(u64, bytes.len), now.bytes);
-    var back: [70_000]u8 = undefined;
-    try testing.expectEqual(Done{ .read = 70_000 }, try bench.do(.{ .read = .{ .file = now.file, .offset = 0, .into = &back } }));
-    try testing.expectEqualSlices(u8, &bytes, &back);
-    try testing.expectEqual(Done.ok, try bench.do(.{ .close = now.file }));
-    try testing.expectEqual(Done{ .failed = .not_found }, try bench.open("deck.conf.part", .read));
-
-    // removed, it is not there; the root is neither removed nor renamed
+    // removed, it is not there; the root is not removed
     try testing.expectEqual(Done.ok, try bench.do(.{ .remove = .{ .volume = drive, .path = "deck.conf" } }));
     try testing.expectEqual(Done{ .failed = .not_found }, try bench.do(.{ .remove = .{ .volume = drive, .path = "deck.conf" } }));
     try testing.expectEqual(Files.Submit{ .refused = .refused }, try bench.all.submit(.{ .remove = .{ .volume = drive, .path = files.op.root } }, 0, never));

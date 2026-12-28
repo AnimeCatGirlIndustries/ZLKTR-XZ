@@ -410,7 +410,8 @@ A value both decks share is one line; one they do not is a line a deck
 | The controls thread's first value | the start's: nothing is written |
 | A hand changes something | the whole held value is owed `config.preferences.write_after_ms` (5,000) after the last change; a value changed back to what the drive holds is not owed |
 | The wait is out | written to the drive kept on, else the first present, USB 1 first; not begun while a load reads that drive |
-| A write fails | its files are let go; not tried again on that drive until the next change |
+| A write fails | its files are let go; not tried again on that drive until the next change. Where a sync failed, not until the drive is mounted anew, at the stop and at an eject too: the kernel lets go of what it could not write, and a later sync may answer well without it. Changes made meanwhile are not kept on that drive; the log says so once |
+| A change while a write is under way | one more write, of the last value, the wait after it |
 | The drive kept on leaves | what is owed goes to the next present drive |
 | The program stops | what is owed is written at once, no wait and no load waited for; nothing more is read |
 
@@ -419,8 +420,13 @@ each within `config.preferences.op_within_ms` (10,000):
 
 | | Steps |
 |---|---|
-| Write | the bytes into `deck.conf.part`, synced, closed; renamed to `deck.conf.new`, the directory synced; renamed over `deck.conf`, the directory synced. A failing op lets the files go |
-| Read | `deck.conf.part` removed; a `deck.conf.new`, which is always whole, given the file's name and the directory synced; then the file read whole |
+| Write | the bytes into `deck.conf.copy`; an empty `deck.conf.ready`, which says that the copy is whole; `deck.conf` removed, made again and written; `.ready` removed, then the copy. Each file is synced, and the directory before the first of these and after each: nine syncs. A failing op lets the files go |
+| Read | the copy where it and `.ready` are there, else `deck.conf`. Nothing is written: what a pull left stays until the next write |
+
+The stop gives a write `config.preferences.at_stop_within_ms` (3,000): syncs slower than about
+330 ms each do not fit. A write cut there reads back whole, as it was or as it was to be, and the
+last change may be lost. An eject waits for a write in hand to its end. How long a stick's syncs
+take on the unit, alone and beside a load, is not measured.
 
 ## Measured on the unit
 

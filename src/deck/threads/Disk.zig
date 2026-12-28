@@ -668,7 +668,10 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
         .refused => |r| log.warn("USB {d}: {s} is refused at its line {d} ({t}): not applied, and written over at the next change", .{ r.socket.label(), preferences.file_name, r.line, r.why }),
         .unreadable => |u| log.warn("USB {d}: {s} could not be read ({t})", .{ u.socket.label(), preferences.file_name, u.why }),
         .kept => |k| log.info("USB {d}: the settings are kept in {s} ({d} bytes)", .{ k.socket.label(), preferences.file_name, k.bytes }),
-        .failed => |f| log.warn("USB {d}: the settings could not be kept ({t}); tried again at the next change", .{ f.socket.label(), f.why }),
+        .failed => |f| log.warn("USB {d}: the settings could not be kept ({t}); tried again {s}", .{ f.socket.label(), f.why, switch (f.until) {
+            .change => "at the next change",
+            .mounted => "once the drive is plugged in again",
+        } }),
     }
 }
 

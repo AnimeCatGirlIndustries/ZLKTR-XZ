@@ -715,7 +715,8 @@ pub const preferences = struct {
 
     /// How long the stop waits for a write of what is owed before its drives are let go
     /// without it: the thread's stop less what an unmount may take, so the drives are still
-    /// let go within the stop. A write cut short leaves the file as it was.
+    /// let go within the stop. A write cut short leaves the settings as they were or as they
+    /// are to be. A write syncs nine times: slower than 330 ms each, it is cut short.
     pub const at_stop_within_ms = disk.stop_within_ms - disk.unmount_within_ms;
 
     comptime {

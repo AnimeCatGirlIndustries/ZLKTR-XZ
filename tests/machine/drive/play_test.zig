@@ -354,6 +354,98 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
+/// Bytes a second a stick writes in the case below: a sector takes an eighth of a second of
+/// the host's time, and each of a save's nine syncs writes one at least.
+const slow_write = 4096;
+
+/// Whether a save of the settings is under way: its copy is there.
+fn saving() bool {
+    var buf: [64]u8 = undefined;
+    return switch (os.sys.readFile("/run/stick/1/deck.conf.copy", &buf)) {
+        .err => false,
+        else => true,
+    };
+}
+
+fn awaitSaving(want: bool) !void {
+    const limit = os.sys.monotonicNs() + 3 * patience_ns;
+    while (saving() != want) : (far.sleepMs(5)) {
+        if (os.sys.monotonicNs() < limit) continue;
+        std.debug.print("a save was never {s}\n", .{if (want) "begun" else "over"});
+        return error.TestUnexpectedResult;
+    }
+}
+
+test "the settings saved to a stick slow at every sync while a deck plays from it: heard at its pitch with the save under way, nothing played missing; changes made meanwhile are one more save, of the last" {
+    decks = @splat(.{});
+    var held: deck.core.rt.Published(deck.disk.preferences.Preferences) = .{};
+    held.publish(&.{});
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .decks = &decks, .held = &held });
+    defer running.end();
+    var display = try show(.left);
+    defer display.close();
+    jogPlay(.jog_l, false);
+    far.sleepMs(30);
+    left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
+    try left.start();
+    var deck_going = true;
+    defer if (deck_going) left.stop();
+    try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
+    const shared = &running.shared;
+    decks[0].told.start();
+
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try bench.putFile("/run/stick/1/a tone to play.wav", makeTone());
+    try bench.loadNamed(shared, .left, 51, .{ .drive = .usb_1 }, "a tone to play.wav");
+    const ready = try awaitReady(shared, 51);
+    var d: Deck = .{};
+    try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
+
+    // a hand's change; the deck set playing once its save is under way
+    far.stickSlow(.usb_1, 0, slow_write);
+    var changed: deck.disk.preferences.Preferences = .{};
+    changed.deck[1].brake_ms = 700;
+    held.publish(&changed);
+    os.sys.signal(shared.wake);
+    try awaitSaving(true);
+    d.play();
+    try d.until(playing, "that it was playing");
+    // more changes, close together, while it is written
+    for ([_]u16{ 800, 900, 1000 }) |ms| {
+        changed.deck[1].brake_ms = ms;
+        held.publish(&changed);
+        os.sys.signal(shared.wake);
+        far.sleepMs(20);
+    }
+    far.soundTake(.left);
+    try d.cleanRun(clean_frames, .playing);
+    far.soundTone(.left, judged_frames, heard(0));
+    try testing.expect(saving());
+    try awaitSaving(false);
+    d.look();
+    try testing.expect(playing(&d.report));
+    try testing.expectEqual(@as(u32, 0), d.counts.starved);
+    var buf: [256]u8 = undefined;
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
+    // the wait after the last change over: one more, of the last
+    try awaitSaving(true);
+    try awaitSaving(false);
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 1000\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
+    left.stop();
+    deck_going = false;
+    d.look();
+    try testing.expectEqual(@as(u32, 0), d.counts.starved);
+
+    far.stickSlow(.usb_1, 0, 0);
+    try bench.takeFile("/run/stick/1/a tone to play.wav");
+    try bench.takeFile("/run/stick/1/deck.conf");
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}
+
 var frame_of: [1][2]f32 = undefined;
 
 /// The file's hot cue and no other: the deck holds the marks its file's tag had.

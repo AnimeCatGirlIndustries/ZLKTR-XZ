@@ -350,10 +350,12 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
     const until = at + (wait_ms + found_within_ms) * std.time.ns_per_ms;
     var buf: [256]u8 = undefined;
     const text = while (os.sys.monotonicNs() < until) {
+        // whole once a write is past it: found while it is written, it may be empty
         switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
-            .whole => |whole| break whole,
-            else => far.sleepMs(50),
+            .whole => |whole| if (whole.len != 0) break whole,
+            else => {},
         }
+        far.sleepMs(50);
     } else {
         std.debug.print("deck.conf was not written within {d} ms of the change\n", .{wait_ms + found_within_ms});
         return error.TestUnexpectedResult;
@@ -364,8 +366,10 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
         return error.TestUnexpectedResult;
     }
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\ndeck1.vinyl.locked = on\n", text);
-    // the write's own names went with its renames
-    try testing.expect(!there("deck.conf.part") and !there("deck.conf.new"));
+    // the names a write keeps beside the file go once it is in place
+    while (there("deck.conf.copy") or there("deck.conf.ready")) : (far.sleepMs(50)) {
+        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+    }
 
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);
@@ -428,9 +432,9 @@ fn leave(comptime name: []const u8, bytes: []const u8) !void {
     try testing.expectEqual(@as(usize, 0), linux.fsync(fd));
 }
 
-test "a pull between the rename over deck.conf's two changes is repaired before the file is read: the part file removed, the staged file given the name and read" {
-    // what a pull at that moment leaves, made on the stick mounted here before the thread
-    // starts: no deck.conf, a whole staged file, and a part file of a write after it
+test "a stick pulled in the middle of a save: the settings are read from the copy, half a deck.conf beside it, and nothing is written; the next change leaves deck.conf alone, whole" {
+    // what a pull after deck.conf was begun again leaves, made on the stick mounted here
+    // before the thread starts
     const events = try os.uevent.open(null);
     defer os.sys.close(events);
     const name = try bench.plugged(events, .usb_1);
@@ -439,24 +443,31 @@ test "a pull between the rename over deck.conf's two changes is repaired before 
     _ = linux.mkdir("/run/stick", 0o755);
     _ = linux.mkdir("/run/stick/1", 0o755);
     try testing.expectEqual(linux.E.SUCCESS, os.mount.mount(device, "/run/stick/1", deck.disk.drive.file_system, .{ .nosuid = true, .nodev = true, .noexec = true, .noatime = true }, null));
-    _ = linux.unlink("/run/stick/1/deck.conf");
-    try leave("deck.conf.new", "deck2.vinyl.locked = on\n");
-    try leave("deck.conf.part", "deck2.vinyl.loc");
+    try leave("deck.conf.copy", "deck2.vinyl.locked = on\n");
+    try leave("deck.conf.ready", "");
+    try leave("deck.conf", "deck2.vinyl.loc");
     try testing.expectEqual(linux.E.SUCCESS, os.mount.unmount("/run/stick/1"));
 
+    var held: deck.core.rt.Published(Preferences) = .{};
+    held.publish(&.{});
     var running: Running = undefined;
-    try running.begin();
+    try running.beginWith(.{ .held = &held });
     defer running.end();
     _ = try awaitState(&running.shared, .usb_1, .present);
     const read = try awaitRead(&running.shared);
     try testing.expect(read.deck[1].locked and !read.deck[0].locked);
+    try testing.expect(there("deck.conf.copy") and there("deck.conf.ready"));
+
+    var changed = read;
+    changed.deck[0].locked = true;
+    held.publish(&changed);
+    os.sys.signal(running.shared.wake);
+    const until = os.sys.monotonicNs() + (wait_ms + found_within_ms) * std.time.ns_per_ms;
+    while (there("deck.conf.copy") or there("deck.conf.ready")) : (far.sleepMs(50)) {
+        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
+    }
     var buf: [256]u8 = undefined;
-    const text = switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
-        .whole => |whole| whole,
-        else => return error.TestUnexpectedResult,
-    };
-    try testing.expectEqualStrings("deck2.vinyl.locked = on\n", text);
-    try testing.expect(!there("deck.conf.part") and !there("deck.conf.new"));
+    try testing.expectEqualStrings("vinyl.locked = on\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
 
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);
