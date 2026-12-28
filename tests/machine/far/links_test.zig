@@ -75,7 +75,8 @@ fn awaitFrame(link: *Link, within_ms: u64) !record.Frame {
     return error.TestUnexpectedResult;
 }
 
-/// Every reply asked of the link's far end so far, read and dropped.
+/// The replies asked of the link's far end so far, read and dropped once they have gone over
+/// the link; the last may still be the driver's to tell.
 fn drain(link: *Link) !void {
     try far.replied(link.reader.link);
     while (link.next() == .record) {}
@@ -214,12 +215,12 @@ test "the left jog's first open, read as its deck reads it and written as its di
     far.reply(.jog_l, &a);
     far.reply(.jog_l, &b);
     far.reply(.jog_l, &c);
-    // all three over the link: there to be read, none of them waited for
+    // all three over the link: what is left to wait for is the driver's telling of them
     try far.replied(.jog_l);
 
     // each read as the deck reads it, through the jog's own table, one after the other
     for ([_]*const [links.of(.jog_l).read]u8{ &a, &b, &c }, [_]u16{ 289, 150, 77 }) |want, period| {
-        const frame = try awaitFrame(&link, 0);
+        const frame = try awaitFrame(&link, reply_ms);
         try testing.expectEqualSlices(u8, want, frame.bytes);
         try testing.expectEqual(seq + 1, frame.seq);
         seq = frame.seq;

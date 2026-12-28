@@ -15,7 +15,6 @@ const Controls = deck.threads.Controls;
 const Draw = deck.threads.Draw;
 const engine = deck.engine;
 const targets = deck.scene.targets;
-const touch = deck.links.touch;
 
 /// What the controls thread is given in place of the decks and the disk thread: nothing
 /// is loaded and nothing answers.
@@ -77,9 +76,6 @@ fn panelWhole() bool {
 }
 
 test "a finger on the left deck's flank block opens its panel on the picture, through the controls and draw threads" {
-    var device: deck.links.TouchDevice = .{};
-    try testing.expect(device.open());
-    defer device.close();
     try os.sched.lockAllMemory();
 
     try controls_shared.init();
@@ -127,19 +123,8 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
     // the panel's ground in the space round its cells, and its BRAKE cell: drawn, not dark
     far.pixel(122, 62, 0x2C2C2C);
     far.pixel(130, 70, 0x3C3C3C);
-    // the finger up after the picture: when its lifting is read, the picture has been taken
+    // the finger up once the picture has been taken, and seen to by the runner
+    try far.caughtUp();
     far.touchUp();
-    const until = os.sys.monotonicNs() + 20 * std.time.ns_per_s;
-    var lifted = false;
-    while (!lifted and os.sys.monotonicNs() < until) {
-        var out: [deck.links.TouchDevice.events_a_read]touch.Report = undefined;
-        switch (device.read(&out)) {
-            .reports => |got| for (got) |r| {
-                if (r == .lifted) lifted = true;
-            },
-            .nothing => far.sleepMs(1),
-            .gone => return error.TestUnexpectedResult,
-        }
-    }
-    try testing.expect(lifted);
+    try far.caughtUp();
 }

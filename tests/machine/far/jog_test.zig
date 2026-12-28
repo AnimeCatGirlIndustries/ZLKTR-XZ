@@ -9,11 +9,11 @@
 //! sends zeros until a frame is written (xz-linux jog.md, "The transfer"): in the program the
 //! controls thread writes the jog's display, so each case writes its first frame, as that
 //! thread does, before the deck reads. A reply then comes two transfers after the frame it
-//! answers, which no case here waits on: each waits for what the deck says.
+//! answers: where a case needs one gone before the next, it waits for that (`far.replied`).
 //!
 //! The emulator's machine stands still for tens of milliseconds, and a reply reaches the far
-//! end when the runner has read the console: no case waits for a time, each waits for what
-//! the deck says of itself.
+//! end when the runner has read the console: no case waits a time for either, each waits for
+//! the replies to have gone and for what the deck says of itself.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");

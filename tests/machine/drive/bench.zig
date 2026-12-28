@@ -261,7 +261,7 @@ pub fn freeStick(socket: Socket, comptime path: [*:0]const u8, bytes_a_second: u
 const Pace = enum { slow, free };
 
 /// Wait until a socket's stick is seen to read under a limit of `bytes_a_second`, or free of
-/// it. The runner acts on a mark in its own time and says nothing back, so the pace is seen
+/// it. The limit holds only for what is asked of the stick after it, so the pace is seen
 /// in the stick: `path`, a file on it of `probe_bytes` or more, is read afresh until that has
 /// taken an eighth of the time the limit makes it, or less for a free one, twice in a row:
 /// one long read may be a host that stood still, and one short one what the limit lets

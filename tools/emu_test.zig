@@ -278,7 +278,7 @@ test "a refused start says that nothing was run and gives the refusal's own word
 /// clock is read between this program's other questions and never beside them. A question
 /// is given `answer_s` of the host's time, so a monitor that takes the connection and never
 /// answers costs that and not the run: the guard's host bound then ends the start. That
-/// holds for this question alone: the program's other questions of the monitor (the power's
+/// holds for this question and a step's (`Step`): the program's other questions of the monitor (the power's
 /// state once the machine is done, a stick, the sound, the picture) wait for their answers
 /// without a limit. A reading is never ahead of the machine, and is behind it by up to the
 /// emulator's turn while the guest runs and to its next timer while it idles (docs/unit.md,
@@ -1015,17 +1015,19 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         }
         while (true) {
             if (step) |*s| {
-                const says = s.look(arena, io, monitor) catch |e| {
-                    try say.print("test-deck: the machine's monitor did not say how far step {d} is ({t})\n", .{ s.number, e });
-                    break :watch .no_monitor;
-                };
+                // a monitor that does not answer is a step still waited for: a machine that has
+                // ended is seen as that below, and one that stands still by the step's limit
+                const says: ?Step.Says = s.look(arena, monitor, clock.answer_s) catch null;
                 s.since.take(&clock);
-                const stands: @TypeOf(s.stands(says)) = switch (s.stands(says)) {
-                    .waits => if (guard.out(Step.limit_seconds, @intCast(s.began.untilNow(io, .awake).nanoseconds), s.since.elapsed(&clock)) == null) break else .lost,
-                    // refused where a reset came since: lost with it
-                    .done => if (s.acknowledge(arena, io, monitor)) .done else |_| .lost,
-                    .lost => .lost,
+                var stands: Step.Stands = if (says) |told| s.stands(told) else .waits;
+                // not taken: asked again at the next look, which sees a reset if that is why
+                if (stands == .done) s.acknowledge(arena, monitor, clock.answer_s) catch {
+                    stands = .waits;
                 };
+                if (stands == .waits) {
+                    if (guard.out(Step.limit_seconds, @intCast(s.began.untilNow(io, .awake).nanoseconds), s.since.elapsed(&clock)) == null) break;
+                    stands = .lost;
+                }
                 if (stands == .lost) {
                     step_lost = true;
                     try say.print("test-deck: step {d} was not acknowledged: the machine says {any}, of {d} replies sent\n", .{ s.number, says, if (s.replies) |r| r.sent else 0 });
@@ -1803,29 +1805,31 @@ const Step = struct {
     /// What the machine says of itself, each read over the monitor in this order.
     const Says = struct { carried: u32, asked: u32, resets: u32 };
 
-    fn look(s: *const Step, arena: std.mem.Allocator, io: Io, monitor: []const u8) !Says {
+    const Stands = enum { waits, done, lost };
+
+    fn look(s: *const Step, arena: std.mem.Allocator, monitor: []const u8, answer_s: u31) !Says {
         const carried = if (s.replies) |r|
-            try get(arena, io, monitor, try std.fmt.allocPrint(arena, "/machine/mcu-{s}", .{r.link.label}), "carried")
+            try get(arena, answer_s, monitor, try std.fmt.allocPrint(arena, "/machine/mcu-{s}", .{r.link.label}), "carried")
         else
             0;
         return .{
             .carried = carried,
-            .asked = try get(arena, io, monitor, "/machine", "asked"),
-            .resets = try get(arena, io, monitor, "/machine", "resets"),
+            .asked = try get(arena, answer_s, monitor, "/machine", "asked"),
+            .resets = try get(arena, answer_s, monitor, "/machine", "resets"),
         };
     }
 
-    fn get(arena: std.mem.Allocator, io: Io, monitor: []const u8, path: []const u8, property: []const u8) !u32 {
-        return Qmp.ask(arena, io, monitor, u32, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-get\",\"arguments\":{{\"path\":\"{s}\",\"property\":\"{s}\"}}}}", .{ path, property }));
+    fn get(arena: std.mem.Allocator, answer_s: u31, monitor: []const u8, path: []const u8, property: []const u8) !u32 {
+        return Qmp.askWithin(arena, monitor, u32, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-get\",\"arguments\":{{\"path\":\"{s}\",\"property\":\"{s}\"}}}}", .{ path, property }), answer_s);
     }
 
-    fn acknowledge(s: *const Step, arena: std.mem.Allocator, io: Io, monitor: []const u8) !void {
-        _ = try Qmp.ask(arena, io, monitor, struct {}, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/machine\",\"property\":\"done\",\"value\":{d}}}}}", .{s.number}));
+    fn acknowledge(s: *const Step, arena: std.mem.Allocator, monitor: []const u8, answer_s: u31) !void {
+        _ = try Qmp.askWithin(arena, monitor, struct {}, try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/machine\",\"property\":\"done\",\"value\":{d}}}}}", .{s.number}), answer_s);
     }
 
     /// The tests all run in the machine's first start (its `resets` 1): what was asked before
     /// a reset is asked by nobody after it.
-    fn stands(s: *const Step, says: Says) enum { waits, done, lost } {
+    fn stands(s: *const Step, says: Says) Stands {
         if (says.resets != 1) return .lost;
         if (says.asked < s.number) return .waits;
         if (s.replies) |r| if (says.carried < r.sent) return .waits;

@@ -13,8 +13,8 @@
 //!
 //! The emulator's machine stands still for tens of milliseconds, more on a loaded host,
 //! and then the card underruns or its driver suspends the stream. So no case says that
-//! neither happened, and none waits for a time but a take's beginning: each waits for what
-//! the deck says of itself, and a take is judged over a run of blocks the deck's own counts
+//! neither happened, and none waits for a time but a take's beginning: each waits for the
+//! runner to have acted (`far.caughtUp`, `far.replied`) and for what the deck says of itself, and a take is judged over a run of blocks the deck's own counts
 //! say no stall fell in.
 const std = @import("std");
 const os = @import("os");
@@ -154,7 +154,7 @@ const Running = struct {
     }
 
     /// PLAY pressed at the deck's jog.
-    fn play(self: *Running) void {
+    fn play(self: *Running) !void {
         try pressPlay(jogOf(self.which));
     }
 
@@ -302,7 +302,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     defer run.stop();
     try run.begin(.left);
     try run.send(.{ .load = run.place() });
-    run.play();
+    try run.play();
     try run.until(playing, "that it was playing");
     try testing.expectEqual(@as(?arena.Loaded, run.cache.loaded(0)), run.report.view.of);
     try testing.expectEqual(@as(u32, track_frames), run.report.view.frames);
@@ -324,7 +324,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     try run.cleanRun(clean_frames, .playing);
     try far.soundTone(.left, judged_frames, heard(-80_000));
     // PLAY again: paused, silent, the playhead where it was
-    run.play();
+    try run.play();
     try run.until(stopped, "that it had stopped");
     const paused_at = run.report.view.at;
     try far.soundTake(.left);
@@ -332,7 +332,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     try testing.expectEqual(paused_at, run.report.view.at);
     try far.soundSilence(.left, judged_frames);
     // and PLAY once more: on from there
-    run.play();
+    try run.play();
     try run.until(playing, "that it was playing again");
     try testing.expect(run.report.view.at.frame >= paused_at.frame);
     // every sample of it was resident, and each cut was counted by its kind
@@ -348,7 +348,7 @@ test "a link whose clock is held: the deck says it is suspended and holds its pl
     defer run.stop();
     try run.begin(.left);
     try run.send(.{ .load = run.place() });
-    run.play();
+    try run.play();
     try run.until(playing, "that it was playing");
     far.soundClock(.left, .stop);
     try run.until(suspended, "that its stream was suspended");
@@ -378,7 +378,7 @@ test "both decks' threads at once, each on its own link: deck 2 plays while deck
     try right.begin(.right);
     try right.send(.{ .load = right.place() });
     right.tempo(80_000);
-    right.play();
+    try right.play();
     try right.until(playing, "that it was playing");
     try far.soundTake(.left);
     try far.soundTake(.right);

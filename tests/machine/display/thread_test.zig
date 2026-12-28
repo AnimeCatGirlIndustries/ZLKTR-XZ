@@ -262,6 +262,7 @@ test "the draw thread: in place with its first frame shown, a frame each refresh
     // painting takes up to 17.6 ms against the 16.24 ms period, and they gave 528: there the
     // runner says the rate and does not judge it
     far.displayCount();
+    try far.caughtUp();
     far.sleepMs(2000);
     far.displayRate(800, 1000);
     try far.caughtUp();
