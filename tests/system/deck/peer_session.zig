@@ -37,6 +37,8 @@ pub fn Session(comptime Files: type, comptime who: anytype) type {
         }
 
         /// The session let go, with what of its socket is in flight, and the socket closed.
+        /// Every file of it has been closed (`do`), whether or not the session still stands:
+        /// this waits for one that has not, and nothing ends that wait.
         pub fn detach(self: *Self) void {
             _ = self.all.detach(self.volume) catch {};
             while (!self.all.quiet(self.volume)) _ = self.turn() catch break;

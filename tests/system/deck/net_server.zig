@@ -8,9 +8,11 @@
 //! in the disk thread's shape. PATH is the rest of the line, from the desktop's root:
 //!
 //!     desktop PORT              the desktop paired last reached at 127.0.0.1:PORT by its key,
-//!                               a session before it let go. Asked after `ended paired`
+//!                               a session before it let go. Asked after `ended paired`,
+//!                               with no code shown
 //!     list PATH
-//!     open PATH                 the file held open, one held before it closed
+//!     open PATH                 the file held open, one held before it closed. At most
+//!                               1 GiB, for which memory is taken
 //!     read COUNT                its next COUNT bytes, or as many as are left
 //!
 //! A line out says what the screen would draw, when it changes; what came of a line in; and
@@ -22,7 +24,8 @@
 //!     code DIGITS               said again when the tries left change
 //!     ended HOW [UID]
 //!     reached UID
-//!     entry dir|BYTES NAME      each, in the order the desktop gives them, then
+//!     entry dir|BYTES NAME      each, in the order the desktop gives them, a name as it
+//!                               is, a line's end in it too; then
 //!     listed COUNT PATH
 //!     opened BYTES VERSION PATH
 //!     read AT SHA256            how far the file is read, and the hash of all of it to there
@@ -30,7 +33,8 @@
 //!                               check of one: its frames, and the hash of its audio alone
 //!     failed WORD LINE          the line asked, and why not: the file layer's fault, how the
 //!                               session's opening ended, or `not_paired`, `unreachable`,
-//!                               `not_reached`, `not_open`; for a line that is none of
+//!                               `not_reached`, `not_open`, `too_large`, or `malformed`
+//!                               for a listing that is none; for a line that is none of
 //!                               these `no_such_line`, `not_a_number`, or `too_long` with
 //!                               its beginning
 //!
@@ -143,12 +147,14 @@ const Reading = struct {
         }
     };
 
+    /// The longest file held: memory for all of it is taken at its open.
+    const held_most = 1 << 30;
+
     var entries: [config.msize]u8 = undefined;
     var room: core.audio.form_file.Room = undefined;
 
     fn letGo(self: *Reading) void {
-        if (self.held) |held| std.heap.page_allocator.free(held.bytes);
-        self.held = null;
+        self.closeHeld();
         if (self.reached) self.session.detach();
         self.reached = false;
     }
@@ -202,7 +208,8 @@ const Reading = struct {
             .listed => |n| {
                 if (n == 0) break;
                 var at: usize = 0;
-                while (try core.listing.next(entries[0..n], &at)) |entry| : (count += 1) {
+                while (core.listing.next(entries[0..n], &at) catch return "malformed") |entry| : (count += 1) {
+                    if (entry.name.len > core.constants.files.name_bytes) return "malformed";
                     if (entry.directory) say("entry dir {s}\n", .{entry.name}) else say("entry {d} {s}\n", .{ entry.bytes, entry.name });
                 }
             },
@@ -215,17 +222,20 @@ const Reading = struct {
 
     fn open(self: *Reading, path: [:0]const u8) !?[]const u8 {
         if (!self.reached) return "not_reached";
-        if (self.held) |held| {
-            self.close(held.file);
-            std.heap.page_allocator.free(held.bytes);
-            self.held = null;
-        }
+        self.closeHeld();
         const opened = switch (try self.session.do(.{ .open = .{ .volume = disk_io.peer, .path = path, .access = .read } })) {
             .opened => |opened| opened,
             .failed => |fault| return @tagName(fault),
             else => unreachable,
         };
-        self.held = .{ .file = opened.file, .version = opened.version, .bytes = try std.heap.page_allocator.alloc(u8, @intCast(opened.bytes)) };
+        // the length is the desktop's word: a bound first, since a safe build writes to all of
+        // what it allocates
+        const room_for = if (opened.bytes > held_most) null else std.heap.page_allocator.alloc(u8, @intCast(opened.bytes)) catch null;
+        const bytes = room_for orelse {
+            self.close(opened.file);
+            return "too_large";
+        };
+        self.held = .{ .file = opened.file, .version = opened.version, .bytes = bytes };
         say("opened {d} {d} {s}\n", .{ opened.bytes, opened.version, path });
         return null;
     }
@@ -252,6 +262,13 @@ const Reading = struct {
             .convert, .as_it_is => {},
         }
         return null;
+    }
+
+    fn closeHeld(self: *Reading) void {
+        const held = self.held orelse return;
+        self.close(held.file);
+        std.heap.page_allocator.free(held.bytes);
+        self.held = null;
     }
 
     /// A file let go, whether or not its desktop is still there to be told.
