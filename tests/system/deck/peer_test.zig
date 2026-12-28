@@ -531,3 +531,60 @@ test "a line to a peer's ctl: opened for writing, written whole in one message a
         try testing.expectEqual(Done.ok, try bench.do(.{ .close = ctl.file }));
     }
 }
+
+test "a file of a peer closed while a read of it is in flight: full, and nothing is kept or lost; asked again once the read has ended, it closes" {
+    var bench: Bench = undefined;
+    try bench.begin(null);
+    defer bench.end();
+    _ = try bench.told();
+    const file = (try bench.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened.file;
+    // the far end holds this read
+    try testing.expectEqual(Files.Submit.flying, try bench.all.submit(.{ .read = .{ .file = file, .offset = Far.stall_at, .into = read_back[0..1024] } }, 9, never));
+    try testing.expectEqual(Files.Submit.full, try bench.all.submit(.{ .close = file }, 0, never));
+    try testing.expectEqual(@as(?Files.Taken, null), bench.all.take());
+    // the file is still open: another read of it is answered
+    try testing.expectEqual(Done{ .read = 1024 }, try bench.do(.{ .read = .{ .file = file, .offset = 0, .into = read_back[1024..2048] } }));
+    try bench.all.abandon(9, os.sys.monotonicNs());
+    const given_up = bench.all.take().?.done;
+    try testing.expectEqual(@as(u8, 9), given_up.who);
+    try testing.expectEqual(Done{ .failed = .late }, given_up.done);
+    try testing.expectEqual(Done.ok, try bench.do(.{ .close = file }));
+}
+
+test "a session let go with an open, a read, a list and a close in flight: each fails gone once, then the end; an op after it is gone whatever it asks, and no place in the files' table stays taken" {
+    var bench: Bench = undefined;
+    try bench.begin(null);
+    defer bench.end();
+    _ = try bench.told();
+    const tone: files.Op = .{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } };
+    const file = (try bench.do(tone)).opened.file;
+    const other = (try bench.do(tone)).opened.file;
+    const folder = (try bench.do(.{ .open = .{ .volume = volume, .path = "", .access = .directory } })).opened.file;
+    var entries: [core.files.op.list_least]u8 = undefined;
+    const read: files.Op = .{ .read = .{ .file = file, .offset = 0, .into = read_back[0..1024] } };
+    const list: files.Op = .{ .list = .{ .file = folder, .into = &entries } };
+    for ([_]files.Op{ tone, read, list, .{ .close = other } }, 0..) |op, who| try testing.expectEqual(Files.Submit.flying, try bench.all.submit(op, @intCast(who), never));
+
+    _ = try bench.all.detach(volume);
+    var failed: [4]bool = @splat(false);
+    for (0..failed.len) |_| {
+        const done = bench.all.take().?.done;
+        try testing.expectEqual(Done{ .failed = .gone }, done.done);
+        try testing.expect(!failed[done.who]);
+        failed[done.who] = true;
+    }
+    try testing.expect(bench.all.take().?.told == .ended);
+    try testing.expectEqual(@as(?Files.Taken, null), bench.all.take());
+
+    // the write to `ctl` is a play's: refused, it would be forgotten, and gone it is kept
+    for ([_]files.Op{
+        tone,
+        .{ .open = .{ .volume = volume, .path = "ctl", .access = .write } },
+        read,
+        list,
+        .{ .sync = file },
+        .{ .close = file },
+        .{ .close = folder },
+    }) |op| try testing.expectEqual(Files.Submit{ .refused = .gone }, try bench.all.submit(op, 0, never));
+    for (bench.all.file) |entry| try testing.expect(entry.held == .free);
+}

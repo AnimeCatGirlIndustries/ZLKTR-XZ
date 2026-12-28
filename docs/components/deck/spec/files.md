@@ -72,7 +72,7 @@ disk thread's shape: `config.files.in_flight` (8) ops in flight, 4 volumes,
 | `attach(volume, root_fd, most)` | a drive is there: its root directory, the caller's to close, and the most ops it may have in flight |
 | `attachPeer(volume, link, fd, ours, proof, random, msize)` | a connected socket becomes a peer volume; its opening begins. Ops are taken once `take` says `opened` |
 | `detach(volume)` | every op on it in flight is given up; from now an op on it is refused `gone`, a close apart. Returns the root, or the peer's socket |
-| `submit(op, who, deadline_ns)` | `flying`; or `full` (the flights' table, the volume's count, the files' table, a peer not yet open: nothing is kept, the asker asks again); or `refused` with a fault |
+| `submit(op, who, deadline_ns)` | `flying`; or `full` (the flights' table, the volume's count, the files' table, a peer not yet open, a close of a file with an op in flight on a peer or a list in flight on a drive: nothing is kept, the asker asks again); or `refused` with a fault |
 | `completed(cqe)` | `other` (the thread's own request), `nothing`, or `done { who, done }` |
 | `overdue(now_ns)` | gives up every op past its deadline |
 | `abandon(who, now_ns)` | gives up every op of an asker now, as one past its deadline: its result still comes, `late` unless it had finished |
@@ -119,7 +119,7 @@ socket's bytes on the ring, the table of files, and the flight each op is.
 | Any sync, removal, `write_new`, `device` | refused `read_only`: nothing is made or removed on another device |
 | The far end refuses | `no_such_file` is `not_found`, `not_a_directory` is `not_a_file`, `read_only` is `read_only`, `busy` is `failing` (tried again by whoever asked), any other `refused` |
 | An op past its deadline, or abandoned | fails `late` at once; its request is flushed and the session goes on. A flush not answered within `config.load.read_within_ms` ends the session |
-| No room in the session, or its opening not done | `full`: nothing is kept, a close too, and the asker asks again |
+| No room in the session, or its opening not done; a close while an op of its file is in flight | `full`: nothing is kept, the file stays open, and the asker asks again |
 | The session ends | every op of the volume fails `gone`, the volume is absent, the flushes it awaited are forgotten, `ended` is told; a file still held is freed by its close, which is answered `gone`; the socket is the caller's to close once `quiet` |
 
 ## The disk thread

@@ -408,8 +408,9 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
                 .open => |o| {
                     if (!op.wellFormed(o.path)) return .{ .refused = .refused };
                     // a drive's file is not written where it lies: nothing asks it, and
-                    // what may is the packs' to bring with their own rules
-                    if (o.access == .write) return .{ .refused = .refused };
+                    // what may is the packs' to bring with their own rules. A volume that left is
+                    // gone to this too: a play's line for a desktop is then kept, not forgotten
+                    if (o.access == .write) return .{ .refused = if (self.root[o.volume.index()] == .absent) .gone else .refused };
                     volume = o.volume;
                 },
                 .remove => |r| {
