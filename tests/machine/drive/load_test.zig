@@ -251,7 +251,8 @@ test "a stick that is write-protected is a drive: its settings are read, a track
     held.publish(&.{});
     var running: bench.Running = undefined;
     try running.beginWith(.{ .held = &held });
-    defer running.end();
+    var going = true;
+    defer if (going) running.end();
     const shared = &running.shared;
     const left = lane.of(.left);
 
@@ -269,10 +270,9 @@ test "a stick that is write-protected is a drive: its settings are read, a track
     _ = try bench.awaitState(shared, .usb_1, .present);
     var read: deck.disk.preferences.Preferences = undefined;
     const read_by = os.sys.monotonicNs() + within_ns;
-    while (shared.read.generation() == before) : (far.sleepMs(5)) {
+    while ((shared.read.read(&read) orelse before) == before) : (far.sleepMs(5)) {
         if (os.sys.monotonicNs() >= read_by) return error.TestUnexpectedResult;
     }
-    try testing.expect(shared.read.read(&read) != null);
     try testing.expectEqual(@as(u16, 700), read.deck[1].brake_ms);
     try bench.loadNamed(shared, .left, 13, .{ .drive = .usb_1 }, "a tone.wav");
     const ready = (try awaitLane(shared, left, .ready, 13)).held.ready;
@@ -288,7 +288,11 @@ test "a stick that is write-protected is a drive: its settings are read, a track
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 
-    // writable again: what it said it says still
+    // writable again, met by a program with nothing owed: what it said it says still
+    running.end();
+    going = false;
+    try running.begin();
+    going = true;
     far.stickPlug(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
     var buf: [64]u8 = undefined;
@@ -342,18 +346,13 @@ test "a setting changed with a write-protected stick in USB 1 and one that takes
         std.debug.print("the change was not saved to the stick that takes writes\n", .{});
         return error.TestUnexpectedResult;
     }
-    // let go once the save is over, then its file taken away for the cases after
+    // let go once the save is over
     try ask(shared, .{ .eject = .{ .socket = .usb_2 } });
     _ = try bench.awaitState(shared, .usb_2, .ejected);
     far.stickPull(.usb_2);
     _ = try bench.awaitState(shared, .usb_2, .absent);
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
-    far.stickPlug(.usb_2);
-    _ = try bench.awaitState(shared, .usb_2, .present);
-    try bench.takeFile("/run/stick/2/deck.conf");
-    far.stickPull(.usb_2);
-    _ = try bench.awaitState(shared, .usb_2, .absent);
 }
 
 test "a track is made from its start whatever its deck's playhead: moved far into a track a slow stick is still giving, the pages before it are made first; the detail rows follow the playhead" {
