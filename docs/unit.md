@@ -31,8 +31,8 @@ its switch-off) and the boot with a program that hangs; the restart by the switc
 and the key's start, and the restart by SIGTERM; the root image; the probe image; the recovery
 root image, on the kernel's `recovery` variant; and the release's two, its volumes laid out on the
 `recovery` variant and its boot on the `release` variant. The others are on the `utility`
-variant. An area named alone is its own start or starts: `drive`, `files` and `stream` are
-one binary each, so a change to storage is checked by the one that covers it and the three
+variant. An area named alone is its own start or starts: `drive`, `files`, `stream` and `stream_desktop` are
+one binary each, so a change to storage is checked by the one that covers it and the four
 run together only in the whole set. The recovery's start asks the machine over SSH for what the controller's software
 relies on in recovery, writes one erase block of the emulator's blank chip with
 `mtd-block-write` and reads it back, has `recovery-reboot` restart the machine, and turns
@@ -41,7 +41,7 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 
 | Option | Does |
 |---|---|
-| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `files`, `stream`, `display`, `recovery`, `boot`, `restart`, `root`, `probe`, `release` |
+| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `files`, `stream`, `stream_desktop`, `display`, `recovery`, `boot`, `restart`, `root`, `probe`, `release` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 | `-Dcounted=false` | the starts are on the host's clock, as timed runs (below): every place of the lease, on a quiet host. By default they are on the emulator's counted clock: one place each, whatever the host's load. There is no third: a machine on the host's clock never runs beside another |

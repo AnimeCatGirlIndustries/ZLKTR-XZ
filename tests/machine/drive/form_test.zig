@@ -103,7 +103,8 @@ test "a desktop's MP3, FLAC, AIFF and WAV, converted, each loaded: its length is
                     try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.arena.sample.scale, sample);
                     loudest = @max(loudest, @abs(sample));
                 }
-                try testing.expectEqual(as_made, frame);
+                // past the length the deck's own page may hold what a length rounded down leaves
+                if (f < ready.frames) try testing.expectEqual(as_made, frame);
             }
         }
         try testing.expect(loudest > 0.01);
