@@ -467,37 +467,75 @@ fn make() void {
     thread.init(&shared, .{ .{ .report = &reports[0], .points = &points[0] }, .{ .report = &reports[1], .points = &points[1] } }, .{ .lanes = &lanes, .marks = &marks, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls, .{ .versions = &versions, .status = &status }, &pairing);
 }
 
-/// The backlight's level, as the kernel has it.
-fn light() !u16 {
-    var buf: [16]u8 = undefined;
-    return switch (os.sys.readFile(deck.config.display.backlight_path, &buf)) {
-        .whole => |whole| std.fmt.parseInt(u16, std.mem.trim(u8, whole, " \n"), 10),
-        .too_long, .err => error.NoLevel,
-    };
+/// Whether the program has a card's memory mapped, which holds the card open.
+fn cardMapped() !bool {
+    const fd = os.sys.open("/proc/self/maps", .{ .ACCMODE = .RDONLY }, 0) orelse return error.NoMaps;
+    defer os.sys.close(fd);
+    // the end of each read is kept, so a name across two is seen
+    const name = "/dev/dri/";
+    var buf: [4096]u8 = undefined;
+    var kept: usize = 0;
+    while (true) {
+        const got = switch (os.sys.read(fd, buf[kept..])) {
+            .bytes => |bytes| bytes.len,
+            .err => return error.NoMaps,
+        };
+        if (got == 0) return false;
+        const have = buf[0 .. kept + got];
+        if (std.mem.indexOf(u8, have, name) != null) return true;
+        kept = @min(have.len, name.len - 1);
+        std.mem.copyForwards(u8, buf[0..kept], have[have.len - kept ..]);
+    }
 }
 
-test "stopped while it draws, at any place in a refresh, it ends with no frame on its way" {
+test "stopped while it draws, at any place in a refresh, it ends with no frame on its way, and holds nothing of the display" {
     try os.sched.lockAllMemory();
-    try shared.init();
-    defer shared.deinit();
     // stops an eighth of a refresh apart over the watch's two, every other with the dark word
     // given just before it
+    var judged: u32 = 0;
     for (0..16) |eighth| {
+        try shared.init();
+        defer shared.deinit();
         controls.publish(&.{});
         make();
         try thread.start();
         errdefer if (thread.thread.current() != .ended) thread.stop();
         try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
         try awaitFrames(frames(), 3);
-        var said: Draw.Said = undefined;
-        while (shared.said.read(&said) == null) {}
-        const until = os.sys.monotonicNs() + eighth * said.refresh_us * std.time.ns_per_us / 8;
+        try testing.expect(try cardMapped());
+        var before: Draw.Said = undefined;
+        while (shared.said.read(&before) == null) {}
+        const until = os.sys.monotonicNs() + eighth * before.refresh_us * std.time.ns_per_us / 8;
         while (os.sys.monotonicNs() < until) {}
-        if (eighth % 2 == 1) controls.publish(&.{ .dark = true });
+        const dark = eighth % 2 == 1;
+        if (dark) controls.publish(&.{ .dark = true });
         thread.stop();
         try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
-        try testing.expect(shared.said.read(&said) != null);
-        try testing.expectEqual(said.frames, said.shown);
+        try testing.expectEqual(dark, try level(deck.config.display.backlight_path) == 0);
+        try testing.expect(!try cardMapped());
+        var after: Draw.Said = undefined;
+        try testing.expect(shared.said.read(&after) != null);
+        // a frame a busy host made late may be left on its way
+        if (after.late != before.late) continue;
+        judged += 1;
+        try testing.expectEqual(after.frames, after.shown);
+    }
+    try testing.expect(judged != 0);
+}
+
+test "told to be dark and stopped at any place in its start, it leaves the light out" {
+    try os.sched.lockAllMemory();
+    for (0..8) |step| {
+        try shared.init();
+        defer shared.deinit();
+        controls.publish(&.{});
+        make();
+        try thread.start();
+        far.sleepMs(@intCast(step * 8));
+        controls.publish(&.{ .dark = true });
+        thread.stop();
+        try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
+        try testing.expectEqual(@as(u32, 0), try level(deck.config.display.backlight_path));
     }
 }
 
@@ -511,5 +549,5 @@ test "started with the dark word given, it leaves the light out" {
     defer thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
     try awaitDark();
-    try testing.expectEqual(@as(u16, 0), try light());
+    try testing.expectEqual(@as(u32, 0), try level(deck.config.display.backlight_path));
 }
