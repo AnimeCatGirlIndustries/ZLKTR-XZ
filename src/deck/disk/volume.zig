@@ -20,6 +20,7 @@
 //! what it holds; the first that holds exFAT is the socket's drive. A device that appears
 //! while another is being dealt with waits its turn.
 const std = @import("std");
+const Refusal = @import("zlktr_core").Refusal;
 const drive = @import("drive.zig");
 
 /// A block device's name, as the kernel gives it: `sda1`.
@@ -74,19 +75,10 @@ pub const Why = enum {
     stopping,
 };
 
-/// Why what is in a socket is not a drive.
-pub const Refusal = enum {
-    /// Its first sector is not exFAT's: another file system, an encrypted volume, nothing.
-    not_exfat,
-    /// Its first sector could not be read.
-    unreadable,
-    /// It holds exFAT and the kernel would not mount it.
-    not_mounted,
-};
-
 pub const State = union(enum) {
     absent,
     checking: Name,
+    /// `not_exfat`, `unreadable` or `not_mounted`.
     refused: struct { name: Name, why: Refusal },
     mounting: struct {
         name: Name,

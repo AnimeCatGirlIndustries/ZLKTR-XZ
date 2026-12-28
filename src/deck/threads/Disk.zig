@@ -981,18 +981,28 @@ fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
                         check.file = opened.file;
                         check.step = .read;
                     },
-                    else => try self.finish(all, socket),
+                    else => {
+                        unreadOf(socket, check, result);
+                        try self.finish(all, socket);
+                    },
                 },
                 .read => {
-                    check.holds = switch (result) {
-                        .read => |n| if (n == check.sector.len) drive.holds(&check.sector) else null,
-                        else => null,
-                    };
+                    check.holds = if (result == .read and result.read == check.sector.len) drive.holds(&check.sector) else null;
+                    if (check.holds == null) unreadOf(socket, check, result);
                     check.step = .close;
                 },
                 .close => try self.finish(all, socket),
             }
         },
+    }
+}
+
+/// A first sector was not had: why, for the log. A stick pulled while it was asked is `gone`.
+fn unreadOf(socket: Socket, check: *const Check, result: files.Done) void {
+    const device = check.device.slice();
+    switch (result) {
+        .failed => |fault| log.warn("USB {d}: {s}'s first sector was not read ({t})", .{ socket.label(), device, fault }),
+        else => log.warn("USB {d}: {s} ends inside its first sector", .{ socket.label(), device }),
     }
 }
 

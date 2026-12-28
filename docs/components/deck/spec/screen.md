@@ -448,7 +448,7 @@ A value that could not be had is dim.
 | 9 | `SOUND` | each deck's phase (`RUNNING`, `SUSPENDED`, `TRYING`, `FADING`, `DONE`, `FAILED`, `--`), then `UNDERRUNS N`, both decks' summed | the decks' reports and counts |
 | 10 | `DISPLAY` | `60.0 HZ REPEATED N`, or `--` | `Draw.Said` |
 | 11 | `TOUCH` | `FOUND`, or `NOT FOUND` | `Controls.Said.touch` |
-| 12, 13 | `USB 1`, `USB 2` | `EMPTY`, or `CHECKING`, `REFUSED` (with `NOT EXFAT`, `UNREADABLE` or `NOT MOUNTED`), `MOUNTING`, `PRESENT`, `LEAVING`, `EJECTED`, `STUCK` and the volume's name | the disk thread's `volume.State` |
+| 12, 13 | `USB 1`, `USB 2` | `EMPTY`, or `CHECKING`, `REFUSED` (with core's word for why: `NOT EXFAT`, `UNREADABLE` or `NOT MOUNTED`), `MOUNTING`, `PRESENT`, `LEAVING`, `EJECTED`, `STUCK` and the volume's name | the disk thread's `volume.State` |
 | 14 | `TEMPERATURE` | `48.3 C`, or `--` | `/sys/class/thermal/thermal_zone0/temp` |
 | 15 | `NETWORK` | heading | |
 | 16 | `ETHERNET` | the interface, then `UP N MB/S`, `UP`, `DOWN` or `NOT READY`; `NOT FOUND` | `/sys/class/net/<name>/operstate`, `speed` |

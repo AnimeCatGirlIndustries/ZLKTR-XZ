@@ -590,10 +590,8 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
                 load.info = null;
                 lane.asked = .reading;
             },
-            else => if (load.refill) {
-                log.warn("lane {d}: its file did not open again for a refill: what is held plays on", .{l});
-                self.lost(l);
-            } else self.refuse(l, .open_failed),
+            .failed => |fault| self.notOpened(l, fault),
+            .read, .listed, .wrote, .ok => self.notOpened(l, .refused),
         },
         .read => switch (result) {
             .read => |n| {
@@ -613,6 +611,17 @@ pub fn done(self: *Loader, l: u8, epoch: u16, what: io.Who.What, result: files.D
             .opened, .listed, .wrote, .ok => self.readFailed(l, .refused),
         },
     }
+}
+
+/// The file did not open: a load is refused, and a refill leaves the track what it holds. The
+/// drive's condition or the far end's, not the program's: a warning.
+fn notOpened(self: *Loader, l: u8, why: files.op.Fault) void {
+    if (self.active.?.refill) {
+        log.warn("lane {d}: its file did not open again for a refill ({t}): what is held plays on", .{ l, why });
+        return self.lost(l);
+    }
+    log.warn("lane {d}: its file did not open ({t})", .{ l, why });
+    self.refuse(l, .open_failed);
 }
 
 /// A read of the file failed: asked again; after `config.load.read_tries` one after

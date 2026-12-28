@@ -191,7 +191,7 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`, `overlook`).
 | State | Is | Leaves by |
 |---|---|---|
 | `absent` | nothing known of | a block device added: `checking` |
-| `checking` | its first sector is being read | exFAT: `mounting`. Else `refused` (`not_exfat`, `unreadable`). Removed: `absent` |
+| `checking` | its first sector is being read | exFAT: `mounting`. Else `refused` (`not_exfat`, `unreadable`, the log saying why it was not read). Removed: `absent` |
 | `refused` | not a drive | the next device waiting, or added: `checking`. Removed: `absent` |
 | `mounting` | being mounted | mounted: `present`. Not mounted: `refused` (`not_mounted`). Pulled or stopping meanwhile: unmounted as soon as the mount is known |
 | `present` | its files may be asked for | pulled, ejected, stopping: `leaving` |
@@ -258,7 +258,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 |---|---|---|
 | `none` | `asked` `none`, or the last `refused` | a load is asked |
 | `waiting` | `loading` | the region is free and its turn comes, its file's source still there |
-| `opening` | `loading` | the file is open. Not opened: `refused` `open_failed`; of no bytes: `refused` `empty` |
+| `opening` | `loading` | the file is open. Not opened: `refused` `open_failed`, the log saying the fault; of no bytes: `refused` `empty` |
 | `reading` | `loading` | the header's parser, run over what has arrived each time more has, gives the file's facts and the lane is committed: the track held is let go, the new one's pages reserved; or `refused` by name, the track held staying |
 
 | The track held is | Says | Until |

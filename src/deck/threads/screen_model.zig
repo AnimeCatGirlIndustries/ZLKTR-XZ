@@ -387,11 +387,10 @@ fn drive(state: *const volume.State, buf: []u8) Said {
     return switch (state.*) {
         .absent => .{ .text = "EMPTY", .dim = true },
         .checking => |n| .{ .text = print(buf, "CHECKING {s}", .{n.slice()}) },
-        .refused => |r| .{ .text = print(buf, "REFUSED {s} {s}", .{ r.name.slice(), switch (r.why) {
-            .not_exfat => "NOT EXFAT",
-            .unreadable => "UNREADABLE",
-            .not_mounted => "NOT MOUNTED",
-        } }) },
+        .refused => |r| why: {
+            var word: [core.Refusal.max_word_bytes]u8 = undefined;
+            break :why .{ .text = print(buf, "REFUSED {s} {s}", .{ r.name.slice(), r.why.capitals(&word) }) };
+        },
         .mounting => |m| .{ .text = print(buf, "MOUNTING {s}", .{m.name.slice()}) },
         .present => |n| .{ .text = print(buf, "PRESENT {s}", .{n.slice()}) },
         .leaving => |l| .{ .text = print(buf, "LEAVING {s}", .{l.name.slice()}) },
@@ -556,6 +555,14 @@ test "what each row says of the hardware and the network, and dim where nothing 
     try testing.expectEqualStrings("eth0 DOWN", value(.ethernet, &versions, &s, null, &buf).text.?);
     s.temperature_mc = -1_250;
     try testing.expectEqualStrings("-1.2 C", value(.temperature, &versions, &s, null, &buf).text.?);
+}
+
+test "INFO says why what is in a socket is not a drive, each reason its own" {
+    var buf: [64]u8 = undefined;
+    inline for (.{ .{ .not_exfat, "NOT EXFAT" }, .{ .unreadable, "UNREADABLE" }, .{ .not_mounted, "NOT MOUNTED" } }) |case| {
+        const state: volume.State = .{ .refused = .{ .name = volume.Name.of("sda1").?, .why = case[0] } };
+        try testing.expectEqualStrings("REFUSED sda1 " ++ case[1], drive(&state, &buf).text.?);
+    }
 }
 
 test "INFO's jog links, from each deck's own counts: replies a second, and when reopened or dropping, how often" {
