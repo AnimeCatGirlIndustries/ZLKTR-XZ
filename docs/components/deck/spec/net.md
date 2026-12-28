@@ -223,7 +223,8 @@ the scene's (core's `src/scene/menu.zig`, `targets.zig`).
 | `requests`, `wake` | the ring of `Request` and the counter the thread wakes on | the controls thread pushes, then signals |
 
 `Disk.Shared`: `peer` is an `rt.Published(Outgoing)` (`none`, `reaching`, `present`; the
-far end's uid, name, address and port; no key), and `browser` the navigator's page; the
+far end's uid, name, address and port, which in `none` are the last desktop's or empty; no
+key), and `browser` the navigator's page; the
 draw and controls threads read them.
 
 ## What is protected on the wire

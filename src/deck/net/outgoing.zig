@@ -4,6 +4,7 @@ const core = @import("zlktr_core");
 
 pub const Outgoing = struct {
     state: State = .none,
+    /// The desktop chosen, and where it is. In `none` they are the last one's, or empty.
     uid: core.ids.Uid = .from(0),
     name: [core.discovery.name_most]u8 = undefined,
     name_len: u8 = 0,

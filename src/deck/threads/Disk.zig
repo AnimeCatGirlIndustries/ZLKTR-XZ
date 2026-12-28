@@ -554,7 +554,9 @@ fn reach(self: *Disk, all: *Files) !void {
     const now: MonoNs = .from(os.sys.monotonicNs());
     const stopping = self.thread.stopAsked();
     const asked = if (stopping) self.peer.stop() else self.peer.due(now);
-    if (asked != .nothing and !stopping) log.warn("the desktop {s} did not open a session within {d} ms: given up", .{ self.peer_is.nameText(), config.net.open_within_ms });
+    if (asked != .nothing) {
+        if (stopping) log.info("the desktop {s} is let go: the thread stops", .{self.peer_is.nameText()}) else log.warn("the desktop {s} did not open a session within {d} ms: given up", .{ self.peer_is.nameText(), config.net.open_within_ms });
+    }
     // the connect's completion, or the session's end, then says that it is over
     switch (asked) {
         .nothing => {},
