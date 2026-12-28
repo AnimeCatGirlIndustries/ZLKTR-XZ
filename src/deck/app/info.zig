@@ -8,31 +8,16 @@
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
-const mdns = @import("zlktr_core").mdns;
+const core = @import("zlktr_core");
+const mdns = core.mdns;
 const build_version = @import("build_version");
 const engine = @import("../engine/root.zig");
 const volume = @import("../disk/volume.zig");
 
 const linux = std.os.linux;
 
-/// A line of text held in place: what a version or an interface's name is.
-pub const Text = struct {
-    pub const max = 64;
-
-    bytes: [max]u8 = undefined,
-    len: u8 = 0,
-
-    /// As much of `s` as fits.
-    pub fn of(s: []const u8) Text {
-        var t: Text = .{ .len = @intCast(@min(s.len, max)) };
-        @memcpy(t.bytes[0..t.len], s[0..t.len]);
-        return t;
-    }
-
-    pub fn slice(self: *const Text) []const u8 {
-        return self.bytes[0..self.len];
-    }
-};
+/// A line of text for the screen: what a version or an interface's name is, made by `cut`.
+pub const Text = core.text.Text(64);
 
 /// The program's, the kernel's and the boot loader's versions.
 pub const Versions = struct {
@@ -68,10 +53,10 @@ pub fn readVersions() Versions {
     const named = !os.sys.failed(linux.uname(&uts));
     var buf: [Text.max]u8 = undefined;
     return .{
-        .build = .of(build_version.commit),
+        .build = .cut(build_version.commit),
         .changed = build_version.changed,
-        .core = .of(build_version.core),
-        .kernel = if (named) .of(std.mem.sliceTo(&uts.release, 0)) else .{},
+        .core = .cut(build_version.core),
+        .kernel = if (named) .cut(std.mem.sliceTo(&uts.release, 0)) else .{},
         .loader = property(loader_path, &buf),
         .loader_build = property(loader_build_path, &buf),
     };
@@ -90,7 +75,7 @@ fn property(path: [*:0]const u8, buf: *[Text.max]u8) ?Text {
 pub fn loaderOf(bytes: []const u8) ?Text {
     const s = std.mem.sliceTo(bytes, 0);
     if (s.len == 0) return null;
-    return .of(s);
+    return .cut(s);
 }
 
 /// A deck's sound, as its thread last said.
@@ -202,15 +187,14 @@ pub fn readNetwork() ?Network {
         .whole => |bytes| numberOf(u32, bytes),
         .too_long, .err => null,
     };
-    return .{ .name = .of(name), .state = state, .speed_mbps = speed, .address = found.address };
+    return .{ .name = .cut(name), .state = state, .speed_mbps = speed, .address = found.address };
 }
 
 const testing = std.testing;
 
-test "a text holds as much as fits" {
-    try testing.expectEqualStrings("6.6.0", Text.of("6.6.0").slice());
-    const long: [100]u8 = @splat('x');
-    try testing.expectEqual(@as(usize, Text.max), Text.of(&long).slice().len);
+test "a version longer than is kept is cut at a character's end" {
+    const most: [Text.max - 1]u8 = @splat('x');
+    try testing.expectEqualStrings(&most, loaderOf(&most ++ "\u{00e9}tail").?.slice());
 }
 
 test "the loader's version is its property up to the NUL, its trailing space kept; nothing is none" {

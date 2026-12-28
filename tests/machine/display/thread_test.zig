@@ -33,7 +33,7 @@ var browser: rt.Published(deck.disk.browser.View) = .{};
 var peer: rt.Published(deck.net.Outgoing) = .{};
 var controls: rt.Published(Controls.Said) = .{};
 /// And what the main thread would say for INFO.
-var versions: deck.info.Versions = .{ .build = .of("0123456789AB"), .changed = false, .kernel = .of("6.6.0"), .loader = null };
+var versions: deck.info.Versions = .{ .build = .cut("0123456789AB"), .changed = false, .kernel = .cut("6.6.0"), .loader = null };
 var status: rt.Published(deck.info.Status) = .{};
 /// And what the deck-net thread would say of pairing.
 var pairing: rt.Published(deck.scene.pairing.Pairing) = .{};
@@ -118,7 +118,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     const first: Loaded = .{ .lane = left, .load = 1 };
     // the left deck holds a track and does not play; its lane says the same load
     reports[0].publish(&reported(first, .stopped, 0));
-    lanes[left].publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = first, .frames = 44_100, .name = .of("TONE.WAV") } } });
+    lanes[left].publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = first, .frames = 44_100, .name = .cut("TONE.WAV") } } });
     // and its overview, every column made and loud: a full bar the strip's whole height
     var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.waveform.overview.columns };
     for (&overview.columns) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
@@ -274,7 +274,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // go, its pages the next's, and reads as silence though the report still names it. The
     // band is a deck's loading the next: the next's name, dim, on the first line, its N's
     // top row lit at either side
-    lanes[left].publish(&.{ .asked = .{ .loading = .{ .request = 2, .name = .of("NEXT.WAV") } } });
+    lanes[left].publish(&.{ .asked = .{ .loading = .{ .request = 2, .name = .cut("NEXT.WAV") } } });
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(122, 4, 0x686868);
@@ -377,9 +377,9 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     const value_y: u16 = @intCast(@as(i32, eq.y) + 6);
     far.pixel(value_x, value_y, label);
     try far.caughtUp();
-    var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .place = .peer, .path = .of("DESKTOP/library/audio"), .count = 2 };
-    file_page.rows[0] = .{ .name = .of("FIRST.WAV"), .directory = false };
-    file_page.rows[1] = .{ .name = .of("CHOSEN.WAV"), .directory = false };
+    var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .place = .peer, .path = .cut("DESKTOP/library/audio"), .count = 2 };
+    file_page.rows[0] = .{ .name = .cut("FIRST.WAV"), .directory = false };
+    file_page.rows[1] = .{ .name = .cut("CHOSEN.WAV"), .directory = false };
     browser.publish(&file_page);
     said.browser = .{ .generation = 7, .selected = 1 };
     controls.publish(&said);

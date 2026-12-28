@@ -804,7 +804,7 @@ test "the browse count is kept while no view is open, without another action" {
 
 fn listedPage(generation: u32) disk.browser.View {
     var page: disk.browser.View = .{ .generation = generation, .state = .ready, .place = .{ .drive = .usb_1 }, .count = config.browser.entries };
-    for (&page.rows) |*row| row.* = .{ .name = .of("track.wav"), .directory = false };
+    for (&page.rows) |*row| row.* = .{ .name = .cut("track.wav"), .directory = false };
     return page;
 }
 
@@ -934,7 +934,7 @@ fn laneSaid(deck: board.Deck, said: disk.lane.Said) Input {
 /// A track a lane holds, answering the request numbered `request`: the load numbered
 /// `load` of the deck's lane, `frames` long.
 fn trackOf(deck: board.Deck, request: u32, load: u24, frames: u32) disk.lane.Track {
-    return .{ .request = request, .loaded = .{ .lane = disk.lane.of(deck), .load = load }, .frames = frames, .name = .of("a track.wav") };
+    return .{ .request = request, .loaded = .{ .lane = disk.lane.of(deck), .load = load }, .frames = frames, .name = .cut("a track.wav") };
 }
 
 fn expectDisk(request: disk.Request, effects: Effects) !void {
@@ -1010,7 +1010,7 @@ test "a lane that says ready with the number asked sends its deck the load, once
     var state: State = .{};
     browsing(&state);
     _ = step(&state, changed(.{ .load = .left }, 1));
-    try expectNothing(step(&state, laneSaid(.left, .{ .asked = .{ .loading = .{ .request = 1, .name = .of("a track.wav") } } })));
+    try expectNothing(step(&state, laneSaid(.left, .{ .asked = .{ .loading = .{ .request = 1, .name = .cut("a track.wav") } } })));
     const ready = trackOf(.left, 1, 7, 441_000);
     try expectCommand(.left, .{ .load = .{ .of = ready.loaded, .frames = 441_000 } }, step(&state, laneSaid(.left, .{ .held = .{ .ready = ready } })));
     try testing.expectEqual(@as(?u32, 1), state.holds[0]);
@@ -1068,10 +1068,10 @@ test "a deck that was sent a load is told to let it go when its lane holds nothi
     try expectDisk(.{ .load = .{ .deck = .right, .request = 2, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
     // the next load under way, the lane still holding the first: the deck plays on
     const first = trackOf(.right, 1, 4, 5000);
-    try expectNothing(step(&state, laneSaid(.right, .{ .held = .{ .ready = first }, .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } })));
+    try expectNothing(step(&state, laneSaid(.right, .{ .held = .{ .ready = first }, .asked = .{ .loading = .{ .request = 2, .name = .cut("next.wav") } } })));
     // committed, the first let go and the next not yet ready: the deck lets go, once
-    try expectCommand(.right, .unload, step(&state, laneSaid(.right, .{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } })));
-    try expectNothing(step(&state, laneSaid(.right, .{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } })));
+    try expectCommand(.right, .unload, step(&state, laneSaid(.right, .{ .asked = .{ .loading = .{ .request = 2, .name = .cut("next.wav") } } })));
+    try expectNothing(step(&state, laneSaid(.right, .{ .asked = .{ .loading = .{ .request = 2, .name = .cut("next.wav") } } })));
     const next = trackOf(.right, 2, 5, 6000);
     try expectCommand(.right, .{ .load = .{ .of = next.loaded, .frames = 6000 } }, step(&state, laneSaid(.right, .{ .held = .{ .ready = next } })));
     try expectCommand(.right, .unload, step(&state, laneSaid(.right, .{})));

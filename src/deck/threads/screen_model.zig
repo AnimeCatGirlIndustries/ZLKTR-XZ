@@ -408,7 +408,7 @@ fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engin
 }
 
 fn held(loaded: Loaded, name: []const u8) lane.Track {
-    return .{ .request = 1, .loaded = loaded, .frames = 44_100, .name = .of(name) };
+    return .{ .request = 1, .loaded = loaded, .frames = 44_100, .name = .cut(name) };
 }
 
 test "a deck is shown from its report and its lane: the lane's name, the report's transport and tempo" {
@@ -433,7 +433,7 @@ test "a deck that holds nothing, or whose lane speaks of another load, shows no 
     // the lane has nothing to say of a track
     try testing.expectEqual(DeckView{}, deckView(&reported(first, .playing, 0), &.{}, &.{}, &.{}, null, null, 0));
     // a load asked and nothing held: no track, the load its next
-    const asked = deckView(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } }, &.{}, &.{}, null, null, 0);
+    const asked = deckView(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .request = 2, .name = .cut("next.wav") } } }, &.{}, &.{}, null, null, 0);
     try testing.expectEqualStrings("", asked.name);
     try testing.expectEqualStrings("next.wav", asked.next.loading);
 }
@@ -485,7 +485,7 @@ test "a deck's hot cues, its stored loops and the beats of the loop it plays are
 test "a lane's asked load is the deck's next, whether or not it holds a track" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     // nothing held, a file being loaded: an empty deck with its next named
-    const loading_only: lane.Said = .{ .asked = .{ .loading = .{ .request = 2, .name = .of("next.wav") } } };
+    const loading_only: lane.Said = .{ .asked = .{ .loading = .{ .request = 2, .name = .cut("next.wav") } } };
     const empty = deckView(&reported(null, .stopped, 0), &loading_only, &.{}, &.{}, null, null, 0);
     try testing.expectEqualStrings("", empty.name);
     try testing.expectEqualStrings("next.wav", empty.next.loading);
@@ -496,7 +496,7 @@ test "a lane's asked load is the deck's next, whether or not it holds a track" {
     try testing.expectEqual(core.Refusal.unsupported_rate, held_on.next.refused);
 }
 
-const versions: info.Versions = .{ .build = .of("0123456789ab"), .changed = true, .core = .of("981a693fa685"), .kernel = .of("6.6.0-xz"), .loader = .of("2026.10-xdj-xz-dev ") };
+const versions: info.Versions = .{ .build = .cut("0123456789ab"), .changed = true, .core = .cut("981a693fa685"), .kernel = .cut("6.6.0-xz"), .loader = .cut("2026.10-xdj-xz-dev ") };
 
 test "INFO's rows from the top: a heading, then each version, the loader's build beside its version" {
     var rows: Rows = .{};
@@ -512,7 +512,7 @@ test "INFO's rows from the top: a heading, then each version, the loader's build
     try testing.expectEqualStrings("TEMPERATURE", got[14].label);
     try testing.expectEqualStrings("PEER", got[18].label);
     var built = versions;
-    built.loader_build = .of("386283b6");
+    built.loader_build = .cut("386283b6");
     try testing.expectEqualStrings("2026.10-xdj-xz-dev 386283b6", menuRows(.info, .{ .versions = &built, .status = &.{} }, &rows)[3].value.?);
     // each row's text is its own: the build's is not overwritten by the loader's
     try testing.expectEqualStrings("0123456789ab CORE 981a693 CHANGED", rows.rows[1].value.?);
@@ -535,7 +535,7 @@ test "what each row says of the hardware and the network, and dim where nothing 
     s.replies[@backingInt(board.links.Id.mixer)] = 500;
     s.sound = .{ .{ .phase = .running, .underruns = 1 }, .{ .phase = .running, .underruns = 2 } };
     s.drives[0] = .{ .present = volume.Name.of("sda1").? };
-    s.network = .{ .name = .of("eth0"), .state = .up, .speed_mbps = 100, .address = .{ 10, 0, 0, 7 } };
+    s.network = .{ .name = .cut("eth0"), .state = .up, .speed_mbps = 100, .address = .{ 10, 0, 0, 7 } };
     try testing.expectEqualStrings("500/S", value(.link_mixer, &versions, &s, null, &buf).text.?);
     // the power controller's link with the outputs as last confirmed
     s.replies[@backingInt(board.links.Id.power)] = 500;
@@ -656,7 +656,7 @@ test "SYSTEM's PAIR and DECK's JOG DISPLAY: rows to touch, saying what they do o
 
 test "the browser's first page names each source and what it is; a folder's rows a folder or a file; OPEN enters a directory" {
     var view: listing.View = .{ .generation = 3, .state = .ready, .count = listing.Source.all.len };
-    for (listing.Source.all, view.rows[0..listing.Source.all.len]) |source, *row| row.* = .{ .name = .of(listing.label(source)), .directory = source == .peer };
+    for (listing.Source.all, view.rows[0..listing.Source.all.len]) |source, *row| row.* = .{ .name = .cut(listing.label(source)), .directory = source == .peer };
     view.present.peer = true;
     var rows: BrowserRows = undefined;
     var page = browserPage(&view, &rows);
@@ -671,9 +671,9 @@ test "the browser's first page names each source and what it is; a folder's rows
     try testing.expectEqual(scene.browser.Kind.eject, page.rows[0].kind);
     try testing.expectEqual(scene.browser.Kind.ejected, page.rows[1].kind);
     // a folder: the path, and its rows by what they are
-    var folder: listing.View = .{ .generation = 4, .state = .reading, .place = .peer, .path = .of("DESKTOP/lib"), .up = true, .after = true, .count = 2 };
-    folder.rows[0] = .{ .name = .of("a folder"), .directory = true };
-    folder.rows[1] = .{ .name = .of("a.wav"), .directory = false };
+    var folder: listing.View = .{ .generation = 4, .state = .reading, .place = .peer, .path = .cut("DESKTOP/lib"), .up = true, .after = true, .count = 2 };
+    folder.rows[0] = .{ .name = .cut("a folder"), .directory = true };
+    folder.rows[1] = .{ .name = .cut("a.wav"), .directory = false };
     page = browserPage(&folder, &rows);
     try testing.expectEqualStrings("DESKTOP/lib", page.path.?);
     try testing.expectEqual(scene.browser.Page.State.reading, page.state);

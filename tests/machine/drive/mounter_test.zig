@@ -131,7 +131,7 @@ test "what a program before left mounted under the sticks' directory is swept; a
 
     // the disk itself holds a partition table, not a file system: the kernel will not
     // mount it, and the answer has no root
-    const disk = bench.Name.of(name.slice()[0 .. name.len - 1]).?;
+    const disk = bench.Name.of(name.slice()[0 .. name.slice().len - 1]).?;
     try testing.expect(mounter.ask(.{ .mount = .{ .socket = socket, .name = disk } }));
     const not_mounted = (try awaitAnswer(&mounter)).mounted;
     try testing.expectEqual(@as(?i32, null), not_mounted.root);

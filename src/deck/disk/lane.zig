@@ -9,29 +9,9 @@ const core = @import("zlktr_core");
 const config = @import("config");
 const arena = @import("../arena/root.zig");
 
-/// A track's name for the screen: its file's name, cut to what is kept.
-pub const Name = struct {
-    /// A choice: the bytes of a name that are kept. The screen's line shows fewer.
-    pub const max = 64;
-
-    bytes: [max]u8 = undefined,
-    len: u8 = 0,
-
-    /// The name, whole when it fits; cut at the end of a character when it does not, so
-    /// that what is kept is never part of one.
-    pub fn of(text: []const u8) Name {
-        var keep = @min(text.len, max);
-        // a byte that continues a character is not where a name is cut
-        if (keep < text.len) while (keep > 0 and text[keep] & 0xC0 == 0x80) : (keep -= 1) {};
-        var name: Name = .{ .len = @intCast(keep) };
-        @memcpy(name.bytes[0..keep], text[0..keep]);
-        return name;
-    }
-
-    pub fn slice(name: *const Name) []const u8 {
-        return name.bytes[0..name.len];
-    }
-};
+/// A track's name for the screen: its file's name, by `cut`. The 64 bytes kept are a choice;
+/// the screen's line shows fewer.
+pub const Name = core.text.Text(64);
 
 /// A track's picture, as the loader found it embedded in its file: a JPEG's bytes as they
 /// lie, `len` 0 for none. Published once a load, at its ready, and again when one is found
@@ -110,26 +90,6 @@ pub fn of(deck: board.Deck) u8 {
 }
 
 const testing = std.testing;
-
-test "a name that fits is whole; one that does not is cut at the end of a character" {
-    try testing.expectEqualStrings("tone.wav", Name.of("tone.wav").slice());
-    try testing.expectEqualStrings("", Name.of("").slice());
-    const exact: [Name.max]u8 = @splat('a');
-    try testing.expectEqual(@as(usize, Name.max), Name.of(&exact).slice().len);
-    const longer: [Name.max + 9]u8 = @splat('a');
-    try testing.expectEqual(@as(usize, Name.max), Name.of(&longer).slice().len);
-    // 63 letters and then a character of two bytes: the character does not fit whole, so
-    // the name ends before it
-    const one_short: [Name.max - 1]u8 = @splat('a');
-    const split = one_short ++ "\u{00e9}tail";
-    const cut = Name.of(split);
-    try testing.expectEqual(@as(usize, Name.max - 1), cut.slice().len);
-    try testing.expect(std.unicode.utf8ValidateSlice(cut.slice()));
-    // and one that ends exactly at the limit is kept
-    const two_short: [Name.max - 2]u8 = @splat('a');
-    const fits = two_short ++ "\u{00e9}tail";
-    try testing.expectEqual(@as(usize, Name.max), Name.of(fits).slice().len);
-}
 
 test "every deck has a lane of the arena, and every lane is one deck's" {
     var seen: [arena.Deck.lanes]bool = @splat(false);

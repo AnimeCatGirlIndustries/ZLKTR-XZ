@@ -29,7 +29,7 @@ test "a stick plugged while the thread runs is found, mounted and said to be pre
     far.stickPlug(.usb_1);
     const present = try awaitState(&running.shared, .usb_1, .present);
     // the drive is the stick's partition, not its disk: a name one longer than the disk's
-    try testing.expect(present.present.len > 3);
+    try testing.expect(present.present.slice().len > 3);
     try testing.expect(mountedAt("/run/stick/1"));
     // the other socket is untouched
     try testing.expectEqual(State.absent, std.meta.activeTag(said(&running.shared, .usb_2).?));

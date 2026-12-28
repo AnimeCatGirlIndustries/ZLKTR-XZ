@@ -272,7 +272,7 @@ pub const Browser = struct {
         };
         const place = self.place orelse {
             // the first page: the sources, each a folder when it may be entered
-            for (Source.all, 0..) |source, i| self.view.rows[i] = .{ .name = .of(label(source)), .directory = self.present.of(source) };
+            for (Source.all, 0..) |source, i| self.view.rows[i] = .{ .name = .cut(label(source)), .directory = self.present.of(source) };
             self.view.count = Source.all.len;
             return;
         };
@@ -284,7 +284,7 @@ pub const Browser = struct {
         const head = std.fmt.bufPrint(&shown, "{s}/", .{label(place)}) catch unreachable;
         const tail = @min(folders.len, shown.len - head.len);
         @memcpy(shown[head.len..][0..tail], folders[0..tail]);
-        self.view.path = .of(shown[0 .. head.len + tail]);
+        self.view.path = .cut(shown[0 .. head.len + tail]);
     }
 
     /// Another page of the window, under the next generation. Nothing is asked.
@@ -299,7 +299,7 @@ pub const Browser = struct {
         self.view.count = @intCast(end - first);
         for (self.view.rows[0..self.view.count], first..) |*row, i| {
             const entry = self.window.row(i);
-            row.* = .{ .name = .of(entry.name), .directory = entry.directory };
+            row.* = .{ .name = .cut(entry.name), .directory = entry.directory };
         }
         self.view.before = self.window.before(first);
         self.view.after = self.window.after(end);
@@ -588,7 +588,7 @@ fn expectNumbered(browser: *const Browser, n: Numbered, first: usize, total: usi
     try testing.expectEqual(@min(config.browser.entries, total - first), browser.view.count);
     for (browser.view.rows[0..browser.view.count], first..) |*row, i| {
         var buf: [128]u8 = undefined;
-        try testing.expectEqualStrings(lane.Name.of(n.name(&buf, i)).slice(), row.name.slice());
+        try testing.expectEqualStrings(lane.Name.cut(n.name(&buf, i)).slice(), row.name.slice());
     }
     try testing.expectEqual(first != 0, browser.view.before);
     try testing.expectEqual(first + browser.view.count < total, browser.view.after);

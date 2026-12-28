@@ -65,8 +65,8 @@ test "the navigator publication reaches controls and the chosen row reaches disk
     try made.begin();
     defer made.end();
     var page: deck.disk.browser.View = .{ .generation = 9, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 2 };
-    page.rows[0] = .{ .name = .of("folder"), .directory = true };
-    page.rows[1] = .{ .name = .of("chosen.wav"), .directory = false };
+    page.rows[0] = .{ .name = .cut("folder"), .directory = true };
+    page.rows[1] = .{ .name = .cut("chosen.wav"), .directory = false };
     made.browser.publish(&page);
     made.controls.look();
     made.controls.feed(changed(.browse_open, 1));
@@ -124,7 +124,7 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     defer made.end();
     const controls = &made.controls;
     var page: deck.disk.browser.View = .{ .generation = 4, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };
-    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false };
+    page.rows[0] = .{ .name = .cut("tone.wav"), .directory = false };
     made.browser.publish(&page);
     controls.look();
 
@@ -142,14 +142,14 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
 
     // the disk thread says the lane is loading: nothing reaches the deck
-    made.lanes[lane.of(.left)].publish(&.{ .asked = .{ .loading = .{ .request = 1, .name = .of("tone.wav") } } });
+    made.lanes[lane.of(.left)].publish(&.{ .asked = .{ .loading = .{ .request = 1, .name = .cut("tone.wav") } } });
     controls.look();
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
 
     // ready, with that number: the left deck is sent the load, with the lane's handle and
     // the track's length, and the right deck nothing
     const loaded: deck.arena.Loaded = .{ .lane = lane.of(.left), .load = 3 };
-    made.lanes[lane.of(.left)].publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = loaded, .frames = 441_000, .name = .of("tone.wav") } } });
+    made.lanes[lane.of(.left)].publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = loaded, .frames = 441_000, .name = .cut("tone.wav") } } });
     controls.look();
     try testing.expectEqual(@as(?engine.Command, .{ .load = .{ .of = loaded, .frames = 441_000 } }), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
@@ -171,7 +171,7 @@ test "a request the disk thread's ring has no room for is counted and wakes nobo
     const controls = &made.controls;
     // the browser open on a file, so that each LOAD asks the disk thread for a load
     var page: deck.disk.browser.View = .{ .generation = 6, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };
-    page.rows[0] = .{ .name = .of("tone.wav"), .directory = false };
+    page.rows[0] = .{ .name = .cut("tone.wav"), .directory = false };
     made.browser.publish(&page);
     controls.look();
     controls.feed(changed(.browse_open, 1));

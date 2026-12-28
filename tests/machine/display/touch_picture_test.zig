@@ -33,7 +33,7 @@ var browser: rt.Published(deck.disk.browser.View) = .{};
 var peer: rt.Published(deck.net.Outgoing) = .{};
 var controls_shared: Controls.Shared = undefined;
 var controls: Controls = undefined;
-var versions: deck.info.Versions = .{ .build = .of("0123456789ab"), .changed = false, .kernel = .of("test"), .loader = null };
+var versions: deck.info.Versions = .{ .build = .cut("0123456789ab"), .changed = false, .kernel = .cut("test"), .loader = null };
 var status: rt.Published(deck.info.Status) = .{};
 var draw_shared: Draw.Shared = undefined;
 var drawing: Draw = undefined;

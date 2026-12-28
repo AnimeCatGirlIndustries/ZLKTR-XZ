@@ -836,7 +836,7 @@ fn parse(self: *Loader, l: u8) void {
     lane.marked = @splat(null);
     const path = lane.path[0..lane.path_len];
     // a peer's file is named by its last name, as a drive's in its root
-    lane.held_name = .of(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
+    lane.held_name = .cut(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
     self.tell(l);
     log.info("lane {d}: {s}: {t}, {d} frames at {d} Hz, {?d} bits: {d} pages{s}", .{ l, lane.path[0..lane.path_len], std.meta.activeTag(info), info.frames(), info.rate(), info.bits(), pages, if (lane.streamed) ", streamed" else "" });
 }
@@ -1440,7 +1440,7 @@ fn tell(self: *Loader, l: u8) void {
     // the file asked by its last name, from the choice: the lane's path is the old load's
     // until the asked one begins
     const path = if (lane.chosen) |*c| c.chosen.path.slice() else "";
-    const asked_name: lane_module.Name = .of(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
+    const asked_name: lane_module.Name = .cut(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
     const said: Said = .{
         .held = switch (lane.holds) {
             .none, .filling => .none,

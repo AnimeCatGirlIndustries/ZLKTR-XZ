@@ -20,7 +20,8 @@
 //! what it holds; the first that holds exFAT is the socket's drive. A device that appears
 //! while another is being dealt with waits its turn.
 const std = @import("std");
-const Refusal = @import("zlktr_core").Refusal;
+const core = @import("zlktr_core");
+const Refusal = core.Refusal;
 const drive = @import("drive.zig");
 
 /// A block device's name, as the kernel gives it: `sda1`.
@@ -28,8 +29,7 @@ pub const Name = struct {
     /// The kernel's own limit on a disk's name, less its end.
     pub const max = 31;
 
-    bytes: [max]u8 = undefined,
-    len: u8 = 0,
+    text: core.text.Text(max) = .{},
     /// Which plugging of its socket the device came with: the number the kernel gave the
     /// USB device there when it was plugged (its `devnum`), another at every plug, the same
     /// for a disk and its partitions and whatever card is in a reader. 0 when it is not
@@ -38,14 +38,12 @@ pub const Name = struct {
 
     /// Null when the text is no name the kernel gives: empty, or longer than it allows.
     pub fn of(text: []const u8) ?Name {
-        if (text.len == 0 or text.len > max) return null;
-        var name: Name = .{ .len = @intCast(text.len) };
-        @memcpy(name.bytes[0..text.len], text);
-        return name;
+        if (text.len == 0) return null;
+        return .{ .text = core.text.Text(max).of(text) orelse return null };
     }
 
     pub fn slice(name: *const Name) []const u8 {
-        return name.bytes[0..name.len];
+        return name.text.slice();
     }
 
     pub fn eql(a: Name, b: Name) bool {

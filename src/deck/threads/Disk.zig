@@ -792,8 +792,8 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
         var names: [volume.Drive.known_most]volume.Name = undefined;
         for (self.drives[s].known(&names)) |had| {
             var text: [volume.Name.max:0]u8 = @splat(0);
-            @memcpy(text[0..had.len], had.slice());
-            const now = switch (present.find(text[0..had.len :0])) {
+            @memcpy(text[0..had.text.len], had.slice());
+            const now = switch (present.find(text[0..had.text.len :0])) {
                 // in another socket now, the name is another stick's
                 .there => |device| if (board.usb.socketOf(device.devpath) == socket) had.at(plugs[s]) else continue,
                 .gone => continue,
@@ -937,8 +937,8 @@ fn answered(self: *Disk, all: *Files, answer: Mounter.Answer) !void {
 fn begin(self: *Disk, socket: Socket, device: volume.Name) void {
     const check = &self.checks[@backingInt(socket)];
     check.* = .{ .step = .open, .device = device };
-    @memcpy(check.path[0..device.len], device.slice());
-    check.path[device.len] = 0;
+    @memcpy(check.path[0..device.text.len], device.slice());
+    check.path[device.text.len] = 0;
 }
 
 /// Hand over the op of a check's step, when it is not in flight.
@@ -947,7 +947,7 @@ fn advance(self: *Disk, all: *Files, socket: Socket) !void {
     if (check.step == .idle or check.flying) return;
     const asked: files.Op = switch (check.step) {
         .idle => unreachable,
-        .open => .{ .open = .{ .volume = nodes, .path = check.path[0..check.device.len :0], .access = .device } },
+        .open => .{ .open = .{ .volume = nodes, .path = check.path[0..check.device.text.len :0], .access = .device } },
         .read => .{ .read = .{ .file = check.file, .offset = 0, .into = &check.sector } },
         .close => .{ .close = check.file },
     };
