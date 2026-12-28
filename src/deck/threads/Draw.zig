@@ -146,9 +146,12 @@ pub const Shared = struct {
 /// The ring's words.
 const card_tag = 0;
 const watch_tag = 1;
-/// The stop, waited for with the panel dark. The ring holds a power of two entries, as
-/// io_uring asks.
+/// The stop, waited for with the panel dark.
 const stop_tag = 2;
+/// The card's wait taken back at the end, and the longest that is given.
+const let_go_tag = 3;
+const let_go_limit_tag = 4;
+/// A power of two, as io_uring asks.
 const ring_entries = 4;
 
 /// What a wait on the card's descriptor ended with (the kernel's poll events, or an error
@@ -277,7 +280,9 @@ fn run(self: *Draw, thread: *Thread) !void {
     self.frame(&list, &waves);
     try display.show(&list, &waves);
     self.shown = display.frames;
-    // a stop before this program left the light out; one asked for already leaves it so
+    // a stop before this program left the light out; one asked for since the frame was made
+    // leaves it so
+    self.readControls();
     if (!self.dark) self.backlight.lit();
     self.publish(display);
     thread.inPlace();
@@ -287,6 +292,7 @@ fn run(self: *Draw, thread: *Thread) !void {
     const watch_ns = display.periodNs() * config.display.watch_frames;
     const watch: linux.kernel_timespec = .{ .sec = @intCast(watch_ns / std.time.ns_per_s), .nsec = @intCast(watch_ns % std.time.ns_per_s) };
     var armed: struct { card: bool = false, watch: bool = false, stop: bool = false } = .{};
+    defer if (armed.card) letGo(&io);
     // whether a frame was shown since the watch was last set: a watch that ends with none is late
     var shown_since = false;
     // the frame given last was the ground alone, made while the panel was dark
@@ -351,7 +357,27 @@ fn run(self: *Draw, thread: *Thread) !void {
         };
         self.publish(display);
     }
+    // the dark word, if it came after the last frame was made
+    self.readControls();
     log.info("stopped: {d} frames, {d} refreshes repeated, {d} periods late", .{ display.frames, display.repeated(), self.pace.late });
+}
+
+/// The ring lets go of the card before it is closed: a poll that still waits on it keeps it
+/// open, and the display with it, until the ring is gone, which the kernel sees to in its own
+/// time (`Controls.letGo`). The poll is taken back and its end waited for, within a limit.
+fn letGo(io: *linux.IoUring) void {
+    const limit: linux.kernel_timespec = .{ .sec = 0, .nsec = config.control.let_go_within_ms * std.time.ns_per_ms };
+    _ = io.poll_remove(let_go_tag, card_tag) catch return;
+    _ = io.timeout(let_go_limit_tag, &limit, 0, 0) catch return;
+    while (true) {
+        var cqes: [ring_entries]linux.io_uring_cqe = undefined;
+        const n = os.uring.wait(io, &cqes) catch return;
+        for (cqes[0..n]) |cqe| switch (cqe.user_data) {
+            card_tag => return,
+            let_go_limit_tag => return log.warn("the wait on the display's card was not taken back within {d} ms: it may not open again at once", .{config.control.let_go_within_ms}),
+            else => {},
+        };
+    }
 }
 
 /// The frame as things stand: each deck's report, its lane's state and its overview read

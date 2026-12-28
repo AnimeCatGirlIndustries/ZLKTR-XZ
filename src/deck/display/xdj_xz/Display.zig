@@ -122,6 +122,7 @@ pub fn open(self: *Display, face: *const draw_.Face, page: draw_.text.Page, pale
         handle.* = try gpu.import(exported);
     }
     const vertices = std.mem.bytesAsSlice(u32, @as([]align(4) u8, @alignCast(try gpu.map(handles[vertices_index], Painter.vertex_bytes))));
+    errdefer os.sys.unmap(std.mem.sliceAsBytes(vertices));
     const atlas = std.mem.bytesAsSlice(u16, @as([]align(2) u8, @alignCast(try gpu.map(handles[atlas_index], Painter.atlas_bytes))));
     Painter.load(atlas, page);
 
