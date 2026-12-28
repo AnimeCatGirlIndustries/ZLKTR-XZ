@@ -120,7 +120,8 @@ pub const Seen = struct {
     decks: [board.decks]DeckSeen = @splat(.{}),
     /// The draw thread has shown a frame.
     screen_shown: bool = false,
-    /// The draw thread has put the backlight out, as the owner's `dark` asked.
+    /// The draw thread has put the backlight out, as the owner's `dark` asked or because it
+    /// lost the display.
     screen_dark: bool = false,
     /// Every jog whose node is open has been written a dark frame since the owner's `dark`.
     jogs_dark: bool = false,
