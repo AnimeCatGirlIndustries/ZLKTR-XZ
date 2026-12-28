@@ -545,7 +545,7 @@ test "the jog's link lost while CUE is held is CUE let go: the deck is back on i
 /// The power controller's far end stood at a reply with nothing held, its switch on and its
 /// `01 00` at 28 and 29 (the kernel's power-controller.md), and read back through the link
 /// until it stands: no other opener holds the node while it is read.
-fn powerAtRest() !void {
+fn erpAtRest() !void {
     var rest: [board.links.of(.erp).read]u8 = @splat(0);
     rest[board.links.power_switch_byte] = 1;
     rest[28] = 0x01;
@@ -597,7 +597,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     var screen: rt.Published(deck.threads.Draw.Said) = .{};
     // the power controller's far end at rest, nothing held, before the controls thread reads
     // it: a key an earlier binary left down (SHIFT makes a touch a scrub) is not this case's
-    try powerAtRest();
+    try erpAtRest();
     var controls: Controls = undefined;
     controls.init(&shared, .{
         .{ .commands = &running.shared.commands, .told = &running.shared.told, .report = &running.shared.report, .points = &running.shared.points },

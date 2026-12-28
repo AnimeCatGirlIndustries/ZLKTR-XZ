@@ -33,7 +33,7 @@ pub const InfoRow = enum(u8) {
     kernel,
     loader,
     hardware,
-    link_power,
+    link_erp,
     link_mixer,
     link_jog_l,
     link_jog_r,

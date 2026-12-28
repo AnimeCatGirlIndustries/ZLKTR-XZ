@@ -171,8 +171,8 @@ pub const map = [_]Row{
     // SHIFT, JOG MODE, TEMPO RESET: each 1 while it is down, pressed twice a second apart;
     // the right deck's each the left's byte plus 12. SHIFT before VINYL SPEED ADJUST, so
     // that SHIFT and the knob in one reply are told SHIFT first
-    .{ .link = .erp, .offset = links.power_shift_bytes[0], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .left } } },
-    .{ .link = .erp, .offset = links.power_shift_bytes[1], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .right } } },
+    .{ .link = .erp, .offset = links.erp_shift_bytes[0], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .left } } },
+    .{ .link = .erp, .offset = links.erp_shift_bytes[1], .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .shift = .right } } },
     .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .left } } },
     .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .jog_mode = .right } } },
     .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .tempo_range = .left } } },
@@ -252,7 +252,7 @@ pub const map = [_]Row{
     // The standby key (REC), 1 while pressed (after 20 ms), and one more key, which not
     // known: the power controller's firmware (xz-linux's mculink spec, power-controller.md,
     // "The reply"); the stock host's reading names byte 24 "USB REC"
-    .{ .link = .erp, .offset = links.power_second_key_byte, .field = .{ .bits = 0x01 }, .reads = .{ .control = .standby } },
+    .{ .link = .erp, .offset = links.erp_second_key_byte, .field = .{ .bits = 0x01 }, .reads = .{ .control = .standby } },
     .{ .link = .erp, .offset = 25, .field = .{ .bits = 0x01 }, .reads = .charted },
     // 01 at byte 28 and 00 at 29 in every reply the controller makes (power-controller.md)
     .{ .link = .erp, .offset = 28, .field = .byte, .reads = .charted },
@@ -408,7 +408,7 @@ fn sliders(left: u16, right: u16) [links.of(.erp).read]u8 {
     });
 }
 
-const power = @backingInt(links.Id.erp);
+const erp = @backingInt(links.Id.erp);
 
 test "a reply off the unit passes the check and gives both tempo sliders where the capture read them" {
     var d: Decoder = .{};
@@ -422,7 +422,7 @@ test "a reply off the unit passes the check and gives both tempo sliders where t
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
     // its keys up and its knobs at 0
     for (levels[2..]) |level| try testing.expectEqual(@as(u16, 0), level.value);
-    try testing.expectEqual(@as(u32, 1), d.ok[power]);
+    try testing.expectEqual(@as(u32, 1), d.ok[erp]);
 }
 
 test "a slider moved is told as that slider's change, with its value and the reply's time; the other is not" {
@@ -442,7 +442,7 @@ test "a slider moved is told as that slider's change, with its value and the rep
     const right = d.feed(.erp, .{ .t_ns = 8, .seq = 43, .bytes = &sliders(16354, 15) }, &out);
     try testing.expectEqual(@as(usize, 1), right.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 15, .t_ns = 8, .level = false }, right[0]);
-    try testing.expectEqual(@as(u32, 4), d.ok[power]);
+    try testing.expectEqual(@as(u32, 4), d.ok[erp]);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
 }
 
@@ -466,7 +466,7 @@ test "a reply that fails its check changes nothing" {
     var bad = sliders(20, 8095);
     bad[3] ^= 1;
     try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &bad }, &out).len);
-    try testing.expectEqual(@as(u32, 1), d.bad_check[power]);
+    try testing.expectEqual(@as(u32, 1), d.bad_check[erp]);
     // the good reply that follows is compared with the last good one, and seq 1 counts as lost
     const good = sliders(20, 8095);
     const next = d.feed(.erp, .{ .t_ns = 2, .seq = 2, .bytes = &good }, &out);
@@ -474,7 +474,7 @@ test "a reply that fails its check changes nothing" {
     try testing.expect(next[0].level);
     // a reply that is not this link's length is no good reply either
     try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 3, .seq = 3, .bytes = good[0..33] }, &out).len);
-    try testing.expectEqual(@as(u32, 2), d.bad_check[power]);
+    try testing.expectEqual(@as(u32, 2), d.bad_check[erp]);
 }
 
 test "the browse encoder and QUANTIZE are told; a byte the map knows and binds to nothing is not uncharted; any other is" {

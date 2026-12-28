@@ -64,7 +64,13 @@ test "the power controller's node: an open is told the state, then the present r
     defer link.close();
     try expectAnswering(&link);
     // the reply standing on the link, as the driver checked it, and none from before the open
-    const present = (await(&link, quiet_ms)).record.frame;
+    const present = switch (await(&link, quiet_ms)) {
+        .record => |r| switch (r) {
+            .frame => |frame| frame,
+            .state => return error.StateNotReply,
+        },
+        else => return error.NoReply,
+    };
     try testing.expectEqual(@as(usize, board.links.of(.erp).read), present.bytes.len);
     try testing.expect(board.links.checked(present.bytes));
     try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
@@ -219,9 +225,9 @@ test "the right jog's first open, its device unbound under its reader: the link 
     try testing.expectEqual(@as(u32, 2), link.written);
 
     // and the device that was not touched is as it was
-    var power = Link.init(.erp, .read_write);
-    try testing.expect(power.open());
-    defer power.close();
-    try expectAnswering(&power);
-    try testing.expect(await(&power, 200) == .record);
+    var erp = Link.init(.erp, .read_write);
+    try testing.expect(erp.open());
+    defer erp.close();
+    try expectAnswering(&erp);
+    try testing.expect(await(&erp, 200) == .record);
 }

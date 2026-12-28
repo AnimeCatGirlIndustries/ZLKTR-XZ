@@ -790,8 +790,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         };
         connected += 1;
     }
-    const power = &far[@backingInt(links.Id.erp)];
-    try power.reply(&powerReply(.on));
+    const erp = &far[@backingInt(links.Id.erp)];
+    try erp.reply(&erpReply(.on));
 
     // until what the start is for has been said; then the switch off, and until the power goes
     var console_log = Console.open(io, console_path) catch |e| {
@@ -966,7 +966,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             };
             if (!asked_for) break if (declared and missingOf(console, in_order, &.{}) == null) .restarted else .reset;
             // the unit's switch is on when it starts again
-            if (starts_seen == 1) try power.reply(&powerReply(.on));
+            if (starts_seen == 1) try erp.reply(&erpReply(.on));
         }
         starts_seen = starts;
         const said = if (args.names.len != 0)
@@ -995,16 +995,16 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             // frame until the supply goes, and the controller lets it go only while its
             // reply has the switch off. Then the machine is asked whether its power
             // controller has taken the supply, which is the one thing its `shutdown` means.
-            if (to_go_off and done_at == null and !args.switch_stays_on and args.ends != .standby) try power.reply(&powerReply(.off));
+            if (to_go_off and done_at == null and !args.switch_stays_on and args.ends != .standby) try erp.reply(&erpReply(.off));
             // or, for the standby, the switch on throughout: a deck's SHIFT held, then the
             // second key with it, a look apart, as a hand presses them
             if (args.ends == .standby) switch (keys) {
                 .rest => {
-                    try power.reply(&powerKeys(.{ .shift = true }));
+                    try erp.reply(&erpKeys(.{ .shift = true }));
                     keys = .shift;
                 },
                 .shift => {
-                    try power.reply(&powerKeys(.{ .shift = true, .second = true }));
+                    try erp.reply(&erpKeys(.{ .shift = true, .second = true }));
                     keys = .both;
                 },
                 else => {},
@@ -1012,7 +1012,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             // and, where the start is to end in a restart, back on at the console's word: the
             // stop goes on to its end, and the supervisor, finding the switch on again, asks a restart
             if (args.on_again_at.len != 0 and !on_again and std.mem.indexOf(u8, console, args.on_again_at) != null) {
-                try power.reply(&powerReply(.on));
+                try erp.reply(&erpReply(.on));
                 on_again = true;
             }
             if (to_go_off) {
@@ -1029,11 +1029,11 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                         done = .{};
                     },
                     .stood_by => {
-                        try power.reply(&powerKeys(.{}));
+                        try erp.reply(&erpKeys(.{}));
                         keys = .let_go;
                     },
                     .let_go => {
-                        try power.reply(&powerKeys(.{ .second = true }));
+                        try erp.reply(&erpKeys(.{ .second = true }));
                         keys = .woken;
                     },
                     .woken => {},
@@ -1402,7 +1402,7 @@ const FarEnd = struct {
 /// The power controller's reply with its switch on or off: the reply at rest, all zeros but
 /// the switch, with its check. The kernel's driver drops a reply whose check fails, which is
 /// why a machine with nobody at this far end reads its switch as unknown.
-fn powerReply(level: enum { on, off }) [links.of(.erp).read]u8 {
+fn erpReply(level: enum { on, off }) [links.of(.erp).read]u8 {
     var bytes: [links.of(.erp).read]u8 = @splat(0);
     bytes[links.power_switch_byte] = @intFromBool(level == .on);
     links.stamp(&bytes);
@@ -1411,11 +1411,11 @@ fn powerReply(level: enum { on, off }) [links.of(.erp).read]u8 {
 
 /// The power controller's reply with its switch on and these keys down: a deck's SHIFT (the
 /// left's) and the second key, labelled REC.
-fn powerKeys(down: struct { shift: bool = false, second: bool = false }) [links.of(.erp).read]u8 {
+fn erpKeys(down: struct { shift: bool = false, second: bool = false }) [links.of(.erp).read]u8 {
     var bytes: [links.of(.erp).read]u8 = @splat(0);
     bytes[links.power_switch_byte] = 1;
-    bytes[links.power_shift_bytes[0]] = @intFromBool(down.shift);
-    bytes[links.power_second_key_byte] = @intFromBool(down.second);
+    bytes[links.erp_shift_bytes[0]] = @intFromBool(down.shift);
+    bytes[links.erp_second_key_byte] = @intFromBool(down.second);
     links.stamp(&bytes);
     return bytes;
 }
@@ -3261,8 +3261,8 @@ test "the power controller's two replies: the switch in its byte and the check, 
     var off: [36]u8 = undefined;
     _ = try std.fmt.hexToBytes(&on, "0000000000000000000000000000000000000000000000000000000100000000c6340000");
     _ = try std.fmt.hexToBytes(&off, "0000000000000000000000000000000000000000000000000000000000000000cd700000");
-    try testing.expectEqualSlices(u8, &on, &powerReply(.on));
-    try testing.expectEqualSlices(u8, &off, &powerReply(.off));
+    try testing.expectEqualSlices(u8, &on, &erpReply(.on));
+    try testing.expectEqualSlices(u8, &off, &erpReply(.off));
 }
 
 /// `n` bytes, each `pair`, as hex: a frame for a test's mark.
@@ -3781,15 +3781,15 @@ test "on a link with the driver's counter, a frame was sent whatever the counter
 }
 
 test "a frame was sent when it is one of the whole frames received; the last is what is shown when it was not" {
-    const power = links.of(.erp);
+    const erp = links.of(.erp);
     const received = [_]u8{ 0, 0, 0, 0, 1, 2, 3, 4, 9, 9 };
-    try testing.expect(wasSent(power, &received, &.{ 1, 2, 3, 4 }));
-    try testing.expect(wasSent(power, &received, &.{ 0, 0, 0, 0 }));
+    try testing.expect(wasSent(erp, &received, &.{ 1, 2, 3, 4 }));
+    try testing.expect(wasSent(erp, &received, &.{ 0, 0, 0, 0 }));
     // across two frames is not a frame
-    try testing.expect(!wasSent(power, &received, &.{ 0, 0, 1, 2 }));
+    try testing.expect(!wasSent(erp, &received, &.{ 0, 0, 1, 2 }));
     // nor is what is still arriving
-    try testing.expect(!wasSent(power, &received, &.{ 3, 4, 9, 9 }));
-    try testing.expect(!wasSent(power, &.{}, &.{ 1, 2, 3, 4 }));
+    try testing.expect(!wasSent(erp, &received, &.{ 3, 4, 9, 9 }));
+    try testing.expect(!wasSent(erp, &.{}, &.{ 1, 2, 3, 4 }));
     try testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4 }, lastSent(&received, 4));
     try testing.expectEqualSlices(u8, &.{ 0, 0 }, lastSent(&.{ 0, 0 }, 4));
 }

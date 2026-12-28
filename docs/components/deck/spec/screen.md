@@ -442,7 +442,7 @@ A value that could not be had is dim.
 | 2 | `KERNEL` | the release, or `--` | `uname` |
 | 3 | `BOOT LOADER` | the version, then our build of it when the tree names one; `--` | `/proc/device-tree/chosen/u-boot,version`, `.../zlktr,u-boot-build` (a loader from its build 36ecbea7) |
 | 4 | `HARDWARE` | heading | |
-| 5 | `LINK POWER` | `N/S OUTPUTS OPEN` or `N/S OUTPUTS NOT OPEN`, or `SILENT` | the controls thread's count of replies, over a beat, and the outputs as it last confirmed them (`Controls.Said.outputs`) |
+| 5 | `LINK ERP` | `N/S OUTPUTS OPEN` or `N/S OUTPUTS NOT OPEN`, or `SILENT` | the controls thread's count of replies, over a beat, and the outputs as it last confirmed them (`Controls.Said.outputs`) |
 | 6 | `LINK MIXER` | `N/S`, or `SILENT` | the controls thread's count of replies, over a beat |
 | 7, 8 | `LINK JOG L`, `LINK JOG R` | `N/S`, then `DRAWN N/S` (the display frames written it a second), `REOPENED N` and `GAPS N` when not 0; `SILENT` | the deck's own counts; the frames, the controls thread's (`Controls.Said.written`) |
 | 9 | `SOUND` | each deck's phase (`RUNNING`, `SUSPENDED`, `TRYING`, `FADING`, `DONE`, `FAILED`, `--`), then `UNDERRUNS N`, both decks' summed | the decks' reports and counts |

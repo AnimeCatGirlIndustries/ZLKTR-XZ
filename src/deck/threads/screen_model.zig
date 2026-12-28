@@ -242,7 +242,7 @@ pub fn labelOf(row: InfoRow) []const u8 {
         .kernel => "KERNEL",
         .loader => "BOOT LOADER",
         .hardware => "HARDWARE",
-        .link_power => "LINK POWER",
+        .link_erp => "LINK ERP",
         .link_mixer => "LINK MIXER",
         .link_jog_l => "LINK JOG L",
         .link_jog_r => "LINK JOG R",
@@ -269,7 +269,7 @@ pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairi
         .build => .{ .text = print(buf, "{s} CORE {s}{s}", .{ v.build.slice(), v.core.slice()[0..@min(v.core.len, core_shown)], if (v.changed) " CHANGED" else "" }) },
         .kernel => if (v.kernel.len == 0) none() else .{ .text = v.kernel.slice() },
         .loader => if (v.loader) |*l| .{ .text = if (v.loader_build) |*b| print(buf, "{s} {s}", .{ std.mem.trimEnd(u8, l.slice(), " "), b.slice() }) else l.slice() } else none(),
-        .link_power => if (s.replies[@backingInt(board.links.Id.erp)] == 0) link(0, buf) else .{ .text = print(buf, "{d}/S OUTPUTS {s}", .{ s.replies[@backingInt(board.links.Id.erp)], if (s.outputs_open) "OPEN" else "NOT OPEN" }) },
+        .link_erp => if (s.replies[@backingInt(board.links.Id.erp)] == 0) link(0, buf) else .{ .text = print(buf, "{d}/S OUTPUTS {s}", .{ s.replies[@backingInt(board.links.Id.erp)], if (s.outputs_open) "OPEN" else "NOT OPEN" }) },
         .link_mixer => link(s.replies[@backingInt(board.links.Id.mixer)], buf),
         .link_jog_l => jogLink(s.jogs[@backingInt(board.Deck.left)], buf),
         .link_jog_r => jogLink(s.jogs[@backingInt(board.Deck.right)], buf),
@@ -497,9 +497,9 @@ test "what each row says of the hardware and the network, and dim where nothing 
     try testing.expectEqualStrings("500/S", value(.link_mixer, &versions, &s, null, &buf).text.?);
     // the power controller's link with the outputs as last confirmed
     s.replies[@backingInt(board.links.Id.erp)] = 500;
-    try testing.expectEqualStrings("500/S OUTPUTS NOT OPEN", value(.link_power, &versions, &s, null, &buf).text.?);
+    try testing.expectEqualStrings("500/S OUTPUTS NOT OPEN", value(.link_erp, &versions, &s, null, &buf).text.?);
     s.outputs_open = true;
-    try testing.expectEqualStrings("500/S OUTPUTS OPEN", value(.link_power, &versions, &s, null, &buf).text.?);
+    try testing.expectEqualStrings("500/S OUTPUTS OPEN", value(.link_erp, &versions, &s, null, &buf).text.?);
     try testing.expectEqualStrings("RUNNING RUNNING UNDERRUNS 3", value(.sound, &versions, &s, null, &buf).text.?);
     try testing.expectEqualStrings("60.0 HZ REPEATED 3", value(.display, &versions, &s, null, &buf).text.?);
     try testing.expectEqualStrings("FOUND", value(.touch, &versions, &s, null, &buf).text.?);

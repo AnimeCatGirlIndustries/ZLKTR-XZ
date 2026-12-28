@@ -275,7 +275,7 @@ const interfaces = [_][:0]const u8{ "lo", identity.interface };
 
 /// The nodes of the microcontroller links the program opens, in the links' order. The
 /// panel's update port (`/dev/mcu-panel-update`) is not one: the program has no link to it.
-const power_node = board.links.of(.erp).node;
+const erp_node = board.links.of(.erp).node;
 const program_nodes = blk: {
     var nodes: [board.links.count][:0]const u8 = undefined;
     for (board.links.table, &nodes) |link, *node| node.* = link.node;
@@ -342,7 +342,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         if (has_program) {
             for (program_nodes) |node| list = list ++ [_]Step{.{ .expect = node }};
         } else {
-            list = list ++ [_]Step{.{ .expect = power_node }};
+            list = list ++ [_]Step{.{ .expect = erp_node }};
         }
 
         // what wakes the loop, then what it supervises: the services, none of them needed

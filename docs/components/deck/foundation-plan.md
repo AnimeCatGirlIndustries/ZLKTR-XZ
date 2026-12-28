@@ -38,7 +38,7 @@ plus 12 in the power controller's reply and plus 52 in its frame.
 The key bits are read from the charting sitting of 2026-11-23 (the owner's
 unit, each key pressed twice on each deck in a spoken order, the links
 chart recording every changed byte). Re-read on 2026-12-21 by counting
-rising edges per bit: every bit of the power reply's bytes 6 to 11 and 18
+rising edges per bit: every bit of the erp reply's bytes 6 to 11 and 18
 to 23 named below rose exactly twice, and bit 4 of bytes 10 and 22 never
 rose. The order of presses matches the stock application 1.26's tables bit
 for bit. The "never seen pressed" grades in `control_map.zig` and
@@ -51,17 +51,17 @@ stage 7.
 |---|---|---|
 | PLAY, CUE | Jog reply | Bytes 4, 5 |
 | Jog touch, direction, count, period | Jog reply | 7 bit 0; 6; 8–9; 10–11 |
-| TEMPO slider | Power reply | 2–3, 14 bits, larger at the top |
-| VINYL SPEED ADJUST | Power reply | 0–1, 10 bits |
-| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP | Power reply | 6.0–6.3 |
-| Pads 1–8, one bit each | Power reply | 7.0–7.7 |
-| LOOP IN, LOOP OUT, 4 BEAT, TEMPO RANGE | Power reply | 8.0–8.3 |
-| CALL next, CALL previous, MEMORY, DELETE | Power reply | 8.4–8.7 |
-| RELOOP/EXIT, SLIP, REVERSE, JOG MODE | Power reply | 9.0–9.3 |
-| MASTER, BEAT SYNC, MASTER TEMPO, TEMPO RESET | Power reply | 9.4–9.7 |
-| SEARCH forward, back; TRACK SEARCH forward, back | Power reply | 10.0–10.3 |
-| USB STOP | Power reply | 10.4, from the stock tables only; not pressed in the sitting |
-| SHIFT | Power reply | 11.0 |
+| TEMPO slider | erp reply | 2–3, 14 bits, larger at the top |
+| VINYL SPEED ADJUST | erp reply | 0–1, 10 bits |
+| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP | erp reply | 6.0–6.3 |
+| Pads 1–8, one bit each | erp reply | 7.0–7.7 |
+| LOOP IN, LOOP OUT, 4 BEAT, TEMPO RANGE | erp reply | 8.0–8.3 |
+| CALL next, CALL previous, MEMORY, DELETE | erp reply | 8.4–8.7 |
+| RELOOP/EXIT, SLIP, REVERSE, JOG MODE | erp reply | 9.0–9.3 |
+| MASTER, BEAT SYNC, MASTER TEMPO, TEMPO RESET | erp reply | 9.4–9.7 |
+| SEARCH forward, back; TRACK SEARCH forward, back | erp reply | 10.0–10.3 |
+| USB STOP | erp reply | 10.4, from the stock tables only; not pressed in the sitting |
+| SHIFT | erp reply | 11.0 |
 | LOAD 1, LOAD 2, QUANTIZE | Mixer reply | 17.4, 17.5, 17.7 |
 
 ### Lights
@@ -70,12 +70,12 @@ stage 7.
 |---|---|---|---|
 | PLAY, CUE, LOOP IN, LOOP OUT | Jog frame header | 6.0–6.3; brightness 4 low nibble | Firmware and wire traces |
 | Jog ring, display backlight, display mode | Jog frame header | 7.0 and 5 low nibble; 5 high nibble; 4 bits 5–4 | Firmware and wire traces |
-| Pad mode keys ×4 | Power frame | Groups at 0, 4, 8, 12 | Stock tables |
-| Pads 1–8 | Power frame | Groups at 16 + 4n | Stock tables |
-| RELOOP, SLIP, REVERSE, VINYL | Power frame | 49.0–49.3 | Stock tables |
-| MASTER, SYNC, MASTER TEMPO | Power frame | 49.4–49.6 | Stock tables |
-| TEMPO RESET | Power frame | 49.7 | Inferred from the schematic net |
-| Deck USB | Power frame | 51.0 | Inferred |
+| Pad mode keys ×4 | erp frame | Groups at 0, 4, 8, 12 | Stock tables |
+| Pads 1–8 | erp frame | Groups at 16 + 4n | Stock tables |
+| RELOOP, SLIP, REVERSE, VINYL | erp frame | 49.0–49.3 | Stock tables |
+| MASTER, SYNC, MASTER TEMPO | erp frame | 49.4–49.6 | Stock tables |
+| TEMPO RESET | erp frame | 49.7 | Inferred from the schematic net |
+| Deck USB | erp frame | 51.0 | Inferred |
 | QUANTIZE, LOAD 1, LOAD 2 | GPIO | `xz:quantize`, `xz:load1`, `xz:load2` | QUANTIZE seen; LOAD from the schematic |
 
 A group is four bytes: red 0–30, green 0–30, blue 0–90, and a flag whose
@@ -84,7 +84,7 @@ as HOT CUE white and selected, BEAT LOOP orange, SLIP LOOP blue, BEAT JUMP
 red, each unselected key at one fifth, and every pad dim white. Byte 105
 carries the shared brightness. All blinking is the host's. 4 BEAT, TEMPO
 RANGE, SHIFT, SEARCH, TRACK SEARCH, CALL, MEMORY and DELETE have no light.
-Nothing of the power frame's light block has been seen lit by this program.
+Nothing of the erp frame's light block has been seen lit by this program.
 
 ## Stages
 
@@ -182,13 +182,13 @@ count. A stretcher that cannot meet the budget does not land.
    lit, a colour where it has one, and a blink period. The patterns for
    PLAY, CUE and the loop lights move from `control/jog_view.zig`. Pad
    modes take stock's colours.
-2. This program routes the state: the jog header, the power frame's
+2. This program routes the state: the jog header, the erp frame's
    groups and flags through `MCULINK_IOC_ERP_SET`, and the GPIO lights.
    One encoder turns a colour into a group with stock's scaling.
-3. The emulator's power model decodes the groups and flags so a machine
+3. The emulator's erp model decodes the groups and flags so a machine
    case reads a deck's lights by name.
 
-The power frame is shared with the standby work, which owns the standby
+The erp frame is shared with the standby work, which owns the standby
 light and the machine's states. The deck's groups and flags are this
 plan's; the write to the frame goes through one function both use.
 
@@ -221,7 +221,7 @@ library plan; this plan takes deck, jog, control, audio and tempo.
 
 A size or field order that is a wire, ioctl or file layout is a contract
 and its test stays, beside the layout in `src/board/`: the jog frame's
-header and records, the jog reply, the power frame, the link driver's
+header and records, the jog reply, the erp frame, the link driver's
 record header and the trace's text that the replay parses.
 
 Tests kept are of three kinds: a unit test of one rule in Core, a fixture
@@ -251,7 +251,7 @@ The candidate is main after stages 1 to 6 with the whole suite passed.
 
 At the unit, in one sitting with the owner:
 
-1. Lights chart: each power frame field set alone, about 20 steps. The
+1. Lights chart: each erp frame field set alone, about 20 steps. The
    owner names the lamp and colour. Settles the inferred fields, the
    colour order, the flag and deck 2's offset.
 2. Each of the ten added keys pressed once; USB STOP's bit confirmed.
@@ -276,7 +276,7 @@ library plan's decision, not a third declaration of Core's modules.
 
 | Work | Owns | This plan's contact |
 |---|---|---|
-| Standby | The power frame's standby light, the machine's states, the link driver, the loader and kernel on the unit | Stage 4 shares the frame's write; stage 7 uses its kexec |
+| Standby | The erp frame's standby light, the machine's states, the link driver, the loader and kernel on the unit | Stage 4 shares the frame's write; stage 7 uses its kexec |
 | Library | `src/deck/disk/`, `src/deck/files/`, the peer side of the disk and network threads, wire and path constants, Core's build definition | Stage 5 splits constants by subject; stage 8 depends on the build definition |
 | The surface proposal | Superseded by stages 1, 2 and 4, which move its seams into Core | Its equivalence cases are stage 1's replay check |
 

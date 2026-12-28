@@ -653,9 +653,9 @@ pub fn look(self: *Controls) void {
     self.seeLevels();
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
-    const power = &self.links[@backingInt(board.links.Id.erp)];
+    const erp = &self.links[@backingInt(board.links.Id.erp)];
     // what the driver holds of the outputs call: the frame carried, and the release asked
-    const held = if (power.isOpen()) power.outputsState() else null;
+    const held = if (erp.isOpen()) erp.outputsState() else null;
     var drawn: Draw.Said = undefined;
     if (self.screen.read(&drawn) != null) {
         self.screen_seen = .{ .shown = drawn.frames > 0, .dark = drawn.dark };
@@ -670,8 +670,8 @@ pub fn look(self: *Controls) void {
     }
     self.runMachine(.{ .seen = .{
         .now_ms = now_ms,
-        .power_open = power.isOpen(),
-        .power_carried = if (held) |o| o.carried else false,
+        .erp_open = erp.isOpen(),
+        .erp_carried = if (held) |o| o.carried else false,
         .mute_open = if (held) |o| o.mute_open else false,
         .mixer_gone = self.links[@backingInt(board.links.Id.mixer)].goneOut(),
         .decks = self.decks_seen,
@@ -849,7 +849,7 @@ fn runMachine(self: *Controls, event: machine.Event) void {
         .power_off => self.askPowerOff(),
         .say => |line| switch (line.what) {
             .starting, .stopping => machine_log.info("{s}", .{machine.Line.words(line.what)}),
-            .power_waiting, .mixer_waiting, .streams_waiting, .screen_waiting, .release_refused, .decks_waiting => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
+            .erp_waiting, .mixer_waiting, .streams_waiting, .screen_waiting, .release_refused, .decks_waiting => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
             else => machine_log.info("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
         },
     };
@@ -923,9 +923,9 @@ fn ask(self: *Controls, request: loader.Request) void {
 /// The outputs asked open or muted on the power controller's link, and said, with how long
 /// the call took; the owner told whether it was made. Asking again is the owner's.
 fn outputs(self: *Controls, open: bool) void {
-    const power = &self.links[@backingInt(board.links.Id.erp)];
+    const erp = &self.links[@backingInt(board.links.Id.erp)];
     const began = os.sys.monotonicNs();
-    if (power.isOpen() and power.outputs(open)) {
+    if (erp.isOpen() and erp.outputs(open)) {
         const now = os.sys.monotonicNs();
         // what the call does, by the power controller's firmware: the running frame asks the
         // mute's release; the wound-down frame darkens lights and closes nothing

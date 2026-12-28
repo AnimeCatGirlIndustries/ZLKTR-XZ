@@ -300,12 +300,12 @@ test "the controls thread: a slider moved at the power controller's far end is w
     // it is lent to or, as here, by whoever comes after. (A poll left waiting in the
     // thread's ring keeps a node open past its close, and the driver gives a node to one
     // opener: unless the ring lets go first, this open is refused one run in three.)
-    var power = deck.links.Link.init(.erp, .read_write);
-    try testing.expect(power.open());
+    var erp = deck.links.Link.init(.erp, .read_write);
+    try testing.expect(erp.open());
     // and the driver holds no release asked: the thread took it back at its stop, and its
     // close left the node to the next opener unheld
-    defer power.close();
-    try testing.expect(!power.outputsState().?.up);
+    defer erp.close();
+    try testing.expect(!erp.outputsState().?.up);
 }
 
 /// A reply of a link with one row's bits set, or none: the power controller's with its
@@ -414,7 +414,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
 /// hands over a polled link's reply when it changes, and once after an open, so a frame
 /// the same as the one standing is read or not by whether the thread's open came after
 /// it, and the wait below meets that race (one whole run in three).
-fn powerRead(running: *Running, frame: []const u8) !void {
+fn erpRead(running: *Running, frame: []const u8) !void {
     const before = try repliesOf(running, .erp);
     far.reply(.erp, frame);
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
@@ -439,16 +439,16 @@ test "the standby key (REC) at the power controller's far end: alone it does not
     const shift = try rowOf(.{ .shift = .left });
     const len = links.of(.erp).read;
     // the key alone, pressed and let go: nothing asked
-    try powerRead(&running, replyWith(.erp, null)[0..len]);
-    try powerRead(&running, replyWith(.erp, key)[0..len]);
-    try powerRead(&running, replyWith(.erp, null)[0..len]);
+    try erpRead(&running, replyWith(.erp, null)[0..len]);
+    try erpRead(&running, replyWith(.erp, key)[0..len]);
+    try erpRead(&running, replyWith(.erp, null)[0..len]);
     try testing.expect(!(try running.said()).standby_asked);
     // SHIFT down, then the key with it
     var held = replyWith(.erp, shift);
-    try powerRead(&running, held[0..len]);
+    try erpRead(&running, held[0..len]);
     held[key.offset] |= key.field.bits;
     links.stamp(held[0..len]);
-    try powerRead(&running, held[0..len]);
+    try erpRead(&running, held[0..len]);
     const until = os.sys.monotonicNs() + 2_000 * std.time.ns_per_ms;
     while (!(try running.said()).standby_asked) {
         if (os.sys.monotonicNs() > until) return error.TestUnexpectedResult;
@@ -457,7 +457,7 @@ test "the standby key (REC) at the power controller's far end: alone it does not
     // the test has no supervisor: the machine runs on, its outputs up
     try testing.expectEqual(deck.machine.State.running, (try running.said()).machine);
     // SHIFT is not left held at the far end for the cases after
-    try powerRead(&running, replyWith(.erp, null)[0..len]);
+    try erpRead(&running, replyWith(.erp, null)[0..len]);
 }
 
 test "each jog is written its deck's display: the left, holding a track, the records of a load and then its status; the right, empty, the status of no track" {
@@ -828,9 +828,9 @@ test "the left deck's knob turned at the power controller's far end shows its ov
         os.sys.close(running.disk_wake);
     }
     // the knob at 1, and turned to 512: the overlay up. Neither is the frame an earlier case
-    // may leave standing (`powerRead`)
-    try powerRead(&running, &knobReply(1));
-    try powerRead(&running, &knobReply(512));
+    // may leave standing (`erpRead`)
+    try erpRead(&running, &knobReply(1));
+    try erpRead(&running, &knobReply(512));
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while ((try running.said()).overlays[0].overlay.adjusted_ns == 0) {
         if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
@@ -850,7 +850,7 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     var times = (try running.said()).overlays[0].overlay;
     if (os.sys.monotonicNs() + 500 * std.time.ns_per_ms > times.adjusted_ns + deck.scene.overlay_times.hide_ns) {
         // past the knob's dead band: a change
-        try powerRead(&running, &knobReply(512 + deck.config.control.knob_dead_band + 1));
+        try erpRead(&running, &knobReply(512 + deck.config.control.knob_dead_band + 1));
         while ((try running.said()).overlays[0].overlay.adjusted_ns == times.adjusted_ns) far.sleepMs(2);
         times = (try running.said()).overlays[0].overlay;
     }
@@ -876,9 +876,9 @@ fn rowOf(control: deck.links.control_map.Control) !deck.links.control_map.Row {
 
 /// The power controller's reply with one control's key down and nothing else, sent and read
 /// by the thread; with none, the reply at rest.
-fn powerKey(running: *Running, control: ?deck.links.control_map.Control) !void {
+fn erpKey(running: *Running, control: ?deck.links.control_map.Control) !void {
     const row = if (control) |c| try rowOf(c) else null;
-    try powerRead(running, replyWith(.erp, row)[0..links.of(.erp).read]);
+    try erpRead(running, replyWith(.erp, row)[0..links.of(.erp).read]);
 }
 
 /// Whether a deck was sent an event that is no level's.
@@ -911,31 +911,31 @@ test "at the power controller's far end: a pad going down and coming up are each
     // SHIFT; let go, its let-go
     try press(&running, try rowOf(.{ .pad = .{ .deck = .left, .n = 0 } }), &eventSent, .left);
     try testing.expectEqual(engine.Command{ .pad = 0 }, try nextEvent(&running, .left));
-    try powerKey(&running, null);
+    try erpKey(&running, null);
     try testing.expectEqual(engine.Command{ .pad_up = 0 }, try nextEvent(&running, .left));
     // the right deck's pad 8: the left's byte plus 12, its top bit
-    try powerKey(&running, .{ .pad = .{ .deck = .right, .n = 7 } });
+    try erpKey(&running, .{ .pad = .{ .deck = .right, .n = 7 } });
     try testing.expectEqual(engine.Command{ .pad = 7 }, try nextEvent(&running, .right));
-    try powerKey(&running, null);
+    try erpKey(&running, null);
     try testing.expectEqual(engine.Command{ .pad_up = 7 }, try nextEvent(&running, .right));
 
     // BEAT LOOP pressed and let go, then the left deck's pad 3: a loop of one beat, and no
     // let-go after it
-    try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } });
+    try erpKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } });
     try testing.expectEqual(engine.Command{ .pad_mode = .beat_loop }, try nextEvent(&running, .left));
-    try powerKey(&running, null);
-    try powerKey(&running, .{ .pad = .{ .deck = .left, .n = 2 } });
+    try erpKey(&running, null);
+    try erpKey(&running, .{ .pad = .{ .deck = .left, .n = 2 } });
     try testing.expectEqual(engine.Command{ .pad = 2 }, try nextEvent(&running, .left));
-    try powerKey(&running, null);
+    try erpKey(&running, null);
     try testing.expectEqual(engine.Command{ .pad_up = 2 }, try nextEvent(&running, .left));
     // BEAT JUMP's key: its mode's event
-    try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } });
+    try erpKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } });
     try testing.expectEqual(engine.Command{ .pad_mode = .beat_jump }, try nextEvent(&running, .left));
-    try powerKey(&running, null);
+    try erpKey(&running, null);
     // the right deck's pads are hot cues still, and the left deck's ring holds nothing more
-    try powerKey(&running, .{ .pad = .{ .deck = .right, .n = 0 } });
+    try erpKey(&running, .{ .pad = .{ .deck = .right, .n = 0 } });
     try testing.expectEqual(engine.Command{ .pad = 0 }, try nextEvent(&running, .right));
-    try powerKey(&running, null);
+    try erpKey(&running, null);
     try testing.expectEqual(engine.Command{ .pad_up = 0 }, try nextEvent(&running, .right));
     running.take();
     try testing.expectEqual(@as(u32, 0), running.events[@backingInt(board.Deck.left)].len);
@@ -953,7 +953,7 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
     // deck's own to change; let go, nothing
     try press(&running, try rowOf(.{ .tempo_range = .right }), &eventSent, .right);
     try testing.expectEqual(engine.Command.tempo_range, try nextEvent(&running, .right));
-    try powerKey(&running, null);
+    try erpKey(&running, null);
     // the deck's report then says the next range, 16 parts a hundred
     const tempo = deck.core.control.tempo;
     var report = reportAt(.trying);

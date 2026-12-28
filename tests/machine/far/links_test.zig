@@ -91,8 +91,8 @@ fn mixerSaid(got: []const u8, sent: []const u8) bool {
     return got.len == sent.len and (got[0] & ~own) == (sent[0] & ~own) and std.mem.eql(u8, got[1..n], sent[1..n]);
 }
 
-/// The mixer's replies read until one is `sent` (as `mixerSaid` has it): a reply waiting from
-/// before, or the mixer's own, is passed over.
+/// The mixer's replies read until one is `sent` (as `mixerSaid` has it): one made
+/// before it was sent, or the mixer's own, is passed over.
 fn awaitMixer(link: *Link, sent: []const u8) !record.Frame {
     const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while (os.sys.monotonicNs() < until) {
