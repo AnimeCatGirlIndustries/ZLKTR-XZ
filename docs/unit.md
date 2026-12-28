@@ -235,3 +235,39 @@ Use the Desktop application on the same LAN. Select the advertised interface
 and shared directory, pair with the code displayed on the deck, then verify
 browsing and playback. Record whether the connection is wired or wireless.
 Check link loss, a new session and a replaced peer separately.
+
+#### A converted track's load, timed
+
+Not taken yet. It answers whether a whole track loads from the desktop in the owner's 2 to
+5 s. Nothing is written to the unit's flash or to a drive.
+
+- **Builds:** a deck image with zlktr-xz `86edbd9` or later, and the Desktop application at
+  zlktr-desktop `bfdb85b` or later.
+- **Files:** in the shared folder, one track of about four minutes as a 320 kbit/s MP3 at
+  44,100 Hz (A), and any other track (B). A converted is 63.5 MB at four minutes, whatever
+  its own size. The same A in a stick's root, for the comparison.
+
+1. Note whether the computer is on a cable, and the speed its own port and the router's or
+   switch's port to the deck say. The deck's INFO screen cannot tell: its Ethernet is fixed
+   to the board's own switch, whatever the cable does.
+2. Start the Desktop application afresh, so it holds nothing converted. With both decks
+   stopped, load A from the desktop on the left deck and wait until its waveform is whole.
+   This load has the desktop's converting in it.
+3. Load B on the left deck, wait, then load A again. The desktop holds A now, so this load
+   is the link and the deck alone.
+4. Play B on the right deck, load A on the left once more, wait until it is whole, then stop
+   the right deck: its start and its stop each write its line of counts.
+5. Load A from the stick on the left deck, the right one stopped.
+6. In a shell on the unit, `dmesg | busybox grep -E 'lane |underruns'`, and keep the output.
+   The kernel's log is a ring, so do this before anything else.
+
+| Read, for each load of A | Line |
+|---|---|
+| The time until it can play | `ready N ms after it was asked` |
+| The time of the whole track, the bytes and the rate | `the whole track, stored as it came, ... N ms after it was asked: ... kB/s`. From the stick it says `converted`. If a load from the desktop says that, the file did not come in the page form and the reading is not of this |
+| Where the deck's own time went | `on the disk thread: ...` |
+| Whether the playing deck was disturbed, step 4 | the right deck's `underruns` and `blocks starved`, at its start and at its stop |
+
+At 100 Mbit/s the link alone takes at least 5.1 s for these 63.5 MB, so a whole track of
+four minutes is at the edge of the target there, and a longer one past it. The time until
+it can play is not bound by that.

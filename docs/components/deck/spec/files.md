@@ -487,6 +487,9 @@ and the move of the frames carried. Only a call that decoded a frame is in it: a
 frame that ends truncated on each stalled turn, and the silence filled for a file that
 ends short, are in the decoding's whole time alone.
 
+No load from the desktop has been timed on the unit: the step is in unit.md, "A converted
+track's load, timed".
+
 ## Tests
 
 Pure tests sit beside the code and run in the `deck` binary; system tests in
@@ -563,8 +566,8 @@ the library's database itself; the deck's side of it is [library.md](library.md)
 
 What never moves: the disk thread and its helper, `files/Files.zig`, a drive's life
 (`volume.zig`, `drive.zig`, `Mounter.zig`), the loader (`disk/Loader.zig`), and the settings'
-keeper (`disk/preferences.zig`, which maps this controller's fields). The desktop needs
-neither conversion nor the resampler for its library.
+keeper (`disk/preferences.zig`, which maps this controller's fields). The desktop
+converts with core's own converter ("A file already in the page form").
 
 ## Open
 
