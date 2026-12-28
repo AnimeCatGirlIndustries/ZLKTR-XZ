@@ -278,11 +278,11 @@ test "a refused start says that nothing was run and gives the refusal's own word
 /// clock is read between this program's other questions and never beside them. A question
 /// is given `answer_s` of the host's time, so a monitor that takes the connection and never
 /// answers costs that and not the run: the guard's host bound then ends the start. That
-/// holds for this question and a step's (`Step`): the program's other questions of the monitor (the power's
-/// state once the machine is done, a stick, the sound, the picture) wait for their answers
-/// without a limit. A reading is never ahead of the machine, and is behind it by up to the
-/// emulator's turn while the guest runs and to its next timer while it idles (docs/unit.md,
-/// "The emulator").
+/// holds for this question and a step's (`Step`): the program's other questions of the
+/// monitor (the power's state once the machine is done, a stick, the sound, the picture)
+/// wait for their answers without a limit. A reading is never ahead of the machine, and is
+/// behind it by up to the emulator's turn while the guest runs and to its next timer while
+/// it idles (docs/unit.md, "The emulator").
 const Clock = struct {
     /// How many readings there have been, the last, and when the last was asked for.
     count: u32 = 0,
@@ -1252,17 +1252,17 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // still, before the kernel had started its first program
     const ours_ran = std.mem.indexOf(u8, console, args.first_program) != null;
     if (outcome == .limit or outcome == .no_end) facts.timed_out = true;
-    switch (outcome) {
-        .no_monitor => {
-            facts.fell_over = "its monitor could not be asked";
-            return fell_over_status;
-        },
-        .gone, .limit, .no_end => if (!ours_ran) {
-            facts.fell_over = if (outcome == .gone) "it ended before its first program was started" else "its first program was not started in time";
+    if (!ours_ran) switch (outcome) {
+        .no_monitor, .gone, .limit, .no_end => {
+            facts.fell_over = switch (outcome) {
+                .no_monitor => "its monitor could not be asked",
+                .gone => "it ended before its first program was started",
+                else => "its first program was not started in time",
+            };
             return fell_over_status;
         },
         else => {},
-    }
+    };
     // a test cannot go on past a step but by its acknowledgement: one given up, or still
     // waited for, is a test that did not end as it was to
     if (step) |s| {

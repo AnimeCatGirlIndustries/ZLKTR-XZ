@@ -14,8 +14,8 @@
 //! The emulator's machine stands still for tens of milliseconds, more on a loaded host,
 //! and then the card underruns or its driver suspends the stream. So no case says that
 //! neither happened, and none waits for a time but a take's beginning: each waits for the
-//! runner to have acted (`far.caughtUp`, `far.replied`) and for what the deck says of itself, and a take is judged over a run of blocks the deck's own counts
-//! say no stall fell in.
+//! runner to have acted (`far.caughtUp`, `far.replied`) and for what the deck says of itself,
+//! and a take is judged over a run of blocks the deck's own counts say no stall fell in.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
