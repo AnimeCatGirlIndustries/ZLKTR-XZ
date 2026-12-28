@@ -231,6 +231,7 @@ test "the root lists device; a name it does not hold is refused, nothing is writ
     const listed = try rig.send(8, .{ .tread = .{ .fid = 2, .offset = 0, .count = 4096 } });
     const entry = try ninep.codec.decodeStat(listed.rread.data);
     try testing.expectEqualStrings("device", entry.stat.name);
+    const listed_bytes = entry.stat.length; // the next reply is written over this one
     try testing.expectEqual(listed.rread.data.len, entry.len);
     const past = try rig.send(9, .{ .tread = .{ .fid = 2, .offset = entry.len, .count = 4096 } });
     try testing.expectEqual(@as(usize, 0), past.rread.data.len);
@@ -238,6 +239,23 @@ test "the root lists device; a name it does not hold is refused, nothing is writ
     const missing = try rig.send(10, .{ .twalk = try .init(1, 3, &.{"lib"}) });
     try testing.expect(missing == .rerror);
     _ = try rig.send(11, .{ .twalk = try .init(1, 4, &.{"device"}) });
+
+    // each one's stat; device's length, there and in the root's entry, is what a read of it gives
+    const root = (try rig.send(13, .{ .tstat = .{ .fid = 1 } })).rstat.stat;
+    try testing.expectEqualStrings("/", root.name);
+    try testing.expectEqual(ninep.tree.qid(.root), root.qid);
+    try testing.expectEqual(@as(u64, 0), root.length);
+    const device = (try rig.send(14, .{ .tstat = .{ .fid = 4 } })).rstat.stat;
+    try testing.expectEqualStrings("device", device.name);
+    try testing.expectEqual(ninep.tree.qid(.device), device.qid);
+    const device_bytes = device.length;
+    _ = try rig.send(15, .{ .twalk = try .init(1, 5, &.{"device"}) });
+    _ = try rig.send(16, .{ .topen = .{ .fid = 5, .mode = p.open_mode.read } });
+    const record = (try rig.send(17, .{ .tread = .{ .fid = 5, .offset = 0, .count = 4096 } })).rread.data.len;
+    try testing.expect(record != 0);
+    try testing.expectEqual(@as(u64, record), device_bytes);
+    try testing.expectEqual(@as(u64, record), listed_bytes);
+
     const writing = try rig.send(12, .{ .topen = .{ .fid = 4, .mode = p.open_mode.write } });
     try testing.expect(writing == .rerror);
 }

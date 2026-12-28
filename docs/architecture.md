@@ -52,7 +52,7 @@ it today:
 | `deck` | a deck's model: its state, what it is sent, an event applied, a block's step and what the block leaves of the deck | `engine/deck.zig`, `engine/command.zig`, `jog/reply.zig` |
 | `audio` | the formats: a file's header, where its audio lies, its embedded picture; a WAV's or an AIFF's frames unpacked, a FLAC frame decoded; a file's frames from a window of its bytes (`audio.decoding`); the waveforms | `disk/Loader.zig`, `disk/root.zig` |
 | `zlktr_mp3` (a module of its own: it links minimp3) | an MP3's frames decoded | `disk.Decoding` (core's `audio.decoding`) |
-| `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig` |
+| `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs, the tree's fixed places | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig`, `disk/Loader.zig`, `disk/browser.zig` |
 | `discovery`, `mdns` | finding devices on the local network | `threads/Net.zig`, `net/multicast.zig` |
 | `listing` | the form of a directory's entries, the same from a drive and a peer | `files/dir.zig`, `disk/browser.zig`, `disk/Loader.zig` |
 | `settings`, `config_file` | the settings table and the codec of `deck.conf` | `disk/preferences.zig` |

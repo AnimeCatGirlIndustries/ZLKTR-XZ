@@ -124,7 +124,7 @@ What is refused:
 | A second `Tauth` on one connection | `busy` |
 | An attach that names a library (`aname` not empty) | `no_such_library` |
 | A walk to a name `/` does not hold; a walk from `device` | `no_such_file`; `not_a_directory` |
-| An open for anything but reading; a create, write, remove or wstat | `read_only` |
+| An open for anything but reading or executing alone; a create, write, remove or wstat | `read_only` |
 
 ## Pairing
 
@@ -249,7 +249,7 @@ holder, another deck playing its stick, is further off (Open).
 
 | Part | The disk thread |
 |---|---|
-| It is asked `played` with a deck and its load's number | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: makes the play (8 random bytes for its uid) and keeps it, with what the lane kept at the load: the device's uid, the library and the path under its `audio/` as core reads them (`ninep.tree.parseAudio`: a library named otherwise than as a uid is written has no plays), and the file's qid version as its open gave it. A stick's file makes nothing: the deck writes no library to a drive. A play whose line core's grammar would refuse (a name beginning with a dot) is not kept, and the log says so |
+| It is asked `played` with a deck and its load's number | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: makes the play (8 random bytes for its uid) and keeps it, with what the lane kept at the load: the device's uid, the library and the path under its `audio/` as core reads them (`ninep.tree.parseAudio`: a play from a library named otherwise than as a uid is written makes nothing, and the log says nothing of it), and the file's qid version as its open gave it. A stick's file makes nothing: the deck writes no library to a drive. A play whose line core's grammar would refuse (a name beginning with a dot) is not kept, and the log says so |
 | The list (`net/plays.zig`) | `net.plays` entries, oldest first, in memory only. Full, the oldest gives way and the log counts it. A restart of the program loses them |
 | The ask | when the device reached is a play's holder, its oldest play is asked, one at a time: `ctl` opened for writing, the line `played <library> <play> file <version> <path>`, made by Core's writer (`ctl.writePlayed`: uids in lower case, and no line for a play its reader would refuse, which is then not kept), written at offset 0 in one message, the file closed. Three ops on the peer's volume, each with the navigator's deadline (`load.read_within_ms`), asked after the loader's and the navigator's ops of the same turn |
 | The holder took the whole line | the play is forgotten: it is counted there |
