@@ -7,75 +7,32 @@ const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 const bench = @import("bench.zig");
+const tracks = @import("tracks.zig");
+const lanes = @import("lanes.zig");
 
 const linux = std.os.linux;
 const testing = std.testing;
 const Disk = deck.threads.Disk;
 const lane = deck.disk.lane;
 const Arena = deck.arena.Deck;
-/// A lane's state as these cases look for it: the track it holds, when it holds one a deck
-/// can play; else the load asked; else empty.
-const Said = enum { empty, loading, ready, gone, refused };
-
-fn stateOf(said: lane.Said) Said {
-    return switch (said.held) {
-        .ready => .ready,
-        .gone => .gone,
-        .none => switch (said.asked) {
-            .loading => .loading,
-            .refused => .refused,
-            .none => .empty,
-        },
-    };
-}
-
-/// How long a load may take to come to a state.
-const within_ns = 15 * std.time.ns_per_s;
-
-/// What a lane says, one attempt as any reader makes; null when the read met a write.
-fn saidOf(shared: *Disk.Shared, l: u8) ?lane.Said {
-    var said: lane.Said = undefined;
-    return if (shared.lane[l].read(&said) != null) said else null;
-}
-
-/// Whether a lane says this of this request: `ready` and `gone` of the track it holds,
-/// `loading` and `refused` of the load asked, `empty` holding and asking nothing.
-fn says(said: lane.Said, want: Said, request: ?u32) bool {
-    return switch (want) {
-        .empty => said.held == .none and said.asked == .none,
-        .loading => said.asked == .loading and said.asked.loading.request == request,
-        .ready => said.held == .ready and said.held.ready.request == request,
-        .gone => said.held == .gone and said.held.gone.request == request,
-        .refused => said.asked == .refused and said.asked.refused.request == request,
-    };
-}
-
-/// Wait until a lane says this, of this request: what it said of the request before is not
-/// an answer.
-fn awaitLane(shared: *Disk.Shared, l: u8, want: Said, request: ?u32) !lane.Said {
-    const until = os.sys.monotonicNs() + within_ns;
-    var last: ?lane.Said = null;
-    while (os.sys.monotonicNs() < until) {
-        if (saidOf(shared, l)) |said| {
-            if (says(said, want, request)) return said;
-            last = said;
-        }
-        far.sleepMs(5);
-    }
-    if (last) |said| std.debug.print("lane {d}: wanted {t} of request {?d}, last held {t} and asked {t}\n", .{ l, want, request, said.held, said.asked }) else std.debug.print("lane {d}: wanted {t} of request {?d}, nothing said\n", .{ l, want, request });
-    return error.TestUnexpectedResult;
-}
+const Said = lanes.Said;
+const stateOf = lanes.stateOf;
+const saidOf = lanes.saidOf;
+const awaitLane = lanes.awaitLane;
+const awaitOverview = lanes.awaitOverview;
+const awaitMarks = lanes.awaitMarks;
+const within_ns = lanes.within_ns;
+const sampleOf = tracks.sampleOf;
+const makeWav = tracks.makeWav;
+const makeAiff = tracks.makeAiff;
+const makeFlac = tracks.makeFlac;
+const makeMp3 = tracks.makeMp3;
+const makeMpeg2 = tracks.makeMpeg2;
 
 /// Ask the disk thread, as the controls thread will: a request pushed, then its wake.
 fn ask(shared: *Disk.Shared, request: deck.disk.Request) !void {
     try testing.expect(shared.requests.push(&request));
     os.sys.signal(shared.wake);
-}
-
-/// The left channel's sample of frame `i` of the test's tone, and the right's its
-/// negative: a saw that says where it is, never full scale.
-fn sampleOf(i: usize) i16 {
-    return @intCast(@as(i32, @intCast(i % 20_000)) - 10_000);
 }
 
 /// Whether every frame of a track's page is resident.
@@ -124,29 +81,6 @@ fn expectRows(view: *const Rows.View, track_rows: u32) !void {
         const level: u8 = @intFromFloat(@min(255.0, peak * 256.0));
         try testing.expectEqual(level, view.columns[i].peak);
     }
-}
-
-/// A 16-bit stereo WAV at `rate` whose frame i is (sampleOf(i), -sampleOf(i)): its header
-/// made a field at a time, then its frames.
-fn makeWav(buf: []u8, rate: u32, frames: u32) []const u8 {
-    @memcpy(buf[0..4], "RIFF");
-    std.mem.writeInt(u32, buf[4..8], 36 + frames * 4, .little);
-    @memcpy(buf[8..16], "WAVEfmt ");
-    std.mem.writeInt(u32, buf[16..20], 16, .little);
-    // integer PCM, two channels
-    std.mem.writeInt(u16, buf[20..22], 1, .little);
-    std.mem.writeInt(u16, buf[22..24], 2, .little);
-    std.mem.writeInt(u32, buf[24..28], rate, .little);
-    std.mem.writeInt(u32, buf[28..32], rate * 4, .little);
-    std.mem.writeInt(u16, buf[32..34], 4, .little);
-    std.mem.writeInt(u16, buf[34..36], 16, .little);
-    @memcpy(buf[36..40], "data");
-    std.mem.writeInt(u32, buf[40..44], frames * 4, .little);
-    for (0..frames) |i| {
-        std.mem.writeInt(i16, buf[44 + i * 4 ..][0..2], sampleOf(i), .little);
-        std.mem.writeInt(i16, buf[46 + i * 4 ..][0..2], -sampleOf(i), .little);
-    }
-    return buf[0 .. 44 + frames * 4];
 }
 
 /// Three seconds at the arena's rate: 33 pages, more than a track is ready on.
@@ -570,31 +504,6 @@ test "a file bigger than the load window is read through it: every page of its t
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
-/// A 16-bit stereo AIFF at `rate` whose frame i is (sampleOf(i), -sampleOf(i)), big endian:
-/// its header a field at a time (the rate as an 80-bit extended number), then its frames.
-fn makeAiff(buf: []u8, rate: u32, frames: u32) []const u8 {
-    @memcpy(buf[0..4], "FORM");
-    std.mem.writeInt(u32, buf[4..8], 4 + 26 + 16 + frames * 4, .big);
-    @memcpy(buf[8..12], "AIFF");
-    @memcpy(buf[12..16], "COMM");
-    std.mem.writeInt(u32, buf[16..20], 18, .big);
-    std.mem.writeInt(u16, buf[20..22], 2, .big);
-    std.mem.writeInt(u32, buf[22..26], frames, .big);
-    std.mem.writeInt(u16, buf[26..28], 16, .big);
-    const top: u6 = @intCast(31 - @clz(rate));
-    std.mem.writeInt(u16, buf[28..30], @as(u16, 16383) + top, .big);
-    std.mem.writeInt(u64, buf[30..38], @as(u64, rate) << (63 - top), .big);
-    @memcpy(buf[38..42], "SSND");
-    std.mem.writeInt(u32, buf[42..46], 8 + frames * 4, .big);
-    std.mem.writeInt(u32, buf[46..50], 0, .big);
-    std.mem.writeInt(u32, buf[50..54], 0, .big);
-    for (0..frames) |i| {
-        std.mem.writeInt(i16, buf[54 + i * 4 ..][0..2], sampleOf(i), .big);
-        std.mem.writeInt(i16, buf[56 + i * 4 ..][0..2], -sampleOf(i), .big);
-    }
-    return buf[0 .. 54 + frames * 4];
-}
-
 test "an AIFF on the stick is loaded as a WAV is: its big-endian frames are the arena's, at their places, and its track whole" {
     var running: bench.Running = undefined;
     try running.begin();
@@ -626,79 +535,6 @@ test "an AIFF on the stick is loaded as a WAV is: its big-endian frames are the 
     try bench.takeFile(path);
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
-}
-
-/// A 16-bit stereo FLAC at 44,100 Hz whose frame i is (sampleOf(i), -sampleOf(i)): the
-/// "fLaC" mark and its stream's facts, then, when `padding` is not 0, a padding block of
-/// that many bytes as the last before the audio; then frames of 4,000 samples each channel
-/// written as they are (FLAC's verbatim subframes), each frame with its header's check and
-/// its own. 4,000 and not the page's 4,096, so a page's frames lie across two of the file's
-/// and what was decoded past one page is kept for the next. Written here so the case is
-/// about the loader's way through a compressed file, not about an encoder; the decoder's
-/// reading of the reference encoder's output is `codec-encoded`'s.
-fn makeFlac(buf: []u8, frames: u32, padding: u24) []const u8 {
-    const block = 4000;
-    @memcpy(buf[0..4], "fLaC");
-    // the stream's facts, 34 bytes: the last metadata block unless padding follows
-    buf[4] = if (padding == 0) 0x80 else 0x00;
-    std.mem.writeInt(u24, buf[5..8], 34, .big);
-    std.mem.writeInt(u16, buf[8..10], block, .big);
-    std.mem.writeInt(u16, buf[10..12], block, .big);
-    std.mem.writeInt(u24, buf[12..15], 0, .big);
-    std.mem.writeInt(u24, buf[15..18], 0, .big);
-    // the rate (20 bits), the channels less one (3), the bits less one (5), the frames (36)
-    std.mem.writeInt(u64, buf[18..26], (@as(u64, 44_100) << 44) | (@as(u64, 1) << 41) | (@as(u64, 15) << 36) | frames, .big);
-    @memset(buf[26..42], 0);
-    var at: usize = 42;
-    if (padding != 0) {
-        // the last metadata block: padding (1), its bytes all 0
-        buf[at] = 0x81;
-        std.mem.writeInt(u24, buf[at + 1 ..][0..3], padding, .big);
-        @memset(buf[at + 4 ..][0..padding], 0);
-        at += 4 + @as(usize, padding);
-    }
-    var first: u32 = 0;
-    var number: u32 = 0;
-    while (first < frames) : ({
-        first += block;
-        number += 1;
-    }) {
-        const n = @min(block, frames - first);
-        const start = at;
-        // the sync code and a fixed block size; the size given at the header's end (7), the
-        // rate the stream's (0); independent channels (1), 16 bits (4)
-        buf[at] = 0xFF;
-        buf[at + 1] = 0xF8;
-        buf[at + 2] = 0x70;
-        buf[at + 3] = 0x18;
-        at += 4;
-        // the frame's number, as UTF-8 writes a character
-        if (number < 0x80) {
-            buf[at] = @intCast(number);
-            at += 1;
-        } else {
-            buf[at] = @intCast(0xC0 | (number >> 6));
-            buf[at + 1] = @intCast(0x80 | (number & 0x3F));
-            at += 2;
-        }
-        std.mem.writeInt(u16, buf[at..][0..2], @intCast(n - 1), .big);
-        at += 2;
-        buf[at] = bench.crc8(buf[start..at]);
-        at += 1;
-        for (0..2) |ch| {
-            // a verbatim subframe, no wasted bits
-            buf[at] = 0x02;
-            at += 1;
-            for (0..n) |i| {
-                const s = sampleOf(first + i);
-                std.mem.writeInt(i16, buf[at..][0..2], if (ch == 0) s else -s, .big);
-                at += 2;
-            }
-        }
-        std.mem.writeInt(u16, buf[at..][0..2], bench.crc16(buf[start..at]), .big);
-        at += 2;
-    }
-    return buf[0..at];
 }
 
 test "a FLAC on the stick, bigger than the load window, is decoded as it is read: every page of its track is the file's, at its place" {
@@ -733,52 +569,6 @@ test "a FLAC on the stick, bigger than the load window, is decoded as it is read
     try bench.takeFile(path);
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
-}
-
-/// An MP3 of `count` silent frames (MPEG-1 Layer III, 44,100 Hz, 128 kbit/s, stereo, 417
-/// bytes each: side information and data all zero) after the encoder's frame, whose Info
-/// tag says how many follow and whose LAME tag the delay and padding given. Written here, as
-/// the FLAC is: an MP3 that is not silence needs an encoder, and the decoding of the
-/// reference encoder's is `codec-encoded`'s; this case is the loader's way through one.
-fn makeMp3(buf: []u8, count: u32, delay: u12, padding: u12) []const u8 {
-    const frame_bytes = 417;
-    for (0..count + 1) |f| {
-        const frame = buf[f * frame_bytes ..][0..frame_bytes];
-        @memset(frame, 0);
-        frame[0..4].* = .{ 0xFF, 0xFB, 0x90, 0x00 };
-    }
-    // the encoder's frame: after its header (4) and side information (32), "Info", the flag
-    // that the frames' count follows, the count; then the LAME tag, 21 bytes into which are
-    // the delay and the padding in twelve bits each
-    @memcpy(buf[36..40], "Info");
-    std.mem.writeInt(u32, buf[40..44], 1, .big);
-    std.mem.writeInt(u32, buf[44..48], count, .big);
-    @memcpy(buf[48..57], "LAME3.100");
-    buf[48 + 21] = @intCast(delay >> 4);
-    buf[48 + 22] = @intCast((@as(u16, delay) & 0x0F) << 4 | padding >> 8);
-    buf[48 + 23] = @intCast(padding & 0xFF);
-    return buf[0 .. (count + 1) * frame_bytes];
-}
-
-/// An MP3 of MPEG-2 at 22,050 Hz and 64 kbit/s, two channels, `count` silent frames after
-/// the encoder's tag frame, as `makeMp3`: 576 samples a frame, 208 bytes, 17 of side
-/// information.
-fn makeMpeg2(buf: []u8, count: u32, delay: u12, padding: u12) []const u8 {
-    const frame_bytes = 208;
-    for (0..count + 1) |f| {
-        const frame = buf[f * frame_bytes ..][0..frame_bytes];
-        @memset(frame, 0);
-        frame[0..4].* = .{ 0xFF, 0xF3, 0x80, 0x00 };
-    }
-    const tag = 4 + 17;
-    @memcpy(buf[tag..][0..4], "Info");
-    std.mem.writeInt(u32, buf[tag + 4 ..][0..4], 1, .big);
-    std.mem.writeInt(u32, buf[tag + 8 ..][0..4], count, .big);
-    @memcpy(buf[tag + 12 ..][0..9], "LAME3.100");
-    buf[tag + 12 + 21] = @intCast(delay >> 4);
-    buf[tag + 12 + 22] = @intCast((@as(u16, delay) & 0x0F) << 4 | padding >> 8);
-    buf[tag + 12 + 23] = @intCast(padding & 0xFF);
-    return buf[0 .. (count + 1) * frame_bytes];
 }
 
 test "an MP3 on the stick is decoded as it is read: its length is what its tags say less the encoder's delay and padding, and every page of it is made; one of MPEG-2 at 22,050 Hz is converted" {
@@ -838,33 +628,6 @@ fn expectToneThenSilence(arena: *Arena, of: deck.arena.Loaded, track_frames: u32
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, of, first, heard[0..1]));
         const want: f32 = if (first < file_frames) @as(f32, @floatFromInt(@as(i32, sampleOf(first)) * 256)) * deck.arena.sample.scale else 0;
         try testing.expectEqual(want, heard[0][0]);
-    }
-}
-
-/// How long a lane's overview may go without a column filling while it is made: a load goes
-/// on while its columns keep filling, however slow the machine, and is stuck when none has
-/// for this long.
-const still_ns = within_ns;
-
-/// Wait until every column of a lane's overview is finished, of the load `of` when it is
-/// given, for as long as its columns keep filling: an error, said with where it stopped, when
-/// none has filled for `still_ns` short of the end. The overview last read.
-fn awaitOverview(shared: *Disk.Shared, l: u8, of: ?deck.arena.Loaded) !deck.waveform.Overview {
-    var overview: deck.waveform.Overview = .{};
-    var filled: u16 = 0;
-    var moved = os.sys.monotonicNs();
-    while (true) : (far.sleepMs(5)) {
-        if (shared.overview[l].read(&overview) != null and (of == null or std.meta.eql(overview.of, of))) {
-            if (overview.filled == deck.waveform.overview.columns) return overview;
-            if (overview.filled != filled) {
-                filled = overview.filled;
-                moved = os.sys.monotonicNs();
-            }
-        }
-        if (os.sys.monotonicNs() - moved > still_ns) {
-            std.debug.print("lane {d}: the overview stopped at {d} of {d} columns\n", .{ l, filled, deck.waveform.overview.columns });
-            return error.TestUnexpectedResult;
-        }
     }
 }
 
@@ -1086,16 +849,6 @@ var marks_bytes: [1024]u8 = undefined;
 var markers_bytes: [128]u8 = undefined;
 var grid_bytes: [32]u8 = undefined;
 var tag_bytes: [1024]u8 = undefined;
-var marks_seen: lane.Marks = .{};
-
-/// The marks the loader published of the load `of`.
-fn awaitMarks(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded) !*const deck.core.model.marks.Marks {
-    const until = os.sys.monotonicNs() + within_ns;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
-        if (shared.marks[l].read(&marks_seen) != null and std.meta.eql(marks_seen.of, @as(?deck.arena.Loaded, of))) return &marks_seen.marks;
-    }
-    return error.TestUnexpectedResult;
-}
 
 test "a track's marks at a load: Serato's hot cue, loop and grid read from the tag after a WAV's audio, in the arena's frames; from an MP3's tag at its start, with the tag's tempo; from a FLAC's comments; a file with no tag has none" {
     var running: bench.Running = undefined;
