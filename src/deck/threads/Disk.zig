@@ -166,12 +166,8 @@ roots: [sockets]?i32 = @splat(null),
 closing: [sockets]bool = @splat(false),
 /// What is to be asked of the helper when it has room.
 owed: [sockets]?Mounter.Request = @splat(null),
-/// Asked of the helper and not yet answered, a socket each; and the sweep.
+/// Asked of the helper and not yet answered, a socket each.
 asked: [sockets]bool = @splat(false),
-swept: bool = false,
-/// Device events for a block device with a name the kernel does not give: passed over,
-/// and counted.
-passed_over: u32 = 0,
 /// Device events were lost and the sockets are still to be looked at afresh: set at the
 /// loss, and kept while the devices there cannot be listed whole.
 look_owed: bool = false,
@@ -734,10 +730,10 @@ fn heard(self: *Disk, all: *Files, fd: i32) !void {
         };
         if (!std.mem.eql(u8, event.subsystem, "block")) continue;
         const socket = board.usb.socketOf(event.devpath) orelse continue;
-        const device = (volume.Name.of(event.devname) orelse {
-            self.passed_over += 1;
+        const device = volume.Name.of(event.devname) orelse {
+            nameless(socket);
             continue;
-        });
+        };
         const happened: volume.Event = switch (event.action) {
             // a card put into a reader that was already in is a device to ask, as one added
             .add, .change => .{ .added = device.at(plugOf(socket)) },
@@ -807,7 +803,7 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
         const socket = board.usb.socketOf(device.devpath) orelse continue;
         const s = @backingInt(socket);
         const block = (volume.Name.of(device.name) orelse {
-            self.passed_over += 1;
+            nameless(socket);
             continue;
         }).at(plugs[s]);
         // one the drive knows of was asked for by name
@@ -844,6 +840,11 @@ fn lookAfresh(self: *Disk, all: *Files) !void {
     }
 }
 
+/// A block device whose name is empty or longer than the kernel gives any.
+fn nameless(socket: Socket) void {
+    log.warn("USB {d}: a block device with a name the kernel does not give is passed over", .{socket.label()});
+}
+
 /// Carry out what a socket's drive says, and say what the drive now is.
 fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !void {
     const s = @backingInt(socket);
@@ -865,6 +866,7 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
             self.closeRoot(socket);
             self.owed[s] = .{ .unmount = .{ .socket = socket, .gone = asked.gone } };
         },
+        .overlook => |device| log.warn("USB {d}: {s} is not looked at: {d} others there wait already", .{ socket.label(), device.slice(), volume.Drive.waiting_most }),
     };
     const state = &self.drives[s].state;
     self.say(socket);
@@ -900,7 +902,6 @@ fn closeRoot(self: *Disk, socket: Socket) void {
 fn answered(self: *Disk, all: *Files, answer: Mounter.Answer) !void {
     switch (answer) {
         .swept => |swept| {
-            self.swept = true;
             if (swept.refused != 0) log.err("{d} left mounted by a program before would not unmount", .{swept.refused});
         },
         .mounted => |mounted| {

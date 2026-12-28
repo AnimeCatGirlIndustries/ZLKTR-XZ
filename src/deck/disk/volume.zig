@@ -138,6 +138,8 @@ pub const Effect = union(enum) {
     /// Unmount it (`unmounted`). `gone`: its stick has been pulled, so it may be detached if
     /// it will not unmount.
     unmount: struct { gone: bool },
+    /// It came with no room to wait: it is never looked at, and somebody is to be told.
+    overlook: Name,
 };
 
 /// What one event leaves to be done: at most two things, in order.
@@ -164,8 +166,6 @@ pub const Drive = struct {
     state: State = .absent,
     waiting: [waiting_most]Name = undefined,
     waiting_len: u8 = 0,
-    /// Devices that appeared with no room to wait: never looked at. A defect if not 0.
-    overlooked: u32 = 0,
 
     pub fn on(self: *Drive, event: Event) Effects {
         var effects: Effects = .{};
@@ -193,16 +193,16 @@ pub const Drive = struct {
         switch (self.state) {
             // a stick that would not unmount is tried again before its socket is used
             .stuck => |held| {
-                self.wait(name);
+                self.wait(name, effects);
                 self.state = .{ .leaving = .{ .name = held, .why = .pulled, .unmounting = true } };
                 effects.add(.{ .unmount = .{ .gone = true } });
             },
             // pulled while its mount was being made: what appears now is the next stick's,
             // and waits until the mount is known and undone
-            .mounting => |held| if (held.then_leave == .pulled) self.wait(name),
+            .mounting => |held| if (held.then_leave == .pulled) self.wait(name, effects),
             // the first that holds exFAT is the drive: what appears beside it is not looked at
             .present, .ejected => {},
-            .absent, .refused, .checking, .leaving => self.wait(name),
+            .absent, .refused, .checking, .leaving => self.wait(name, effects),
         }
     }
 
@@ -404,16 +404,13 @@ pub const Drive = struct {
         return false;
     }
 
-    fn wait(self: *Drive, name: Name) void {
+    fn wait(self: *Drive, name: Name, effects: *Effects) void {
         for (self.waiting[0..self.waiting_len]) |*have| if (have.eql(name)) {
             // said again: it is of the plugging last said
             have.* = name;
             return;
         };
-        if (self.waiting_len == waiting_most) {
-            self.overlooked += 1;
-            return;
-        }
+        if (self.waiting_len == waiting_most) return effects.add(.{ .overlook = name });
         self.waiting[self.waiting_len] = name;
         self.waiting_len += 1;
     }
@@ -451,6 +448,7 @@ fn expectEffects(expected: []const Effect, got: Effects) !void {
         switch (want) {
             .check => |name| try testing.expectEqualStrings(name.slice(), have.check.slice()),
             .mount => |name| try testing.expectEqualStrings(name.slice(), have.mount.slice()),
+            .overlook => |name| try testing.expectEqualStrings(name.slice(), have.overlook.slice()),
             .attach, .detach, .unmount => {},
         }
     }
@@ -481,7 +479,6 @@ test "a block device's name is the kernel's, and nothing longer" {
 test "a stick plugged: its disk holds a table and is passed over, its partition holds exFAT and is mounted" {
     const d = try presentDrive();
     try testing.expectEqualStrings("sda1", d.state.present.slice());
-    try testing.expectEqual(@as(u32, 0), d.overlooked);
 }
 
 test "a stick with no table: the disk itself holds exFAT and is the drive" {
@@ -655,16 +652,14 @@ test "a drive that will not unmount keeps its mount point; the next stick has it
     try testing.expectEqualStrings("sdb1", d.state.checking.slice());
 }
 
-test "more devices than can wait are counted, never taken for nothing" {
+test "a device that comes with no room to wait is said to be overlooked, once each time it comes" {
     var d: Drive = .{};
     _ = d.on(.{ .added = sda });
-    for ([_][]const u8{ "sda1", "sda2", "sda3", "sda4" }) |text| _ = d.on(.{ .added = Name.of(text).? });
-    try testing.expectEqual(@as(u32, 0), d.overlooked);
+    for ([_][]const u8{ "sda1", "sda2", "sda3", "sda4" }) |text| try expectEffects(&.{}, d.on(.{ .added = Name.of(text).? }));
     // the same name twice waits once
-    _ = d.on(.{ .added = sda1 });
-    try testing.expectEqual(@as(u32, 0), d.overlooked);
-    _ = d.on(.{ .added = Name.of("sda5").? });
-    try testing.expectEqual(@as(u32, 1), d.overlooked);
+    try expectEffects(&.{}, d.on(.{ .added = sda1 }));
+    const sda5 = Name.of("sda5").?;
+    try expectEffects(&.{.{ .overlook = sda5 }}, d.on(.{ .added = sda5 }));
 }
 
 fn expectEvents(want: []const Event, have: []const Event) !void {
@@ -731,7 +726,7 @@ test "events lost: a stick that would not unmount and is still in is not taken f
     try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(told[1]));
 }
 
-test "events lost: as many devices as a look is given are all told, and those with no room to wait are counted" {
+test "events lost: as many devices as a look is given are all told, and those with no room to wait are each said" {
     var d: Drive = .{};
     var there: [Drive.there_most]Name = undefined;
     var text: [8]u8 = undefined;
@@ -739,9 +734,10 @@ test "events lost: as many devices as a look is given are all told, and those wi
     var events: Drive.Afresh = undefined;
     const told = d.afresh(&there, &events);
     try testing.expectEqual(@as(usize, Drive.there_most), told.len);
-    for (told) |event| _ = d.on(event);
     // one in hand, four waiting
-    try testing.expectEqual(@as(u32, Drive.there_most - Drive.known_most), d.overlooked);
+    try expectEffects(&.{.{ .check = there[0] }}, d.on(told[0]));
+    for (told[1..Drive.known_most]) |event| try expectEffects(&.{}, d.on(event));
+    for (told[Drive.known_most..], there[Drive.known_most..]) |event, name| try expectEffects(&.{.{ .overlook = name }}, d.on(event));
 }
 
 test "events lost: a mounted stick pulled unseen and another plugged is let go, and the other waits its turn" {
