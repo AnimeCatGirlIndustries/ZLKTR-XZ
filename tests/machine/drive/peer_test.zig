@@ -373,6 +373,105 @@ const Silent = struct {
     }
 };
 
+/// The desktop's server on `listener` from now, and the deck reaching it at its next try.
+fn expectReachedNext(running: *bench.Running, listener: i32) !void {
+    far_end = farEnd(listener);
+    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
+    defer {
+        _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
+        _ = linux.shutdown(listener, linux.SHUT.RDWR);
+        thread.join();
+    }
+    _ = try awaitPeer(&running.shared, .present, (deck.config.net.reconnect_ms + 5_000) * std.time.ns_per_ms);
+}
+
+/// The peer is reached for no longer than its connect and opening may take, and no less.
+fn expectGivenUp(running: *bench.Running) !void {
+    const open_ns = deck.config.net.open_within_ms * std.time.ns_per_ms;
+    _ = try awaitPeer(&running.shared, .reaching, 5 * std.time.ns_per_s);
+    const began = os.sys.monotonicNs();
+    _ = try awaitPeer(&running.shared, .none, open_ns + 3 * std.time.ns_per_s);
+    const took = os.sys.monotonicNs() - began;
+    std.debug.print("given up {d} ms after it was seen being reached\n", .{took / std.time.ns_per_ms});
+    // seen a moment after it began
+    try testing.expect(took > open_ns - std.time.ns_per_s);
+}
+
+test "a desktop that accepts and says nothing is given up at the opening's deadline, and reached at the next try once it answers" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const listener = try bindPeer();
+    defer os.sys.close(listener);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
+    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
+    const announced_peer: Peer = desktop.found;
+    try testing.expect(peers.publish(&.{announced_peer}));
+    var running: bench.Running = undefined;
+    {
+        var silent: Silent = .{ .listener = listener };
+        const thread = try std.Thread.spawn(.{}, Silent.run, .{&silent});
+        var joined = false;
+        defer if (!joined) {
+            silent.let_go.store(true, .release);
+            _ = linux.shutdown(listener, linux.SHUT.RDWR);
+            thread.join();
+        };
+        try running.beginWith(.{ .peers = &peers, .ours = ours });
+        errdefer running.end();
+        try expectGivenUp(&running);
+        try testing.expect(silent.connection.load(.acquire) != -1);
+        silent.let_go.store(true, .release);
+        thread.join();
+        joined = true;
+    }
+    defer running.end();
+    try expectReachedNext(&running, listener);
+}
+
+test "a desktop whose connect is not answered is given up at the same deadline, and reached at the next try once it is" {
+    const brought = try loopbackUp();
+    defer if (brought) loopbackDown();
+    const listener = try bindPeer();
+    defer os.sys.close(listener);
+    const fillers = try fillBacklog(listener);
+    var filled = true;
+    defer if (filled) for (fillers) |f| os.sys.close(f);
+    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
+    const announced_peer: Peer = desktop.found;
+    try testing.expect(peers.publish(&.{announced_peer}));
+    var running: bench.Running = undefined;
+    try running.beginWith(.{ .peers = &peers, .ours = ours });
+    defer running.end();
+    try expectGivenUp(&running);
+    // the case's own connections taken away: the deck's next is the only one that waits
+    for (fillers) |f| os.sys.close(f);
+    filled = false;
+    var wait: [1]linux.pollfd = .{.{ .fd = listener, .events = linux.POLL.IN, .revents = 0 }};
+    while (linux.poll(&wait, 1, 100) == 1) {
+        const rc = linux.accept4(listener, null, null, linux.SOCK.CLOEXEC);
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+        os.sys.close(@intCast(rc));
+    }
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
+    try expectReachedNext(&running, listener);
+}
+
+/// `listener` with a backlog of one, filled by the case's own connections and never
+/// accepted: another's connect is not answered. The connections, the caller's to close.
+fn fillBacklog(listener: i32) ![3]i32 {
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 0)));
+    var fillers: [3]i32 = undefined;
+    for (&fillers) |*f| {
+        const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+        f.* = @intCast(rc);
+        const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7F00_0001) };
+        _ = linux.connect(f.*, @ptrCast(&address), @sizeOf(linux.sockaddr.in));
+    }
+    far.sleepMs(200);
+    return fillers;
+}
+
 test "a stop while a desktop that accepted says nothing lets the drives and the peer go at once, not at the stop's limit" {
     const brought = try loopbackUp();
     defer if (brought) loopbackDown();
@@ -409,19 +508,8 @@ test "a stop while the desktop's connect is not answered gives the connect up at
     defer if (brought) loopbackDown();
     const listener = try bindPeer();
     defer os.sys.close(listener);
-    // a backlog of one, filled by the case's own connections and never accepted: the
-    // deck's connect is not answered
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 0)));
-    var fillers: [3]i32 = undefined;
-    for (&fillers) |*f| {
-        const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
-        try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
-        f.* = @intCast(rc);
-        const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7F00_0001) };
-        _ = linux.connect(f.*, @ptrCast(&address), @sizeOf(linux.sockaddr.in));
-    }
+    const fillers = try fillBacklog(listener);
     defer for (fillers) |f| os.sys.close(f);
-    far.sleepMs(200);
     var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
     const announced_peer: Peer = desktop.found;
     try testing.expect(peers.publish(&.{announced_peer}));

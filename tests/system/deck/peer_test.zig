@@ -438,6 +438,30 @@ test "a session that ends with a flush still awaited takes the flush with it: th
     try testing.expectEqual(@as(?u64, null), bench.all.soonest());
 }
 
+test "a session let go before it has sent or received anything: its end is told and nothing is in hand, with no completion, and the next session on the same files opens" {
+    var pair: [2]i32 = undefined;
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair)));
+    var bench: Bench = undefined;
+    try bench.begin(null);
+    defer bench.end();
+    // the bench has asked nothing of its ring yet
+    const first = bench.ours_fd;
+    _ = try bench.all.detach(volume);
+    try testing.expect(bench.all.take().?.told == .ended);
+    try testing.expectEqual(@as(?Files.Taken, null), bench.all.take());
+    try testing.expect(bench.all.quiet(volume));
+    try bench.all.pump();
+    try testing.expectEqual(@as(u32, 0), bench.io.sq_ready());
+    os.sys.close(first);
+    bench.thread.join();
+
+    far_end = .{ .fd = pair[1] };
+    bench.thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
+    bench.ours_fd = pair[0];
+    bench.all.attachPeer(volume, &link, pair[0], ours, .{ .session = &key }, resume_random, msize);
+    try testing.expectEqual(theirs, (try bench.told()).opened.server);
+}
+
 test "an op its asker wants no more is given up at once, however far its deadline: a read the far end holds fails late now, its request flushed, and the session and its file go on" {
     var bench: Bench = undefined;
     try bench.begin(null);

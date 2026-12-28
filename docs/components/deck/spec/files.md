@@ -132,7 +132,7 @@ cannot start or ends by itself the program ends with status 7. It is the arena's
 | The kernel's device events | a block device added to, changed in or removed from a socket (`board.usb.socketOf`) |
 | `Shared.wake` | a request pushed, a peer found by the network thread, the stop |
 | `Mounter.answered` | the helper's answers |
-| A tick of `config.disk.tick_ms` (20) | armed only while something is owed that no completion brings: the stop, a helper request or a list with no room, a check's next op, a leaving drive's files, an op in flight, a lane that holds or loads a track, a settings job, or a settings write its last look held back for the wait or for a load's read of its drive (`Keeper.waiting`: what that look decided, with no second reading of the clock), the navigator reading, a peer being reached |
+| A tick of `config.disk.tick_ms` (20) | armed only while something is owed that no completion brings: the stop, a helper request or a list with no room, a check's next op, a leaving drive's files, an op in flight, a lane that holds or loads a track, a settings job, or a settings write its last look held back for the wait or for a load's read of its drive (`Keeper.waiting`: what that look decided, with no second reading of the clock), the navigator reading, a peer being reached or let go |
 | A zero timeout | while the loader has a page or a row it could make now (`Loader.busy`) |
 | The peer's retry deadline, its connect | the connection below |
 
@@ -145,7 +145,7 @@ cannot start or ends by itself the program ends with status 7. It is the arena's
 | A drive says `attach`, `detach` | attaches its root to `Files`; or tells the loader the drive left, then detaches it |
 | It is woken | pops every request: `browse` to the navigator, `load` with its choice resolved by the navigator, `eject` of a present drive marked owed, and the settings' keeper hurried (`Keeper.hurry`: what is owed that drive written now, with no wait and no load waited for) |
 | An eject is owed | once the keeper holds nothing of that drive (`Keeper.holds`: its read or write in hand, or a write owed going to it; not a cut save, which its next mount finishes), the drive is told `eject`: let go as at a pull, its files closed, unmounted, and `ejected`. A load reading it is let go as at a pull: a track whole in the arena plays on, one still loading is gone |
-| It is asked to stop | writes owed settings, for at most `config.preferences.at_stop_within_ms` (3,000); then tells each drive `stop` and lets the peer go; ends when every drive is at rest or `config.disk.stop_within_ms` (4,000) has passed; stops the helper |
+| It is asked to stop | gives the peer up at once; writes owed settings, for at most `config.preferences.at_stop_within_ms` (3,000); then tells each drive `stop`; ends when every drive is at rest or `config.disk.stop_within_ms` (4,000) has passed; stops the helper |
 
 `Disk.Shared`, placed once by the program. Every `rt.Published` is written by the disk
 thread and read by any thread with one attempt.
@@ -383,7 +383,8 @@ zlktr-core's `audio.picture.Find`, stepped over what has arrived of the file as 
 
 The disk thread reads `Shared.peers` and, with no peer, connects on its ring to the first
 desktop it holds a key for, then attaches the socket as the peer volume, resuming with the
-key. The opening's server uid must be the uid selected: otherwise the peer is detached.
+key. The opening's server uid must be the uid selected: otherwise the peer is detached. The connect
+and the opening are given up after `config.net.open_within_ms` (5,000), and at the stop.
 While it is `present` its files load and the navigator reads it. When it could not be
 reached or went, its socket is closed once quiet and it is tried again after
 `config.net.reconnect_ms` (5,000). Its going leaves its tracks `gone`.
@@ -505,7 +506,7 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | Paths, ops, flights | zlktr-core's `src/files/` |
 | The kernel's errors, the ring | `files/Files.zig` |
 | The ring against real files: open, read, write whole, refusals, counts, a deadline, a volume leaving; a directory listed a buffer at a time to its end, a list ended by its drive leaving, a directory not closed under a list | `tests/system/deck/files_test.zig` |
-| A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned, a session's flushes gone with it | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
+| A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned, a session's flushes gone with it, one let go before it sent anything | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
 | The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped while the thread is held, with nothing changed, a pull, a plug, and a pull and plug in one hold; `deck.conf` written after the wait and at the stop, turned back to the defaults, and a save a pull cut finished; a save to a full stick said to have failed for that, and one made once there is room | `tests/machine/drive/disk_test.zig` |
@@ -520,7 +521,7 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | A track loaded and heard through a deck's thread; a track with marks in its tag loaded under one, its hot cue's pad heard, a point set and cleared, a loop of four beats, that loop kept and deleted | `tests/machine/drive/play_test.zig` |
 | A track longer than the share streamed: the first pass keeps the share and makes the whole overview; the playhead moved near the end and back, the window refilled from the resume points, the pages outside it given up; the cue marked at page 700 and its pages kept with the playhead near the end; a hot cue and a stored loop said past the window, each one's fifteen seconds made and kept, a cleared one's given up, another load's none of the track's, resident at CUE; each page its own; its file then replaced by another, and the lane `gone` at the next refill, with nothing of the other made and what is held still the track's | `tests/machine/drive/stream_test.zig` |
 | Each page resumed from its point gives the first pass's frames exactly (FLAC, MP3); an MP3 frame whose reservoir is not whole is silence of its length | `tests/encoded/main.zig`; zlktr-core's `src/mp3.zig` |
-| The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries; and the network thread and the disk thread running together, a desktop found on the mDNS group and its file loaded | `tests/machine/drive/peer_test.zig` |
+| The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries, a desktop that never answers given up and reached later; and the network thread and the disk thread running together, a desktop found on the mDNS group and its file loaded | `tests/machine/drive/peer_test.zig` |
 | The navigator's first page of sources, a drive's root and the peer's `lib`, `up` to the first page, a source leaving, hidden names (Core's `listing.hidden`), names that are no names, bytes that are no entry, a path at the cap and a byte past it, pages, the count of listings for a folder under and over the window, a folder that shrank, where a page stands, staleness, borrowed paths and volumes | `disk/browser.zig` |
 | What a page needs and how it is made | zlktr-core's `src/audio/convert.zig`; a float to a 24-bit word, zlktr-core's `src/audio/sample.zig`; a page's bytes, `arena/sample.zig` |
 | Each container's header and what it refuses; a picture found | zlktr-core's `src/audio/`, its vectors |
@@ -591,5 +592,5 @@ Unbuilt, or a stand-in:
 - An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
 - A converted track's waveform is made on the deck though its file carries one, and its jog's picture is late: reading either early takes a read out of the file's order, which the loader does not have.
 - On the emulator an MP3 and a FLAC are loaded only as a test's own frames, not an encoder's: the reference encoders' files go through the loader's decoding on the host (`tests/encoded/`), not on the emulator's stick.
-- Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a peer that takes the connection and says nothing, given up at `config.net.open_within_ms` (a stop meanwhile is run: `peer_test`'s two stop cases); a list asked again after it found no room.
+- Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a list asked again after it found no room.
 - Not known: whether a cancel brings back a read a stick holds up before the stick answers.
