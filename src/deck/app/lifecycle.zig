@@ -58,8 +58,9 @@ pub const Exit = enum(u8) {
     /// program's memory locked or its arena mapped, the control surface's links; or the
     /// controls thread ended by itself.
     internal = 1,
-    /// The display could not be had or its first frame shown, or it showed nothing for a
-    /// run of periods (`config.display.late_limit`): the draw thread ended by itself.
+    /// The display could not be had or its first frame shown, it showed nothing for a run
+    /// of periods (`config.display.late_limit`), or its card could no longer be read: the
+    /// draw thread ended by itself.
     display = 3,
     /// A deck's thread is not in place, or ended by itself: its device could not be had,
     /// or said what the thread cannot go on from.

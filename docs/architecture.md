@@ -275,8 +275,8 @@ builds a list of draw commands from what the threads publish and from nothing el
 unit's display (`src/deck/display/xdj_xz/`) draws the list on the 800 by 480 panel: the
 painter turns it into the 3D core's command stream, the stream is submitted to the graphics
 cores' card, and the panel's card flips to the result at the next refresh. The draw thread
-draws a frame only when the one before was shown. After 64 late periods in a row it ends,
-and the program with it.
+draws a frame only when the one before was shown. After 64 late periods in a row, or once
+the card's events cannot be read, it ends, and the program with it.
 
 **The disk thread and the drives** ([files.md](components/deck/spec/files.md); what is not
 built, [library.md](components/deck/spec/library.md)). `deck-disk` waits for the kernel's

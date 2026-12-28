@@ -40,6 +40,8 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     // the left deck holds a track and plays it a little fast; the right holds nothing
     scene.decks.build(&list, &.{ .{ .name = "A TRACK.WAV", .playing = true, .tempo_ppm = 12_300 }, .{} }, true);
     try display.show(&list, &.{});
+    // no flip was asked for: the card has nothing to say, and is not waited for
+    try testing.expectEqual(null, try display.shown());
 
     var last: ?u32 = null;
     for (0..8) |frame| {

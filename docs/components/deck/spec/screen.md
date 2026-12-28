@@ -98,7 +98,7 @@ never on that stack. It is the only thread that has the display.
 | Step | Detail |
 |---|---|
 | Start | opens the display, builds and shows the first frame, publishes, then says it is in place. The main thread waits for it to be in place or to have ended, with no limit of its own: the display's calls return, and the first frame is given 1000 ms (`first_frame_ms`) before `FirstFrameNotDrawn` ends the thread |
-| Each turn | draws a frame if the last was shown; waits on its ring for the card to be readable or the watch to end; then looks whether it was asked to stop. It ends with no frame on its way to the panel, but for one that is late |
+| Each turn | draws a frame if the last was shown; waits on its ring for the card to be readable or the watch to end; then looks whether it was asked to stop. Asked, it draws nothing more, and ends once the frame it gave is shown or late: none is on its way to the panel then, but for one that is late |
 | The watch | the panel's period times `config.display.watch_frames` (2); one that ends with no frame shown is a late period |
 | Lost | `config.display.late_limit` (64) late periods in a row end the thread with `NothingShown`. A wait on the card that ends with nothing to read, or a read of its events that fails, ends it at once with `EventsLost`: the card is read without waiting, so no error of its can hold the thread from the stop |
 | Its end | a display that cannot be opened, or is lost, ends the thread; the main thread then ends the program with its display status |
@@ -537,11 +537,12 @@ the one thing that blinks.
 At the stop's dark step ([machine.md](machine.md), "The stop") the controls thread says the
 panel is dark (`Controls.Said.dark`), and the draw thread puts the backlight out
 (`display/xdj_xz/Backlight.zig`). Dark is not undone: the next light is the next start's.
+A thread that finds the word given as it starts leaves the light out.
 
 | When | Shows |
 |---|---|
 | The word is dark | the ground alone, the whole panel in `background` (`screen.ground`), drawn once behind the dark panel |
-| The ground shown | no frame: the draw thread gives the display nothing and waits for nothing, so no period is late, and nothing wakes it but the stop, which adds to a counter it waits on (`threads/Draw.zig`, `Shared.wake`). From the ground's flip it says the panel is dark (`Draw.Said.dark`), which the machine's owner waits for |
+| The ground shown | no frame: the draw thread gives the display nothing and waits for nothing, so no period is late. Once the watch set before the ground was shown has ended, nothing wakes it but the stop, which adds to a counter it waits on (`threads/Draw.zig`, `Shared.wake`). From the ground's flip it says the panel is dark (`Draw.Said.dark`), which the machine's owner waits for |
 
 ## A touch, in order
 
@@ -576,12 +577,12 @@ against these in turn; the first that takes it ends it.
 | Touches and keys to the menu, browser, overlay | `src/deck/control/step.zig`, `deck_controls.zig` | pure |
 | The listing: paging, sorting, stale choices | `src/deck/disk/browser.zig` | pure |
 | The painter's quads, runs and ring; the stream; the card's commit and turn of buffers | beside each file of `src/deck/display/xdj_xz/` | pure |
-| The card's events read without waiting, a card that cannot be read | `tests/system/deck/card_test.zig` | system |
+| A card's events: none yet, and a card that cannot be read | `tests/system/deck/card_test.zig` | system |
 | The card found, its mode set | `tests/machine/display/card_test.zig` | machine |
 | A stream submitted, flipped, shown | `tests/machine/display/frame_test.zig` | machine |
-| The display whole with the scene's frame | `tests/machine/display/display_test.zig` | machine |
+| The display whole with the scene's frame; asked what was shown with nothing to say, it does not wait | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box); in standby the ground, then no frame until woken; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box); in standby the ground, then no frame and nothing that wakes it; a stop at any place in a refresh, with no frame left on its way; a start with the dark word given, the light left out; the panel's rate, by the display's flips over its frames | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | INFO's address as the interface's addresses change: none, link-local, then a lease, the lease lost, and a lease that came before the link-local address; the kernel's word of every change heard by a watch, each route's by itself. The interface is set by rtnetlink to the states the image's scripts leave; the scripts themselves are asked of the root image's start | `tests/machine/deck/address_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |

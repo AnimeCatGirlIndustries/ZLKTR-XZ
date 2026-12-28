@@ -69,6 +69,9 @@ pub const Disk = struct {
 pub const Said = struct {
     /// Frames given to the display.
     frames: u32 = 0,
+    /// Of those, the frames the panel has shown. One fewer than `frames` while one is on its
+    /// way to it.
+    shown: u32 = 0,
     /// Refreshes on which the panel showed a frame again because the next was not ready.
     repeated: u64 = 0,
     /// Periods that passed with the frame given not yet shown.
@@ -229,6 +232,8 @@ failure: ?anyerror = null,
 /// The display, while the thread has it: in the thread's value and not on its stack, since
 /// it holds a frame's command stream.
 display: Display = undefined,
+/// Frames of the display's the panel has shown.
+shown: u32 = 0,
 dropped: u32 = 0,
 missed: u32 = 0,
 
@@ -242,8 +247,8 @@ pub fn start(self: *Draw) std.Thread.SpawnError!void {
 }
 
 /// Ask the thread to stop and wait for it: it looks once a turn, and a turn is a frame
-/// shown or the watch's time at the longest; with the panel dark, this wakes it. So it ends,
-/// but for a frame that is late, with none on its way to the panel. The display is given
+/// shown or the watch's time at the longest; with the panel dark, this wakes it. A frame on
+/// its way to the panel is waited for, until it is late. The display is given
 /// back, and the panel keeps nothing of the program's.
 pub fn stop(self: *Draw) void {
     self.thread.askToStop();
@@ -271,8 +276,9 @@ fn run(self: *Draw, thread: *Thread) !void {
     var waves: [scene.decks.sources]draw.wave.Source = undefined;
     self.frame(&list, &waves);
     try display.show(&list, &waves);
-    // a stop before this program left the light out
-    self.backlight.lit();
+    self.shown = display.frames;
+    // a stop before this program left the light out; one asked for already leaves it so
+    if (!self.dark) self.backlight.lit();
     self.publish(display);
     thread.inPlace();
     log.info("started: a frame every {d} us", .{display.periodNs() / std.time.ns_per_us});
@@ -287,7 +293,8 @@ fn run(self: *Draw, thread: *Thread) !void {
     var drawn_dark = false;
     // the first frame is on the panel: the next is drawn at once
     var next: draw.pace.Action = .draw;
-    while (!thread.stopAsked()) {
+    // told to stop, it draws nothing more, and leaves once the frame given is shown or late
+    while (!thread.stopAsked() or (self.shown != display.frames and self.pace.late_run == 0)) {
         switch (next) {
             .draw => {
                 self.frame(&list, &waves);
@@ -324,6 +331,7 @@ fn run(self: *Draw, thread: *Thread) !void {
                 try readable(cqe.res);
                 if (try display.shown()) |s| {
                     self.last_shown = s;
+                    self.shown = display.frames;
                     shown_since = true;
                     next = draw.pace.turn(&self.pace, .shown, config.display.late_limit);
                     // the ground is on the dark panel: nothing more is drawn
@@ -444,6 +452,7 @@ pub fn cause(self: *const Draw) []const u8 {
         error.NoGpuCard, error.No3dCore => "there is no graphics core",
         error.FirstFrameNotDrawn => "its first frame was not drawn in time",
         error.NothingShown => "the display showed nothing for a run of periods",
+        error.EventsLost => "the display's card could no longer be read",
         else => @errorName(e),
     };
 }
@@ -497,6 +506,7 @@ fn detailOf(self: *Draw, which: board.Deck) *const detail.Detail {
 fn publish(self: *Draw, display: *const Display) void {
     self.shared.said.publish(&.{
         .frames = display.frames,
+        .shown = self.shown,
         .repeated = display.repeated(),
         .late = self.pace.late,
         .dropped = self.dropped,

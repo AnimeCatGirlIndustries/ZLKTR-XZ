@@ -138,6 +138,11 @@ pub fn mapShared(fd: i32, size: usize, offset: u64) ?[]u8 {
     return if (failed(rc)) null else @as([*]u8, @ptrFromInt(rc))[0..size];
 }
 
+/// A mapping of `mapShared`'s given back, whole. Until then it holds its descriptor's file open.
+pub fn unmap(memory: []const u8) void {
+    _ = linux.munmap(memory.ptr, memory.len);
+}
+
 /// A length of time as the kernel takes one: `linux.timespec`, or `linux.kernel_timespec`
 /// where a call has its own 64-bit form.
 pub fn timespec(comptime T: type, ns: u64) T {
