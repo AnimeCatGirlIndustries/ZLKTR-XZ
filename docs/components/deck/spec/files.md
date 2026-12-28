@@ -106,9 +106,10 @@ of the op's requests it is and the flight's id; the thread's own requests carry 
 
 ### An op on a peer
 
-zlktr-core's client link (`ninep.link.Client`) holds one session over the socket: its
-opening, then its client machine; the bytes to send (`pending`, `sent`), the bytes received
-(`space`, `arrived`), and what happened (`next`).
+zlktr-core's `files.peer.Peer` is a session seen as a volume: an op becomes a request, a
+result an op's, a refusal a fault, and a request given up is flushed under a deadline (its
+docs/spec/ninep.md, "A session as a volume"). `Files` keeps what is the thread's: the
+socket's bytes on the ring, the table of files, and the flight each op is.
 
 | Case | |
 |---|---|
@@ -118,7 +119,8 @@ opening, then its client machine; the bytes to send (`pending`, `sent`), the byt
 | Any sync, removal, `write_new`, `device` | refused `read_only`: nothing is made or removed on another device |
 | The far end refuses | `no_such_file` is `not_found`, `not_a_directory` is `not_a_file`, `read_only` is `read_only`, `busy` is `failing` (tried again by whoever asked), any other `refused` |
 | An op past its deadline, or abandoned | fails `late` at once; its request is flushed and the session goes on. A flush not answered within `config.load.read_within_ms` ends the session |
-| The session ends | every op of the volume fails `gone`, the volume is absent, the flushes it awaited are forgotten, `ended` is told; the socket is the caller's to close once `quiet` |
+| No room in the session, or its opening not done | `full`: nothing is kept, a close too, and the asker asks again |
+| The session ends | every op of the volume fails `gone`, the volume is absent, the flushes it awaited are forgotten, `ended` is told; a file still held is freed by its close, which is answered `gone`; the socket is the caller's to close once `quiet` |
 
 ## The disk thread
 
