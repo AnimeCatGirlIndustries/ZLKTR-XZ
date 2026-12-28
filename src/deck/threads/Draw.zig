@@ -81,7 +81,7 @@ pub const Said = struct {
     /// The panel's refresh, in microseconds: 0 until the display is open.
     refresh_us: u32 = 0,
     /// The panel dark, as the controls thread's `dark` asks: the backlight out and the ground
-    /// alone on the panel, no frame given after it. Cleared when the panel is lit again.
+    /// alone on the panel, no frame given after it. Not undone in a run.
     dark: bool = false,
 
     /// Whether this is to be logged, `logged` being what the log last said: a count of

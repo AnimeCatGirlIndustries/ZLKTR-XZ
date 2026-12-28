@@ -35,7 +35,7 @@ pub const StopStep = enum(u8) {
     fade,
     /// the screen and the jogs' displays dark, waited for until each says it is: what the
     /// program last gave them is what they show after it, the driver repeating a jog's last
-    /// frame and the backlight keeping its level
+    /// frame and the backlight staying out
     dark,
     /// the outputs call with "muted": the wound-down frame, which darkens lights
     lights,
