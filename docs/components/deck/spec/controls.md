@@ -565,7 +565,8 @@ step from its blocks) until a block both make with the platter free, then compar
 (the platter's state, the tracker's place modulo 2^16 counts and its speed, the deck's place,
 the step, the correction) and each `s` line, and says the first that differs.
 
-Replaying its own trace, from its start or begun part way, it matches block for block. Not yet
+Replaying its own trace, from its start or begun part way, it matches block for block, but
+for one begun in reverse or with instant start on, which an `s` line does not say. Not yet
 done: a trace the program wrote replayed block for block, the proof that the trace holds
 every input; the next capture at the unit gives one. Only then is a change tried against it.
 The platter's thresholds are one value given at run time (`platter.Limits`), so the replay

@@ -11,11 +11,15 @@
 //!   1.92 us, 0 for none), and the wake of the turn that took it;
 //! - `l WAKE`: the jog's link not answering;
 //! - `c WAKE KIND FRAMES FLAG VALUE`: an event (a load's track length; the event's flag,
-//!   which is SHIFT down, QUANTIZE as kept, CALL to the loop before, and a jump of beats
-//!   back; its number, which is a hot cue's, a power of two of beats, the slider's parts a
-//!   million, a vinyl time's ms, or the loop's end held: 0 none, 1 IN, 2 OUT);
+//!   which is SHIFT down, QUANTIZE as kept, CALL to the loop before, and a SEARCH key's
+//!   way back; its number, which is a pad's, a pad mode's, the slider's place in parts a
+//!   million of its travel, a kept tempo range in parts a million, or a vinyl time's ms);
+//! - `h WAKE FOUR IN`: a hold the deck timed has ended, 4 BEAT's or LOOP IN's;
+//! - `p WAKE PHASE`: the thread's phase, when it changes;
 //! - `s WAKE PLAYING TEMPO LOCKED CAUGHT FRAMES CUE LOOP IN OUT SHIFT BRAKE START LIFT ADJUST
-//!   SLIP QUANTIZE`: the deck, when an input or a block changed it;
+//!   SLIP QUANTIZE RANGE SLIDER`: the deck, when an input or a block changed it (the range is
+//!   the tempo at the slider's stop, parts a million; the slider's place as a `c` line's, or
+//!   `null` until it is read);
 //! - `b WAKE STATE PAST PLACE SPEED AT STEP CORRECTION`: a block (the place in counts in
 //!   2^-16; the speed, the step and the correction in 2^-32 of the record's own speed; the
 //!   deck's place in 2^-32 of a frame).
@@ -114,7 +118,7 @@ pub fn format(buf: []u8, line: engine.report.Trace) []const u8 {
         .held => |h| std.fmt.bufPrint(buf, "h {d} {d} {d}\n", .{ h.wake, @intFromBool(h.four_beat), @intFromBool(h.loop_in) }),
         .phase => |p| std.fmt.bufPrint(buf, "p {d} {t}\n", .{ p.wake, p.phase }),
         .command => |c| std.fmt.bufPrint(buf, "c {d} {t} {d} {d} {d}\n", .{ c.wake, c.kind, c.frames, @intFromBool(c.flag), c.value }),
-        .state => |d| std.fmt.bufPrint(buf, "s {d} {d} {d} {d} {d} {d} {d} {t} {d} {d} {d} {d} {d} {d} {t} {d} {d}\n", .{ d.wake, @intFromBool(d.playing), d.tempo, @intFromBool(d.locked), @intFromBool(d.caught), d.frames, d.cue, d.loop, d.in, d.out, @intFromBool(d.shift), d.brake_ms, d.start_ms, d.lift_ms, d.adjust, @intFromBool(d.slip), @intFromBool(d.quantize) }),
+        .state => |d| std.fmt.bufPrint(buf, "s {d} {d} {d} {d} {d} {d} {d} {t} {d} {d} {d} {d} {d} {d} {t} {d} {d} {d} {?d}\n", .{ d.wake, @intFromBool(d.playing), d.tempo, @intFromBool(d.locked), @intFromBool(d.caught), d.frames, d.cue, d.loop, d.in, d.out, @intFromBool(d.shift), d.brake_ms, d.start_ms, d.lift_ms, d.adjust, @intFromBool(d.slip), @intFromBool(d.quantize), d.range, d.slider }),
         .block => |b| std.fmt.bufPrint(buf, "b {d} {t} {d} {d} {d} {d} {d} {d}\n", .{ b.wake, b.state, @intFromBool(b.past_newest), b.place, b.speed, b.at, b.step, b.correction }),
     } catch unreachable;
 }
@@ -130,13 +134,17 @@ test "a line of the trace is its numbers, whole" {
     try testing.expectEqualStrings("c 10 pad 0 0 3\n", format(&buf, .{ .command = .of(10, .{ .pad = 3 }) }));
     try testing.expectEqualStrings("c 10 shift 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .shift = true }) }));
     try testing.expectEqualStrings("c 10 slide 0 0 -200000\n", format(&buf, .{ .command = .of(10, .{ .slide = -200000 }) }));
+    try testing.expectEqualStrings("c 10 tempo_range_kept 0 0 100000\n", format(&buf, .{ .command = .of(10, .{ .tempo_range_kept = 1 }) }));
     try testing.expectEqualStrings("c 10 lift_ms 0 0 500\n", format(&buf, .{ .command = .of(10, .{ .lift_ms = 500 }) }));
     try testing.expectEqualStrings("c 10 loop_out_up 0 0 0\n", format(&buf, .{ .command = .of(10, .loop_out_up) }));
     try testing.expectEqualStrings("h 12 1 0\n", format(&buf, .{ .held = .{ .wake = 12, .four_beat = true, .loop_in = false } }));
     try testing.expectEqualStrings("c 10 quantize_kept 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .quantize_kept = true }) }));
     try testing.expectEqualStrings("c 10 pad_up 0 0 7\n", format(&buf, .{ .command = .of(10, .{ .pad_up = 7 }) }));
     try testing.expectEqualStrings("c 10 pad_mode 0 0 2\n", format(&buf, .{ .command = .of(10, .{ .pad_mode = .slip_loop }) }));
-    try testing.expectEqualStrings("s 11 1 -500 0 1 44100 30 looping 100 200 1 300 400 500 out 0 1\n", format(&buf, .{ .state = .{ .wake = 11, .playing = true, .tempo = -500, .locked = false, .caught = true, .frames = 44100, .cue = 30, .loop = .looping, .in = 100, .out = 200, .shift = true, .brake_ms = 300, .start_ms = 400, .lift_ms = 500, .adjust = .out, .quantize = true } }));
+    try testing.expectEqualStrings("s 11 1 -500 0 1 44100 30 looping 100 200 1 300 400 500 out 0 1 160000 null\n", format(&buf, .{ .state = .{ .wake = 11, .playing = true, .tempo = -500, .locked = false, .caught = true, .frames = 44100, .cue = 30, .loop = .looping, .in = 100, .out = 200, .shift = true, .brake_ms = 300, .start_ms = 400, .lift_ms = 500, .adjust = .out, .quantize = true, .range = 160_000 } }));
+    // the longest line there is has its place
+    const most = std.math.maxInt(u32);
+    _ = format(&buf, .{ .state = .{ .wake = std.math.maxInt(u64), .playing = true, .tempo = std.math.minInt(i32), .locked = true, .caught = true, .frames = most, .cue = most, .loop = .looping, .in = most, .out = most, .shift = true, .brake_ms = 65535, .start_ms = 65535, .lift_ms = 65535, .adjust = .none, .slip = true, .quantize = true, .range = most, .slider = std.math.minInt(i32) } });
     try testing.expectEqualStrings("b 7 held 1 65536 4294967296 8 -2 3\n", format(&buf, .{ .block = .{ .wake = 7, .state = .held, .past_newest = true, .place = 65536, .speed = 1 << 32, .at = 8, .step = -2, .correction = 3 } }));
 }
 

@@ -173,7 +173,10 @@ const Replay = struct {
                     .adjust = try tag(engine.command.Adjust, &w),
                     .slip = try flag(&w),
                     .quantize = try flag(&w),
+                    .range = try num(u32, &w),
+                    .slider = try place(&w),
                 };
+                _ = try rangePlace(s.range);
                 if (self.following) {
                     adopt(&self.deck, s);
                     return;
@@ -293,14 +296,18 @@ fn sent(c: report.TraceCommand) !engine.Command {
         .shift => .{ .shift = c.flag },
         .quantize_kept => .{ .quantize_kept = c.flag },
         .slide => .{ .slide = c.value },
-        .tempo_range_kept => .{ .tempo_range_kept = for (deck_lib.core.control.tempo.ranges_ppm, 0..) |range, place| {
-            if (range == c.value) break @intCast(place);
-        } else return error.NoSuchRange },
+        .tempo_range_kept => .{ .tempo_range_kept = try rangePlace(c.value) },
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
         inline .search, .search_up => |k| @unionInit(engine.Command, @tagName(k), if (c.flag) .back else .forward),
         inline .unload, .tempo_reset, .tempo_range, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete, .reverse, .reverse_up => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
+}
+
+/// A range the trace says, as its place among the deck's; refused when the deck has none such.
+fn rangePlace(ppm: i64) !u8 {
+    for (deck_lib.core.control.tempo.ranges_ppm, 0..) |range, at| if (range == ppm) return @intCast(at);
+    return error.NoSuchRange;
 }
 
 /// A threshold set from `NAME=VALUE`.
@@ -344,6 +351,12 @@ fn adopt(deck: *engine.Deck, s: report.TraceState) void {
 
 fn num(comptime T: type, w: *std.mem.TokenIterator(u8, .scalar)) !T {
     return std.fmt.parseInt(T, w.next() orelse return error.Short, 10);
+}
+
+/// The slider's place; null before its first reading.
+fn place(w: *std.mem.TokenIterator(u8, .scalar)) !?i32 {
+    const said = w.next() orelse return error.Short;
+    return if (std.mem.eql(u8, said, "null")) null else try std.fmt.parseInt(i32, said, 10);
 }
 
 fn flag(w: *std.mem.TokenIterator(u8, .scalar)) !bool {
@@ -407,4 +420,31 @@ test "a history's slider is a place over the deck's range, and a range no deck h
     const before = r.deck;
     try r.take("p 60 running", 6);
     try testing.expectEqual(before, r.deck);
+}
+
+test "a replay begun part way has the deck's range, slider and levels from its first `s` line" {
+    var buf: [2048]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buf);
+    var r = try replayed(&.{"s 11 0 0 0 1 100000 0 none 0 0 1 300 400 500 none 0 1 160000 null"}, &out);
+    try testing.expect(r.deck.shift and r.deck.quantize);
+    try testing.expectEqual(@as(u16, 500), r.deck.settings.lift_ms);
+    try r.take("c 20 slide 0 0 250000", 2);
+    try testing.expectEqual(@as(i32, 40_000), r.deck.tempo.ppm);
+    // the slider's place is the deck's from the line: a range pressed before it moves again
+    // gives the tempo it asks over the next
+    try r.take("s 30 0 50000 0 1 100000 0 none 0 0 1 300 400 500 none 0 1 100000 500000", 3);
+    try r.take("c 40 tempo_range 0 0 0", 4);
+    try testing.expectEqual(@as(i32, 80_000), r.deck.tempo.ppm);
+    // compared, a line that says another range alone is a difference
+    r.following = false;
+    try r.take("s 50 0 80000 0 1 100000 0 none 0 0 1 300 400 500 none 0 1 160000 500000", 5);
+    try testing.expectEqual(@as(u32, 0), r.states_differ);
+    try r.take("s 60 0 80000 0 1 100000 0 none 0 0 1 300 400 500 none 0 1 500000 500000", 6);
+    try testing.expectEqual(@as(u32, 1), r.states_differ);
+    // a range no deck has is refused, compared or followed, and so is a line cut short
+    for ([_]bool{ false, true }) |following| {
+        r.following = following;
+        try testing.expectError(error.NoSuchRange, r.take("s 70 0 0 0 1 100000 0 none 0 0 1 300 400 500 none 0 1 80000 null", 7));
+        try testing.expectError(error.Short, r.take("s 80 0 0 0 1 100000 0 none 0 0 1 300 400 500 none 0 1 100000", 8));
+    }
 }

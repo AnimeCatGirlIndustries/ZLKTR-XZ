@@ -8,9 +8,11 @@
 # of a links-chart log. A THRESHOLD=VALUE replaces one of the platter's thresholds for the
 # replay (engine.platter.Limits), with no rebuild. Writes the replay's own trace
 # in the system's temporary directory and says where, says how it compares with TRACE,
-# and prints trace_summary.py's summary of it. The exit status is the replay's: 1 when a
-# block or a state differs. Run from anywhere in a checkout: the replay is the build's
-# (`zig build jog-replay`), made with the core build.zig.zon names, as every program is.
+# and prints trace_summary.py's summary of it. The exit status is 1 when a block or a state
+# differs. When the replay refuses TRACE or a threshold, or is not built, it is nonzero, with
+# no trace left and nothing summarized. Run from anywhere in a checkout: the replay is the
+# build's (`zig build jog-replay`), made with the core build.zig.zon names, as every program
+# is.
 set -euo pipefail
 trace=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 shift
@@ -28,6 +30,7 @@ name=$(basename "$trace" .trace)
 mkdir -p "$out"
 status=0
 zig build jog-replay -- "$trace" ${limits[@]+"${limits[@]}"} > "$out/$name.replayed.trace" || status=$?
+[ -s "$out/$name.replayed.trace" ] || { rm -f "$out/$name.replayed.trace"; exit "$status"; }
 echo "$out/$name.replayed.trace"
 uv run --no-project python "$here/trace_summary.py" "$out/$name.replayed.trace" ${summary[@]+"${summary[@]}"}
 exit $status

@@ -332,9 +332,8 @@ pub const TraceCommand = struct {
     /// The command's one flag: SHIFT down; QUANTIZE as kept; CALL to the loop before; a
     /// SEARCH key's way back. False for any other.
     flag: bool,
-    /// The command's one number: a hot cue's, pressed or let go; a beat loop's, a slip
-    /// loop's (pressed or let go) or a beat jump's power of two; the slider's place, parts
-    /// a million of its travel; a kept tempo range, parts a million at the slider's stop (0 for
+    /// The command's one number: a pad's, pressed or let go; a pad mode's; the slider's place,
+    /// parts a million of its travel; a kept tempo range, parts a million at the slider's stop (0 for
     /// one no deck has); a vinyl time's ms. 0 for any other.
     value: i32 = 0,
 
@@ -389,6 +388,10 @@ pub const TraceState = struct {
     adjust: command.Adjust = .none,
     slip: bool = false,
     quantize: bool = false,
+    /// The tempo's range: the tempo at the slider's stop, parts a million.
+    range: u32 = ranges_ppm[core.control.tempo.range_default],
+    /// Where the slider last stood, parts a million of its travel; null until it is read.
+    slider: ?i32 = null,
 
     /// The deck's state as a trace says it.
     pub fn of(wake: u64, d: *const deck.Deck) TraceState {
@@ -411,11 +414,14 @@ pub const TraceState = struct {
             .adjust = d.holds.adjust(),
             .slip = v.slip_on,
             .quantize = v.quantize,
+            .range = ranges_ppm[v.range],
+            .slider = d.tempo.slider,
         };
     }
 
     /// The levels this says, set on a deck: what a replay that begins at this line begins
-    /// with, so that the deck it makes says the same levels back.
+    /// with, so that the deck it makes says the same levels back. Of the tempo, its range,
+    /// which is one of the deck's, and where the slider stood.
     pub fn level(self: TraceState, d: *deck.Deck) void {
         d.shift = self.shift;
         d.settings = .{ .brake_ms = self.brake_ms, .start_ms = self.start_ms, .lift_ms = self.lift_ms };
@@ -428,6 +434,10 @@ pub const TraceState = struct {
         }
         d.slip = self.slip;
         d.quantize = self.quantize;
+        for (ranges_ppm, 0..) |range, place| if (range == self.range) {
+            d.tempo.range = @intCast(place);
+        };
+        d.tempo.slider = self.slider;
     }
 
     /// Whether `other` says the same of the deck, whenever it was said.
@@ -746,6 +756,14 @@ test "the report says the deck's own SLIP, QUANTIZE and pad mode; a trace's stat
     try testing.expect(!state.same(.of(7, &fresh)));
     state.level(&fresh);
     try testing.expect(state.same(.of(9, &fresh)));
+    // its range and where its slider stands, each alone a difference
+    for ([_]deck.Deck{ .{ .tempo = .{ .range = 3 } }, .{ .tempo = .{ .slider = 500_000 } } }) |other| {
+        const says: TraceState = .of(7, &other);
+        fresh = .{};
+        try testing.expect(!says.same(.of(7, &fresh)));
+        says.level(&fresh);
+        try testing.expect(says.same(.of(7, &fresh)));
+    }
 }
 
 test "a deck slip holds away says where its motor has gone on to, a whole frame; no other deck says a place; the deck put back there is a cut counted" {
