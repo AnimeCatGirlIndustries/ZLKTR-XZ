@@ -10,13 +10,14 @@
 //! Nothing here waits for a time. Each decision follows a state a part says: the outputs are
 //! asked once every deck runs silent with its clock taking frames and the mixer's frame has
 //! gone out; `running` follows the driver's word that the mute is open; the lights go dark
-//! once every deck says its fade is done; `off` follows the wound-down frame taken. A part
+//! once every deck says its fade is done; `off` follows the wound-down state taken. A part
 //! still not ready after `config.machine.say_waiting_after_ms` is said once, and waited for.
 //!
-//! What the outputs call does, by the power controller's firmware (the kernel's project):
-//! "open" asks the controller to release its mute, and the driver says when the mute is open
-//! (`MUTE_STATE` bit 2); when it opens is the controller's and the driver's. "muted" is
-//! the wound-down frame, which darkens lights and closes nothing: once released the mute
+//! What asking the outputs does, by the erp controller's firmware (the kernel's project). The
+//! controls thread asks by the driver's state call, which carries the lights too: "open"
+//! asks the controller to release its mute, and the driver says when the mute is open
+//! (`MUTE_STATE` bit 2); when it opens is the controller's and the driver's. "muted" takes
+//! the request back, the lights dark by then, and closes nothing: once released the mute
 //! closes only at the controller's power-down. So on a warm path (a restart of the program
 //! or the machine, a kexec) the mute is open, and silence is the audio path's: the decks'
 //! streams silent from their first block, and the mixer written the frame it holds.
@@ -37,7 +38,8 @@ pub const StopStep = enum(u8) {
     /// program last gave them is what they show after it, the driver repeating a jog's last
     /// frame and the backlight staying out
     dark,
-    /// the outputs call with "muted": the wound-down frame, which darkens lights
+    /// the outputs asked "muted": the wound-down state, the mute's release taken back with
+    /// the lights dark
     lights,
 };
 
@@ -70,7 +72,7 @@ pub const DeckSeen = struct {
 /// What the thread saw at its tick, or after a link's records, each part as it is.
 pub const Seen = struct {
     now_ms: u64,
-    /// The power controller's node is open: the outputs call can be made.
+    /// The erp controller's node is open: the outputs can be asked.
     erp_open: bool = false,
     /// The power controller's frame carried by a transfer, as the driver says
     /// (`MUTE_STATE` bit 1): the driver's own, the release not asked, from its binding.
@@ -96,9 +98,9 @@ pub const Event = union(enum) {
     seen: Seen,
     /// A frame the owner asked for was taken by the driver.
     taken: Frame,
-    /// The outputs call returned: the outputs are as asked.
+    /// The driver took the state: the outputs are as asked.
     outputs_done: struct { open: bool, now_ms: u64 },
-    /// The outputs call could not be made: the node not open, or the driver refused.
+    /// The state could not be given: the node not open, or the driver refused.
     outputs_refused,
     /// The mixer's link, which the owner writes to, was opened again mid-run.
     mixer_reopened,
@@ -148,7 +150,7 @@ pub const Line = struct {
     pub fn words(what: What) []const u8 {
         return switch (what) {
             .starting => "starting",
-            .erp_answered => "power controller: the driver's frame carried, the release not asked; nothing written by the program",
+            .erp_answered => "erp controller: a frame carried to it: the driver's own, or the state the program gave",
             .erp_waiting => "power controller: no frame carried yet; waiting",
             .mixer_settled => "mixer: its frame gone out",
             .mixer_waiting => "mixer: its frame not gone out yet; waiting, the outputs with it",
@@ -164,7 +166,7 @@ pub const Line = struct {
             .dark => "stopping: the screen and the jogs' displays dark",
             .dark_waiting => "stopping: the screen or a jog's display not yet dark; waiting",
             .decks_waiting => "stopping: a deck has not said its fade is done; waiting",
-            .off => "off: the wound-down frame taken: the lights; the mute is not closed by it",
+            .off => "off: the wound-down state taken: the lights dark; the mute is not closed by it",
             .standby_asked => "standby: the supervisor asked for the power-off, which ends in the power controller's standby",
             .standby_refused => "standby refused: a deck is playing",
         };
@@ -395,8 +397,8 @@ pub const Machine = struct {
         }
     }
 
-    /// The wound-down frame, asked at each tick until it is taken; with the outputs never
-    /// opened, or no power controller's node to call, there is nothing to darken.
+    /// The wound-down state, asked at each tick until it is taken; with the outputs never
+    /// opened, or no erp controller's node to call, there is nothing to take back.
     fn lights(self: *Machine, seen: Seen, effects: *Effects) void {
         if (!self.open or !seen.erp_open) return self.off(seen.now_ms, effects);
         self.asked = false;

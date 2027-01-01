@@ -458,6 +458,10 @@ pub const lights = struct {
         /// LOOP IN and LOOP OUT together while a deck plays round its loop: a choice, no
         /// capture having a loop played. A started loop blinks at `loop_in_ms`.
         pub const looping_ms = 500;
+        /// SLIP with instant start on: its pulse once a second, a tenth of a second long. A
+        /// choice.
+        pub const instant_every_ms = 1000;
+        pub const instant_for_ms = 100;
     };
 
     /// The levels sent, each in its controller's own form and at the value the recorded

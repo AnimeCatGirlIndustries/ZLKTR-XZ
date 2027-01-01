@@ -37,7 +37,7 @@ The parts are looked at together on every tick; each is said once when it is rea
 
 | Part | Ready when | Line, after `machine: ` |
 |---|---|---|
-| The power controller | the driver's frame carried (`MUTE_STATE` bit 1): its own, sent from binding with no release asked. The program writes this node nothing | `power controller: the driver's frame carried, …` |
+| The erp controller | a frame carried to it (`MUTE_STATE` bit 1): the driver's own, sent from binding with no release asked, or the state the program gave, its lights from the first tick the node is open | `erp controller: a frame carried to it: …` |
 | The mixer | its frame (`links/mixer_frame.zig`: its settings, the startup flag set, no standby asked) written until the driver takes it, and gone out on the wire (its node writable again, `EPOLLOUT`). No reply is waited for: the mixer's reply follows its inputs, not our frame | `mixer: its frame gone out` |
 | The streams | every deck's report says `running`, its last block silent, and the sound processor's clock taking its frames (the bit and frame clocks are the processor's, the SoC's port answers them, so frames taken are the stream running in fact) | `streams: every deck running silent, …` |
 | The screen | the draw thread has shown a frame (`Draw.Said.frames`). It holds nothing: the screen is not part of the sound | `screen: its first frame shown` |
@@ -73,8 +73,8 @@ are written from the start: they carry no sound.
 | | Step | Done when | Line |
 |---|---|---|---|
 | 1 | every deck's thread told to fade (`deck_phase.Told`, outside the deck's ring, so a full ring does not lose it), once: its last blocks, each quieter, then the device's buffer of silence (`threads/deck_phase.zig`) | every deck's report says `done` or `failed`; a deck that never published is not waited for | `stopping: every deck told to fade`, then `stopping: every deck's fade done` |
-| 2 | the screen and the jogs' displays dark: the owner says `dark`. The draw thread puts the backlight out (level 0, `lights/Backlight.zig`), draws the ground alone, and says the panel dark once that frame is shown and nothing is drawn after it (`Draw.Said.dark`); the controls thread writes each jog its display's frame with its lights dark (`lights/jog.zig`, `Jog.dark`). What the program gave them last is what they show after it: the driver repeats a jog's last frame, and the backlight stays at 0 | the draw thread says the panel dark, or lost its display and says so too, or never showed a frame (none runs), as its word last read whole has it, and every jog whose node is open has had a dark frame taken by the driver. Not ready 1 s after the stop began: said once, and waited for | `stopping: the screen and the jogs' displays dark` |
-| 3 | the outputs call with "muted": the wound-down frame, which darkens the power controller's lights and closes nothing. Asked again at each tick until it is taken. With the outputs never opened, or no power controller's node, there is nothing to darken | the call made | `off: the wound-down frame taken: …` |
+| 2 | the screen and the jogs' displays dark: the owner says `dark`. The draw thread puts the backlight out (level 0, `lights/Backlight.zig`), draws the ground alone, and says the panel dark once that frame is shown and nothing is drawn after it (`Draw.Said.dark`); the controls thread writes each jog its display's frame with its lights dark (`lights/jog.zig`, `Jog.dark`), gives the driver the erp controller's state with both decks' lights dark, and puts out the twelve lights on the SoC's lines. What the program gave them last is what they show after it: the driver repeats a jog's last frame, and the backlight stays at 0 | the draw thread says the panel dark, or lost its display and says so too, or never showed a frame (none runs), as its word last read whole has it, and every jog whose node is open has had a dark frame taken by the driver. Not ready 1 s after the stop began: said once, and waited for | `stopping: the screen and the jogs' displays dark` |
+| 3 | the outputs asked "muted": the erp controller's state with the request for the mute's release taken back, its lights dark since step 2 (with the twelve lines, `lights/Lines.zig`). It closes nothing. Asked again at each tick until the driver takes it. With the outputs never opened, or no erp controller's node, there is nothing to take back | the state taken | `off: the wound-down state taken: …` |
 
 The stop is the owner's from the first step: `lifecycle.zig` stops the controls thread
 first, then asks the decks' threads, done by then, to end, and joins them; then the draw,
@@ -92,9 +92,11 @@ The mixer's node opened again mid-run is written its settled frame, once it was 
 
 ## The outputs, by the firmware
 
-What the outputs call does, by the power controller's firmware as the kernel's project reads
-it: "open" asks the controller to release its mute, and the driver says when the mute is
-open; "muted" is the wound-down frame, which darkens lights and closes nothing. Once
+What asking the outputs does, by the erp controller's firmware as the kernel's project reads
+it. The controls thread asks by the driver's state call, the lights in the same state
+([links.md](links.md), "The lights module"): "open" asks the controller to release its mute,
+and the driver says when the mute is open; "muted" takes the request back, which closes
+nothing. Once
 released the mute is closed only by the controller's power-down. So on a restart of the
 program, a restart of the machine or a kexec the mute is open, and the silence at those
 starts and stops is the audio path's: the streams silent and continuous from their first

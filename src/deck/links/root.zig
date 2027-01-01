@@ -5,7 +5,7 @@
 //!
 //!   record      one read of a link's node: a reply, or the device's state
 //!   Reader      the reading of a node: each read a record, and what is counted of them
-//!   Link        a node owned: opened, read through its reader, closed; the outputs call
+//!   Link        a node owned: opened, read through its reader, closed; the erp controller's state call
 //!   mixer_frame the mixer's frame, made from its fields, each named
 //!   hex         a recorded frame or reply written as hexadecimal, as its bytes
 //!   jog_display what a jog's display is sent: the frame made from what it is to show, and the records' order

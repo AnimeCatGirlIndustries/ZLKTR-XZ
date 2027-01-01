@@ -112,27 +112,13 @@ pub fn next(self: *Link) Reader.Next {
     return got;
 }
 
-/// The outputs call, on the power controller's node alone: the driver sends one of its two
-/// recorded frames. By the power controller's firmware, as the kernel's project reads it,
-/// "up" (the running frame) asks the controller to release its mute, which it does 2 s after
-/// the later of the request and its own 12 s from power-up; "down" (the wound-down frame)
-/// darkens lights and closes nothing. Once released, the mute closes only at the
-/// controller's power-down (the spec, "The outputs call").
-const ioc_mute = os.ioctl.number(.write, 0xd8, 1, @sizeOf(i32));
+/// The erp controller's calls, on its node alone. Its frame is the driver's, made from the
+/// state a program sets (`erpSet`): by the controller's firmware, as the kernel's project
+/// reads it, the mute's release asked in it makes the controller release its mute 2 s after
+/// the later of the request and its own 10 s from its start, and a request taken back
+/// closes nothing. Once released, the mute closes only at the controller's power-down (the
+/// spec, "The outputs call").
 const ioc_mute_state = os.ioctl.number(.read, 0xd8, 2, @sizeOf(i32));
-
-/// Ask the mute's release ("up"), or send the wound-down frame ("down"). The call returns
-/// when the frame is what the link is sent, not when it has gone out. False, and said, when the node is not
-/// open or the driver refuses.
-pub fn outputs(self: *Link, up: bool) bool {
-    std.debug.assert(self.reader.link == .erp);
-    const fd = self.node orelse return false;
-    var value: i32 = @intFromBool(up);
-    const e = os.sys.ioctl(fd, ioc_mute, @intFromPtr(&value));
-    if (e == .SUCCESS) return true;
-    log.err("{s}: the outputs were not {s}: {t}", .{ self.of().node, if (up) "brought up" else "taken down", e });
-    return false;
-}
 
 /// Whether the frame written last has gone out on the wire: the node writable again (the
 /// driver's `EPOLLOUT`), asked without waiting. False while the node is not open.
@@ -141,7 +127,7 @@ pub fn goneOut(self: *const Link) bool {
     return os.sys.writable(fd);
 }
 
-/// What the driver holds of the outputs call (`MCULINK_IOC_MUTE_STATE`): what was asked,
+/// What the driver holds of the mute's release (`MCULINK_IOC_MUTE_STATE`): what was asked,
 /// whether a transfer has carried it to the power controller, and the controller's mute as
 /// the driver knows it. When the mute opens is the controller's and the driver's; a release
 /// taken back closes nothing.
@@ -159,7 +145,7 @@ pub const OutputsState = struct {
     warm: bool,
 };
 
-/// What the driver holds of the outputs call. Null when the node is not open or the driver
+/// What the driver holds of the mute's release. Null when the node is not open or the driver
 /// does not say.
 pub fn outputsState(self: *const Link) ?OutputsState {
     std.debug.assert(self.reader.link == .erp);
@@ -177,7 +163,7 @@ pub const ErpState = extern struct {
     /// four bytes, a byte not read, eight key lights' bits, a byte not read, a USB STOP
     /// light in bit 0 (`lights/deck_block.zig`).
     lights: [board.decks][lights_len]u8,
-    /// 1: the mute's release asked (byte 109 bit 0), as the outputs call's "up".
+    /// 1: the mute's release asked (byte 109 bit 0): the outputs asked open.
     mute_off: u8,
     /// 1: the standby light lit (byte 104 bit 0).
     standby_light: u8,
@@ -198,7 +184,6 @@ pub fn erpSet(self: *Link, state: *const ErpState) std.os.linux.E {
 }
 
 test "the power controller's calls are the link driver's request numbers" {
-    try std.testing.expectEqual(@as(u32, 0x4004d801), ioc_mute);
     try std.testing.expectEqual(@as(u32, 0x8004d802), ioc_mute_state);
     try std.testing.expectEqual(@as(u32, 0x406cd803), ioc_erp_set);
 }

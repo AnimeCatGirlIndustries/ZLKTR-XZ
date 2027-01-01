@@ -94,22 +94,25 @@ fn awaitCarried(link: *const Link) !Link.OutputsState {
     return error.TestUnexpectedResult;
 }
 
-test "the outputs call: the release not asked since the driver bound, then asked and carried, then taken back and carried" {
+test "the state call: the release not asked since the driver bound, then asked and carried, then taken back and carried" {
     try far.rebound(.erp);
     var link = Link.init(.erp, .read_write);
     try testing.expect(link.open());
     defer link.close();
     // from binding the driver sends the controller a frame it accepts, no release asked
     try testing.expect(!(try awaitCarried(&link)).up);
-    try testing.expect(link.outputs(true));
+    var state = deck.lights.deck_block.rest;
+    state.mute_off = 1;
+    try testing.expectEqual(std.os.linux.E.SUCCESS, link.erpSet(&state));
     try testing.expect(link.outputsState().?.up);
     try testing.expect((try awaitCarried(&link)).up);
-    try testing.expect(link.outputs(false));
+    state.mute_off = 0;
+    try testing.expectEqual(std.os.linux.E.SUCCESS, link.erpSet(&state));
     try testing.expect(!link.outputsState().?.up);
     try testing.expect(!(try awaitCarried(&link)).up);
     // closed, it asks nothing and is told nothing
     link.close();
-    try testing.expect(!link.outputs(true));
+    try testing.expectEqual(std.os.linux.E.BADF, link.erpSet(&state));
     try testing.expectEqual(@as(?Link.OutputsState, null), link.outputsState());
 }
 

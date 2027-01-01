@@ -593,7 +593,7 @@ Unbuilt, or a stand-in:
 
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
 - A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame: the pads', the mode keys', SLIP's, 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
-- SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REV's light is not sent.
+- SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). SLIP's and REV's lights are the erp controller's ([links.md](links.md), "The lights module").
 - `deck.loop_hold_ms` (700) is a first value, never tried at the unit.
 - CDJ mode does not exist.
 - Check BEAT and beat fraction controls with and without a tagged grid.

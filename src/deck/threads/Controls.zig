@@ -43,7 +43,8 @@ const step = @import("../control/step.zig");
 const targets = @import("../screen.zig").scene.targets;
 const overlay = @import("../screen.zig").scene.overlay;
 const jog_view = @import("../control/jog_view.zig");
-const Lights = @import("../lights/root.zig").Lights;
+const deck_lights = @import("../lights/root.zig");
+const Lights = deck_lights.Lights;
 const waveform = @import("../waveform/overview.zig");
 const machine = @import("../machine/root.zig");
 const deck_phase = @import("deck_phase.zig");
@@ -302,6 +303,16 @@ kept_due: u8 = 0,
 /// milliseconds, the levels, and dark, as the owner last said at the stop: the screen and the
 /// jogs' displays with them.
 lights: Lights = .{},
+/// The erp controller's state the driver last took from this thread: both decks' light
+/// blocks and whether the mute's release is asked. Null until one is taken, and again once
+/// its node is opened anew, since the driver then holds no state of a program's.
+erp_sent: ?Link.ErpState = null,
+/// The mute's release asked, as the machine's owner last had it asked.
+release_asked: bool = false,
+/// The driver refused the state: said once until it takes one.
+erp_refused_said: bool = false,
+/// The twelve key lights on the SoC's lines, as they were last written.
+lines: deck_lights.Lines = .{},
 /// Each deck's SHIFT held, as the power controller's reply last had it: what makes the
 /// standby key standby.
 shift: [board.decks]bool = @splat(false),
@@ -655,7 +666,8 @@ fn onTick(self: *Controls) void {
                 jog_of.fault_said = false;
             },
             .mixer => self.runMachine(.mixer_reopened),
-            .erp => {},
+            // the driver holds no state of a program's for a node opened anew: sent again
+            .erp => self.erp_sent = null,
         };
     }
     // a mixer setting changed since its frame was taken: written again, one write that the
@@ -671,7 +683,45 @@ fn onTick(self: *Controls) void {
         if (self.touch.open()) log.info("the touch screen's device is open", .{});
     }
     self.look();
+    self.showLights();
     self.publish();
+}
+
+/// The lights that are not the jogs' or the mixer's, each carrier written when what it is to
+/// show differs from what it last took: the erp controller's state, and the twelve lines.
+fn showLights(self: *Controls) void {
+    self.lights.surface = .{ .quantize = self.kept.quantize, .browser = self.state.browser != null, .menu = self.state.menu != null };
+    _ = self.sendErp();
+    self.lines.show(self.lights.linesAt());
+}
+
+/// The erp controller's state as it is to stand now: each deck's lights, and the mute's
+/// release as the machine's owner last asked it.
+fn erpState(self: *const Controls) Link.ErpState {
+    return .{
+        .lights = self.lights.erpAt(os.sys.monotonicNs() / std.time.ns_per_ms),
+        .mute_off = @intFromBool(self.release_asked),
+        .standby_light = 0,
+    };
+}
+
+/// The erp controller's state given to the driver if it differs from the one last taken:
+/// one call, which returns at once, and the driver sends it from its next transfer. False
+/// while the node is not open or the driver refuses; the next tick tries again.
+fn sendErp(self: *Controls) bool {
+    const erp = &self.links[@backingInt(board.links.Id.erp)];
+    if (!erp.isOpen()) return false;
+    const state = self.erpState();
+    if (self.erp_sent) |sent| if (std.meta.eql(sent, state)) return true;
+    const e = erp.erpSet(&state);
+    if (e != .SUCCESS) {
+        if (!self.erp_refused_said) log.err("{s}: the lights and the mute's release were not taken: {t}", .{ board.links.of(.erp).node, e });
+        self.erp_refused_said = true;
+        return false;
+    }
+    self.erp_refused_said = false;
+    self.erp_sent = state;
+    return true;
 }
 
 /// A deck that lost events told so once it has room; whether each deck's lane is
@@ -708,7 +758,7 @@ pub fn look(self: *Controls) void {
     self.seeDecks(now_ms);
     self.seeLevels();
     const erp = &self.links[@backingInt(board.links.Id.erp)];
-    // what the driver holds of the outputs call: the frame carried, and the release asked
+    // what the driver holds of the state last given: carried, and the mute open
     const held = if (erp.isOpen()) erp.outputsState() else null;
     var drawn: Draw.Said = undefined;
     if (self.screen.read(&drawn) != null) {
@@ -766,8 +816,13 @@ fn viewJogs(self: *Controls) void {
             jog_of.view = jog_view.of(report, if (known) &jog_of.grid else null, now_ns);
             jog_of.deck = report.view;
         }
-        // the lights take the deck as it is seen at this tick, and its lane's loading
-        self.lights.seen(which, &jog_of.deck, jog_of.loading, now_ms);
+        // the lights take the deck as it is seen at this tick, its lane's loading, and the
+        // hot cues of the track it holds: another load's points are none of this track's
+        var hot: deck_lights.Hot = @splat(false);
+        if (jog_of.deck.of != null and std.meta.eql(jog_of.hot_of, jog_of.deck.of)) {
+            for (&hot, jog_of.hot) |*set, at| set.* = at != null;
+        }
+        self.lights.seen(which, &jog_of.deck, hot, jog_of.loading, now_ms);
         jog_of.budget = config.control.jog_frames_a_tick;
         // the strip, made again only when the overview has moved and is whole
         const published = &self.disk.overviews[loader.lane.of(which)];
@@ -973,16 +1028,18 @@ fn ask(self: *Controls, request: loader.Request) void {
     }
 }
 
-/// The outputs asked open or muted on the power controller's link, and said, with how long
-/// the call took; the owner told whether it was made. Asking again is the owner's.
+/// The outputs asked open or muted of the erp controller, and said, with how long the
+/// call took; the owner told whether it was made. Asking again is the owner's. It is the
+/// state call, with the lights as they stand: open asks the mute's release; muted takes
+/// the request back with the lights dark, which the stop's dark step has made them.
 fn outputs(self: *Controls, open: bool) void {
-    const erp = &self.links[@backingInt(board.links.Id.erp)];
     const began = os.sys.monotonicNs();
-    if (erp.isOpen() and erp.outputs(open)) {
+    self.release_asked = open;
+    if (self.sendErp()) {
         const now = os.sys.monotonicNs();
-        // what the call does, by the power controller's firmware: the running frame asks the
-        // mute's release; the wound-down frame darkens lights and closes nothing
-        log.info("{s} ({d} ms)", .{ if (open) "the running frame taken: the mute's release asked" else "the wound-down frame taken: the lights; the mute is not closed by it", (now - began) / std.time.ns_per_ms });
+        // what the state does, by the erp controller's firmware: the release asked opens
+        // the mute; the request taken back closes nothing
+        log.info("{s} ({d} ms)", .{ if (open) "the running state taken: the mute's release asked" else "the wound-down state taken: the lights dark; the mute is not closed by it", (now - began) / std.time.ns_per_ms });
         self.runMachine(.{ .outputs_done = .{ .open = open, .now_ms = now / std.time.ns_per_ms } });
         return;
     }

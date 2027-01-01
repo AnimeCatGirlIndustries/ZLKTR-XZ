@@ -12,8 +12,12 @@
 //!   49        eight key lights, a bit each, in the order of the keys in reply byte 9
 //!   51        bit 0 a USB STOP light: USB1's in deck 1's block, USB2's in deck 2's
 //!
-//! The program sets none of them yet; the charting probe sets them by these names.
+//! `of` is the block a deck's lights make, by Core's rule (`core.deck.lights`): a colour of
+//! the rule's is a share of 255 of the light's full, and here becomes the controller's own
+//! count. The USB STOP light is no deck's and is left dark. The charting probe sets lights
+//! by these names too.
 const std = @import("std");
+const core = @import("zlktr_core");
 const Link = @import("../links/Link.zig");
 
 pub const State = Link.ErpState;
@@ -96,6 +100,50 @@ pub const dark: [len]u8 = made: {
     break :made block;
 };
 
+/// What the stock host divides a dim pad's blue by: the flag takes the full current from a
+/// pad's red and green and, by the drawings, not from its blue.
+pub const dim_pad_blue_over = 20;
+
+/// A share of 255 of `full`, to the nearest, and never 0 for a share that is not.
+fn share(of_255: u8, full: u8) u8 {
+    if (of_255 == 0) return 0;
+    return @max(1, @as(u8, @intCast((@as(u16, of_255) * full + 127) / 255)));
+}
+
+/// What a light is sent for the rule's colour: dark as the stock host sends a light not
+/// lit; else each colour its share of the light's full, a pad mode key's blue of 30 and a
+/// pad's of 90, with the flag for a dim light and a dim pad's blue divided as well.
+fn colourOf(colour: core.deck.lights.Colour, is_pad: bool) Colour {
+    if (colour.red == 0 and colour.green == 0 and colour.blue == 0) return .off;
+    const blue = share(colour.blue, if (is_pad) Colour.full.blue else Colour.full.red);
+    return .{
+        .red = share(colour.red, Colour.full.red),
+        .green = share(colour.green, Colour.full.green),
+        .blue = if (is_pad and colour.dim and blue != 0) @max(1, blue / dim_pad_blue_over) else blue,
+        .dim = colour.dim,
+    };
+}
+
+/// The block a deck's lights make: its four pad mode keys and eight pads in colour, its
+/// eight key lights, and the USB STOP light dark.
+pub fn of(lit: core.deck.lights.Lights) [len]u8 {
+    var block = dark;
+    const modes = [_]struct { core.deck.sent.PadMode, Light }{
+        .{ .hot_cue, .hot_cue }, .{ .beat_loop, .beat_loop }, .{ .slip_loop, .slip_loop }, .{ .beat_jump, .beat_jump },
+    };
+    for (modes) |mode| set(&block, mode[1], colourOf(lit.modes.get(mode[0]), false));
+    for (lit.pads, 1..) |pad, n| set(&block, .pad(@intCast(n)), colourOf(pad, true));
+    setKey(&block, .reloop, lit.reloop);
+    setKey(&block, .slip, lit.slip);
+    setKey(&block, .reverse, lit.reverse);
+    setKey(&block, .vinyl, lit.vinyl);
+    setKey(&block, .master, lit.master);
+    setKey(&block, .sync, lit.sync);
+    setKey(&block, .master_tempo, lit.master_tempo);
+    setKey(&block, .tempo_reset, lit.tempo_reset);
+    return block;
+}
+
 /// Every light dark, and the mute's release not asked: a light needs no sound, and a mute
 /// that is open already is closed by nothing sent.
 pub const rest: State = .{ .lights = @splat(dark), .mute_off = 0, .standby_light = 0 };
@@ -152,4 +200,61 @@ test "the key lights' bits in byte 49, and the USB STOP light in byte 51" {
     try testing.expectEqual(0, block[51]);
     block[49] = 0;
     try testing.expectEqual(dark, block);
+}
+
+test "a deck's lights as the block's bytes: each pad mode key in its colour, the chosen one full and the others dim; a pad lit white, the others dark; each key light at its bit" {
+    var lit: core.deck.lights.Lights = .{};
+    for (std.enums.values(core.deck.sent.PadMode)) |mode| {
+        var colour: core.deck.lights.Colour = .of(mode);
+        colour.dim = mode != .beat_loop;
+        lit.modes.set(mode, colour);
+    }
+    lit.pads[2] = .white;
+    lit.reloop = true;
+    lit.reverse = true;
+    const block = of(lit);
+    // HOT CUE white and dim: a mode key's blue is full at 30
+    try testing.expectEqualSlices(u8, &.{ 30, 30, 30, 1 }, block[0..4]);
+    // BEAT LOOP orange, chosen: red full, green half of it to the nearest
+    try testing.expectEqualSlices(u8, &.{ 30, 15, 0, 0 }, block[4..8]);
+    try testing.expectEqualSlices(u8, &.{ 0, 0, 30, 1 }, block[8..12]);
+    try testing.expectEqualSlices(u8, &.{ 30, 0, 0, 1 }, block[12..16]);
+    // pad 3 white, full: a pad's blue is full at 90; every other pad dark
+    try testing.expectEqualSlices(u8, &.{ 30, 30, 90, 0 }, block[24..28]);
+    for ([_]usize{ 16, 20, 28, 32, 36, 40, 44 }) |at| try testing.expectEqualSlices(u8, &.{ 0, 0, 0, 1 }, block[at..][0..4]);
+    try testing.expectEqual(@as(u8, 0x01 | 0x04), block[keys_at]);
+    try testing.expectEqual(@as(u8, 0), block[48]);
+    try testing.expectEqual(@as(u8, 0), block[50]);
+    try testing.expectEqual(@as(u8, 0), block[usb_stop_at]);
+}
+
+test "each key light of the rule is its own bit and no other" {
+    const keys = [_]struct { []const u8, u8 }{
+        .{ "reloop", 0x01 }, .{ "slip", 0x02 }, .{ "reverse", 0x04 },      .{ "vinyl", 0x08 },
+        .{ "master", 0x10 }, .{ "sync", 0x20 }, .{ "master_tempo", 0x40 }, .{ "tempo_reset", 0x80 },
+    };
+    inline for (keys) |key| {
+        var lit: core.deck.lights.Lights = .{};
+        @field(lit, key[0]) = true;
+        const block = of(lit);
+        try testing.expectEqual(key[1], block[keys_at]);
+        // no colour light lit by it, and the jog's four are no light of the block
+        var rest_of = block;
+        rest_of[keys_at] = 0;
+        try testing.expectEqual(dark, rest_of);
+    }
+    try testing.expectEqual(dark, of(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }));
+}
+
+test "a colour's share: full at 255, never 0 for a colour that is lit, and a dim pad's blue divided" {
+    try testing.expectEqual(Colour{ .red = 30, .green = 30, .blue = 90 }, colourOf(.white, true));
+    try testing.expectEqual(Colour{ .red = 30, .green = 30, .blue = 30 }, colourOf(.white, false));
+    try testing.expectEqual(Colour.off, colourOf(.dark, true));
+    // a dark colour with the dim word is dark all the same
+    try testing.expectEqual(Colour.off, colourOf(.{ .dim = true }, false));
+    try testing.expectEqual(Colour{ .red = 1, .green = 0, .blue = 1 }, colourOf(.{ .red = 1, .blue = 1 }, true));
+    // dim: the flag, and a pad's blue a twentieth; a mode key's blue as it is
+    try testing.expectEqual(Colour{ .red = 30, .green = 30, .blue = 4, .dim = true }, colourOf(.{ .red = 255, .green = 255, .blue = 255, .dim = true }, true));
+    try testing.expectEqual(Colour{ .red = 30, .green = 30, .blue = 30, .dim = true }, colourOf(.{ .red = 255, .green = 255, .blue = 255, .dim = true }, false));
+    try testing.expectEqual(Colour{ .blue = 1, .dim = true }, colourOf(.{ .blue = 20, .dim = true }, true));
 }

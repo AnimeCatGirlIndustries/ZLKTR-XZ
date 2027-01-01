@@ -818,6 +818,119 @@ test "MENU and BROWSE at the mixer open their screens; selector and pressure-bea
     }
 }
 
+/// The erp controller's frame as the driver makes it of these light blocks: its own level for
+/// the key lights, the mute's release as given, and its check.
+fn erpFrame(blocks: [board.decks][deck.lights.deck_block.len]u8, release: bool) [links.of(.erp).write]u8 {
+    var frame: [links.of(.erp).write]u8 = @splat(0);
+    frame[0..52].* = blocks[0];
+    frame[52..104].* = blocks[1];
+    frame[105] = 0x80;
+    frame[109] = @intFromBool(release);
+    links.stamp(&frame);
+    return frame;
+}
+
+/// The lights on the SoC's lines that the kernel says are lit.
+fn linesLit() !deck.lights.Lines.Set {
+    var lit: deck.lights.Lines.Set = .{};
+    for (std.enums.values(board.lights.Line)) |line| {
+        var buf: [8]u8 = undefined;
+        const level = switch (os.sys.readFile(line.path(), &buf)) {
+            .whole => |whole| std.mem.trim(u8, whole, " \n"),
+            .too_long, .err => return error.NoLight,
+        };
+        if (!std.mem.eql(u8, level, "0")) lit.insert(line);
+    }
+    return lit;
+}
+
+/// The lines lit are `want` and no other, waited for: the limit is the test's patience.
+fn awaitLines(want: deck.lights.Lines.Set) !void {
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    var lit = try linesLit();
+    while (!lit.eql(want)) : (lit = try linesLit()) {
+        if (os.sys.monotonicNs() >= until) {
+            std.debug.print("the lines lit are not those waited for: lit {any}, waited for {any}\n", .{ lit, want });
+            return error.TestUnexpectedResult;
+        }
+        far.sleepMs(2);
+    }
+}
+
+test "the lights the program sets beyond the jogs': each deck's block of the erp controller's state is its own deck's lights, sent with the mute's release; a line is lit with what its key says; at the stop every line is dark" {
+    var running: Running = .{};
+    // the left deck plays a track with SLIP on and its third hot cue set, QUANTIZE on; the
+    // right holds one stopped, in reverse, with BEAT JUMP's pads chosen. Both run silent and
+    // clocked, so the outputs come up
+    const left: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.left), .load = 7 };
+    const right: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.right), .load = 8 };
+    var playing = reportAt(.running);
+    playing.view.of = left;
+    playing.view.frames = 60 * deck.config.arena.rate;
+    playing.view.transport = .playing;
+    playing.view.slip_on = true;
+    playing.view.quantize = true;
+    running.reports[@backingInt(board.Deck.left)].publish(&playing);
+    var reversed = reportAt(.running);
+    reversed.view.of = right;
+    reversed.view.frames = 60 * deck.config.arena.rate;
+    reversed.view.reverse = true;
+    reversed.view.pads = .beat_jump;
+    running.reports[@backingInt(board.Deck.right)].publish(&reversed);
+    var points: engine.report.Points = .{ .of = left };
+    points.hot[2] = 12 * deck.config.arena.rate;
+    running.points[@backingInt(board.Deck.left)].publish(&points);
+    // the right deck's points are another load's: none of them is a light of this track's
+    points.of = .{ .lane = deck.disk.lane.of(.right), .load = 3 };
+    running.points[@backingInt(board.Deck.right)].publish(&points);
+    var page: deck.disk.browser.View = .{ .generation = 17, .state = .ready, .place = .peer, .count = 1 };
+    page.rows[0] = .{ .name = .cut("track.wav"), .what = .file };
+    running.browser.publish(&page);
+    try running.begin();
+    var stopped = false;
+    errdefer if (!stopped) running.stop();
+    try running.awaitOutputs(.up, 15_000);
+
+    const block = deck.lights.deck_block;
+    var blocks: [board.decks][block.len]u8 = @splat(block.dark);
+    const l = &blocks[@backingInt(board.Deck.left)];
+    block.set(l, .hot_cue, .{ .red = 30, .green = 30, .blue = 30 });
+    block.set(l, .beat_loop, .{ .red = 30, .green = 15, .dim = true });
+    block.set(l, .slip_loop, .{ .blue = 30, .dim = true });
+    block.set(l, .beat_jump, .{ .red = 30, .dim = true });
+    block.set(l, .pad_3, .{ .red = 30, .green = 30, .blue = 90 });
+    block.setKey(l, .slip, true);
+    const r = &blocks[@backingInt(board.Deck.right)];
+    block.set(r, .hot_cue, .{ .red = 30, .green = 30, .blue = 30, .dim = true });
+    block.set(r, .beat_loop, .{ .red = 30, .green = 15, .dim = true });
+    block.set(r, .slip_loop, .{ .blue = 30, .dim = true });
+    block.set(r, .beat_jump, .{ .red = 30 });
+    block.setKey(r, .reverse, true);
+    // the state stands, so the driver sends it at every transfer
+    far.sleepMs(50);
+    far.sent(.erp, &erpFrame(blocks, true));
+
+    // the lines: the selector's light and QUANTIZE, which the left deck says is on; MENU
+    // with the menu open; BROWSE in its place once the browser is
+    try awaitLines(.initMany(&.{ .selector, .quantize }));
+    for (deck.links.control_map.map) |row| {
+        if (row.reads == .control and row.reads.control == .menu) try press(&running, row, &menuOpened, .left);
+    }
+    try awaitLines(.initMany(&.{ .selector, .quantize, .menu }));
+    for (deck.links.control_map.map) |row| {
+        if (row.reads == .control and row.reads.control == .browse_open) try press(&running, row, &browserOpened, .left);
+    }
+    try awaitLines(.initMany(&.{ .selector, .quantize, .browse }));
+
+    // the stop: its dark step puts every line out before the thread ends
+    for (&running.reports) |*report| report.publish(&reportAt(.done));
+    running.stop();
+    stopped = true;
+    try testing.expectEqual(deck.lights.Lines.Set{}, try linesLit());
+    running.shared.deinit();
+    os.sys.close(running.disk_wake);
+}
+
 test "the left deck's knob turned at the power controller's far end shows its overlay; a touch on its lock at the touch controller locks it" {
     const targets = deck.scene.targets;
     var running: Running = .{};

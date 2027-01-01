@@ -51,7 +51,11 @@ pub const ethernet_drivers = [_][]const u8{"fec"};
 /// The two USB-A sockets, and which is which in the kernel's names.
 pub const usb = @import("usb.zig");
 
+/// The twelve key lights on the SoC's own lines.
+pub const lights = @import("lights.zig");
+
 test {
     _ = links;
     _ = usb;
+    _ = lights;
 }
