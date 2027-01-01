@@ -215,7 +215,7 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`, `overlook`).
 
 | Request | Asks |
 |---|---|
-| `load { deck, request, choice }` | the file a row of the navigator's page names, into the deck's lane. `request` is the asker's number and comes back in the lane's state. `choice` is the navigator's `{ generation, row }` |
+| `load { deck, choice }` | the file a row of the navigator's page names, into the deck's lane. `choice` is the navigator's `{ generation, row }` |
 | `browse action` | the navigator: `up`, `refresh`, `previous`, `next`, each with the generation of the page it was asked on, and `enter { generation, row }` |
 | `eject { socket }` | the socket's drive let go and left in its socket: what is owed it written first |
 
@@ -228,14 +228,14 @@ leaves the lane holding none. The thread loads nothing unasked, and only a deck'
 | `held` | Is | Carries |
 |---|---|---|
 | `none` | nothing a deck can play: nothing loaded, or a track committed and not yet ready | |
-| `ready` | the track can be played and jumped in | `Track`: the request's number, its `arena.Loaded`, its length in the arena's frames, its name (the file's last name, cut to `lane.Name.max`, 64 bytes, at the end of a character) |
+| `ready` | the track can be played and jumped in | `Track`: its `arena.Loaded`, its length in the arena's frames, its name (the file's last name, cut to `lane.Name.max`, 64 bytes, at the end of a character) |
 | `gone` | as `ready`; nothing more of it is read (its volume left, its reads failed to the end of their tries, or a refill's file did not open or was another one); what is resident still reads | the same |
 
 | `asked` | Is | Carries |
 |---|---|---|
 | `none` | none since the last was held, or let go | |
-| `loading` | under way: waiting for a place, opened, its header read, its first pages made | the request's number and the file's last name |
-| `refused` | not made; what was held stays, unless the file had been committed: then `held` is `none` | the request's number and why, a zlktr-core `Refusal` |
+| `loading` | under way: waiting for a place, opened, its header read, its first pages made | the file's last name |
+| `refused` | not made; what was held stays, unless the file had been committed: then `held` is `none` | why, a zlktr-core `Refusal` |
 
 ## How LOAD chooses a file
 

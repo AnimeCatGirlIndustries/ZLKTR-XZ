@@ -111,8 +111,8 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     try bench.putFile("/run/stick/1/notes.txt", "not a wave file");
     try bench.forgetFiles();
     const began = os.sys.monotonicNs();
-    try bench.loadNamed(shared, .left, 71, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
-    const ready = (try lanes.awaitLane(shared, left, .ready, 71)).held.ready;
+    try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
+    const ready = (try lanes.awaitLane(shared, left, .ready)).held.ready;
     try testing.expectEqual(@as(u32, stream_pages * 4096), ready.frames);
 
     // the first pass: the whole overview made, the share kept and nothing past it. It goes on
@@ -141,8 +141,8 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     const back_page = cue_pages + behind / 2;
     running.reports[0].publish(&reportAt(ready.loaded, ready.frames, back_page, 0));
     // a file asked while it is made, and refused, takes nothing from it
-    try bench.loadNamed(shared, .left, 72, .{ .drive = .usb_1 }, "notes.txt");
-    _ = try lanes.awaitLane(shared, left, .refused, 72);
+    try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "notes.txt");
+    _ = try lanes.awaitLane(shared, left, .refused);
     try awaitPages(arena, ready.loaded, back_page, back_page + 1, wait);
     try awaitPages(arena, ready.loaded, 0, window, wait);
     try testing.expect(!try pageIs(arena, ready.loaded, window));
@@ -198,7 +198,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     for ([_]u32{ moved_page, loop_page }) |p| try testing.expect(!try pageIs(arena, ready.loaded, p));
     // still the load the deck was given, and ready
     try testing.expect(arena.isLoaded(ready.loaded));
-    _ = try lanes.awaitLane(shared, left, .ready, 71);
+    try testing.expectEqual(ready.loaded, lanes.saidOf(shared, left).?.held.ready.loaded);
 
     // the window whole, so nothing of the file is being read; the file then replaced by one
     // as long that sounds different, and the playhead near the end, which asks a refill: the
@@ -209,7 +209,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     // 1 December 2026, in seconds since 1970
     try bench.stampFile(path, 1_796_083_200);
     running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, cue_page));
-    _ = try lanes.awaitLane(shared, left, .gone, 71);
+    _ = try lanes.awaitLane(shared, left, .gone);
     try testing.expect(arena.isLoaded(ready.loaded));
     try awaitPages(arena, ready.loaded, 0, window, 0);
     const held = try pagesHeld(arena, ready.loaded);

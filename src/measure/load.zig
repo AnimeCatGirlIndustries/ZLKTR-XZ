@@ -80,7 +80,7 @@ pub fn run() bool {
     const choice = chosen(socket) orelse return false;
     const l = lane.of(.left);
     const asked = os.sys.monotonicNs();
-    if (!shared.requests.push(&.{ .load = .{ .deck = .left, .request = 1, .choice = choice } })) {
+    if (!shared.requests.push(&.{ .load = .{ .deck = .left, .choice = choice } })) {
         log.err("the load could not be asked", .{});
         return false;
     }

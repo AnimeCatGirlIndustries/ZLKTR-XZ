@@ -419,11 +419,11 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
     switch (asked) {
         .browse => |action| self.browser.ask(action),
         .load => |r| if (self.browser.chosen(r.choice)) |chosen| {
-            self.loader.loadFile(r.deck, r.request, &chosen);
+            self.loader.loadFile(r.deck, &chosen);
         } else {
             // a row of a page the browser no longer shows: refused with why, the track held
             // staying
-            self.loader.refuseAsked(r.deck, r.request, .unknown_item);
+            self.loader.refuseAsked(r.deck, .unknown_item);
         },
         .eject => |r| if (self.drives[@backingInt(r.socket)].state == .present) {
             self.ejecting[@backingInt(r.socket)] = true;

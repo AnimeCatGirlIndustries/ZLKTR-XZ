@@ -76,12 +76,11 @@ test "a desktop's MP3, FLAC, AIFF and WAV, converted, each loaded: its length is
     for (&sources, 0..) |source, i| {
         const file = files[2 * i].bytes.held;
         const mark = (try form.markOf(file[0..form.head_bytes])).?;
-        const request: u32 = @intCast(10 * (i + 1));
         const page = try desktop.enterAudio(shared);
-        try desktop.load(shared, .left, request, &page, try rowOf(&page, source.name));
-        try desktop.load(shared, .right, request + 1, &page, try rowOf(&page, source.as_it_is));
-        const ready = (try lanes.awaitLane(shared, lane.of(.left), .ready, request)).held.ready;
-        const other = (try lanes.awaitLane(shared, lane.of(.right), .ready, request + 1)).held.ready;
+        try desktop.load(shared, .left, &page, try rowOf(&page, source.name));
+        try desktop.load(shared, .right, &page, try rowOf(&page, source.as_it_is));
+        const ready = (try lanes.awaitLane(shared, lane.of(.left), .ready)).held.ready;
+        const other = (try lanes.awaitLane(shared, lane.of(.right), .ready)).held.ready;
         try testing.expectEqual(mark.frames, ready.frames);
         try testing.expectEqual(ready.frames, other.frames);
         try testing.expectEqualStrings(source.name, ready.name.slice());
@@ -176,10 +175,10 @@ test "a file whose mark is not true of it is loaded as the plain WAV it also is:
 
     const page = try desktop.enterAudio(shared);
     var held: deck.arena.Loaded = undefined;
-    for (files[0..frames.len], frames, 1..) |*file, want, request| {
+    for (files[0..frames.len], frames) |*file, want| {
         errdefer std.debug.print("{s}\n", .{file.name});
-        try desktop.load(shared, .left, @intCast(request), &page, try rowOf(&page, file.name));
-        const ready = (try lanes.awaitLane(shared, left, .ready, @intCast(request))).held.ready;
+        try desktop.load(shared, .left, &page, try rowOf(&page, file.name));
+        const ready = (try lanes.awaitLane(shared, left, .ready)).held.ready;
         try testing.expectEqual(want, ready.frames);
         held = ready.loaded;
         if (file == &files[4]) continue;
@@ -190,8 +189,8 @@ test "a file whose mark is not true of it is loaded as the plain WAV it also is:
             try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.arena.sample.scale, sample);
         };
     }
-    try desktop.load(shared, .left, frames.len + 1, &page, try rowOf(&page, "long.wav"));
-    const said = try lanes.awaitLane(shared, left, .refused, frames.len + 1);
+    try desktop.load(shared, .left, &page, try rowOf(&page, "long.wav"));
+    const said = try lanes.awaitLane(shared, left, .refused);
     try testing.expectEqual(deck.core.Refusal.too_long, said.asked.refused.why);
     try testing.expectEqual(held, said.held.ready.loaded);
 }
@@ -224,9 +223,9 @@ test "a page-form file's marks are placed at its source's rate, as they are in t
     const shared = &session.running.shared;
     const page = try desktop.enterAudio(shared);
     var marks: [2]deck.core.model.marks.Marks = undefined;
-    for (&files, &marks, 1..) |*served, *read, request| {
-        try desktop.load(shared, .left, @intCast(request), &page, try rowOf(&page, served.name));
-        const ready = (try lanes.awaitLane(shared, lane.of(.left), .ready, @intCast(request))).held.ready;
+    for (&files, &marks) |*served, *read| {
+        try desktop.load(shared, .left, &page, try rowOf(&page, served.name));
+        const ready = (try lanes.awaitLane(shared, lane.of(.left), .ready)).held.ready;
         read.* = (try lanes.awaitMarks(shared, lane.of(.left), ready.loaded)).*;
     }
     try testing.expect(marks[1].points.hotCue(2).? & 1 == 0);
@@ -249,8 +248,8 @@ test "a page-form file whose bytes end inside a page, short of the length it was
     defer session.finish();
     const shared = &session.running.shared;
     const page = try desktop.enterAudio(shared);
-    try desktop.load(shared, .left, 1, &page, 0);
-    const gone = (try lanes.awaitLane(shared, lane.of(.left), .gone, 1)).held.gone;
+    try desktop.load(shared, .left, &page, 0);
+    const gone = (try lanes.awaitLane(shared, lane.of(.left), .gone)).held.gone;
     const data = whole[mark.audio_offset..];
     for (0..cut_page) |p| {
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, session.running.arena(), gone.loaded, @intCast(p * page_frames), &heard));
@@ -262,8 +261,8 @@ test "a page-form file whose bytes end inside a page, short of the length it was
     try testing.expectEqual(@as(u32, page_frames), deck.arena.read.run(Arena, session.running.arena(), gone.loaded, cut_page * page_frames, &heard));
 
     // the same file ending a few pages in
-    try desktop.load(shared, .left, 2, &page, 1);
-    const refused = try lanes.awaitLane(shared, lane.of(.left), .refused, 2);
+    try desktop.load(shared, .left, &page, 1);
+    const refused = try lanes.awaitLane(shared, lane.of(.left), .refused);
     try testing.expectEqual(deck.core.Refusal.incomplete, refused.asked.refused.why);
     try testing.expectEqual(lane.Held.none, refused.held);
 }

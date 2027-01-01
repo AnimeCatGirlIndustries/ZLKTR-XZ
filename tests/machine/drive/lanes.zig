@@ -1,6 +1,7 @@
-//! What a lane says, waited for: its state for a request, and its overview made to the end.
+//! A load asked of a lane and what the lane says, waited for: its state since the load, and its overview made to the end.
 const std = @import("std");
 const os = @import("os");
+const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 const sampleOf = @import("tracks.zig").sampleOf;
@@ -34,32 +35,41 @@ pub fn saidOf(shared: *Disk.Shared, l: u8) ?lane.Said {
     return if (shared.lane[l].read(&said) != null) said else null;
 }
 
-/// Whether a lane says this of this request: `ready` and `gone` of the track it holds,
-/// `loading` and `refused` of the load asked, `empty` holding and asking nothing. Of any
-/// request, when none is named.
-pub fn says(said: lane.Said, want: Said, request: ?u32) bool {
+/// What each lane said, by its generation, as the load last asked of it was asked.
+var before: [std.enums.values(board.Deck).len]?u32 = @splat(null);
+
+/// LOAD of a row of the browser's page into a deck, asked as the controls thread asks it.
+/// `awaitLane` then waits for what the lane says after it.
+pub fn load(shared: *Disk.Shared, of: board.Deck, choice: deck.disk.browser.Selection) !void {
+    before[lane.of(of)] = shared.lane[lane.of(of)].generation();
+    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = of, .choice = choice } }));
+    os.sys.signal(shared.wake);
+}
+
+/// Whether a lane says this with the load last asked of it answered: `loading` and `refused`
+/// of that load, `ready` the track it became, `gone` the track held with no load under way.
+fn says(said: lane.Said, want: Said) bool {
     return switch (want) {
         .empty => said.held == .none and said.asked == .none,
-        .loading => said.asked == .loading and (request == null or said.asked.loading.request == request.?),
-        .ready => said.held == .ready and (request == null or said.held.ready.request == request.?),
-        .gone => said.held == .gone and (request == null or said.held.gone.request == request.?),
-        .refused => said.asked == .refused and (request == null or said.asked.refused.request == request.?),
+        .loading => said.asked == .loading,
+        .ready => said.held == .ready and said.asked == .none,
+        .gone => said.held == .gone and said.asked != .loading,
+        .refused => said.asked == .refused,
     };
 }
 
-/// Wait until a lane says this, of this request: what it said of the request before is not
-/// an answer.
-pub fn awaitLane(shared: *Disk.Shared, l: u8, want: Said, request: ?u32) !lane.Said {
+/// Wait until a lane says this since a load was last asked of it (`load`): what it said
+/// before that is not an answer.
+pub fn awaitLane(shared: *Disk.Shared, l: u8, want: Said) !lane.Said {
     const until = os.sys.monotonicNs() + within_ns;
+    var said: lane.Said = undefined;
     var last: ?lane.Said = null;
-    while (os.sys.monotonicNs() < until) {
-        if (saidOf(shared, l)) |said| {
-            if (says(said, want, request)) return said;
-            last = said;
-        }
-        far.sleepMs(5);
+    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+        const at = shared.lane[l].read(&said) orelse continue;
+        if (at != before[l] and says(said, want)) return said;
+        last = said;
     }
-    if (last) |said| std.debug.print("lane {d}: wanted {t} of request {?d}, last held {t} and asked {t}\n", .{ l, want, request, said.held, said.asked }) else std.debug.print("lane {d}: wanted {t} of request {?d}, nothing said\n", .{ l, want, request });
+    if (last) |held| std.debug.print("lane {d}: wanted {t}, last held {t} and asked {t}\n", .{ l, want, held.held, held.asked }) else std.debug.print("lane {d}: wanted {t}, nothing said\n", .{ l, want });
     return error.TestUnexpectedResult;
 }
 

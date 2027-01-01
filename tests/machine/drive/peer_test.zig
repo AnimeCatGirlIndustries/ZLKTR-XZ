@@ -140,10 +140,8 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expectEqualStrings("Studio", held_peer.nameText());
     const choice: deck.disk.browser.Selection = .{ .generation = page.generation, .row = 2 };
     const left = lane.of(.left);
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 3, .choice = choice } }));
-    os.sys.signal(shared.wake);
-    const ready = (try awaitLane(shared, left, .ready, null)).held.ready;
-    try testing.expectEqual(@as(u32, 3), ready.request);
+    try lanes.load(shared, .left, choice);
+    const ready = (try awaitLane(shared, left, .ready)).held.ready;
     try testing.expectEqual(@as(u32, tone_frames), ready.frames);
     try testing.expectEqualStrings("b chosen.wav", ready.name.slice());
     const arena = running.arena();
@@ -176,27 +174,23 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     }
 
     // Selecting an unsupported file fails that file; it does not pick a nearby track.
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 30, .choice = .{ .generation = page.generation, .row = 0 } } }));
-    os.sys.signal(shared.wake);
-    try testing.expectEqual(@as(u32, 30), (try awaitLane(shared, lane.of(.right), .refused, null)).asked.refused.request);
+    try lanes.load(shared, .right, .{ .generation = page.generation, .row = 0 });
+    _ = try awaitLane(shared, lane.of(.right), .refused);
 
     // A file gone since its folder was listed is refused when it is chosen, no other taken.
     files[0].gone.store(true, .release);
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 32, .choice = choice } }));
-    os.sys.signal(shared.wake);
-    const gone = (try awaitLane(shared, lane.of(.right), .refused, 32)).asked.refused;
+    try lanes.load(shared, .right, choice);
+    const gone = (try awaitLane(shared, lane.of(.right), .refused)).asked.refused;
     try testing.expectEqual(deck.core.Refusal.open_failed, gone.why);
     files[0].gone.store(false, .release);
 
     // A refresh makes the old row stale. It cannot replace the existing left cache.
     page = try browse(shared, .{ .refresh = page.generation }, page.generation);
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 31, .choice = choice } }));
-    os.sys.signal(shared.wake);
-    const stale = try awaitLane(shared, left, .refused, null);
-    try testing.expectEqual(@as(u32, 31), stale.asked.refused.request);
+    try lanes.load(shared, .left, choice);
+    const stale = try awaitLane(shared, left, .refused);
     try testing.expectEqual(deck.core.Refusal.unknown_item, stale.asked.refused.why);
     // and the lane still says the track it holds, so the screen draws it
-    try testing.expectEqual(@as(u32, 3), stale.held.ready.request);
+    try testing.expectEqual(ready.loaded, stale.held.ready.loaded);
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
 
     // a load let go of while a read of its is in flight: the next asked of the same lane is
@@ -204,16 +198,13 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     // its reads.
     const right = lane.of(.right);
     far_end.far.hold.store(true, .release);
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 4, .choice = .{ .generation = page.generation, .row = 1 } } }));
-    os.sys.signal(shared.wake);
+    try lanes.load(shared, .right, .{ .generation = page.generation, .row = 1 });
     const held_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while (far_end.far.holding.load(.acquire) == 0 and os.sys.monotonicNs() < held_by) far.sleepMs(5);
     try testing.expect(far_end.far.holding.load(.acquire) != 0);
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 5, .choice = .{ .generation = page.generation, .row = 2 } } }));
-    os.sys.signal(shared.wake);
-    const second = (try awaitLane(shared, right, .ready, 5)).held.ready;
+    try lanes.load(shared, .right, .{ .generation = page.generation, .row = 2 });
+    const second = (try awaitLane(shared, right, .ready)).held.ready;
     far_end.far.hold.store(false, .release);
-    try testing.expectEqual(@as(u32, 5), second.request);
     try testing.expectEqualStrings("b chosen.wav", second.name.slice());
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, second.loaded, 0, &heard));
     for (heard[0..4096], 0..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
@@ -221,7 +212,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     // the cable cut: the far end's connection ends; the peer goes, and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
     _ = try awaitPeer(shared, .none, 15 * std.time.ns_per_s);
-    _ = try awaitLane(shared, left, .gone, null);
+    _ = try awaitLane(shared, left, .gone);
 }
 
 test "a peer that proves the saved key but names another server UID is closed before browsing" {
@@ -654,10 +645,8 @@ test "the network thread and the disk thread together: a desktop announcing itse
     page = try browse(shared, .{ .enter = .{ .generation = page.generation, .row = 0 } }, page.generation);
     try testing.expectEqualStrings("b chosen.wav", page.rows[2].name.slice());
     const left = lane.of(.left);
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .left, .request = 7, .choice = .{ .generation = page.generation, .row = 2 } } }));
-    os.sys.signal(shared.wake);
-    const ready = (try awaitLane(shared, left, .ready, null)).held.ready;
-    try testing.expectEqual(@as(u32, 7), ready.request);
+    try lanes.load(shared, .left, .{ .generation = page.generation, .row = 2 });
+    const ready = (try awaitLane(shared, left, .ready)).held.ready;
     try testing.expectEqualStrings("b chosen.wav", ready.name.slice());
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, 0, &heard));
     for (heard[0..4096], 0..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
@@ -665,5 +654,5 @@ test "the network thread and the disk thread together: a desktop announcing itse
     // the far end's connection ends: the peer goes and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
     _ = try awaitPeer(shared, .none, 15 * std.time.ns_per_s);
-    _ = try awaitLane(shared, left, .gone, null);
+    _ = try awaitLane(shared, left, .gone);
 }

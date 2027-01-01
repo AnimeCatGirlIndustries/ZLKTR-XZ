@@ -7,6 +7,7 @@ const os = @import("os");
 const deck = @import("deck");
 const far = @import("far");
 const bench = @import("bench.zig");
+const lanes = @import("lanes.zig");
 
 const linux = std.os.linux;
 const testing = std.testing;
@@ -393,9 +394,8 @@ pub fn enterAudio(shared: *Disk.Shared) !View {
 }
 
 /// LOAD of a row of the page shown.
-pub fn load(shared: *Disk.Shared, deck_of: @import("board").Deck, request: u32, page: *const View, row: u8) !void {
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = deck_of, .request = request, .choice = .{ .generation = page.generation, .row = row } } }));
-    os.sys.signal(shared.wake);
+pub fn load(shared: *Disk.Shared, deck_of: @import("board").Deck, page: *const View, row: u8) !void {
+    try lanes.load(shared, deck_of, .{ .generation = page.generation, .row = row });
 }
 
 /// The desktop serving, reached, and the disk thread running: what every case of a file it

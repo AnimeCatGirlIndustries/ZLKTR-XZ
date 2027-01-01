@@ -58,8 +58,8 @@ test "a desktop's converted track longer than its lane's share: streamed as any 
 
     const page = try desktop.enterAudio(shared);
     const began = os.sys.monotonicNs();
-    try desktop.load(shared, .left, 81, &page, 0);
-    const ready = (try lanes.awaitLane(shared, left, .ready, 81)).held.ready;
+    try desktop.load(shared, .left, &page, 0);
+    const ready = (try lanes.awaitLane(shared, left, .ready)).held.ready;
     try testing.expectEqual(@as(u32, form_pages * 4096), ready.frames);
     const overview = try lanes.awaitOverview(shared, left, ready.loaded);
     std.debug.print("the desktop's streamed track's first pass: {d} ms\n", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
@@ -86,7 +86,7 @@ test "a desktop's converted track longer than its lane's share: streamed as any 
     try awaitPages(arena, ready.loaded, 0, window, wait);
     files[0].grown.store(1, .release);
     session.running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, 0));
-    _ = try lanes.awaitLane(shared, left, .gone, 81);
+    _ = try lanes.awaitLane(shared, left, .gone);
     try testing.expect(!try pageIs(arena, ready.loaded, far_page));
     try awaitPages(arena, ready.loaded, 0, cue_pages, 0);
 }

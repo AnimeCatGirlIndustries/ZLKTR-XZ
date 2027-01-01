@@ -10,9 +10,9 @@ const browser = @import("browser.zig");
 
 pub const Request = union(enum) {
     /// Load the file a row of the browser's page names into the deck's lane: exactly that
-    /// file, or a refusal with why. `request` is the asker's number for it, and comes back in
-    /// the lane's state. The track a lane holds stays until the file is known to load.
-    load: struct { deck: board.Deck, request: u32, choice: browser.Selection },
+    /// file, or a refusal with why, said in the lane's state. The track a lane holds stays
+    /// until the file is known to load.
+    load: struct { deck: board.Deck, choice: browser.Selection },
     /// Move the browser: its sources, then a source's folders. A row names the page shown.
     browse: browser.Action,
     /// The socket's drive let go and left in its socket, to be pulled: what is owed it
@@ -40,7 +40,7 @@ const testing = std.testing;
 test "requests are taken in the order they were asked; a full ring refuses and keeps what it had" {
     var ring: Ring = .{};
     for (0..waiting) |i| {
-        const request: Request = .{ .load = .{ .deck = .left, .request = @intCast(i), .choice = .{ .generation = 1, .row = 0 } } };
+        const request: Request = .{ .load = .{ .deck = .left, .choice = .{ .generation = 1, .row = @intCast(i) } } };
         try testing.expect(ring.push(&request));
     }
     const one_more: Request = .{ .browse = .{ .refresh = 0 } };
@@ -48,7 +48,7 @@ test "requests are taken in the order they were asked; a full ring refuses and k
     var taken: Request = undefined;
     for (0..waiting) |i| {
         try testing.expect(ring.pop(&taken));
-        try testing.expectEqual(@as(u32, @intCast(i)), taken.load.request);
+        try testing.expectEqual(i, taken.load.choice.row);
     }
     try testing.expect(!ring.pop(&taken));
 }

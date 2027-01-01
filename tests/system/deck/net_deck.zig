@@ -27,7 +27,7 @@
 //!     desktop none|reaching|present UID
 //!     folder NAME, file NAME    each row, as the screen has it: cut to its 64 bytes; then
 //!     listed COUNT PATH
-//!     asked DECK REQUEST        a load asked, by the number the lines below give it
+//!     asked DECK REQUEST        a load asked, by this program's count, which the lines below give it
 //!     loading DECK REQUEST
 //!     refused DECK REQUEST WHY
 //!     ready DECK REQUEST FRAMES
@@ -192,8 +192,9 @@ fn load(which: Which, path: []const u8) Error!void {
     try enter(path[0 .. slash orelse 0]);
     const row = try rowOf(path[if (slash) |at| at + 1 else 0..], .file);
     requests += 1;
+    lanes[deck.disk.lane.of(which)].ask(requests);
     say("asked {t} {d}\n", .{ which, requests });
-    ask(.{ .load = .{ .deck = which, .request = requests, .choice = .{ .generation = view.generation, .row = row } } });
+    ask(.{ .load = .{ .deck = which, .choice = .{ .generation = view.generation, .row = row } } });
 }
 
 /// The browser taken from the sources into the desktop, and down to a folder below its `lib`.
@@ -257,9 +258,18 @@ fn pause() void {
 const Lane = struct {
     generation: ?u32 = null,
     said: deck.disk.lane.Said = .{},
+    /// The count of the load last asked of it, and of the one whose track it holds.
+    asked: u32 = 0,
+    held: u32 = 0,
     /// The frames read, in order, as they came to be in the arena; `hash` is of them.
     at: u32 = 0,
     hash: Sha256 = .init(.{}),
+
+    /// A load asked: what the lane says next of a load asked is of this one, the same words or not.
+    fn ask(self: *Lane, count: u32) void {
+        self.asked = count;
+        self.said.asked = .none;
+    }
 
     fn look(self: *Lane, which: Which) void {
         var now: deck.disk.lane.Said = undefined;
@@ -276,15 +286,16 @@ const Lane = struct {
         if (!std.meta.eql(now.held, self.said.held)) switch (now.held) {
             .none => say("empty {t}\n", .{which}),
             .ready => |track| {
+                self.held = self.asked;
                 self.fromFirst();
-                say("ready {t} {d} {d}\n", .{ which, track.request, track.frames });
+                say("ready {t} {d} {d}\n", .{ which, self.held, track.frames });
             },
-            .gone => |track| say("gone {t} {d}\n", .{ which, track.request }),
+            .gone => say("gone {t} {d}\n", .{ which, self.held }),
         };
         if (!std.meta.eql(now.asked, self.said.asked)) switch (now.asked) {
             .none => {},
-            .loading => |l| say("loading {t} {d}\n", .{ which, l.request }),
-            .refused => |r| say("refused {t} {d} {t}\n", .{ which, r.request, r.why }),
+            .loading => say("loading {t} {d}\n", .{ which, self.asked }),
+            .refused => |r| say("refused {t} {d} {t}\n", .{ which, self.asked, r.why }),
         };
     }
 
@@ -307,7 +318,7 @@ const Lane = struct {
             if (self.at == track.frames) {
                 var digest: [Sha256.digest_length]u8 = undefined;
                 self.hash.final(&digest);
-                say("whole {t} {d} {x}\n", .{ which, track.request, &digest });
+                say("whole {t} {d} {x}\n", .{ which, self.held, &digest });
             }
         }
     }

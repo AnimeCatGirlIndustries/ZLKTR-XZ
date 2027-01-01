@@ -118,7 +118,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     const first: Loaded = .{ .lane = left, .load = 1 };
     // the left deck holds a track and does not play; its lane says the same load
     reports[0].publish(&reported(first, .stopped, 0));
-    lanes[left].publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = first, .frames = 44_100, .name = .cut("TONE.WAV") } } });
+    lanes[left].publish(&.{ .held = .{ .ready = .{ .loaded = first, .frames = 44_100, .name = .cut("TONE.WAV") } } });
     // and its overview, every column made and loud: a full bar the strip's whole height
     var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.waveform.overview.columns };
     for (&overview.columns) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
@@ -274,7 +274,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // go, its pages the next's, and reads as silence though the report still names it. The
     // band is a deck's loading the next: the next's name, dim, on the first line, its N's
     // top row lit at either side
-    lanes[left].publish(&.{ .asked = .{ .loading = .{ .request = 2, .name = .cut("NEXT.WAV") } } });
+    lanes[left].publish(&.{ .asked = .{ .loading = .{ .name = .cut("NEXT.WAV") } } });
     try awaitFrames(frames(), 3);
     far.picture();
     far.pixel(122, 4, 0x686868);

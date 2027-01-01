@@ -364,7 +364,7 @@ takes its polls back, waiting at most `control.let_go_within_ms` (200) for them.
 | In `State` | Is | Rule |
 |---|---|---|
 | `controls[deck]` | SHIFT, JOG MODE, the vinyl settings and their overlay's times, the slider's last place | SHIFT held, or let go less than its cool-down ago, turns the brake knob to the start, and JOG MODE the same to the lift; the lock keeps the knob from setting anything. The deck is sent each change of SHIFT, the three times and the slider's place, and holds its own; JOG MODE, the lock and the overlay stay here |
-| `request` | the number of the load last asked of the disk thread | LOAD pressed with the browser open on a file asks the disk thread to load that row's file under the next number; on a folder or the browser's first page (the sources), nothing; with the browser closed it opens it (the menu closes) on the source last used and asks nothing. The deck takes its track from its lane itself ([deck.md](deck.md), "The deck's track") |
+| (LOAD) | nothing is kept of it | LOAD pressed with the browser open on a file asks the disk thread to load that row's file; on a folder or the browser's first page (the sources), nothing; with the browser closed it opens it (the menu closes) on the source last used and asks nothing. The deck takes its track from its lane itself ([deck.md](deck.md), "The deck's track") |
 | (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "The start") |
 | `changed` | the changes a hand has made to what is kept on a drive | while it is 0 a drive's settings are applied; after a hand's change, none are |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |

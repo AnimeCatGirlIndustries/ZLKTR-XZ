@@ -70,20 +70,18 @@ const Lane = struct {
     /// read, what is resident staying.
     holds: enum { none, filling, ready, gone } = .none,
     /// The last load refused, until another is asked or the lane is let go.
-    refused: ?struct { request: u32, why: core.Refusal } = null,
-    /// The asker's number for the load asked, and its source.
-    request: u32 = 0,
+    refused: ?core.Refusal = null,
+    /// The source of the load asked.
     source: Source = .{ .drive = .usb_1 },
     /// The device the file asked was opened on, when it is another device's, and the
     /// file's version and length as that open gave them.
     holder: ?core.ids.Uid = null,
     version: u32 = 0,
     file_bytes: u64 = 0,
-    /// The track held: the number it answered, its source, its name; the device and the
-    /// version its file was opened with, which a play of it is reported with (spec/net.md,
-    /// a play reported to the device that holds the file). The version and the file's length
-    /// are what a refill's open is held to.
-    held_request: u32 = 0,
+    /// The track held: its source, its name; the device and the version its file was opened
+    /// with, which a play of it is reported with (spec/net.md, a play reported to the device
+    /// that holds the file). The version and the file's length are what a refill's open is
+    /// held to.
     held_source: Source = .{ .drive = .usb_1 },
     held_name: lane_module.Name = .{},
     held_holder: ?core.ids.Uid = null,
@@ -413,12 +411,11 @@ fn freeWork(self: *Loader, l: u8) ?*Work {
 /// file is loaded, or refused with why; no other file is tried. A track the lane holds goes
 /// on, its pages still to be made among it, until the file is known to load. One committed
 /// and not yet ready is let go: nobody has it, and the file asked last is the one wanted.
-pub fn loadFile(self: *Loader, deck: board.Deck, request_id: u32, chosen: *const browser.Chosen) void {
+pub fn loadFile(self: *Loader, deck: board.Deck, chosen: *const browser.Chosen) void {
     const l = lane_module.of(deck);
     self.dropAsked(l);
     const lane = &self.lane[l];
     if (lane.holds == .filling) self.release(l);
-    lane.request = request_id;
     lane.refused = null;
     lane.chosen = .{ .chosen = chosen.*, .peer_epoch = self.peer_epoch };
     lane.asked_ns = os.sys.monotonicNs();
@@ -428,11 +425,8 @@ pub fn loadFile(self: *Loader, deck: board.Deck, request_id: u32, chosen: *const
 
 /// A load asked of this deck refused before it is begun: a choice of a page the browser no
 /// longer shows. The track held stays; a load asked before it is let go.
-pub fn refuseAsked(self: *Loader, deck: board.Deck, request_id: u32, why: core.Refusal) void {
-    const l = lane_module.of(deck);
-    self.dropAsked(l);
-    self.lane[l].request = request_id;
-    self.refuse(l, why);
+pub fn refuseAsked(self: *Loader, deck: board.Deck, why: core.Refusal) void {
+    self.refuse(lane_module.of(deck), why);
 }
 
 /// The load asked of the lane and not committed is let go, its load ended if it has begun.
@@ -870,7 +864,6 @@ fn commit(self: *Loader, w: *Work, info: core.audio.Header) void {
     self.showRows(l);
     lane.asked = .none;
     lane.holds = .filling;
-    lane.held_request = lane.request;
     lane.held_source = lane.source;
     lane.held_holder = lane.holder;
     lane.held_version = lane.version;
@@ -902,7 +895,7 @@ fn refuse(self: *Loader, l: u8, why: core.Refusal) void {
     const lane = &self.lane[l];
     log.info("lane {d}: nothing loaded ({t})", .{ l, why });
     self.dropAsked(l);
-    lane.refused = .{ .request = lane.request, .why = why };
+    lane.refused = why;
     self.tell(l);
 }
 
@@ -1085,7 +1078,7 @@ fn lost(self: *Loader, w: *Work) void {
     switch (lane.holds) {
         .filling => {
             self.release(l);
-            lane.refused = .{ .request = lane.held_request, .why = why };
+            lane.refused = why;
             self.tell(l);
             log.warn("lane {d}: its file ended before it could be played ({t})", .{ l, why });
         },
@@ -1554,7 +1547,7 @@ fn close(self: *Loader, file: files.File) void {
 /// or the track committed and not yet ready, as loading; else the last refused.
 fn tell(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
-    const track: lane_module.Track = .{ .request = lane.held_request, .loaded = lane.loaded, .frames = lane.frames, .name = lane.held_name };
+    const track: lane_module.Track = .{ .loaded = lane.loaded, .frames = lane.frames, .name = lane.held_name };
     // the file asked by its last name
     const path = if (lane.chosen) |*c| c.chosen.path.slice() else "";
     const asked_name: lane_module.Name = .cut(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
@@ -1565,11 +1558,11 @@ fn tell(self: *Loader, l: u8) void {
             .gone => .{ .gone = track },
         },
         .asked = if (lane.asked != .none)
-            .{ .loading = .{ .request = lane.request, .name = asked_name } }
+            .{ .loading = .{ .name = asked_name } }
         else if (lane.holds == .filling)
-            .{ .loading = .{ .request = lane.held_request, .name = lane.held_name } }
-        else if (lane.refused) |r|
-            .{ .refused = .{ .request = r.request, .why = r.why } }
+            .{ .loading = .{ .name = lane.held_name } }
+        else if (lane.refused) |why|
+            .{ .refused = .{ .why = why } }
         else
             .none,
     };

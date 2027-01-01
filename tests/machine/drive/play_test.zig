@@ -18,6 +18,7 @@ const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 const bench = @import("bench.zig");
+const lanes = @import("lanes.zig");
 const tracks = @import("tracks.zig");
 
 const linux = std.os.linux;
@@ -191,17 +192,6 @@ fn awaitPoints(of: deck.arena.Loaded, comptime is: fn (*const engine.report.Poin
     return error.TestUnexpectedResult;
 }
 
-/// The lane's track once it is ready of the load asked under `request`.
-fn awaitReady(shared: *deck.threads.Disk.Shared, request: u32) !lane.Track {
-    const limit = os.sys.monotonicNs() + patience_ns;
-    while (os.sys.monotonicNs() < limit) : (far.sleepMs(5)) {
-        var said: lane.Said = undefined;
-        if (shared.lane[lane.of(.left)].read(&said) == null) continue;
-        if (said.held == .ready and said.held.ready.request == request) return said.held.ready;
-    }
-    return error.TestUnexpectedResult;
-}
-
 fn playing(report: *const engine.Report) bool {
     return report.view.transport == .playing and report.step != 0 and report.phase == .running;
 }
@@ -252,8 +242,8 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     try bench.slowStick(.usb_1, "/run/stick/1/a tone to play.wav", 400_000);
 
     // LOAD, as the controls thread asks it; the deck takes its track once its lane is ready
-    try bench.loadNamed(shared, .left, 31, .{ .drive = .usb_1 }, "a tone to play.wav");
-    const ready = try awaitReady(shared, 31);
+    try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a tone to play.wav");
+    const ready = (try lanes.awaitLane(shared, lane.of(.left), .ready)).held.ready;
     try testing.expectEqual(@as(u32, track_frames), ready.frames);
     // ready on its first pages, not on all of them
     try testing.expect(deck.arena.read.run(Arena, running.arena(), ready.loaded, 150 * 4096, &frame_of) != 0);
@@ -339,8 +329,8 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a tone to play.wav", makeTone());
-    try bench.loadNamed(shared, .left, 51, .{ .drive = .usb_1 }, "a tone to play.wav");
-    _ = try awaitReady(shared, 51);
+    try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a tone to play.wav");
+    _ = try lanes.awaitLane(shared, lane.of(.left), .ready);
     var d: Deck = .{};
 
     try d.play();
@@ -507,8 +497,8 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // LOAD, and the deck takes its track once its lane is ready: on its first pages, the tag
     // after the audio not yet read. The deck says the file's hot cue when the loader has read
     // the tag and the deck's thread has taken its marks: by then every page is in the arena
-    try bench.loadNamed(shared, .left, 41, .{ .drive = .usb_1 }, "a marked tone.wav");
-    const ready = try awaitReady(shared, 41);
+    try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a marked tone.wav");
+    const ready = (try lanes.awaitLane(shared, lane.of(.left), .ready)).held.ready;
     try testing.expectEqual(@as(u32, track_frames), ready.frames);
     var d: Deck = .{};
     // QUANTIZE off, where a deck begins with it on: a point is set where the deck is and a

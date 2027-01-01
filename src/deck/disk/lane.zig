@@ -45,8 +45,6 @@ pub const Marks = struct {
 
 /// A track a lane holds, as a deck is given it.
 pub const Track = struct {
-    /// The number of the request this answers: the asker's own.
-    request: u32,
     /// The handle a deck reads the arena by (the arena's spec, A load's handle).
     loaded: arena.Loaded,
     /// Its length in the arena's frames: at 44,100 Hz, after conversion.
@@ -85,10 +83,10 @@ pub const Asked = union(enum) {
     /// None since the last was held, or let go.
     none,
     /// Under way: the file is waited for, opened, its header read, its first pages made.
-    loading: struct { request: u32, name: Name },
+    loading: struct { name: Name },
     /// Not made. What the lane held stays, unless the file had been committed: `held` is then
     /// `none`.
-    refused: struct { request: u32, why: core.Refusal },
+    refused: struct { why: core.Refusal },
 };
 
 /// The arena's lane of a deck: the deck's own number.

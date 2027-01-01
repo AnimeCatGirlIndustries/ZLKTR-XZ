@@ -366,7 +366,7 @@ fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engin
 }
 
 fn held(loaded: Loaded, name: []const u8) lane.Track {
-    return .{ .request = 1, .loaded = loaded, .frames = 44_100, .name = .cut(name) };
+    return .{ .loaded = loaded, .frames = 44_100, .name = .cut(name) };
 }
 
 test "a deck is shown from its report and its lane: the lane's name, the report's transport and tempo" {
@@ -391,7 +391,7 @@ test "a deck that holds nothing, or whose lane speaks of another load, shows no 
     // the lane has nothing to say of a track
     try testing.expectEqual(DeckView{}, deckView(&reported(first, .playing, 0), &.{}, &.{}, &.{}, null, null, 0));
     // a load asked and nothing held: no track, the load its next
-    const asked = deckView(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .request = 2, .name = .cut("next.wav") } } }, &.{}, &.{}, null, null, 0);
+    const asked = deckView(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .name = .cut("next.wav") } } }, &.{}, &.{}, null, null, 0);
     try testing.expectEqualStrings("", asked.name);
     try testing.expectEqualStrings("next.wav", asked.next.loading);
 }
@@ -443,12 +443,12 @@ test "a deck's hot cues, its stored loops and the beats of the loop it plays are
 test "a lane's asked load is the deck's next, whether or not it holds a track" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
     // nothing held, a file being loaded: an empty deck with its next named
-    const loading_only: lane.Said = .{ .asked = .{ .loading = .{ .request = 2, .name = .cut("next.wav") } } };
+    const loading_only: lane.Said = .{ .asked = .{ .loading = .{ .name = .cut("next.wav") } } };
     const empty = deckView(&reported(null, .stopped, 0), &loading_only, &.{}, &.{}, null, null, 0);
     try testing.expectEqualStrings("", empty.name);
     try testing.expectEqualStrings("next.wav", empty.next.loading);
     // a track held and playing, the next refused: the track as it was, and why
-    const refused: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") }, .asked = .{ .refused = .{ .request = 3, .why = .unsupported_rate } } };
+    const refused: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") }, .asked = .{ .refused = .{ .why = .unsupported_rate } } };
     const held_on = deckView(&reported(first, .playing, 0), &refused, &.{}, &.{}, null, null, 0);
     try testing.expectEqualStrings("tone.wav", held_on.name);
     try testing.expectEqual(core.Refusal.unsupported_rate, held_on.next.refused);

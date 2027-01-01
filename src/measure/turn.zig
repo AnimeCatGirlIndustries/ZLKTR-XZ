@@ -150,7 +150,7 @@ fn reading(blocks: u32, frames: u32, ranges: u8, slider: i32, what: []const u8) 
             return false;
         }
         const lane: u8 = @backingInt(which);
-        said.publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = cache.loaded(lane), .frames = frames, .name = .cut("measured") } } });
+        said.publish(&.{ .held = .{ .ready = .{ .loaded = cache.loaded(lane), .frames = frames, .name = .cut("measured") } } });
         // its stream begun: the program's owner of the machine's state does it there
         s.told.start();
         for (0..ranges) |_| std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), .tempo_range)));

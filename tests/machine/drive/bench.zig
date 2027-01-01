@@ -6,6 +6,7 @@ const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
+const lanes = @import("lanes.zig");
 
 const linux = std.os.linux;
 const testing = std.testing;
@@ -362,8 +363,8 @@ pub fn browseTo(shared: *Disk.Shared, source: browser.Source) !browser.View {
 }
 
 /// LOAD into a deck as a hand asks it: the browser at the source's root, the row that names
-/// `name` chosen, and its load asked under `request`.
-pub fn loadNamed(shared: *Disk.Shared, deck_of: board.Deck, request: u32, source: browser.Source, name: []const u8) !void {
+/// `name` chosen, and its load asked.
+pub fn loadNamed(shared: *Disk.Shared, deck_of: board.Deck, source: browser.Source, name: []const u8) !void {
     const view = try browseTo(shared, source);
     const row: u8 = for (view.rows[0..view.count], 0..) |*r, i| {
         if (std.mem.eql(u8, r.name.slice(), name)) break @intCast(i);
@@ -371,8 +372,7 @@ pub fn loadNamed(shared: *Disk.Shared, deck_of: board.Deck, request: u32, source
         std.debug.print("no row names {s} in {s}\n", .{ name, view.path.slice() });
         return error.TestUnexpectedResult;
     };
-    try testing.expect(shared.requests.push(&.{ .load = .{ .deck = deck_of, .request = request, .choice = .{ .generation = view.generation, .row = row } } }));
-    os.sys.signal(shared.wake);
+    try lanes.load(shared, deck_of, .{ .generation = view.generation, .row = row });
 }
 
 /// Take away every file of a mounted drive's root, whatever case left it: the kernel's own

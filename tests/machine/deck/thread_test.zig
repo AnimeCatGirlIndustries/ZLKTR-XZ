@@ -104,7 +104,7 @@ const Running = struct {
             arena.sample.store(self.cache.bytes(ticket).?, &frames);
             std.debug.assert(self.cache.publish(ticket) == .done);
         }
-        self.lane.publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = self.cache.loaded(0), .frames = track_frames, .name = .cut("a tone") } } });
+        self.lane.publish(&.{ .held = .{ .ready = .{ .loaded = self.cache.loaded(0), .frames = track_frames, .name = .cut("a tone") } } });
     }
 
     /// The jog's display opened and written its first frame with nothing loaded, as the

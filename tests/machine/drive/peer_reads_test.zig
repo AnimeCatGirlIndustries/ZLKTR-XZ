@@ -120,8 +120,8 @@ test "a desktop's file is read with four requests in flight: answered in no orde
     var page = try desktop.enterAudio(shared);
     try testing.expectEqualStrings("a long.wav", page.rows[long].name.slice());
     try testing.expectEqualStrings("c late.wav", page.rows[late].name.slice());
-    try desktop.load(shared, .left, 1, &page, long);
-    const first = (try awaitLane(shared, left, .ready, 1)).held.ready;
+    try desktop.load(shared, .left, &page, long);
+    const first = (try awaitLane(shared, left, .ready)).held.ready;
     try awaitHeld();
 
     // a folder is listed beside them
@@ -131,10 +131,10 @@ test "a desktop's file is read with four requests in flight: answered in no orde
     // the second asked, and the first's let go of, the last asked answered first: from the
     // second's first read until its two seconds are there, the far end is asked for the
     // first's no more than are in flight at once
-    try desktop.load(shared, .right, 2, &page, other);
-    _ = try awaitLane(shared, right, .loading, 2);
+    try desktop.load(shared, .right, &page, other);
+    _ = try awaitLane(shared, right, .loading);
     end.hold.store(false, .release);
-    const second = (try awaitLane(shared, right, .ready, 2)).held.ready;
+    const second = (try awaitLane(shared, right, .ready)).held.ready;
     const ready_bytes = tracks.wavBytes(deck.config.load.ready_pages * 4096);
     const needed = (ready_bytes + deck.config.load.peer_read_bytes - 1) / deck.config.load.peer_read_bytes;
     const reads = end.reads[0..end.read_count.load(.acquire)];
@@ -156,15 +156,15 @@ test "a desktop's file is read with four requests in flight: answered in no orde
     end.hold_from = 1;
     end.answer_at_flush = true;
     end.hold.store(true, .release);
-    try desktop.load(shared, .left, 3, &page, long);
+    try desktop.load(shared, .left, &page, long);
     try awaitHeld();
-    try desktop.load(shared, .left, 4, &page, other);
-    const after = (try awaitLane(shared, left, .ready, 4)).held.ready;
+    try desktop.load(shared, .left, &page, other);
+    const after = (try awaitLane(shared, left, .ready)).held.ready;
     _ = try lanes.awaitOverview(shared, left, after.loaded);
     try lanes.expectTone(arena, after.loaded, tracks.other_from, other_frames, other_frames);
     end.hold.store(false, .release);
-    try desktop.load(shared, .left, 5, &page, long);
-    const again = (try awaitLane(shared, left, .ready, 5)).held.ready;
+    try desktop.load(shared, .left, &page, long);
+    const again = (try awaitLane(shared, left, .ready)).held.ready;
     _ = try lanes.awaitOverview(shared, left, again.loaded);
     try lanes.expectTone(arena, again.loaded, 0, long_frames, long_frames);
 
@@ -172,12 +172,12 @@ test "a desktop's file is read with four requests in flight: answered in no orde
     end.held_file = late;
     end.answer_at_flush = false;
     end.hold.store(true, .release);
-    try desktop.load(shared, .left, 6, &page, late);
+    try desktop.load(shared, .left, &page, late);
     try awaitHeld();
     _ = linux.shutdown(session.end.connection.load(.acquire), linux.SHUT.RDWR);
-    const refused = try awaitLane(shared, left, .refused, 6);
+    const refused = try awaitLane(shared, left, .refused);
     try testing.expectEqual(deck.core.Refusal.no_stick, refused.asked.refused.why);
-    _ = try awaitLane(shared, left, .gone, 5);
+    _ = try awaitLane(shared, left, .gone);
     try lanes.expectTone(arena, again.loaded, 0, long_frames, long_frames);
 }
 
@@ -191,10 +191,10 @@ test "the desktop gone with four reads in flight after a file's header, its trac
     end.held_file = long;
     end.hold.store(true, .release);
     const page = try desktop.enterAudio(shared);
-    try desktop.load(shared, .left, 1, &page, long);
+    try desktop.load(shared, .left, &page, long);
     try awaitHeld();
     _ = linux.shutdown(session.end.connection.load(.acquire), linux.SHUT.RDWR);
-    const refused = try awaitLane(shared, lane.of(.left), .refused, 1);
+    const refused = try awaitLane(shared, lane.of(.left), .refused);
     try testing.expectEqual(deck.core.Refusal.no_stick, refused.asked.refused.why);
     try testing.expectEqual(lane.Held.none, refused.held);
 }
@@ -217,16 +217,16 @@ test "an MP3 no tag says the length of: one the window holds is read once; one l
     const left = lane.of(.left);
     var page = try desktop.enterAudio(shared);
 
-    try desktop.load(shared, .left, 1, &page, 0);
-    const small = (try awaitLane(shared, left, .ready, 1)).held.ready;
+    try desktop.load(shared, .left, &page, 0);
+    const small = (try awaitLane(shared, left, .ready)).held.ready;
     // with no word of the padding, the decoder's own delay alone is taken off
     try testing.expectEqual(@as(u32, 100 * 1152 - 529), small.frames);
     _ = try lanes.awaitOverview(shared, left, small.loaded);
     try testing.expectEqual(@as(u32, 100 * 417), end.given.load(.acquire));
 
-    try desktop.load(shared, .left, 2, &page, 1);
+    try desktop.load(shared, .left, &page, 1);
     try awaitCount(&end.given, @intCast(100 * 417 + 2 * len));
-    const long_one = (try awaitLane(shared, left, .ready, 2)).held.ready;
+    const long_one = (try awaitLane(shared, left, .ready)).held.ready;
     try testing.expectEqual(@as(u32, untagged.count * 1152 - 529), long_one.frames);
     const marks = try lanes.awaitMarks(shared, left, long_one.loaded);
     try testing.expectEqual(@as(?deck.core.units.Frames, 44_100), marks.points.hotCue(2));
@@ -239,27 +239,26 @@ test "an MP3 no tag says the length of: one the window holds is read once; one l
     end.hold_from = len + 1;
     const past_end = peer_reads - 1;
     try testing.expect(len > deck.config.load.window_bytes);
-    for ([_]u32{ 3, 4 }) |request| {
+    for ([_]bool{ true, false }) |answered| {
         const before = end.given.load(.acquire);
         end.hold.store(true, .release);
-        try desktop.load(shared, .left, request, &page, short);
+        try desktop.load(shared, .left, &page, short);
         try awaitCount(&end.given, @intCast(before + len));
         try awaitCount(&end.holding, past_end);
         page = try bench.browse(shared, .{ .refresh = page.generation }, page.generation);
-        const said = lanes.saidOf(shared, left) orelse try awaitLane(shared, left, .loading, request);
-        try testing.expectEqual(request, said.asked.loading.request);
-        if (request == 3) {
+        const said = try awaitLane(shared, left, .loading);
+        if (answered) {
             try testing.expectEqual(long_one.loaded, said.held.ready.loaded);
             end.hold.store(false, .release);
-            const ready = (try awaitLane(shared, left, .ready, 3)).held.ready;
+            const ready = (try awaitLane(shared, left, .ready)).held.ready;
             try testing.expectEqual(long_one.frames, ready.frames);
             _ = try lanes.awaitOverview(shared, left, ready.loaded);
         } else {
             const held = said.held.ready;
             _ = linux.shutdown(session.end.connection.load(.acquire), linux.SHUT.RDWR);
-            const refused = try awaitLane(shared, left, .refused, 4);
+            const refused = try awaitLane(shared, left, .refused);
             try testing.expectEqual(deck.core.Refusal.no_stick, refused.asked.refused.why);
-            try testing.expectEqual(held.loaded, (try awaitLane(shared, left, .gone, 3)).held.gone.loaded);
+            try testing.expectEqual(held.loaded, (try awaitLane(shared, left, .gone)).held.gone.loaded);
         }
     }
 }

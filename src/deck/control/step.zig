@@ -34,9 +34,6 @@ const mixer_frame = @import("../links/mixer_frame.zig");
 const net = @import("../net/root.zig");
 
 pub const State = struct {
-    /// The number given to the load last asked of the disk thread, by any deck: the next
-    /// is one more.
-    request: u32 = 0,
     /// A drive's kept tempo range a deck was sent whose event was dropped (`unsent`): sent
     /// again with the deck's levels, unless its key is pressed first. Null, nothing.
     owed_range: [board.decks]?u8 = @splat(null),
@@ -211,7 +208,7 @@ pub fn step(state: *State, input: Input) Effects {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .tempo_range } });
                 },
                 // LOAD pressed with the browser open asks the disk thread to load the file
-                // chosen on the page shown into the deck's lane, under the next number; on a
+                // chosen on the page shown into the deck's lane; on a
                 // folder, or on the first page (the sources), nothing. With the browser closed
                 // it opens the browser on the source last used and asks nothing. Pressed again
                 // before the first is ready, it asks again, and the disk thread lets the first
@@ -226,8 +223,7 @@ pub fn step(state: *State, input: Input) Effects {
                         };
                         const choice = selection(state, b) orelse return effects;
                         if (state.listing.rows[b.selected].what != .file) return effects;
-                        state.request +%= 1;
-                        effects.add(.{ .disk = .{ .load = .{ .deck = deck, .request = state.request, .choice = choice } } });
+                        effects.add(.{ .disk = .{ .load = .{ .deck = deck, .choice = choice } } });
                     }
                 },
                 .menu => if (!change.level and change.value != 0) {
@@ -816,8 +812,8 @@ test "the navigator highlights by encoder and touch, and LOAD names that page an
     const row = targets.browserRow(1);
     _ = tap(&state, touchAt(row.x + 10, row.y + 10, 1));
     try testing.expectEqual(@as(u8, 6), state.browser.?.selected);
-    try expectDisk(.{ .load = .{ .deck = .left, .request = 1, .choice = .{ .generation = 73, .row = 6 } } }, step(&state, changed(.{ .load = .left }, 1)));
-    try expectDisk(.{ .load = .{ .deck = .right, .request = 2, .choice = .{ .generation = 73, .row = 6 } } }, step(&state, changed(.{ .load = .right }, 1)));
+    try expectDisk(.{ .load = .{ .deck = .left, .choice = .{ .generation = 73, .row = 6 } } }, step(&state, changed(.{ .load = .left }, 1)));
+    try expectDisk(.{ .load = .{ .deck = .right, .choice = .{ .generation = 73, .row = 6 } } }, step(&state, changed(.{ .load = .right }, 1)));
     // Reopening a link reports its count as a level; it must not jump the highlight.
     _ = step(&state, level(.browse, 0x8000));
     try testing.expectEqual(@as(u8, 6), state.browser.?.selected);
@@ -864,7 +860,7 @@ test "the navigator enters directories, blocks loads while navigation waits, and
     page.rows[0].what = .file;
     _ = step(&state, .{ .listing = &page });
     try testing.expect(!state.browser.?.pending);
-    try expectDisk(.{ .load = .{ .deck = .left, .request = 1, .choice = .{ .generation = 6, .row = 0 } } }, step(&state, changed(.{ .load = .left }, 1)));
+    try expectDisk(.{ .load = .{ .deck = .left, .choice = .{ .generation = 6, .row = 0 } } }, step(&state, changed(.{ .load = .left }, 1)));
     page = firstPage(page.generation + 1, .{});
     _ = step(&state, .{ .listing = &page });
     try expectNothing(step(&state, changed(.{ .load = .right }, 1)));
@@ -929,17 +925,16 @@ fn browsing(state: *State) void {
 
 const chosen_row: disk.browser.Selection = .{ .generation = 41, .row = 0 };
 
-test "LOAD pressed with the browser closed opens it on the source last used and asks nothing; with it open, a load of the chosen file under the next number" {
+test "LOAD pressed with the browser closed opens it on the source last used and asks nothing; with it open, a load of the chosen file" {
     var state: State = .{};
     const page = listedPage(41);
     _ = step(&state, .{ .listing = &page });
     state.menu = .{ .tab = .info };
     try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
     try testing.expect(state.browser != null and state.menu == null);
-    try testing.expectEqual(@as(u32, 0), state.request);
     try expectNothing(step(&state, changed(.{ .load = .left }, 0)));
-    try expectDisk(.{ .load = .{ .deck = .left, .request = 1, .choice = chosen_row } }, step(&state, changed(.{ .load = .left }, 1)));
-    try expectDisk(.{ .load = .{ .deck = .right, .request = 2, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
+    try expectDisk(.{ .load = .{ .deck = .left, .choice = chosen_row } }, step(&state, changed(.{ .load = .left }, 1)));
+    try expectDisk(.{ .load = .{ .deck = .right, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
     try expectNothing(step(&state, level(.{ .load = .right }, 1)));
 }
 

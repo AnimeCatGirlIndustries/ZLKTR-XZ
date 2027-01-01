@@ -648,9 +648,9 @@ test "a deck's track is the one its lane holds: taken once when the lane is read
     const idle: Tracker = .{};
     var track: Track = .{};
     var deck: engine.Deck = .{};
-    const first: lane.Track = .{ .request = 1, .loaded = .{ .lane = 0, .load = 7 }, .frames = 441_000, .name = .cut("first.wav") };
-    const next: lane.Track = .{ .request = 2, .loaded = .{ .lane = 0, .load = 8 }, .frames = 6_000, .name = .cut("next.wav") };
-    const loading: lane.Asked = .{ .loading = .{ .request = 2, .name = .cut("next.wav") } };
+    const first: lane.Track = .{ .loaded = .{ .lane = 0, .load = 7 }, .frames = 441_000, .name = .cut("first.wav") };
+    const next: lane.Track = .{ .loaded = .{ .lane = 0, .load = 8 }, .frames = 6_000, .name = .cut("next.wav") };
+    const loading: lane.Asked = .{ .loading = .{ .name = .cut("next.wav") } };
     // before the lane has said anything, nothing
     try testing.expectEqual(@as(?engine.Command, null), track.follow(&S.said, &deck));
     const turns = [_]struct { lane.Said, ?engine.Command }{
@@ -658,7 +658,7 @@ test "a deck's track is the one its lane holds: taken once when the lane is read
         .{ .{ .held = .{ .ready = first } }, .{ .load = .{ .of = first.loaded, .frames = first.frames } } },
         .{ .{ .held = .{ .ready = first } }, null },
         .{ .{ .held = .{ .ready = first }, .asked = loading }, null },
-        .{ .{ .held = .{ .ready = first }, .asked = .{ .refused = .{ .request = 2, .why = .unknown_format } } }, null },
+        .{ .{ .held = .{ .ready = first }, .asked = .{ .refused = .{ .why = .unknown_format } } }, null },
         .{ .{ .held = .{ .gone = first } }, null },
         .{ .{ .asked = loading }, .unload },
         .{ .{}, null },

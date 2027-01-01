@@ -85,7 +85,7 @@ const Running = struct {
             std.debug.assert(self.cache.publish(ticket) == .done);
         }
         try self.readAt(count);
-        self.lane.publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = self.cache.loaded(0), .frames = track_frames, .name = .cut("silence") } } });
+        self.lane.publish(&.{ .held = .{ .ready = .{ .loaded = self.cache.loaded(0), .frames = track_frames, .name = .cut("silence") } } });
         try self.until(loaded, "its track loaded");
     }
 

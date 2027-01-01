@@ -76,7 +76,7 @@ test "the navigator publication reaches controls and the chosen row reaches disk
     made.controls.feed(changed(.{ .load = .right }, 1));
     var request: deck.disk.Request = undefined;
     try testing.expect(made.requests.pop(&request));
-    try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .right, .request = 1, .choice = .{ .generation = 9, .row = 1 } } }, request);
+    try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .right, .choice = .{ .generation = 9, .row = 1 } } }, request);
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
     const filler: deck.disk.Request = .{ .browse = .{ .up = 0 } };
     while (made.requests.push(&filler)) {}
@@ -130,7 +130,7 @@ test "LOAD pressed is a request on the disk thread's ring and its wake" {
     controls.look();
 
     // LOAD with the browser closed opens it and asks nothing; again, with its first row
-    // chosen, one request, numbered, and the disk thread woken once
+    // chosen, one request, and the disk thread woken once
     var request: deck.disk.Request = undefined;
     controls.feed(changed(.{ .load = .left }, 1));
     try testing.expect(!made.requests.pop(&request));
@@ -138,7 +138,7 @@ test "LOAD pressed is a request on the disk thread's ring and its wake" {
     controls.feed(changed(.{ .load = .left }, 0));
     controls.feed(changed(.{ .load = .left }, 1));
     try testing.expect(made.requests.pop(&request));
-    try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .left, .request = 1, .choice = .{ .generation = 4, .row = 0 } } }, request);
+    try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .left, .choice = .{ .generation = 4, .row = 0 } } }, request);
     try testing.expect(!made.requests.pop(&request));
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
 }
