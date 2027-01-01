@@ -381,7 +381,7 @@ pub const TraceCommand = struct {
                 else => 0,
             },
             .flag = switch (sent_) {
-                .shift, .quantize_kept => |on| on,
+                .shift, .quantize => |on| on,
                 .loop_call => |way| way == .previous,
                 .search, .search_up => |way| way == .back,
                 else => false,
@@ -442,9 +442,9 @@ pub const TraceState = struct {
             .in = v.loop.in,
             .out = v.loop.out,
             .shift = v.shift,
-            .brake_ms = d.settings.brake_ms,
-            .start_ms = d.settings.start_ms,
-            .lift_ms = d.settings.lift_ms,
+            .brake_ms = d.times.brake_ms,
+            .start_ms = d.times.start_ms,
+            .lift_ms = d.times.lift_ms,
             .adjust = d.holds.adjust(),
             .slip = v.slip_on,
             .quantize = v.quantize,
@@ -458,7 +458,7 @@ pub const TraceState = struct {
     /// which is one of the deck's, and where the slider stood.
     pub fn level(self: TraceState, d: *deck.Deck) void {
         d.shift = self.shift;
-        d.settings = .{ .brake_ms = self.brake_ms, .start_ms = self.start_ms, .lift_ms = self.lift_ms };
+        d.times = .{ .brake_ms = self.brake_ms, .start_ms = self.start_ms, .lift_ms = self.lift_ms };
         // a key that is down already keeps what it holds: only a change is made
         if ((self.adjust == .in) != d.holds.on(.loop_in)) {
             if (self.adjust == .in) d.holds.begin(.loop_in, .down) else d.holds.end(.loop_in);
@@ -784,7 +784,7 @@ test "a deck's line is said when a cut or trouble moved, and not for a deck at w
 test "the report says the deck's own SLIP, QUANTIZE and pad mode; a trace's state says the deck's levels, and a deck set to them says them back" {
     var d: deck.Deck = .{};
     try testing.expect(!of(&d, .{}, said, false).view.slip_on and !of(&d, .{}, said, false).view.quantize);
-    for ([_]command.Command{ .slip, .quantize, .{ .shift = true }, .{ .brake_ms = 300 }, .{ .start_ms = 400 }, .{ .lift_ms = 500 }, .loop_out }) |event| d = sent(d, .{ .command = event }).deck;
+    for ([_]command.Command{ .slip, .{ .quantize = true }, .{ .shift = true }, .{ .brake_ms = 300 }, .{ .start_ms = 400 }, .{ .lift_ms = 500 }, .loop_out }) |event| d = sent(d, .{ .command = event }).deck;
     const r = of(&d, .{}, said, false);
     try testing.expect(r.view.slip_on and r.view.quantize);
     try testing.expectEqual(command.PadMode.hot_cue, r.view.pads);

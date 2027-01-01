@@ -93,7 +93,7 @@ const Far = struct {
         switch (self.ctl) {
             .takes, .takes_part => {},
             .busy => return .{ .refused = .busy },
-            .keeps_none => return .{ .refused = .not_kept },
+            .keeps_none => return .{ .refused = .unknown_item },
         }
         self.lines += 1;
         self.said_at = offset;

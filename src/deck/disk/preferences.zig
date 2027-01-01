@@ -530,7 +530,7 @@ fn noneHaveFiles(k: *Keeper, now_ns: u64, present: [sockets]bool) !void {
 
 fn brake(ms: u16) Preferences {
     var p: Preferences = .{};
-    p.deck[1].brake_ms = ms;
+    p.deck[1].times.brake_ms = ms;
     return p;
 }
 
@@ -561,8 +561,8 @@ fn expectOneLine(p: Preferences, begins: []const u8) !void {
 test "every setting, each away from its default, is its own line of deck.conf and comes back as it was; the defaults write nothing" {
     const given: Preferences = .{
         .deck = .{
-            .{ .brake_ms = 700, .start_ms = 300, .lift_ms = 250, .locked = true },
-            .{ .brake_ms = 1500, .start_ms = 50, .lift_ms = 400, .locked = true },
+            .{ .times = .{ .brake_ms = 700, .start_ms = 300, .lift_ms = 250 }, .locked = true },
+            .{ .times = .{ .brake_ms = 1500, .start_ms = 50, .lift_ms = 400 }, .locked = true },
         },
         .jog_display = .artwork,
         .mixer = .{ .channel_fader_curve = .curve1, .crossfader_curve = .curve3, .master_attenuator = .minus12db, .booth_attenuator = .minus6db, .eq_curve = .isolator, .master_eq = .master_out_and_booth, .peak_limiter = false },
@@ -909,7 +909,7 @@ test "a drive's file is read at the start for the controller, and its drive kept
     const op = k.next(1 * sec, both, none).?;
     try testing.expectEqualStrings("deck.conf.ready", op.open.path);
     var want: Preferences = .{};
-    want.deck[1].brake_ms = 700;
+    want.deck[1].times.brake_ms = 700;
     want.deck[0].locked = true;
     want.deck[1].locked = true;
     try testing.expectEqual(Ended{ .read = .{ .socket = .usb_1, .preferences = want, .lines = 2 } }, try through(&k, op, 1 * sec, both, &hasFile));
@@ -917,7 +917,7 @@ test "a drive's file is read at the start for the controller, and its drive kept
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, both, none));
     // a change: the whole held value written to the drive kept on
     var changed = want;
-    changed.deck[0].start_ms = 300;
+    changed.deck[0].times.start_ms = 300;
     k.heard(&changed, 2, 61 * sec);
     const write = k.next(66 * sec, both, none).?;
     try testing.expectEqual(io.volumeOf(.usb_1), write.open.volume);
@@ -936,7 +936,7 @@ test "the first drive with a file is the one kept on: USB 1 without one, USB 2 w
     const second = k.next(10 * sec, both, none).?;
     try testing.expectEqual(io.volumeOf(.usb_2), second.open.volume);
     const ended = try through(&k, second, 10 * sec, both, &hasFile);
-    try testing.expectEqual(@as(u32, 50), ended.read.preferences.deck[0].start_ms);
+    try testing.expectEqual(@as(u32, 50), ended.read.preferences.deck[0].times.start_ms);
     // the change stands: the held value written to USB 2 at once, the wait long out
     const write = k.next(10 * sec, both, none).?;
     try testing.expectEqual(io.volumeOf(.usb_2), write.open.volume);
@@ -951,14 +951,14 @@ test "a wrong line costs only itself: it is said, the rest is applied, and nothi
     const read = (try through(&k, op, 1 * sec, usb_1_only, &hasFile)).read;
     try testing.expectEqual(@as(usize, 2), read.lines);
     try testing.expectEqualSlices(core.config_file.Wrong, &.{.{ .line = 3, .why = .wrong_value }}, read.wrong.named());
-    try testing.expectEqual(@as(u16, 700), read.preferences.deck[0].brake_ms);
+    try testing.expectEqual(@as(u16, 700), read.preferences.deck[0].times.brake_ms);
     try testing.expect(read.preferences.deck[1].locked);
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
     // three changes, the first not saved and the others saved: each is made in the file as it was read
     var held = read.preferences;
     for ([_]struct { u16, []const u8 }{ .{ 200, "jog.display = info\n" }, .{ 300, "" }, .{ 400, "" } }, 2..) |change, generation| {
         const at = 60 * sec * @as(u64, generation);
-        held.deck[1].start_ms = change[0];
+        held.deck[1].times.start_ms = change[0];
         held.jog_display = if (change[1].len > 0) .info else .simple;
         k.heard(&held, @intCast(generation), at);
         const write = k.next(at + 5 * sec, usb_1_only, none).?;

@@ -119,6 +119,17 @@ fn stoppedStarting(signal: linux.SIG) Exit {
     return .stopped;
 }
 
+/// A thread's start waited out: null once it is in place, else the status the program ends
+/// with, `failed` when the thread ended or was late.
+fn notPlaced(thread: *Thread, which: []const u8, told: linux.fd_t, failed: Exit) ?Exit {
+    switch (placing(thread, told, in_place_ns)) {
+        .stop => |signal| return stoppedStarting(signal),
+        .placed => |placed| if (placed == .in_place) return null,
+    }
+    log.err("{s} is not in place", .{which});
+    return failed;
+}
+
 /// A deck's thread over the deck's arena.
 const Deck = deck_thread.Of(arena.Deck);
 
@@ -260,16 +271,7 @@ pub fn run() Exit {
         return .event_ring;
     };
     defer disk.stop();
-    switch (placing(&disk.thread, told, in_place_ns)) {
-        .stop => |signal| return stoppedStarting(signal),
-        .placed => |placed| switch (placed) {
-            .in_place => {},
-            .ended, .late => {
-                log.err("the disk thread is not in place", .{});
-                return .event_ring;
-            },
-        },
-    }
+    if (notPlaced(&disk.thread, "the disk thread", told, .event_ring)) |end| return end;
 
     // the network thread, the deck's own 9P server, when the unit has a uid. A deck that
     // cannot serve still plays: nothing of it ends the program
@@ -319,16 +321,7 @@ pub fn run() Exit {
         };
         decks_started += 1;
     }
-    for (std.enums.values(board.Deck), &decks) |which, *d| switch (placing(&d.thread, told, in_place_ns)) {
-        .stop => |signal| return stoppedStarting(signal),
-        .placed => |placed| switch (placed) {
-            .in_place => {},
-            .ended, .late => {
-                log.err("{s}'s thread is not in place", .{deck_thread.name(which)});
-                return .audio;
-            },
-        },
-    };
+    for (std.enums.values(board.Deck), &decks) |which, *d| if (notPlaced(&d.thread, deck_thread.name(which), told, .audio)) |end| return end;
 
     // the controls thread: what reads the control surface and sends each deck its commands
     var of_decks: [board.decks]Controls.Deck = undefined;
@@ -340,16 +333,7 @@ pub fn run() Exit {
         return .internal;
     };
     controls_started = true;
-    switch (placing(&controls.thread, told, in_place_ns)) {
-        .stop => |signal| return stoppedStarting(signal),
-        .placed => |placed| switch (placed) {
-            .in_place => {},
-            .ended, .late => {
-                log.err("the controls thread is not in place", .{});
-                return .internal;
-            },
-        },
-    }
+    if (notPlaced(&controls.thread, "the controls thread", told, .internal)) |end| return end;
 
     // the draw thread: what makes the screen from what the decks and the disk thread say
     var draw_decks: [board.decks]Draw.FromDeck = undefined;

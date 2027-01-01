@@ -31,7 +31,7 @@ fn reportAt(phase: engine.report.Phase) engine.Report {
 /// The levels a deck was last sent as events, null where none was.
 const Levels = struct {
     slider: ?i32 = null,
-    quantize_kept: ?bool = null,
+    quantize: ?bool = null,
     shift: ?bool = null,
     brake_ms: ?u16 = null,
     start_ms: ?u16 = null,
@@ -138,7 +138,7 @@ const Running = struct {
             var event: engine.command.Sent = undefined;
             while (ring.pop(&event)) switch (event.command) {
                 .slide => |place| levels.slider = place,
-                .quantize_kept => |on| levels.quantize_kept = on,
+                .quantize => |on| levels.quantize = on,
                 .shift => |down| levels.shift = down,
                 .brake_ms => |ms| levels.brake_ms = ms,
                 .start_ms => |ms| levels.start_ms = ms,

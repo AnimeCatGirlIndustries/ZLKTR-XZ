@@ -142,7 +142,7 @@ test "a line of the trace is its numbers, whole" {
     try testing.expectEqualStrings("c 10 lift_ms 0 0 500\n", format(&buf, .{ .command = .of(10, .{ .lift_ms = 500 }) }));
     try testing.expectEqualStrings("c 10 loop_out_up 0 0 0\n", format(&buf, .{ .command = .of(10, .loop_out_up) }));
     try testing.expectEqualStrings("h 12 1 0\n", format(&buf, .{ .held = .{ .wake = 12, .four_beat = true, .loop_in = false } }));
-    try testing.expectEqualStrings("c 10 quantize_kept 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .quantize_kept = true }) }));
+    try testing.expectEqualStrings("c 10 quantize 0 1 0\n", format(&buf, .{ .command = .of(10, .{ .quantize = true }) }));
     try testing.expectEqualStrings("c 10 pad_up 0 0 7\n", format(&buf, .{ .command = .of(10, .{ .pad_up = 7 }) }));
     try testing.expectEqualStrings("c 10 pad_mode 0 0 2\n", format(&buf, .{ .command = .of(10, .{ .pad_mode = .slip_loop }) }));
     try testing.expectEqualStrings("s 11 1 -500 0 1 44100 30 looping 100 200 1 300 400 500 out 0 1 160000 null\n", format(&buf, .{ .state = .{ .wake = 11, .playing = true, .tempo = -500, .locked = false, .caught = true, .frames = 44100, .cue = 30, .loop = .looping, .in = 100, .out = 200, .shift = true, .brake_ms = 300, .start_ms = 400, .lift_ms = 500, .adjust = .out, .quantize = true, .range = 160_000 } }));

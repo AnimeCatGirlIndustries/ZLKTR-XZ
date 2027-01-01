@@ -340,7 +340,7 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     far.stickSlow(.usb_1, 0, slow_write);
     try far.caughtUp();
     var changed: deck.disk.preferences.Preferences = .{};
-    changed.deck[1].brake_ms = 700;
+    changed.deck[1].times.brake_ms = 700;
     held.publish(&changed);
     os.sys.signal(shared.wake);
     try awaitSaving(true);
@@ -354,7 +354,7 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     try far.soundTone(.left, judged_frames, tone.heard(tone_hertz, 0));
     // more changes, close together, while it is written
     for ([_]u16{ 800, 900, 1000 }) |ms| {
-        changed.deck[1].brake_ms = ms;
+        changed.deck[1].times.brake_ms = ms;
         held.publish(&changed);
         os.sys.signal(shared.wake);
         far.sleepMs(20);
@@ -503,7 +503,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     var d: Deck = .{};
     // QUANTIZE off, where a deck begins with it on: a point is set where the deck is and a
     // loop begins there, not on the grid's nearest beat
-    try d.send(.{ .quantize_kept = false });
+    try d.send(.{ .quantize = false });
     var points = try awaitPoints(ready.loaded, fileCue, "the file's hot cue alone");
     // and the file's stored loop, from 20 s to 22 s, in its place, the first
     try testing.expectEqual(file_loop, points.loops[0]);

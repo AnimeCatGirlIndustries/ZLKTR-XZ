@@ -24,7 +24,7 @@ const report = @import("../engine/report.zig");
 const Output = @import("../audio/Output.zig");
 
 /// A stop's blocks: the fade, then the device's buffer of silence.
-pub const stop_blocks: u16 = config.audio.fade_blocks + config.audio.periods;
+const stop_blocks: u16 = config.audio.fade_blocks + config.audio.periods;
 
 pub const State = union(report.Phase) {
     running,

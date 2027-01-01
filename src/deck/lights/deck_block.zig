@@ -194,7 +194,7 @@ fn less(count: u8, over: u8) u8 {
 }
 
 /// The block a deck's lights make: its four pad mode keys and eight pads in colour, its
-/// eight key lights, and the USB STOP light dark.
+/// key lights that have a meaning, and the other key lights and the USB STOP light dark.
 pub fn of(lit: core.deck.lights.Lights) [len]u8 {
     var block = dark;
     const modes = [_]struct { core.deck.sent.PadMode, Light }{
@@ -205,11 +205,6 @@ pub fn of(lit: core.deck.lights.Lights) [len]u8 {
     setKey(&block, .reloop, lit.reloop);
     setKey(&block, .slip, lit.slip);
     setKey(&block, .reverse, lit.reverse);
-    setKey(&block, .vinyl, lit.vinyl);
-    setKey(&block, .master, lit.master);
-    setKey(&block, .sync, lit.sync);
-    setKey(&block, .master_tempo, lit.master_tempo);
-    setKey(&block, .tempo_reset, lit.tempo_reset);
     return block;
 }
 
@@ -300,8 +295,7 @@ test "a deck's lights as the block's bytes: each pad mode key in its colour, the
 
 test "each key light of the rule is its own bit and no other" {
     const keys = [_]struct { []const u8, u8 }{
-        .{ "reloop", 0x01 }, .{ "slip", 0x02 }, .{ "reverse", 0x04 },      .{ "vinyl", 0x08 },
-        .{ "master", 0x10 }, .{ "sync", 0x20 }, .{ "master_tempo", 0x40 }, .{ "tempo_reset", 0x80 },
+        .{ "reloop", 0x01 }, .{ "slip", 0x02 }, .{ "reverse", 0x04 },
     };
     inline for (keys) |key| {
         var lit: core.deck.lights.Lights = .{};

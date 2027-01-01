@@ -179,42 +179,25 @@ of_info: Info,
 /// What the deck-net thread publishes of pairing: null when the deck does not serve.
 pairing: ?*rt.Published(scene.pairing.Pairing),
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.display.stack_bytes }),
-/// Each deck's report and its lane's state, as last read whole: what a frame is made from.
-/// A deck is empty and its lane says nothing until each has published.
-reports: [board.decks]?engine.Report = @splat(null),
-lanes: [board.decks]loader.lane.Said = @splat(.{}),
-/// Each deck's points as last read whole, and the generation that read was of: read again
-/// only when it has moved, a pad's press or a loop's begin and end.
-points: [board.decks]engine.report.Points = @splat(.{}),
-points_seen: [board.decks]u32 = @splat(0),
-/// Each deck's lane's marks, its file's grid among them, read as the overview is: once a
-/// load.
-marks: [board.decks][2]loader.lane.Marks = @splat(@splat(.{})),
-marks_now: [board.decks]u1 = @splat(0),
-marks_generation: [board.decks]u32 = @splat(0),
-/// Each deck's lane's overview, two copies: the one last read whole, which the frame draws,
-/// and the one the next read goes into, so a read that meets a write costs nothing kept.
-/// Read again only when its generation has moved: at most a column's worth of times a load.
-overviews: [board.decks][2]waveform.Overview = @splat(@splat(.{})),
-overview_now: [board.decks]u1 = @splat(0),
-overview_generation: [board.decks]u32 = @splat(0),
-/// Each deck's lane's rows about its playhead, read as the overview is.
-details: [board.decks][2]detail.Detail = @splat(@splat(.{})),
-detail_now: [board.decks]u1 = @splat(0),
-detail_generation: [board.decks]u32 = @splat(0),
-/// Each deck's overlay as the controls thread last published it, read whole.
-overlays: [board.decks]scene.overlay.PanelView = @splat(.{}),
-/// The settings menu as the controls thread last published it: null while it is closed. And
-/// INFO's status as last read whole, read while the menu is open.
-menu: ?menus.Menu = null,
-browser: ?scene.targets.Browser = null,
-browser_page: loader.browser.View = .{},
-browser_seen: ?u32 = null,
-connection: Outgoing = .{},
-/// The jogs' display's mode, as the controls thread last published it: DECK's row.
-jog_display: links.jog_display.Mode = .simple,
-/// The mixer's settings, as the controls thread last said them: MIXER's rows.
-mixer: links.mixer_frame.Settings = .{},
+/// Each deck's report, its points, its lane's word, marks, overview and rows about its
+/// playhead, as last read whole. A deck is empty and its lane says nothing until each has
+/// published.
+reports: [board.decks]Copy(engine.Report) = @splat(.{}),
+points: [board.decks]Copy(engine.report.Points) = @splat(.{}),
+lanes: [board.decks]Copy(loader.lane.Said) = @splat(.{}),
+marks: [board.decks]Copy(loader.lane.Marks) = @splat(.{}),
+overviews: [board.decks]Copy(waveform.Overview) = @splat(.{}),
+details: [board.decks]Copy(detail.Detail) = @splat(.{}),
+/// What the controls thread last said: each deck's overlay, the settings menu and the
+/// browser, null while closed, the jogs' display's mode and the mixer's settings.
+said: Copy(Controls.Said) = .{},
+/// INFO's status and the peer, read while the menu is open; the browser's page, while it is;
+/// and the pairing, when the deck serves: none until it is published, since startup may still
+/// be pending or have failed.
+status: Copy(info.Status) = .{},
+connection: Copy(Outgoing) = .{},
+browser_page: Copy(loader.browser.View) = .{},
+code: Copy(scene.pairing.Pairing) = .{},
 /// The shown tab's rows, made each frame while the menu is open.
 menu_rows: screen_model.Rows = .{},
 /// The panel's light: put out at the stop's dark step, as the controls thread publishes it.
@@ -222,10 +205,6 @@ backlight: Backlight = .{},
 dark: bool = false,
 /// Dark, the ground shown: no frame is drawn, and none is waited for, from then on.
 asleep: bool = false,
-status: info.Status = .{},
-/// The pairing as the deck-net thread last published it, read whole. A publication
-/// pointer alone is not readiness: startup may still be pending or have failed.
-code: ?scene.pairing.Pairing = null,
 /// The refresh the display last said it showed a frame on: what the blink is counted from.
 last_shown: ?draw.display.Shown = null,
 pace: draw.pace.State = .{},
@@ -284,7 +263,7 @@ fn run(self: *Draw, thread: *Thread) !void {
     self.shown = display.frames;
     // a stop before this program left the light out; one asked for since the frame was made
     // leaves it so
-    self.readControls();
+    _ = self.readControls();
     if (!self.dark) self.backlight.lit();
     self.publish(display);
     // the display lost from here on: no ground will be shown, and the stop waits for the word
@@ -366,7 +345,7 @@ fn run(self: *Draw, thread: *Thread) !void {
         self.publish(display);
     }
     // the dark word, if it came after the last frame was made
-    self.readControls();
+    _ = self.readControls();
     log.info("stopped: {d} frames, {d} refreshes repeated, {d} periods late", .{ display.frames, display.repeated(), self.pace.late });
 }
 
@@ -394,86 +373,40 @@ fn letGo(io: *linux.IoUring) void {
 fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]draw.wave.Source) void {
     // each deck is drawn where it will be heard when its playhead's row is lit
     const lit_ns = self.display.litNs(@intCast(scene.decks.playhead_y)) orelse os.sys.monotonicNs();
-    // each deck's overlay and the settings menu, as the controls thread last said them
-    self.readControls();
+    const says = self.readControls();
     var decks: [board.decks]scene.decks.DeckView = undefined;
-    for (std.enums.values(board.Deck), &decks, &self.reports, &self.lanes, &self.points, &self.points_seen, self.decks) |which, *shown, *report, *said, *points, *points_seen, deck| {
-        var read_report: engine.Report = undefined;
-        if (deck.report.read(&read_report) != null) {
-            report.* = read_report;
-        } else if (deck.report.generation() != 0) self.missed +%= 1;
-        if (deck.points.generation() != points_seen.*) {
-            var read_points: engine.report.Points = undefined;
-            if (deck.points.read(&read_points)) |generation| {
-                points.* = read_points;
-                points_seen.* = generation;
-            } else self.missed +%= 1;
-        }
-        const of_lane = &self.disk.lanes[loader.lane.of(which)];
-        var read_said: loader.lane.Said = undefined;
-        if (of_lane.read(&read_said) != null) {
-            said.* = read_said;
-        } else if (of_lane.generation() != 0) self.missed +%= 1;
-        const overview = self.overviewOf(which);
+    for (std.enums.values(board.Deck), &decks, self.decks) |which, *shown, deck| {
+        const d = @backingInt(which);
+        const l = loader.lane.of(which);
+        const points = self.points[d].of(deck.points, &self.missed);
+        const lane_says = self.lanes[d].of(&self.disk.lanes[l], &self.missed);
+        const overview = self.overviews[d].of(&self.disk.overviews[l], &self.missed);
         waves[scene.decks.overviewSource(which)] = .{ .whole = .{ .filled = overview.filled, .columns = &overview.columns } };
-        const rows = self.detailOf(which);
+        const rows = self.details[d].of(&self.disk.details[l], &self.missed);
         // the window's key is its load: a made row of one load and one number does not change
         const key: u64 = if (rows.of) |o| @as(u32, @bitCast(o)) + @as(u64, 1) else 0;
         waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
-        shown.* = if (report.*) |*r| screen_model.deckView(r, said, points, self.marksOf(which), overview.of, rows.of, lit_ns) else .{};
+        const marks = self.marks[d].of(&self.disk.marks[l], &self.missed);
+        shown.* = if (self.reports[d].read(deck.report, &self.missed)) |report| screen_model.deckView(report, lane_says, points, marks, overview.of, rows.of, lit_ns) else .{};
     }
-    // INFO's status, while the menu is open
-    if (self.menu != null) {
-        var read_status: info.Status = undefined;
-        if (self.of_info.status.read(&read_status) != null) {
-            self.status = read_status;
-        } else if (self.of_info.status.generation() != 0) self.missed +%= 1;
-        var peer: Outgoing = undefined;
-        if (self.disk.peer.read(&peer) != null) self.connection = peer;
-    }
-    if (self.browser != null and self.browser_seen != self.disk.browser.generation()) {
-        var page: loader.browser.View = undefined;
-        if (self.disk.browser.read(&page)) |generation| {
-            self.browser_page = page;
-            self.browser_seen = generation;
-        }
-    }
-    // the pairing, when the deck serves
-    if (self.pairing) |published| {
-        var read_code: scene.pairing.Pairing = undefined;
-        if (published.read(&read_code) != null) {
-            self.code = read_code;
-        } else if (published.generation() != 0) self.missed +%= 1;
-    }
-    const pairing = if (self.code) |*code| code else null;
-    const open: ?scene.menu.Shown = if (self.menu) |m| .{ .tabs = &menus.tab_names, .tab = @backingInt(m.tab), .scroll = m.scroll, .rows = screen_model.menuRows(m.tab, .{ .versions = self.of_info.versions, .status = &self.status, .pairing = pairing, .jog_display = self.jog_display, .mixer = self.mixer, .connection = &self.connection }, &self.menu_rows) } else null;
+    const pairing: ?*const scene.pairing.Pairing = if (self.pairing) |published| self.code.read(published, &self.missed) else null;
+    const open: ?scene.menu.Shown = if (says.menu) |m| .{ .tabs = &menus.tab_names, .tab = @backingInt(m.tab), .scroll = m.scroll, .rows = screen_model.menuRows(m.tab, .{
+        .versions = self.of_info.versions,
+        .status = self.status.of(self.of_info.status, &self.missed),
+        .pairing = pairing,
+        .jog_display = says.jog_display,
+        .mixer = says.mixer,
+        .connection = self.connection.of(self.disk.peer, &self.missed),
+    }, &self.menu_rows) } else null;
     var page: core.browser.Page = undefined;
-    const browsing: ?scene.browser.Shown = if (self.browser) |b| shown: {
-        page = self.browser_page.page();
+    const browsing: ?scene.browser.Shown = if (says.browser) |b| shown: {
+        page = self.browser_page.of(self.disk.browser, &self.missed).page();
         break :shown .{ .selection = b, .page = &page };
     } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
     // nothing is drawn behind the dark panel: the ground alone
-    if (self.dark) scene.screen.ground(list) else scene.screen.build(list, &decks, open, browsing, pairing, &self.overlays, at);
+    if (self.dark) scene.screen.ground(list) else scene.screen.build(list, &decks, open, browsing, pairing, &says.overlays, at);
     self.dropped +%= list.dropped;
-}
-
-/// Each deck's overlay, the menu, the browser and the panel's light, as the controls
-/// thread last said them; the light put out when they say dark.
-fn readControls(self: *Draw) void {
-    var controls: Controls.Said = undefined;
-    if (self.controls.read(&controls) != null) {
-        self.overlays = controls.overlays;
-        self.menu = controls.menu;
-        self.browser = controls.browser;
-        self.jog_display = controls.jog_display;
-        self.mixer = controls.mixer;
-        // dark is the stop's and is not undone
-        if (controls.dark and !self.dark) {
-            self.dark = true;
-            self.backlight.off();
-        }
-    } else if (self.controls.generation() != 0) self.missed +%= 1;
 }
 
 /// Why the thread is not drawing, in words, for whoever says so, once it has ended.
@@ -491,50 +424,58 @@ pub fn cause(self: *const Draw) []const u8 {
     };
 }
 
-/// A deck's lane's marks as last read whole, read as the overview is.
-fn marksOf(self: *Draw, which: board.Deck) *const loader.lane.Marks {
-    const d = @backingInt(which);
-    const published = &self.disk.marks[loader.lane.of(which)];
-    const generation = published.generation();
-    if (generation != self.marks_generation[d]) {
-        const into = self.marks_now[d] +% 1;
-        if (published.read(&self.marks[d][into])) |read| {
-            self.marks_now[d] = into;
-            self.marks_generation[d] = read;
-        } else self.missed +%= 1;
+/// What the controls thread last said, and the panel's light put out when it says dark.
+fn readControls(self: *Draw) *const Controls.Said {
+    const says = self.said.of(self.controls, &self.missed);
+    // dark is the stop's and is not undone
+    if (says.dark and !self.dark) {
+        self.dark = true;
+        self.backlight.off();
     }
-    return &self.marks[d][self.marks_now[d]];
+    return says;
 }
 
-/// A deck's lane's overview as last read whole: read again into the other copy when its
-/// generation has moved, and that copy taken when the read met no write.
-fn overviewOf(self: *Draw, which: board.Deck) *const waveform.Overview {
-    const d = @backingInt(which);
-    const published = &self.disk.overviews[loader.lane.of(which)];
-    const generation = published.generation();
-    if (generation != self.overview_generation[d]) {
-        const into = self.overview_now[d] +% 1;
-        if (published.read(&self.overviews[d][into])) |read| {
-            self.overview_now[d] = into;
-            self.overview_generation[d] = read;
-        } else self.missed +%= 1;
-    }
-    return &self.overviews[d][self.overview_now[d]];
+/// A published value as last read whole: read again when it has moved, into the copy the
+/// frame does not hold, so a read that meets a write costs nothing kept. Null until one has
+/// been read (`read`), or the value's defaults (`of`).
+fn Copy(comptime T: type) type {
+    return struct {
+        copies: [2]T = undefined,
+        now: u1 = 0,
+        /// The generation it was read at, 0 until it has been.
+        seen: u32 = 0,
+
+        fn of(self: *@This(), published: *rt.Published(T), missed: *u32) *const T {
+            return self.read(published, missed) orelse &.{};
+        }
+
+        fn read(self: *@This(), published: *rt.Published(T), missed: *u32) ?*const T {
+            const into = self.now +% 1;
+            switch (published.news(&self.seen, &self.copies[into])) {
+                .none => {},
+                .read => self.now = into,
+                .torn => missed.* +%= 1,
+            }
+            return if (self.seen == 0) null else &self.copies[self.now];
+        }
+    };
 }
 
-/// A deck's lane's rows about its playhead as last read whole, read as the overview is.
-fn detailOf(self: *Draw, which: board.Deck) *const detail.Detail {
-    const d = @backingInt(which);
-    const published = &self.disk.details[loader.lane.of(which)];
-    const generation = published.generation();
-    if (generation != self.detail_generation[d]) {
-        const into = self.detail_now[d] +% 1;
-        if (published.read(&self.details[d][into])) |read| {
-            self.detail_now[d] = into;
-            self.detail_generation[d] = read;
-        } else self.missed +%= 1;
-    }
-    return &self.details[d][self.detail_now[d]];
+test "a copy is none before the first value, the last whole one after, and a read that meets a write is counted" {
+    var published: rt.Published(u64) = .{};
+    var copy: Copy(u64) = .{};
+    var missed: u32 = 0;
+    try std.testing.expectEqual(@as(?*const u64, null), copy.read(&published, &missed));
+    published.publish(&5);
+    try std.testing.expectEqual(@as(u64, 5), copy.read(&published, &missed).?.*);
+    try std.testing.expectEqual(@as(u64, 5), copy.read(&published, &missed).?.*);
+    try std.testing.expectEqual(@as(u32, 0), missed);
+    published.gen.close();
+    try std.testing.expectEqual(@as(u64, 5), copy.read(&published, &missed).?.*);
+    try std.testing.expectEqual(@as(u32, 1), missed);
+    published.gen.open();
+    published.publish(&6);
+    try std.testing.expectEqual(@as(u64, 6), copy.read(&published, &missed).?.*);
 }
 
 fn publish(self: *Draw, display: *const Display) void {

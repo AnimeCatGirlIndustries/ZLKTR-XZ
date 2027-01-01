@@ -298,7 +298,7 @@ fn lineOf(buf: *[trace_line_max]u8, line: report.Trace) []const u8 {
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
 fn readsMarks(kind: std.meta.Tag(engine.Command), quantize: bool) bool {
     return switch (kind) {
-        .load, .unload, .tempo_reset, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slide, .tempo_range, .tempo_range_kept, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .quantize_kept, .released, .reverse, .reverse_up => false,
+        .load, .unload, .tempo_reset, .pad_up, .pad_mode, .shift, .loop_in_up, .loop_out_up, .four_beat_up, .slide, .tempo_range, .tempo_range_kept, .brake_ms, .start_ms, .lift_ms, .slip, .quantize, .released, .reverse, .reverse_up => false,
         .loop_in, .loop_out, .reloop => quantize,
         // a SEARCH key's tap reads the grid at its let-go; its press goes with it, or the
         // replay's deck would hold a key that never comes up
@@ -313,13 +313,13 @@ fn sent(c: report.TraceCommand) !engine.Command {
         inline .pad, .pad_up => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u8, c.value) orelse return error.Overflow),
         .pad_mode => .{ .pad_mode = std.enums.fromInt(engine.command.PadMode, c.value) orelse return error.Overflow },
         .shift => .{ .shift = c.flag },
-        .quantize_kept => .{ .quantize_kept = c.flag },
+        .quantize => .{ .quantize = c.flag },
         .slide => .{ .slide = c.value },
         .tempo_range_kept => .{ .tempo_range_kept = try rangePlace(c.value) },
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
         inline .search, .search_up => |k| @unionInit(engine.Command, @tagName(k), if (c.flag) .back else .forward),
-        inline .unload, .tempo_reset, .tempo_range, .four_beat, .slip, .quantize, .released, .loop_in, .loop_out, .reloop, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete, .reverse, .reverse_up => |k| @unionInit(engine.Command, @tagName(k), {}),
+        inline .unload, .tempo_reset, .tempo_range, .four_beat, .slip, .released, .loop_in, .loop_out, .reloop, .loop_in_up, .loop_out_up, .four_beat_up, .loop_store, .loop_delete, .reverse, .reverse_up => |k| @unionInit(engine.Command, @tagName(k), {}),
     };
 }
 
@@ -445,7 +445,7 @@ test "a replay begun part way has the deck's range, slider and levels from its f
     var out: std.Io.Writer = .fixed(&buf);
     var r = try replayed(&.{"s 11 0 0 0 1 100000 0 none 0 0 1 300 400 500 none 0 1 160000 null"}, &out);
     try testing.expect(r.deck.shift and r.deck.quantize);
-    try testing.expectEqual(@as(u16, 500), r.deck.settings.lift_ms);
+    try testing.expectEqual(@as(u16, 500), r.deck.times.lift_ms);
     try r.take("c 20 slide 0 0 250000", 2);
     try testing.expectEqual(@as(i32, 40_000), r.deck.tempo.ppm);
     // the slider's place is the deck's from the line: a range pressed before it moves again

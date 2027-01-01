@@ -346,7 +346,7 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
     // change is published, so the thread's wait begins no earlier than it, but for a thread stopped
     // between its own reading of the clock and its look at what is published
     var changed: Preferences = .{};
-    changed.deck[1].brake_ms = 700;
+    changed.deck[1].times.brake_ms = 700;
     changed.deck[0].locked = true;
     const at = os.sys.monotonicNs();
     held.publish(&changed);
@@ -406,13 +406,13 @@ test "a save to a stick with no room is said to have failed for that; room made 
     try bench.fillStick("/run/stick/1/all the room");
 
     var changed: Preferences = .{};
-    changed.deck[1].brake_ms = 700;
+    changed.deck[1].times.brake_ms = 700;
     held.publish(&changed);
     os.sys.signal(shared.wake);
     try bench.awaitSaving(shared, .usb_1, .full, wait_ms + found_within_ms);
 
     try bench.takeFile("/run/stick/1/all the room");
-    changed.deck[1].brake_ms = 800;
+    changed.deck[1].times.brake_ms = 800;
     held.publish(&changed);
     os.sys.signal(shared.wake);
     try bench.awaitSaving(shared, .usb_1, .yes, wait_ms + found_within_ms);
@@ -434,7 +434,7 @@ test "settings changed just before the stop are written at the stop, the wait no
 
     // a hand's change, and the program stopped straight after it
     var changed: Preferences = .{};
-    changed.deck[0].start_ms = 1200;
+    changed.deck[0].times.start_ms = 1200;
     held.publish(&changed);
     os.sys.signal(running.shared.wake);
     const at = os.sys.monotonicNs();
@@ -453,7 +453,7 @@ test "settings changed just before the stop are written at the stop, the wait no
     };
     try testing.expectEqualStrings("deck1.vinyl.start_ms = 1200\n", text);
     // and read by the thread at the start, for the controls thread
-    try testing.expectEqual(@as(u16, 1200), (try awaitRead(&running.shared)).deck[0].start_ms);
+    try testing.expectEqual(@as(u16, 1200), (try awaitRead(&running.shared)).deck[0].times.start_ms);
 
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);
@@ -485,7 +485,7 @@ test "while a slow save holds the stop, a drive still present is a row that is l
     errdefer if (in) far.stickSlow(.usb_1, 0, 0);
     try far.caughtUp();
     var changed: Preferences = .{};
-    changed.deck[0].start_ms = 1300;
+    changed.deck[0].times.start_ms = 1300;
     held.publish(&changed);
     running.disk.thread.askToStop();
     os.sys.signal(shared.wake);
@@ -508,7 +508,7 @@ test "settings changed, then all turned back to their defaults, each kept at a s
     var held: deck.core.rt.Published(Preferences) = .{};
     held.publish(&.{});
     var changed: Preferences = .{};
-    changed.deck[1].brake_ms = 700;
+    changed.deck[1].times.brake_ms = 700;
     var running: Running = undefined;
     try running.beginWith(.{ .held = &held });
     var going = true;

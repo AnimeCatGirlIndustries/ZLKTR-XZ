@@ -221,7 +221,7 @@ test "a drive ejected with a change owed it while a slow load reads it: the chan
     const ready = (try awaitLane(shared, left, .ready)).held.ready;
 
     var changed: deck.disk.preferences.Preferences = .{};
-    changed.deck[1].brake_ms = 700;
+    changed.deck[1].times.brake_ms = 700;
     held.publish(&changed);
     try ask(shared, .{ .eject = .{ .socket = .usb_1 } });
     _ = try bench.awaitState(shared, .usb_1, .ejected);
@@ -270,7 +270,7 @@ test "a stick that is write-protected is a drive: its settings are read, a track
     while ((shared.read.read(&read) orelse before) == before) : (far.sleepMs(5)) {
         if (os.sys.monotonicNs() >= read_by) return error.TestUnexpectedResult;
     }
-    try testing.expectEqual(@as(u16, 700), read.deck[1].brake_ms);
+    try testing.expectEqual(@as(u16, 700), read.deck[1].times.brake_ms);
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a tone.wav");
     const ready = (try awaitLane(shared, left, .ready)).held.ready;
     _ = try awaitOverview(shared, left, ready.loaded);
@@ -278,7 +278,7 @@ test "a stick that is write-protected is a drive: its settings are read, a track
 
     // an eject with a change owed: there is nowhere to write it, and nothing waits for it
     var changed = read;
-    changed.deck[1].brake_ms = 900;
+    changed.deck[1].times.brake_ms = 900;
     held.publish(&changed);
     try ask(shared, .{ .eject = .{ .socket = .usb_1 } });
     _ = try bench.awaitState(shared, .usb_1, .ejected);
@@ -329,7 +329,7 @@ test "a setting changed with a write-protected stick in USB 1 and one that takes
     far.stickPlug(.usb_2);
     _ = try bench.awaitState(shared, .usb_2, .present);
     var changed: deck.disk.preferences.Preferences = .{};
-    changed.deck[1].brake_ms = 700;
+    changed.deck[1].times.brake_ms = 700;
     held.publish(&changed);
     os.sys.signal(shared.wake);
     const until = os.sys.monotonicNs() + deck.config.preferences.write_after_ms * std.time.ns_per_ms + 2 * within_ns;

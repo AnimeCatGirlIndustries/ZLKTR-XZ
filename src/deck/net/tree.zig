@@ -217,7 +217,7 @@ test "a client pairs by the code the deck shows and attaches; the key is kept fo
     const read = try rig.send(8, .{ .tread = .{ .fid = 2, .offset = 0, .count = 4096 } });
     const d = (try Device.decode(read.rread.data)).device;
     try testing.expectEqual(deck_uid, d.uid);
-    try testing.expectEqual(core.model.enums.DeviceKind.xdj_xz, d.kind.?);
+    try testing.expectEqual(core.model.device.DeviceKind.xdj_xz, d.kind.?);
     try testing.expectEqualStrings(config.net.name, d.name);
     try testing.expectEqualStrings("abc123", d.program);
     try testing.expectEqual(@as(u8, 1), d.connections_free);

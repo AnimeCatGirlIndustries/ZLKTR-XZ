@@ -292,10 +292,6 @@ screen_seen: struct { shown: bool = false, dark: bool = false } = .{},
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
 /// The same reports, for the step: the load each deck holds, and whether it is being played.
 playing: [board.decks]step.Playing = @splat(.{}),
-/// The decks' QUANTIZE as the left deck's last report said, and each deck's tempo range as
-/// its own did (`seeLevels`): what a drive is given to keep. It is as the settings have it
-/// until a deck reports: a deck begins with the same.
-kept: step.Kept = .{},
 /// Ticks left before the settings are kept after QUANTIZE's key or TEMPO RANGE's, the deck
 /// not yet having said what it made of it; 0 when none is waited for.
 kept_due: u8 = 0,
@@ -336,8 +332,8 @@ requests_dropped: u32 = 0,
 /// The step's count of a hand's changes when the settings were last published.
 published_changed: u32 = 0,
 /// The generation of the disk thread's settings last given to the step.
-read_seen: ?u32 = null,
-browser_seen: ?u32 = null,
+read_seen: u32 = 0,
+browser_seen: u32 = 0,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
 /// `screen` is the draw thread's published state, read for the machine's screen step.
@@ -584,7 +580,13 @@ pub fn feed(self: *Controls, input: step.Input) void {
         .touch => |t| t.t_ns,
         .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .play_asked => os.sys.monotonicNs(),
     };
-    self.apply(step.step(&self.state, input), ns);
+    const effects = step.step(&self.state, input);
+    // QUANTIZE or TEMPO RANGE pressed: what is kept waits for the deck's word on it. What a
+    // drive's file sets is no press
+    if (input != .preferences) for (effects.slice()) |effect| {
+        if (effect == .deck and (effect.deck.command == .quantize or effect.deck.command == .tempo_range)) self.kept_due = kept_ticks;
+    };
+    self.apply(effects, ns);
     if (self.state.changed != self.published_changed and self.kept_due == 0) self.publishPreferences();
 }
 
@@ -611,15 +613,14 @@ pub fn seeDecks(self: *Controls, now_ms: u64) void {
 /// here. QUANTIZE is the left deck's, its key one for both; a tempo range is each deck's.
 /// The screen and the jogs read each deck's levels in its report. After either key the
 /// settings are kept once the deck says what it made of it, or `kept_ticks` ticks on if it
-/// has said nothing new (QUANTIZE pressed twice, TEMPO RANGE gone all the way round, or a
-/// press lost).
+/// has said nothing new (TEMPO RANGE gone all the way round, or a press lost).
 fn seeLevels(self: *Controls) void {
     var moved = false;
     var report: engine.Report = undefined;
-    for (&self.decks, &self.kept.tempo_range, std.enums.values(board.Deck)) |*of, *range, deck| {
+    for (&self.decks, &self.state.kept.tempo_range, std.enums.values(board.Deck)) |*of, *range, deck| {
         if (of.report.read(&report) == null) continue;
-        if (deck == .left and self.kept.quantize != report.view.quantize) {
-            self.kept.quantize = report.view.quantize;
+        if (deck == .left and self.state.kept.quantize != report.view.quantize) {
+            self.state.kept.quantize = report.view.quantize;
             moved = true;
         }
         if (range.* != report.view.range) {
@@ -640,7 +641,7 @@ fn seeLevels(self: *Controls) void {
 /// The settings kept on a drive, as the step holds them and the decks report, published
 /// for the disk thread, and the thread woken to see them.
 fn publishPreferences(self: *Controls) void {
-    const held = step.preferences(&self.state, self.kept);
+    const held = step.preferences(&self.state);
     self.shared.preferences.publish(&held);
     self.published_changed = self.state.changed;
     os.sys.signal(self.disk.wake);
@@ -687,7 +688,7 @@ fn onTick(self: *Controls) void {
 /// The lights that are not the jogs' or the mixer's, each carrier written when what it is to
 /// show differs from what it last took: the erp controller's state, and the twelve lines.
 fn showLights(self: *Controls) void {
-    self.lights.surface = .{ .quantize = self.kept.quantize, .browser = self.state.browser != null, .menu = self.state.menu != null };
+    self.lights.surface = .{ .quantize = self.state.kept.quantize, .browser = self.state.browser != null, .menu = self.state.menu != null };
     const erp = &self.links[@backingInt(board.links.Id.erp)];
     // a node not open is given nothing; once it opens, the state as it then stands
     if (erp.isOpen()) _ = self.erp.show(erp, self.erpLights());
@@ -704,14 +705,8 @@ fn erpLights(self: *const Controls) deck_lights.Erp.Blocks {
 /// step; then what the machine sees, and what is owed the outputs.
 pub fn look(self: *Controls) void {
     for (std.enums.values(board.Deck)) |deck| self.recover(deck);
-    const page = self.disk.browser;
-    if (self.browser_seen != page.generation()) {
-        var read_page: loader.browser.View = undefined;
-        if (page.read(&read_page)) |generation| {
-            self.browser_seen = generation;
-            self.feed(.{ .listing = &read_page });
-        }
-    }
+    var page: loader.browser.View = undefined;
+    if (self.disk.browser.news(&self.browser_seen, &page) == .read) self.feed(.{ .listing = &page });
     if (self.net) |n| {
         var p: network.pairing.Pairing = undefined;
         if (n.pairing.read(&p) != null) self.feed(.{ .pairing = p });
@@ -723,10 +718,7 @@ pub fn look(self: *Controls) void {
     }
     // the settings a drive held, once each time the disk thread reads a drive's
     var kept: loader.preferences.Preferences = undefined;
-    if (self.disk.read.read(&kept)) |generation| if (self.read_seen != generation) {
-        self.read_seen = generation;
-        self.feed(.{ .preferences = kept });
-    };
+    if (self.disk.read.news(&self.read_seen, &kept) == .read) self.feed(.{ .preferences = kept });
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     // its node gone, until the driver of one added again says that it answers
     if (!self.links[@backingInt(board.links.Id.mixer)].isOpen()) self.feed(.{ .mixer_answers = false });
@@ -767,22 +759,15 @@ fn viewJogs(self: *Controls) void {
     const now_ms = now_ns / std.time.ns_per_ms;
     for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
         // the track's grid, its file's, taken when the lane's marks have been published anew
-        const marks = &self.disk.marks[loader.lane.of(which)];
-        if (marks.generation() != jog_of.marks_seen) {
-            if (marks.read(&self.marks_read)) |read_at| {
-                jog_of.marks_seen = read_at;
-                jog_of.grid = self.marks_read.marks.grid;
-                jog_of.grid_of = self.marks_read.of;
-            }
+        if (self.disk.marks[loader.lane.of(which)].news(&jog_of.marks_seen, &self.marks_read) == .read) {
+            jog_of.grid = self.marks_read.marks.grid;
+            jog_of.grid_of = self.marks_read.of;
         }
         // the deck's hot cues, taken when it has published its points anew
-        if (deck.points.generation() != jog_of.points_seen) {
-            var points: engine.report.Points = undefined;
-            if (deck.points.read(&points)) |read_at| {
-                jog_of.points_seen = read_at;
-                jog_of.hot = jog_view.hotCuesOf(&points);
-                jog_of.hot_of = points.of;
-            }
+        var points: engine.report.Points = undefined;
+        if (deck.points.news(&jog_of.points_seen, &points) == .read) {
+            jog_of.hot = jog_view.hotCuesOf(&points);
+            jog_of.hot_of = points.of;
         }
         var report: engine.Report = undefined;
         if (deck.report.read(&report) != null) {
@@ -800,11 +785,7 @@ fn viewJogs(self: *Controls) void {
         self.lights.seen(which, &jog_of.deck, hot, jog_of.loading, now_ms);
         jog_of.budget = config.control.jog_frames_a_tick;
         // the strip, made again only when the overview has moved and is whole
-        const published = &self.disk.overviews[loader.lane.of(which)];
-        const generation = published.generation();
-        if (generation == jog_of.overview_seen) continue;
-        if (published.read(&self.overview_read)) |read_at| {
-            jog_of.overview_seen = read_at;
+        if (self.disk.overviews[loader.lane.of(which)].news(&jog_of.overview_seen, &self.overview_read) == .read) {
             jog_of.strip_made = jog_view.stripOf(&self.overview_read, &jog_of.strip);
         }
     }
@@ -815,10 +796,7 @@ fn viewJogs(self: *Controls) void {
 /// form the jog shows, and nothing shown otherwise (the owner's; spec/jog-display.md, "The
 /// artwork (`33`)").
 fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
-    const published = &self.disk.artworks[loader.lane.of(deck)];
-    if (published.generation() == jog_of.art_seen) return;
-    const read_at = published.read(&self.artwork_read) orelse return;
-    jog_of.art_seen = read_at;
+    if (self.disk.artworks[loader.lane.of(deck)].news(&jog_of.art_seen, &self.artwork_read) != .read) return;
     const got = &self.artwork_read;
     if (got.of == null or got.len == 0 or !jog_display.pictureFits(got.jpeg())) {
         jog_of.art.of = null;
@@ -891,11 +869,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
 
 fn apply(self: *Controls, effects: step.Effects, ns: u64) void {
     for (effects.slice()) |effect| switch (effect) {
-        .deck => |to| {
-            // QUANTIZE or TEMPO RANGE pressed: what is kept waits for the deck's word on it
-            if (to.command == .quantize or to.command == .tempo_range) self.kept_due = kept_ticks;
-            self.send(to.deck, .at(ns, to.command));
-        },
+        .deck => |to| self.send(to.deck, .at(ns, to.command)),
         .disk => |request| self.ask(request),
         .net => |request| if (self.net) |n| {
             if (n.requests.push(&request)) {
@@ -980,7 +954,7 @@ fn recover(self: *Controls, deck: board.Deck) void {
     const d = @backingInt(deck);
     if (!self.lost[d]) return;
     const ring = self.decks[d].commands;
-    const levels = step.levels(&self.state, deck, self.kept.quantize);
+    const levels = step.levels(&self.state, deck);
     if (engine.command.Ring.capacity - ring.len() < 1 + levels.len) return;
     // told now: after every event the deck has been sent
     const now = os.sys.monotonicNs();

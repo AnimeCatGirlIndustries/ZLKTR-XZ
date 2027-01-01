@@ -392,10 +392,10 @@ fn jogLink(which: board.Deck) board.links.Id {
 const Track = struct {
     marks: engine.deck.TrackMarks = .{},
     /// The generation of the lane's word last read.
-    lane_seen: ?u32 = null,
+    lane_seen: u32 = 0,
     /// The lane's marks as last read, and the generation they were read at.
     file: lane.Marks = .{},
-    seen: ?u32 = null,
+    seen: u32 = 0,
     /// The points last published, and the loop whose beats were last looked for.
     said: engine.report.Points = .{},
     beats: engine.report.Points.Beats = .{},
@@ -406,9 +406,8 @@ const Track = struct {
     /// generation a turn, one copy when it has moved. A read that meets the write is made
     /// again at the next turn.
     fn follow(self: *Track, published: *rt.Published(lane.Said), deck: *const engine.Deck) ?engine.Command {
-        if (self.lane_seen == published.generation()) return null;
         var said: lane.Said = undefined;
-        self.lane_seen = published.read(&said) orelse return null;
+        if (published.news(&self.lane_seen, &said) != .read) return null;
         const has: ?Loaded = switch (deck.track) {
             .empty => null,
             .loaded => |playing| playing.of,
@@ -426,12 +425,8 @@ const Track = struct {
     /// a turn, one copy when it has moved. A read that meets the write is made again at the
     /// next turn.
     fn read(self: *Track, published: *rt.Published(lane.Marks)) void {
-        if (self.seen == published.generation()) return;
-        self.seen = published.read(&self.file) orelse {
-            // what a torn read leaves is never taken for a load's marks
-            self.file.of = null;
-            return;
-        };
+        // what a torn read leaves is never taken for a load's marks
+        if (published.news(&self.seen, &self.file) == .torn) self.file.of = null;
     }
 
     /// The file's marks sent the deck, once, when they are of the load it holds: the deck

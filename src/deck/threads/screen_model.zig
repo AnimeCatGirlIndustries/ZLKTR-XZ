@@ -1,6 +1,6 @@
 //! The screen's model, made by the draw thread from what it reads of the program: the
 //! program's side of the scene's plain fields (docs/components/deck/spec/screen.md,
-//! "Portability"). The scene draws rows of text and knows nothing of the program; here is
+//! "What is core's"). The scene draws rows of text and knows nothing of the program; here is
 //! what each row says of it.
 //!
 //! A deck's view: what its thread reports and what the disk thread says of its lane, as the
