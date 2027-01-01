@@ -14,7 +14,7 @@
 //! While the confirmation is on, a line with no colon is what was seen at its step: it is
 //! said as a mark and the next step is set, an empty one too. With none on it is a mark.
 //!
-//! And by hand, for a question the analysis leaves (a dim pad's blue):
+//! And by hand, for a look no step gives:
 //!
 //!   :light DECK INDEX VALUE   every light dark, then that deck's byte INDEX (0 to 51) VALUE
 //!   :add DECK INDEX VALUE     that byte VALUE, the rest as they are

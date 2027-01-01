@@ -640,7 +640,8 @@ Beside it, with no step of the probe:
   bytes that moved: the CH3, CH4 and AUX input selectors (8), each channel's crossfader
   assign (9), MIC1 and MIC2 on (10), the feedback eliminator (11 `0x01`), a touch on the
   strip (12 to 15), CH2's, CH3's and CH4's fader alone (25, 26, 27), the beat effects'
-  ON/OFF, selector, channel, beats and TAP (28 to 33).
+  ON/OFF, selector, channel, beats and TAP (28 to 33), with its tempo and its parameter as
+  they move with those (36 to 39).
 - The trimmer of bytes 4 and 5 and its right deck's is not moved: a reply read with the
   slider at each end shows it steady near the middle, as a reply recorded on the unit has
   it.
@@ -683,7 +684,9 @@ What the analysis leaves, and why:
 - Physically verify the seven configurable mixer fields in the MIXER tab.
 - The rows marked read have not been seen on the unit; "What a look at the unit confirms"
   lists the look for each that a control or a light of the unit can show. The versions
-  (40 to 49), the mixer's own flags (0, 1) and the bits it does not write have none.
+  (40 to 49), the mixer's own flags (0, 1), its port line (11 `0x80`), the effect's
+  out-of-range flag and the levels' (34, 35), the erp reply's bytes 28 and 29 and the bits
+  the mixer does not write have none.
 - The touch decoder's reading of a release at the greatest pressure has not been seen on the
   unit.
 - The jog's PLAY and CUE patterns are the stock program's as captured, never looked at on

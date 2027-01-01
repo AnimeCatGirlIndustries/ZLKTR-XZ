@@ -145,8 +145,8 @@ pub const map = [_]Row{
     .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
     // Channel 1's, channel 2's on-air flag: 1 when the mixer's own rule says the channel is on
     // air (its fader past the curve's threshold, its EQ knobs, the crossfader and more:
-    // xz-linux's mculink spec, mixer.md). Seen on the unit with a fader moved alone: 24
-    // validated, 25 seen. What the play meter makes of each: controls.md
+    // xz-linux's mculink spec, mixer.md). 24 is validated, seen on the unit with its fader
+    // moved alone; 25 is seen, not yet alone. What the play meter makes of each: controls.md
     .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .{ .control = .{ .on_air = .left } } },
     .{ .link = .mixer, .offset = 25, .field = .byte, .reads = .{ .control = .{ .on_air = .right } } },
     // LOAD 1, LOAD 2: validated. Charted under our own program at a sitting at the unit
