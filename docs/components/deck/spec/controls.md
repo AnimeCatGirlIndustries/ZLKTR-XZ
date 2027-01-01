@@ -318,11 +318,12 @@ the flick. A let-go above 8 carries 8.
 
 ## The gating table
 
-The jog's inputs, and those of a deck's that the platter's state decides, in every state. It
-is `deck.next` and the state machine. While LOOP IN or LOOP OUT is held on a looping deck the
+The jog's inputs, and the deck's that bear on the platter, in every state. It is `deck.next`
+and the state machine. While LOOP IN or LOOP OUT is held on a looping deck the
 jog moves that end of the loop and the platter is given none of it
-([deck.md](deck.md), "CUE under the platter, and IN and OUT ADJUST"). What the pads, the loop
-keys, SEARCH, SLIP and REV do in each state is core's `docs/spec/deck.md`.
+([deck.md](deck.md), "CUE under the platter, and IN and OUT ADJUST"). LOOP IN, LOOP OUT
+and RELOOP in each state are [deck.md](deck.md), "Cues and loops"; the pads, 4 BEAT, CALL,
+SEARCH, SLIP and REV are core's `docs/spec/deck.md`.
 
 | Input | Free | Nudge | Held | Spin | Scrub |
 |---|---|---|---|---|---|
@@ -334,7 +335,7 @@ keys, SEARCH, SLIP and REV do in each state is core's `docs/spec/deck.md`.
 | SHIFT held, and a turn | Scrub | Scrub | Scrub | Scrub; the spin ends | jumps the playhead |
 | SHIFT let go | | | | | Held if touched, else Free, coasting. No cool-down |
 | PLAY pressed | the motor starts or brakes | as Free | the motor starts or brakes underneath, heard after the let-go | the spin aims at the motor; a deck now stopped follows the platter from the next block | as Free |
-| CUE pressed, let go | by what the deck does and how its platter stands: [deck.md](deck.md), "CUE under the platter, and IN and OUT ADJUST" and the table before it. A press does nothing in a scrub; a let-go acts in every state | | | | |
+| CUE pressed, let go | by what the deck does and how its platter stands: [deck.md](deck.md), "CUE under the platter, and IN and OUT ADJUST" and the table before it. A press does nothing in a scrub; a let-go ends the cue's sound in any state | | | | |
 | `load`, `unload` | the track taken or dropped, stopped at its first frame | the nudge ends, Free: the load stops the motor it bent | the hold goes on at the first frame | the spin ends: Held if touched (at rest if the platter is still at the load), else Free | the scrub goes on |
 | `tempo_reset`, the slider, the vinyl times | the same in every state ([deck.md](deck.md)) | | | | |
 | JOG MODE | nothing to the deck in any state | | | | |
@@ -390,6 +391,9 @@ pads' and the mode keys' lights are [links.md](links.md)'s.
 | The pads, 1 to 8 | byte 7, bits 0 to 7 | going down sends `pad`, coming up `pad_up`, each with the pad's number from 0 (the pad printed 1 is 0). What the pad does is the deck's mode's, below |
 | 4 BEAT | byte 8, bit 2 | going down sends `four_beat`, coming up `four_beat_up`. Held `deck.loop_hold_ms` (700) from a press on a deck that was not looping, the deck doubles the loop itself, once: eight beats; a deck that left that loop meanwhile doubles nothing, though it plays another |
 | LOOP IN held | byte 8, bit 0 | `loop_in` going down, `loop_in_up` coming up: held `deck.loop_hold_ms`, the deck makes its loop of four beats itself, once |
+| LOOP OUT | byte 8, bit 1 | `loop_out` going down, `loop_out_up` coming up |
+| RELOOP/EXIT | byte 9, bit 0 | a press sends `reloop` |
+| TEMPO RESET, TEMPO RANGE | byte 9, bit 7; byte 8, bit 3 | a press sends `tempo_reset`; a press sends `tempo_range` ("Open" says how the range is kept) |
 | CUE/LOOP CALL, next and previous | byte 8, bits 4 and 5 | a press sends `loop_call`, next or previous |
 | CUE/LOOP MEMORY | byte 8, bit 6 | a press sends `loop_store` |
 | CUE/LOOP DELETE | byte 8, bit 7 | a press sends `loop_delete` |
@@ -435,7 +439,7 @@ sets any bit of a reply (`tests/machine/far/controls_test.zig`): a pad in two mo
 TEMPO RANGE, read from each deck's ring. No deck's thread runs in those cases: for TEMPO
 RANGE the test publishes the deck's report, and the jog's frames and what is published for
 `deck.conf` follow it. What the emulator cannot say: that a pad's bit is the pad's. A
-sitting at the unit pressing each closes that, with the loop keys' ("Open").
+sitting at the unit pressing each closes that.
 
 ## The play meter
 
