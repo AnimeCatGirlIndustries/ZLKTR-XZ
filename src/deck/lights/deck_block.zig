@@ -13,9 +13,9 @@
 //!   51        bit 0 a USB STOP light: USB1's in deck 1's block, USB2's in deck 2's
 //!
 //! `of` is the block a deck's lights make, by Core's rule (`core.deck.lights`): a colour of
-//! the rule's is a share of 255 of the light's full, and here becomes the controller's own
-//! count. The USB STOP light is no deck's and is left dark. The charting probe sets lights
-//! by these names too.
+//! the rule's is red, green and blue of 255, and `counts` makes of it the controller's own
+//! counts for these lights. The USB STOP light is no deck's and is left dark. The charting
+//! probe sets lights by these names too.
 const std = @import("std");
 const core = @import("zlktr_core");
 const Link = @import("../links/Link.zig");
@@ -65,7 +65,8 @@ pub const Colour = struct {
     dim: bool = false,
 
     /// The least value at which each colour is fully on: red and green 30, a pad's blue 90.
-    /// A pad mode key's blue is full at 30, as its red.
+    /// A pad mode key's blue is full at 30, as its red. Every colour full is not white:
+    /// `white`.
     pub const full: Colour = .{ .red = 30, .green = 30, .blue = 90 };
 
     /// Not lit: every colour 0 and the flag set, as the stock host sends an unlit light.
@@ -100,28 +101,96 @@ pub const dark: [len]u8 = made: {
     break :made block;
 };
 
-/// What the stock host divides a dim pad's blue by: the flag takes the full current from a
-/// pad's red and green and, by the drawings, not from its blue.
+/// The counts that show white: with every colour full, 30, 30 and 90, a light is blue.
+pub const white: Colour = .{ .red = 21, .green = 30, .blue = 33 };
+
+/// What a dim pad mode key's three counts are divided by, beside the flag.
+pub const dim_mode_over = 5;
+/// What a dim pad's blue count is divided by: the flag takes the full current from a pad's
+/// red and green and, by the drawings, not from its blue.
 pub const dim_pad_blue_over = 20;
 
-/// A share of 255 of `full`, to the nearest, and never 0 for a share that is not.
-fn share(of_255: u8, full: u8) u8 {
-    if (of_255 == 0) return 0;
-    return @max(1, @as(u8, @intCast((@as(u16, of_255) * full + 127) / 255)));
+/// A colour of 255 as red's or green's count, 0 to 30.
+fn count30(of_255: u8) u8 {
+    return @intCast((@as(u16, of_255) * 31) >> 8);
+}
+
+/// A colour of 255 as blue's count, 0 to 90.
+fn count90(of_255: u8) u8 {
+    return @intCast((@as(u16, of_255) * 91) >> 8);
+}
+
+/// `of_255` raised to `power` as a share of 255, towards 0.
+fn curved(of_255: u8, power: f64) u8 {
+    return @intFromFloat(std.math.pow(f64, @as(f64, @floatFromInt(of_255)) / 255.0, power) * 255.0);
+}
+
+/// `parts` of 255 of `of_255`, towards 0.
+fn part(of_255: u8, parts: u8) u8 {
+    return @intCast(@as(u16, of_255) * parts / 255);
+}
+
+/// The counts that show a colour of red, green and blue of 255 on one of these lights,
+/// based on the firmware analysis (the stock host's conversion, links.md, "The erp
+/// controller's lights"). The three colours of a light are not equally bright for a count,
+/// so a mixed colour is not its three shares: a grey is that share of `white`, and any
+/// other colour has the lesser colours drawn down by which of the three is greatest. A
+/// colour alone is its share: red and green of 30, blue of 90.
+pub fn counts(red: u8, green: u8, blue: u8) Colour {
+    if (red == green and green == blue) {
+        const share = @as(u16, red) + 1;
+        return .{
+            .red = @intCast((white.red * share) >> 8),
+            .green = @intCast((white.green * share) >> 8),
+            .blue = @intCast((white.blue * share) >> 8),
+        };
+    }
+    if (blue >= red and blue >= green) {
+        if (green > red) return .{
+            .red = count30(red),
+            .green = count30(curved(green, 0.8095238095238095)),
+            .blue = count90(blue - part(green, 150)),
+        };
+        return .{
+            .red = count30(curved(red, 0.6746031746031746)),
+            .green = count30(green),
+            .blue = count90(blue - part(red, 129)),
+        };
+    }
+    if (green > red) {
+        if (blue > red) return .{ .red = count30(red), .green = count30(green), .blue = count90(part(blue, 105)) };
+        return .{ .red = count30(part(red, 173)), .green = count30(green), .blue = count90(blue) };
+    }
+    if (blue >= green) return .{ .red = count30(red), .green = count30(green), .blue = count90(part(blue, 126)) };
+    return .{
+        .red = count30(red - part(green, 82)),
+        .green = count30(curved(green, 0.9826589595375722)),
+        .blue = count90(blue),
+    };
 }
 
 /// What a light is sent for the rule's colour: dark as the stock host sends a light not
-/// lit; else each colour its share of the light's full, a pad mode key's blue of 30 and a
-/// pad's of 90, with the flag for a dim light and a dim pad's blue divided as well.
+/// lit, as is a colour too faint to make a count; else the colour's counts, and for a dim
+/// light the flag with a pad mode key's three counts, or a pad's blue, divided as well. A
+/// count that is not 0 is never divided to 0.
 fn colourOf(colour: core.deck.lights.Colour, is_pad: bool) Colour {
-    if (colour.red == 0 and colour.green == 0 and colour.blue == 0) return .off;
-    const blue = share(colour.blue, if (is_pad) Colour.full.blue else Colour.full.red);
-    return .{
-        .red = share(colour.red, Colour.full.red),
-        .green = share(colour.green, Colour.full.green),
-        .blue = if (is_pad and colour.dim and blue != 0) @max(1, blue / dim_pad_blue_over) else blue,
-        .dim = colour.dim,
-    };
+    var sent = counts(colour.red, colour.green, colour.blue);
+    if (sent.red == 0 and sent.green == 0 and sent.blue == 0) return .off;
+    if (!colour.dim) return sent;
+    sent.dim = true;
+    if (is_pad) {
+        sent.blue = less(sent.blue, dim_pad_blue_over);
+    } else {
+        sent.red = less(sent.red, dim_mode_over);
+        sent.green = less(sent.green, dim_mode_over);
+        sent.blue = less(sent.blue, dim_mode_over);
+    }
+    return sent;
+}
+
+/// `count` divided by `over`, and never 0 for a count that is not.
+fn less(count: u8, over: u8) u8 {
+    return if (count == 0) 0 else @max(1, count / over);
 }
 
 /// The block a deck's lights make: its four pad mode keys and eight pads in colour, its
@@ -213,14 +282,15 @@ test "a deck's lights as the block's bytes: each pad mode key in its colour, the
     lit.reloop = true;
     lit.reverse = true;
     const block = of(lit);
-    // HOT CUE white and dim: a mode key's blue is full at 30
-    try testing.expectEqualSlices(u8, &.{ 30, 30, 30, 1 }, block[0..4]);
-    // BEAT LOOP orange, chosen: red full, green half of it to the nearest
-    try testing.expectEqualSlices(u8, &.{ 30, 15, 0, 0 }, block[4..8]);
-    try testing.expectEqualSlices(u8, &.{ 0, 0, 30, 1 }, block[8..12]);
-    try testing.expectEqualSlices(u8, &.{ 30, 0, 0, 1 }, block[12..16]);
-    // pad 3 white, full: a pad's blue is full at 90; every other pad dark
-    try testing.expectEqualSlices(u8, &.{ 30, 30, 90, 0 }, block[24..28]);
+    // HOT CUE white and dim: white's counts, each a fifth
+    try testing.expectEqualSlices(u8, &.{ 4, 6, 6, 1 }, block[0..4]);
+    // BEAT LOOP orange, chosen: red drawn down by the green beside it
+    try testing.expectEqualSlices(u8, &.{ 25, 15, 0, 0 }, block[4..8]);
+    // SLIP LOOP blue and BEAT JUMP red, dim: a fifth of 90 and of 30
+    try testing.expectEqualSlices(u8, &.{ 0, 0, 18, 1 }, block[8..12]);
+    try testing.expectEqualSlices(u8, &.{ 6, 0, 0, 1 }, block[12..16]);
+    // pad 3 white, not dim; every other pad dark
+    try testing.expectEqualSlices(u8, &.{ 21, 30, 33, 0 }, block[24..28]);
     for ([_]usize{ 16, 20, 28, 32, 36, 40, 44 }) |at| try testing.expectEqualSlices(u8, &.{ 0, 0, 0, 1 }, block[at..][0..4]);
     try testing.expectEqual(@as(u8, 0x01 | 0x04), block[keys_at]);
     try testing.expectEqual(@as(u8, 0), block[48]);
@@ -246,15 +316,61 @@ test "each key light of the rule is its own bit and no other" {
     try testing.expectEqual(dark, of(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }));
 }
 
-test "a colour's share: full at 255, never 0 for a colour that is lit, and a dim pad's blue divided" {
-    try testing.expectEqual(Colour{ .red = 30, .green = 30, .blue = 90 }, colourOf(.white, true));
-    try testing.expectEqual(Colour{ .red = 30, .green = 30, .blue = 30 }, colourOf(.white, false));
+test "a colour's counts: one colour alone its share, white and its greys, and each of the six orders of a mixed colour" {
+    const rows = [_]struct { [3]u8, [3]u8 }{
+        // one colour alone
+        .{ .{ 255, 0, 0 }, .{ 30, 0, 0 } },
+        .{ .{ 0, 255, 0 }, .{ 0, 30, 0 } },
+        .{ .{ 0, 0, 255 }, .{ 0, 0, 90 } },
+        .{ .{ 0, 0, 33 }, .{ 0, 0, 11 } },
+        // white and a grey
+        .{ .{ 255, 255, 255 }, .{ 21, 30, 33 } },
+        .{ .{ 127, 127, 127 }, .{ 10, 15, 16 } },
+        .{ .{ 63, 63, 63 }, .{ 5, 7, 8 } },
+        // two colours full
+        .{ .{ 255, 255, 0 }, .{ 20, 30, 0 } },
+        .{ .{ 0, 255, 255 }, .{ 0, 30, 37 } },
+        .{ .{ 255, 0, 255 }, .{ 30, 0, 44 } },
+        // the rule's orange, and one of each other order
+        .{ .{ 255, 128, 0 }, .{ 25, 15, 0 } },
+        .{ .{ 255, 140, 0 }, .{ 25, 17, 0 } },
+        .{ .{ 0, 112, 255 }, .{ 0, 15, 67 } },
+        .{ .{ 40, 226, 20 }, .{ 3, 27, 7 } },
+        .{ .{ 224, 100, 27 }, .{ 23, 12, 9 } },
+    };
+    for (rows) |row| {
+        const got = counts(row[0][0], row[0][1], row[0][2]);
+        try testing.expectEqual(row[1], [3]u8{ got.red, got.green, got.blue });
+        try testing.expect(!got.dim);
+    }
+    // no count is past its full, whatever the colour
+    var red: u16 = 0;
+    while (red < 256) : (red += 5) {
+        var green: u16 = 0;
+        while (green < 256) : (green += 5) {
+            var blue: u16 = 0;
+            while (blue < 256) : (blue += 5) {
+                const got = counts(@intCast(red), @intCast(green), @intCast(blue));
+                try testing.expect(got.red <= Colour.full.red and got.green <= Colour.full.green and got.blue <= Colour.full.blue);
+            }
+        }
+    }
+}
+
+test "a light's colour as sent: dark with the flag; dim a pad mode key's three counts a fifth and a pad's blue a twentieth, never to 0" {
+    try testing.expectEqual(white, colourOf(.white, true));
+    try testing.expectEqual(white, colourOf(.white, false));
     try testing.expectEqual(Colour.off, colourOf(.dark, true));
-    // a dark colour with the dim word is dark all the same
+    // a dark colour with the dim word is dark all the same, and so is one under a count
     try testing.expectEqual(Colour.off, colourOf(.{ .dim = true }, false));
-    try testing.expectEqual(Colour{ .red = 1, .green = 0, .blue = 1 }, colourOf(.{ .red = 1, .blue = 1 }, true));
-    // dim: the flag, and a pad's blue a twentieth; a mode key's blue as it is
-    try testing.expectEqual(Colour{ .red = 30, .green = 30, .blue = 4, .dim = true }, colourOf(.{ .red = 255, .green = 255, .blue = 255, .dim = true }, true));
-    try testing.expectEqual(Colour{ .red = 30, .green = 30, .blue = 30, .dim = true }, colourOf(.{ .red = 255, .green = 255, .blue = 255, .dim = true }, false));
-    try testing.expectEqual(Colour{ .blue = 1, .dim = true }, colourOf(.{ .blue = 20, .dim = true }, true));
+    try testing.expectEqual(Colour.off, colourOf(.{ .red = 8 }, true));
+    try testing.expectEqual(Colour{ .red = 1 }, colourOf(.{ .red = 9 }, true));
+    // dim white: a pad's red and green as they are and its blue a twentieth; a mode key's a fifth
+    try testing.expectEqual(Colour{ .red = 21, .green = 30, .blue = 1, .dim = true }, colourOf(.{ .red = 255, .green = 255, .blue = 255, .dim = true }, true));
+    try testing.expectEqual(Colour{ .red = 4, .green = 6, .blue = 6, .dim = true }, colourOf(.{ .red = 255, .green = 255, .blue = 255, .dim = true }, false));
+    // a dim pad's blue alone: 90 a twentieth
+    try testing.expectEqual(Colour{ .blue = 4, .dim = true }, colourOf(.{ .blue = 255, .dim = true }, true));
+    // a count that is lit stays lit
+    try testing.expectEqual(Colour{ .blue = 1, .dim = true }, colourOf(.{ .blue = 33, .dim = true }, true));
+    try testing.expectEqual(Colour{ .red = 1, .dim = true }, colourOf(.{ .red = 30, .dim = true }, false));
 }

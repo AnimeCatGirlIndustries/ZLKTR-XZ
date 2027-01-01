@@ -894,16 +894,16 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     const block = deck.lights.deck_block;
     var blocks: [board.decks][block.len]u8 = @splat(block.dark);
     const l = &blocks[@backingInt(board.Deck.left)];
-    block.set(l, .hot_cue, .{ .red = 30, .green = 30, .blue = 30 });
-    block.set(l, .beat_loop, .{ .red = 30, .green = 15, .dim = true });
-    block.set(l, .slip_loop, .{ .blue = 30, .dim = true });
-    block.set(l, .beat_jump, .{ .red = 30, .dim = true });
-    block.set(l, .pad_3, .{ .red = 30, .green = 30, .blue = 90 });
+    block.set(l, .hot_cue, .{ .red = 21, .green = 30, .blue = 33 });
+    block.set(l, .beat_loop, .{ .red = 5, .green = 3, .dim = true });
+    block.set(l, .slip_loop, .{ .blue = 18, .dim = true });
+    block.set(l, .beat_jump, .{ .red = 6, .dim = true });
+    block.set(l, .pad_3, .{ .red = 21, .green = 30, .blue = 33 });
     block.setKey(l, .slip, true);
     const r = &blocks[@backingInt(board.Deck.right)];
-    block.set(r, .hot_cue, .{ .red = 30, .green = 30, .blue = 30, .dim = true });
-    block.set(r, .beat_loop, .{ .red = 30, .green = 15, .dim = true });
-    block.set(r, .slip_loop, .{ .blue = 30, .dim = true });
+    block.set(r, .hot_cue, .{ .red = 4, .green = 6, .blue = 6, .dim = true });
+    block.set(r, .beat_loop, .{ .red = 5, .green = 3, .dim = true });
+    block.set(r, .slip_loop, .{ .blue = 18, .dim = true });
     block.set(r, .beat_jump, .{ .red = 30 });
     block.setKey(r, .reverse, true);
     // the state stands, so the driver sends it at every transfer

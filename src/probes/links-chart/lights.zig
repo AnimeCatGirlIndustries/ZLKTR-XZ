@@ -75,7 +75,8 @@ const Step = struct {
 };
 
 /// How a deck's twelve colour lights are shown: one colour at its full on every light,
-/// which is the colours' order in each light's bytes; then white, half of them dim.
+/// which is the colours' order in each light's bytes; then white by its stated counts,
+/// half of them with the dim flag.
 const Show = enum { red, green, blue, white_half_dim };
 
 /// The lights the white step dims: two of the pad mode keys and the lower row of pads.
@@ -90,7 +91,7 @@ fn colourOf(light: layout.Light, show: Show) Colour {
         .red => .{ .red = full.red },
         .green => .{ .green = full.green },
         .blue => .{ .blue = blue },
-        .white_half_dim => .{ .red = full.red, .green = full.green, .blue = blue, .dim = std.mem.indexOfScalar(layout.Light, &dimmed, light) != null },
+        .white_half_dim => .{ .red = layout.white.red, .green = layout.white.green, .blue = layout.white.blue, .dim = std.mem.indexOfScalar(layout.Light, &dimmed, light) != null },
     };
 }
 
@@ -301,8 +302,8 @@ test "the confirmation sets, step by step, the bytes the analysis states, each a
     var held: Held = .{};
     try testing.expectEqual(Result.set, held.apply(":confirm"));
     // a deck's four colour steps: each light's red, green, blue and dim flag. A mode key's
-    // blue is full at 30, a pad's at 90; at the white step SLIP LOOP, BEAT JUMP and pads 5
-    // to 8 have the flag
+    // blue is full at 30, a pad's at 90; white is 21, 30, 33 on both, and at its step SLIP
+    // LOOP, BEAT JUMP and pads 5 to 8 have the flag
     const colours = [4][48]u8{
         .{
             30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0,
@@ -320,9 +321,9 @@ test "the confirmation sets, step by step, the bytes the analysis states, each a
             0, 0, 90, 0, 0, 0, 90, 0, 0, 0, 90, 0, 0, 0, 90, 0,
         },
         .{
-            30, 30, 30, 0, 30, 30, 30, 0, 30, 30, 30, 1, 30, 30, 30, 1,
-            30, 30, 90, 0, 30, 30, 90, 0, 30, 30, 90, 0, 30, 30, 90, 0,
-            30, 30, 90, 1, 30, 30, 90, 1, 30, 30, 90, 1, 30, 30, 90, 1,
+            21, 30, 33, 0, 21, 30, 33, 0, 21, 30, 33, 1, 21, 30, 33, 1,
+            21, 30, 33, 0, 21, 30, 33, 0, 21, 30, 33, 0, 21, 30, 33, 0,
+            21, 30, 33, 1, 21, 30, 33, 1, 21, 30, 33, 1, 21, 30, 33, 1,
         },
     };
     const rest_jog = jogLights(.{}, .left);

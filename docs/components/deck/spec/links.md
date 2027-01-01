@@ -190,7 +190,9 @@ A deck's block is 52 bytes, deck 1's at the frame's 0 to 51 and deck 2's at 52 t
 
 A colour is the time it is on in the controller's own cycle of 90 ticks (about 11 ms), not
 a level it scales: red and green are full at 30, a pad's blue at 90, a pad mode key's blue
-at 30, and a greater value is the same as full. Full white is 30, 30, 90. The flag, any
+at 30, and a greater value is the same as full. Every colour full, 30, 30, 90, is not
+white: the three colours are not equally bright for a count, and the counts that show
+white are 21, 30, 33 ("The colours' counts"). The flag, any
 value but 0, dims the light by taking its full current away; a light not lit is sent as
 colours 0 with the flag 1, which is the dark block. A colour changes at the controller's
 next cycle; a key light within a millisecond. Which of a light's three lines is red, green
@@ -199,7 +201,7 @@ or blue is traced on the drawings to the light's pins for one of the eight group
 and the host's colour table is in the same order. The flag leaves a lesser current through
 a resistor for each colour; for a pad's blue the drawing marks those parts not fitted, so
 the flag is inferred not to dim a pad's blue, and the stock host divides a dim pad's blue
-by 20 itself.
+by 20 itself. Beside the flag it divides each count of a dim pad mode key by 5.
 
 The rest of the frame's lights: byte 104 bit 0 is the REC/WAKE light, 1 lit. Byte 105 bits
 7 and 6 are a level for the eight key lights of byte 49 and nothing else: 0 and 1 light
@@ -448,7 +450,7 @@ What each light shows. A deck's are Core's rule (`core.deck.lights`; Core's
 
 | Light | Shows |
 |---|---|
-| The pad mode keys | each in its colour: HOT CUE white, BEAT LOOP orange, SLIP LOOP blue, BEAT JUMP red; the chosen one full, the others dim |
+| The pad mode keys | each in its colour: HOT CUE white, BEAT LOOP orange, SLIP LOOP blue, BEAT JUMP red; the chosen one as its colour's counts, the others dim |
 | The pads, in HOT CUE | lit white where a hot cue is set in the track the deck holds |
 | RELOOP | lit while a loop is set; blinking with LOOP IN and LOOP OUT while it is played round |
 | SLIP | lit while slip is on; with instant start on, turned over for `instant_for_ms` every `instant_every_ms` |
@@ -462,11 +464,38 @@ Dark, since nothing states what they show: the pads in BEAT LOOP, SLIP LOOP and 
 VINYL, MASTER, SYNC, MASTER TEMPO and TEMPO RESET; the two USB STOP lights; and the lines
 of USB1, USB2, MIDI, rekordbox, TAG LIST, INFO, LOAD 1 and LOAD 2.
 
-A colour of the rule's is a share of 255 of the light's full. `deck_block` makes it the
-controller's count: red and green of 30, a pad mode key's blue of 30, a pad's blue of 90,
-to the nearest and never 0 for a colour that is lit. A dim light has the flag, and a dim
-pad's blue is divided by 20 as well, since the flag is inferred not to dim it ("The erp
-controller's lights"). A light not lit is colours 0 with the flag.
+#### The colours' counts
+
+A colour of the rule's is red, green and blue of 255. `deck_block.counts` makes of it the
+controller's counts for these lights, based on the firmware analysis (the stock host's
+conversion). One conversion serves a pad and a pad mode key: a mode key's blue past 30 is
+full.
+
+| Colour | Counts: red, green, blue |
+|---|---|
+| One colour alone, `x` of 255 | red and green `31x / 256`, blue `91x / 256`, towards 0: 30, 30 and 90 at 255 |
+| A grey, `v` of 255 each | `(v + 1) / 256` of white's 21, 30, 33, towards 0 |
+| Blue greatest, green above red | red as alone; green from `255 (g/255)^(17/21)`; blue from `b - 150g/255` |
+| Blue greatest, otherwise | red from `255 (r/255)^(85/126)`; green as alone; blue from `b - 129r/255` |
+| Green greatest, blue above red | red and green as alone; blue from `105b/255` |
+| Green greatest, otherwise | red from `173r/255`; green and blue as alone |
+| Red greatest, blue not under green | red and green as alone; blue from `126b/255` |
+| Red greatest, otherwise | red from `r - 82g/255`; green from `255 (g/255)^(170/173)`; blue as alone |
+
+"From" is the value of 255 that is then counted as a colour alone; each step is towards 0.
+The rule's four colours are white 21, 30, 33; orange (255, 128, 0) 25, 15, 0; blue 0, 0,
+90; red 30, 0, 0.
+
+| Light | Sent |
+|---|---|
+| Lit, not dim | its counts, the flag 0 |
+| A dim pad mode key | each count divided by 5, the flag 1: white 4, 6, 6; orange 5, 3, 0; blue 0, 0, 18; red 6, 0, 0 |
+| A dim pad | red and green as they are and blue divided by 20, the flag 1, since the flag is inferred not to dim a pad's blue ("The erp controller's lights"): white 21, 30, 1 |
+| Not lit, or a colour too faint for a count | 0, 0, 0, the flag 1 |
+
+A count that is not 0 is never divided to 0. A grey between the host's own four (255, 127,
+63 and 31 of 255) is this program's: the host sends white for it. How white, orange and a
+dim mode key look has not been seen on the unit ("What a look at the unit confirms").
 
 The levels are `config.lights.levels`; the blinks' times are `config.lights.blinks`; the
 backlight's files and its default are `config.lights.panel`. Dark turns every jog's key
@@ -624,7 +653,7 @@ and says what is seen if the analysis is right.
 | Steps | Set | Seen if the analysis is right |
 |---|---|---|
 | 1 to 3, 5 to 7 | a deck's twelve colour lights all red (30, 0, 0), all green (0, 30, 0), all blue (a mode key's 30, a pad's 90) | the four pad mode keys and the eight pads red, then green, then blue: the colours' order on every light |
-| 4, 8 | the twelve white, SLIP LOOP, BEAT JUMP and pads 5 to 8 with the flag | HOT CUE, BEAT LOOP and pads 1 to 4 white; SLIP LOOP and BEAT JUMP a dim white; pads 5 to 8 blue, their red and green dimmed and their blue not |
+| 4, 8 | the twelve white (21, 30, 33), SLIP LOOP, BEAT JUMP and pads 5 to 8 with the flag | HOT CUE, BEAT LOOP and pads 1 to 4 white; SLIP LOOP and BEAT JUMP a dim white; pads 5 to 8 blue, their red and green dimmed and their blue not |
 | 9, 10 | byte 49 of both decks `55`, then `aa` | RELOOP, REV, MASTER and MASTER TEMPO lit, then SLIP, VINYL, SYNC and TEMPO RESET; the others dark, or the glimmer |
 | 11, 12, 13 | byte 51 bit 0 of deck 1's block, of deck 2's, then the REC light | USB1 STOP, then USB2 STOP, then REC, each alone |
 | 14 to 19, 20 to 25 | a jog's byte 6 bits 0 to 3 one at a time; then all four with the level 0 and the ring 1; then the level 2 and the ring 2 | PLAY, CUE, LOOP IN, LOOP OUT each alone; the four at half with the ring dim; the four full with the ring bright |
@@ -650,12 +679,17 @@ Beside it, with no step of the probe:
   it.
 - One stop and start of the deck program: the jogs' lights, rings and backlights dark at
   the stop and back at the start.
+- With the deck program and a track that has a hot cue, each pad mode chosen in turn: the
+  chosen key in its colour (HOT CUE's and a hot cue's pad white at 21, 30, 33, BEAT LOOP
+  orange at 25, 15, 0), and each of the other three dim in its own colour and told from
+  the chosen one at a glance.
 
 What the analysis leaves, and why:
 
 | | Why | Settled by |
 |---|---|---|
 | Whether the dim flag dims a pad's blue | inferred that it does not: the drawing marks the parts of that line not fitted, and the controller dims a pad's blue itself in its own idle routine | steps 4 and 8: pads 5 to 8 |
+| How the counts look: white at 21, 30, 33, orange, and a dim pad mode key at a fifth with the flag | the counts are the stock host's conversion, read in its code; no light has been looked at with them | white by steps 4 and 8; the rest by the deck program's pad mode keys |
 | The colours' order on the lights whose lines were not traced | traced to the light's pins for one group of eight; the rest follow by the parts' values | steps 1 to 3 and 5 to 7 |
 | Byte 108's two modes, and the level of byte 105 | read in the controller's code; the driver has no field for either | a field of the driver's, when one is wanted (the kernel's link spec has the level proposed) |
 | The REC light's first 1 not applied | read in the controller's code; the driver's frames carry a 0 first, so it does not show | nothing under this driver |
@@ -670,7 +704,7 @@ What the analysis leaves, and why:
 | Test | Shows |
 |---|---|
 | `record.zig`, `control_map.zig`, `mixer_frame.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every control at its byte and bit, held to a table written out apart from the map, told alone when it moves, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame made from its fields and the defaults' held to the recording, its counter and check left zero for the driver; the touch decoder and the line |
-| `src/deck/lights/root.zig`, `deck_block.zig`, `Lines.zig`, `Backlight.zig`, `src/board/lights.zig` (pure) | a deck walked through its states with its jog's byte 6 written out at each: each pattern of the rule, a cue marked beside a loop, a load on a deck that holds a track, and each blink counted from when its state began; each jog its own deck's lights; dark, whatever the deck does, with the levels sent as they are; the levels the configuration's; the erp frame's deck block: the twelve colour lights at their bytes, a light's four bytes, the eight key lights' bits, the USB STOP light, the dark block; the block a deck's lights make, each key light its own bit, a colour's share and a dim pad's blue; each deck's block its own deck's, RELOOP blinking with a loop played round, both blocks dark and no line lit at the stop's dark; the lines lit for QUANTIZE, BROWSE and MENU and the selector's at rest; a line written once at the first showing and then when it changes, one that refuses not tried again until it is to show something else; the twelve lines' devices; the backlight's default share |
+| `src/deck/lights/root.zig`, `deck_block.zig`, `Lines.zig`, `Backlight.zig`, `src/board/lights.zig` (pure) | a deck walked through its states with its jog's byte 6 written out at each: each pattern of the rule, a cue marked beside a loop, a load on a deck that holds a track, and each blink counted from when its state began; each jog its own deck's lights; dark, whatever the deck does, with the levels sent as they are; the levels the configuration's; the erp frame's deck block: the twelve colour lights at their bytes, a light's four bytes, the eight key lights' bits, the USB STOP light, the dark block; the block a deck's lights make, each key light its own bit; a colour's counts for one colour alone, white, a grey and each order of a mixed colour, none past its full; a dim pad mode key's counts a fifth and a dim pad's blue a twentieth, never to 0; each deck's block its own deck's, RELOOP blinking with a loop played round, both blocks dark and no line lit at the stop's dark; the lines lit for QUANTIZE, BROWSE and MENU and the selector's at rest; a line written once at the first showing and then when it changes, one that refuses not tried again until it is to show something else; the twelve lines' devices; the backlight's default share |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the state call's release asked and taken back, one reader, a write-only open beside a reader, the mixer's first frame taken and answered, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |

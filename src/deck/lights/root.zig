@@ -278,19 +278,19 @@ test "each deck's block of the erp controller's state is its own deck's lights: 
     const blocks = lights.erpWith(odd, 1_500);
 
     var want_left = deck_block.dark;
-    deck_block.set(&want_left, .hot_cue, .{ .red = 30, .green = 30, .blue = 30 });
-    deck_block.set(&want_left, .beat_loop, .{ .red = 30, .green = 15, .dim = true });
-    deck_block.set(&want_left, .slip_loop, .{ .blue = 30, .dim = true });
-    deck_block.set(&want_left, .beat_jump, .{ .red = 30, .dim = true });
-    deck_block.set(&want_left, .pad_3, .{ .red = 30, .green = 30, .blue = 90 });
+    deck_block.set(&want_left, .hot_cue, .{ .red = 21, .green = 30, .blue = 33 });
+    deck_block.set(&want_left, .beat_loop, .{ .red = 5, .green = 3, .dim = true });
+    deck_block.set(&want_left, .slip_loop, .{ .blue = 18, .dim = true });
+    deck_block.set(&want_left, .beat_jump, .{ .red = 6, .dim = true });
+    deck_block.set(&want_left, .pad_3, .{ .red = 21, .green = 30, .blue = 33 });
     deck_block.setKey(&want_left, .reloop, true);
     deck_block.setKey(&want_left, .slip, true);
     try testing.expectEqual(want_left, blocks[@backingInt(board.Deck.left)]);
 
     var want_right = deck_block.dark;
-    deck_block.set(&want_right, .hot_cue, .{ .red = 30, .green = 30, .blue = 30, .dim = true });
-    deck_block.set(&want_right, .beat_loop, .{ .red = 30, .green = 15, .dim = true });
-    deck_block.set(&want_right, .slip_loop, .{ .blue = 30, .dim = true });
+    deck_block.set(&want_right, .hot_cue, .{ .red = 4, .green = 6, .blue = 6, .dim = true });
+    deck_block.set(&want_right, .beat_loop, .{ .red = 5, .green = 3, .dim = true });
+    deck_block.set(&want_right, .slip_loop, .{ .blue = 18, .dim = true });
     deck_block.set(&want_right, .beat_jump, .{ .red = 30 });
     deck_block.setKey(&want_right, .reverse, true);
     try testing.expectEqual(want_right, blocks[@backingInt(board.Deck.right)]);

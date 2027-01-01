@@ -178,15 +178,21 @@ count. A stretcher that cannot meet the budget does not land.
 
 ### 4. Lights from Core
 
-1. Core gives each deck a light state: for every light above, off, dim or
-   lit, a colour where it has one, and a blink period. The patterns for
-   PLAY, CUE and the loop lights are Core's (`deck.lights`). Pad modes take
-   stock's colours.
-2. This program routes the state: the jog header, the erp frame's
-   groups and flags through `MCULINK_IOC_ERP_SET`, and the GPIO lights.
-   One encoder turns a colour into a group with stock's scaling.
+1. Built, apart from the lights no spec gives a meaning: Core gives each
+   deck a light state, lit or not, a colour and dim where the light has
+   them, its blinks reckoned from the time handed in (`deck.lights`): PLAY,
+   CUE, the loop lights, RELOOP, SLIP, REV, the pad mode keys in their
+   colours and the HOT CUE pads. The other modes' pads, VINYL, MASTER,
+   SYNC, MASTER TEMPO and TEMPO RESET are dark until a spec says what each
+   shows.
+2. Built: this program routes the state: the jog header, each deck's block
+   of the erp controller's state through `MCULINK_IOC_ERP_SET`, and the
+   lights on the SoC's own lines. One function turns a colour into the
+   controller's counts ([links.md](spec/links.md), "The colours' counts").
+   How the colours look on the unit is not yet seen.
 3. The emulator's erp model decodes the groups and flags so a machine
-   case reads a deck's lights by name.
+   case reads a deck's lights by name. Until then a machine case compares
+   the frame's bytes.
 
 The erp frame is shared with the standby work, which owns the standby
 light and the machine's states. The deck's groups and flags are this
