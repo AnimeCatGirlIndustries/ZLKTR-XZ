@@ -2407,7 +2407,7 @@ const Qmp = struct {
             const within: std.posix.timeval = .{ .sec = @divTrunc(left, std.time.ms_per_s), .usec = @rem(left, std.time.ms_per_s) * std.time.us_per_ms };
             // the system's own call: macOS refuses it once the machine has closed its end, which
             // the library's takes for a defect
-            const rc = std.posix.system.setsockopt(self.fd, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, &within, @sizeOf(std.posix.timeval));
+            const rc = std.posix.system.setsockopt(self.fd, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, std.mem.asBytes(&within), @sizeOf(std.posix.timeval));
             if (std.posix.errno(rc) != .SUCCESS) return error.NotSaid;
         }
 
