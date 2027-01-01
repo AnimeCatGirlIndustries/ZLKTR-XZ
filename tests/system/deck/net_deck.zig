@@ -28,8 +28,8 @@
 //!     folder NAME, file NAME    each row, as the screen has it: cut to its 64 bytes; then
 //!     listed COUNT PATH
 //!     asked DECK REQUEST        a load asked, by this program's count, which the lines below give
-//!                               it. Asked while the deck's last is still loading, a line of
-//!                               that one may be given the new count
+//!                               it. A line of an earlier load's, published as this one is
+//!                               asked, may be given the new count
 //!     loading DECK REQUEST
 //!     refused DECK REQUEST WHY
 //!     ready DECK REQUEST FRAMES
