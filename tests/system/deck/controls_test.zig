@@ -199,6 +199,7 @@ test "a track loaded by its key and played is asked of the disk thread as a play
     const filler: deck.disk.Request = .{ .browse = .{ .up = 0 } };
     while (made.requests.push(&filler)) {}
     Ran.ticks(controls, &now, 2000);
+    try testing.expectEqual(@as(u32, 0), controls.requests_dropped);
     while (made.requests.pop(&request)) try testing.expectEqual(filler, request);
     _ = os.sys.taken(made.disk_wake);
     Ran.ticks(controls, &now, 2 * counted);

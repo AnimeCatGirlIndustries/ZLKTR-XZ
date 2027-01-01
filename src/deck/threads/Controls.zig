@@ -922,7 +922,8 @@ fn ask(self: *Controls, request: loader.Request) void {
     if (self.disk.requests.push(&request)) {
         os.sys.signal(self.disk.wake);
         if (request == .played) self.feed(.{ .play_asked = request.played.deck });
-    } else {
+    } else if (request != .played) {
+        // a play is not dropped: it is asked again at the next tick
         self.requests_dropped +%= 1;
         if (request == .browse) self.feed(.browse_refused);
     }
