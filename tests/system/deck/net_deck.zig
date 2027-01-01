@@ -152,7 +152,9 @@ fn take(line: []const u8) Error!void {
         },
         .played => {
             const which = std.meta.stringToEnum(Which, rest) orelse return error.NoSuchLine;
-            ask(.{ .played = .{ .deck = which, .request = lanes[deck.disk.lane.of(which)].asked } });
+            const lane = &lanes[deck.disk.lane.of(which)];
+            if (lane.said.held != .ready) return error.NotHeld;
+            ask(.{ .played = .{ .deck = which, .loaded = lane.said.held.ready.loaded } });
         },
     }
 }
@@ -190,7 +192,6 @@ fn load(which: Which, path: []const u8) Error!void {
     try enter(path[0 .. slash orelse 0]);
     const row = try rowOf(path[if (slash) |at| at + 1 else 0..], .file);
     requests += 1;
-    lanes[deck.disk.lane.of(which)].asked = requests;
     say("asked {t} {d}\n", .{ which, requests });
     ask(.{ .load = .{ .deck = which, .request = requests, .choice = .{ .generation = view.generation, .row = row } } });
 }
@@ -254,8 +255,6 @@ fn pause() void {
 
 /// A lane as it was last said, and how far its track is read.
 const Lane = struct {
-    /// The load last asked of it here.
-    asked: u32 = 0,
     generation: ?u32 = null,
     said: deck.disk.lane.Said = .{},
     /// The frames read, in order, as they came to be in the arena; `hash` is of them.
