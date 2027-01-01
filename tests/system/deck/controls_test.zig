@@ -530,3 +530,42 @@ test "the stop goes on waiting for the panel to be dark over a look that meets t
     made.controls.look();
     try testing.expectEqual(.off, made.controls.owner.state);
 }
+
+test "what went wrong at the links the controls read is published, a link each, and is a reason to speak when it moves" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    const Said = Controls.Said;
+    try testing.expectEqualSlices(board.links.Id, &.{ .erp, .mixer }, &Said.read_links);
+
+    var first: Said = undefined;
+    controls.publish();
+    try testing.expect(made.shared.said.read(&first) != null);
+    try testing.expectEqual(@as([2]Said.Trouble, @splat(.{})), first.trouble);
+
+    // the mixer's reader has lost three replies and met a record of a kind not known; the
+    // power controller's has read what was no record. A jog's reader is not this thread's
+    controls.links[@backingInt(board.links.Id.mixer)].reader.lost = 3;
+    controls.links[@backingInt(board.links.Id.mixer)].reader.unknown = 1;
+    controls.links[@backingInt(board.links.Id.erp)].reader.malformed = 2;
+    controls.links[@backingInt(board.links.Id.jog_l)].reader.lost = 9;
+    var then: Said = undefined;
+    controls.publish();
+    try testing.expect(made.shared.said.read(&then) != null);
+    try testing.expectEqual([2]Said.Trouble{ .{ .malformed = 2 }, .{ .lost = 3, .unknown = 1 } }, then.trouble);
+
+    // each count alone is a reason to speak, as a drop is; an uncharted reply is not
+    try testing.expect(then.movedSince(&first));
+    try testing.expect(!then.movedSince(&then));
+    inline for (.{ "lost", "malformed", "unknown" }) |count| {
+        var more = then;
+        @field(more.trouble[1], count) += 1;
+        try testing.expect(more.movedSince(&then));
+    }
+    var more = then;
+    more.uncharted += 1;
+    try testing.expect(!more.movedSince(&then));
+    more.requests_dropped += 1;
+    try testing.expect(more.movedSince(&then));
+}

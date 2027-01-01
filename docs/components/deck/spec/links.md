@@ -371,7 +371,13 @@ panel's edges.
 
 What is counted is the reader's and the link's: replies read, lost, malformed and unknown;
 frames written; the decoder's `ok`, `bad_check` and `uncharted`. The controls
-thread publishes the replies and frames written per link in its `Said`.
+thread publishes the replies and frames written per link in its `Said`, and for the two
+links it reads, the power controller's and the mixer's, the reader's lost, malformed and
+unknown (`Said.trouble`). When one of those moves the program says a line a link at its
+next beat: `controls: mixer: replies lost 3, reads that were no record 0, records of a kind
+not known 1`. A jog's replies are read by its deck's thread, which counts those lost
+(`jog_lost`) and the gaps in their numbers; its reader's malformed and unknown are counted
+and not published.
 
 ## The lights and the mixer's settings
 

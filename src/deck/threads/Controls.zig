@@ -134,6 +134,31 @@ pub const Said = struct {
     replies: [board.links.count]u32 = @splat(0),
     /// Frames written, a link.
     written: [board.links.count]u32 = @splat(0),
+    /// What went wrong at each link this thread reads (`read_links`), by its reader's count.
+    /// Said at the beat when one moves.
+    trouble: [read_links.len]Trouble = @splat(.{}),
+
+    /// The links this thread reads: the power controller's and the mixer's. A jog's replies
+    /// are its deck's thread's to read and to count.
+    pub const read_links = [_]board.links.Id{ .erp, .mixer };
+
+    /// A reader's counts of trouble (`links.Reader`).
+    pub const Trouble = struct {
+        /// Replies the driver dropped because they were not read in time.
+        lost: u32 = 0,
+        /// Reads that were not a record of the link.
+        malformed: u32 = 0,
+        /// Records of a kind this program does not know.
+        unknown: u32 = 0,
+    };
+
+    /// Whether anything worth saying has moved since `last`: an event or a request dropped,
+    /// or a count of a link's trouble. The uncharted replies move with any unbound key and
+    /// are not a reason to speak.
+    pub fn movedSince(now: *const Said, last: *const Said) bool {
+        return now.events_dropped != last.events_dropped or now.requests_dropped != last.requests_dropped or
+            !std.meta.eql(now.trouble, last.trouble);
+    }
 };
 
 /// What every other thread reaches of this one. Placed once, by whoever starts it.
@@ -956,7 +981,8 @@ fn askPowerOff(self: *Controls) void {
     if (e != .SUCCESS) machine_log.err("standby: the supervisor (pid {d}) could not be asked for the power-off ({t})", .{ pid, e });
 }
 
-fn publish(self: *Controls) void {
+/// What this thread says of itself, published whole.
+pub fn publish(self: *Controls) void {
     var said: Said = .{
         .overlays = undefined,
         .touch = self.touch.fd != null,
@@ -975,6 +1001,10 @@ fn publish(self: *Controls) void {
     for (&said.replies, &said.written, &self.links) |*n, *w, *link| {
         n.* = link.reader.frames;
         w.* = link.written;
+    }
+    for (&said.trouble, Said.read_links) |*trouble, id| {
+        const reader = &self.links[@backingInt(id)].reader;
+        trouble.* = .{ .lost = reader.lost, .malformed = reader.malformed, .unknown = reader.unknown };
     }
     const now: MonoNs = .from(os.sys.monotonicNs());
     for (&said.overlays, self.state.controls) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
