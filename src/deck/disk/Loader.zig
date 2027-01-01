@@ -528,7 +528,7 @@ pub fn left(self: *Loader, source: Source) void {
         if (load.over or !std.meta.eql(load.source, source)) continue;
         // a load not committed is refused, the track held staying; a committed one, or a
         // refill, gets nothing more: what has arrived is made into pages, and the lane is
-        // gone at the first page it does not hold. The reads in flight still come back, given
+        // `lost` at the first page it does not hold. The reads in flight still come back, given
         // up by `Files` as the volume leaves. A refill not yet opened is gone at once.
         if (load.info != null) self.readEnded(load) else if (load.refill) self.lost(w) else self.refuse(load.lane, .no_stick);
     }
@@ -1051,20 +1051,39 @@ fn convertedPage(self: *Loader, w: *Work, info: core.audio.Header, page: u32, un
     return .{ .converted = .{ .named = named, .source = source } };
 }
 
-/// A lane's file is no longer read from, its track not whole: what is resident plays on.
+/// Nothing more of the load's file makes a page. A track its deck may play is gone: what is
+/// resident plays on. One that could not be played yet never will be: the lane lets it go and
+/// says the load refused, so a deck is only ever given a track that was ready.
 fn lost(self: *Loader, w: *Work) void {
-    const l = w.load.?.lane;
+    const load = &w.load.?;
+    const l = load.lane;
     const lane = &self.lane[l];
+    const why: core.Refusal = if (!self.there(lane.held_source, lane.held_peer_epoch)) .no_stick else if (load.reads.lost()) .read_failed else .incomplete;
     self.endLoad(w);
     lane.refill = .none;
     switch (lane.holds) {
-        .filling, .ready => {
+        .filling => {
+            self.release(l);
+            lane.refused = .{ .request = lane.held_request, .why = why };
+            self.tell(l);
+            log.warn("lane {d}: its file ended before it could be played ({t})", .{ l, why });
+        },
+        .ready => {
             lane.holds = .gone;
             self.tell(l);
             log.info("lane {d}: its file is not read from any more: what is resident plays on", .{l});
         },
         .none, .gone => {},
     }
+}
+
+/// Whether a source's files are to be had: a socket's drive present, or the peer reached
+/// since `peer_epoch`, when the file was chosen.
+fn there(self: *const Loader, source: Source, peer_epoch: u32) bool {
+    return switch (source) {
+        .drive => |socket| self.drives[@backingInt(socket)].state == .present,
+        .peer => self.peer_present and peer_epoch == self.peer_epoch,
+    };
 }
 
 /// Where each deck's playhead is, from what the decks publish: a lane's detail rows are
@@ -1208,11 +1227,7 @@ fn beginRefill(self: *Loader, l: u8, w: *Work) void {
     const lane = &self.lane[l];
     lane.refill = .none;
     if (!lane.streamed or lane.holds != .ready) return;
-    const there = switch (lane.held_source) {
-        .drive => |socket| self.drives[@backingInt(socket)].state == .present,
-        .peer => self.peer_present and lane.held_peer_epoch == self.peer_epoch,
-    };
-    if (!there) return;
+    if (!self.there(lane.held_source, lane.held_peer_epoch)) return;
     const run = self.nextRun(l) orelse return;
     w.hold(lane.held_path[0..lane.held_path_len]);
     // the run is found again once the file is open; until then it says where the load stands
@@ -1458,11 +1473,7 @@ fn begin(self: *Loader, l: u8) void {
     if (lane.asked != .waiting) return;
     const w = self.freeWork(l) orelse return;
     const chosen = &lane.chosen.?;
-    const there = switch (chosen.chosen.source) {
-        .drive => |socket| self.drives[@backingInt(socket)].state == .present,
-        .peer => self.peer_present and chosen.peer_epoch == self.peer_epoch,
-    };
-    if (!there) return self.refuse(l, .no_stick);
+    if (!self.there(chosen.chosen.source, chosen.peer_epoch)) return self.refuse(l, .no_stick);
     lane.source = chosen.chosen.source;
     w.hold(chosen.chosen.path.slice());
     w.load = .{ .lane = l, .asked_ns = lane.asked_ns, .source = lane.source };

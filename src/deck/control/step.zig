@@ -194,9 +194,9 @@ pub fn step(state: *State, input: Input) Effects {
                 // chosen on the page shown into the deck's lane, under the next number; on a
                 // folder, or on the first page (the sources), nothing. With the browser closed
                 // it opens the browser on the source last used and asks nothing. Pressed again
-                // before the first is ready, it asks again: the first's answer is then an
-                // older number's, and is passed over. A key found down at a link's first
-                // reply, or the first after a gap, is a level, not a press.
+                // before the first is ready, it asks again, and the disk thread lets the first
+                // go. A key found down at a link's first reply, or the first after a gap, is a
+                // level, not a press.
                 .load => |deck| {
                     if (!change.level and change.value != 0) {
                         const b = state.browser orelse {
@@ -887,7 +887,6 @@ test "SYSTEM asks for pairing, CANCEL ends it, and an overlay takes touches befo
     for (taken.slice()) |effect| try testing.expect(effect != .net);
 }
 
-/// A deck's lane as the disk thread publishes it.
 fn expectDisk(request: disk.Request, effects: Effects) !void {
     try testing.expectEqual(@as(usize, 1), effects.slice().len);
     try testing.expectEqual(Effect{ .disk = request }, effects.slice()[0]);

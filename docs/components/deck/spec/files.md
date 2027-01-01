@@ -266,7 +266,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | The track held is | Says | Until |
 |---|---|---|
 | `none` | `held` `none` | a load is committed |
-| `filling` | `held` `none`, `asked` `loading` | its first `config.load.ready_pages` (22, two seconds) pages are made, or all there are |
+| `filling` | `held` `none`, `asked` `loading` | its first `config.load.ready_pages` (22, two seconds) pages are made, or all there are. If its file gives no more before then the track is let go: `held` `none`, `asked` `refused` with `no_stick`, `read_failed` or `incomplete` |
 | `ready` | `ready` | another load committed, or one of `gone`'s causes. The rest of its pages go on being made |
 | `gone` | `gone` | another load committed. Nothing more is read |
 

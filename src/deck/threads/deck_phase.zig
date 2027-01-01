@@ -171,7 +171,8 @@ pub fn holdTold(key_waits: bool, events_left: u32) bool {
 
 /// The earlier of the two is learnt first; a record first when their times are one, for the
 /// driver gave it that time and the event's sender read its control no sooner. Each of the
-/// two comes in its own order, so what a deck learns in a turn is in the order it happened.
+/// two comes in its own order, so the presses and the jog's replies a deck learns in a turn
+/// are in the order they happened. The track its lane holds is learnt before them all.
 pub fn learnt(record_ns: ?u64, event_ns: ?u64) Learnt {
     const record = record_ns orelse return if (event_ns == null) .nothing else .event;
     const event = event_ns orelse return .record;

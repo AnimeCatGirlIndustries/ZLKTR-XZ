@@ -1,8 +1,8 @@
 //! A deck's turn with its device: both decks' threads as the program runs them, on the
 //! card, each playing a tone at a tempo that matters, and what each counted of its turns.
-//! A reading is the two threads started afresh, the decks each sent a track and the tempo
-//! as the controls thread sends them (the track on the ring, the tempo as the slider's on
-//! an event), PLAY pressed on each deck's jog by a hand at the unit, BLOCKS
+//! A reading is the two threads started afresh, each deck's lane said to hold a track, as
+//! the disk thread says it, and the tempo sent as the controls thread sends it (the slider's
+//! event), PLAY pressed on each deck's jog by a hand at the unit, BLOCKS
 //! turns of each waited for, and the threads stopped, so that each line's counts are its own.
 //!
 //! PLAY is a deck's own, an edge of its jog's reply (spec/controls.md): nothing else starts a

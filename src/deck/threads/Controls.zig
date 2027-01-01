@@ -11,8 +11,8 @@
 //! order they happened. A deck's SLIP and the decks' QUANTIZE are the decks' own, shown and
 //! kept from their reports (`seeLevels`). A load the step names is asked of the disk
 //! thread, on that thread's ring, of which this thread is the one sender too. On the tick it
-//! reads each deck's lane as the disk thread published it and the decks' reports, for the
-//! step's sake, and opens again a link whose node went.
+//! reads the decks' reports, and of each deck's lane whether it is loading, for its jog's
+//! lights, and opens again a link whose node went.
 //!
 //! It opens the four links (board/links.zig), each once: the power controller's and the
 //! mixer's to read and write, and each jog's write-only.
@@ -609,9 +609,9 @@ fn onTick(self: *Controls) void {
     self.publish();
 }
 
-/// A deck that lost events told so once it has room; each deck's lane as the disk thread
-/// last published it, and the decks as their reports say, each fed to the step; then what
-/// the machine sees, and what is owed the outputs.
+/// A deck that lost events told so once it has room; whether each deck's lane is
+/// loading, as the disk thread last published it; the decks as their reports say, fed to the
+/// step; then what the machine sees, and what is owed the outputs.
 pub fn look(self: *Controls) void {
     for (std.enums.values(board.Deck)) |deck| self.recover(deck);
     const page = self.disk.browser;

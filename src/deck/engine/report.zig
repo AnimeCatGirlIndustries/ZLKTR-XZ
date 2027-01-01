@@ -321,7 +321,8 @@ pub const TraceReply = struct {
     wake: u64,
 };
 
-/// A command the deck took from its ring at a turn's wake. A load says the track's length:
+/// A command the deck took at a turn's wake: an event of its ring, or the load or unload its
+/// lane's word made. A load says the track's length:
 /// the arena's handle is this run's alone.
 pub const TraceCommand = struct {
     wake: u64,

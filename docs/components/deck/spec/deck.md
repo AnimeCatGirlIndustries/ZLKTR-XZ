@@ -104,8 +104,10 @@ in the program keeps which track a deck has: another reader takes it from the de
 | none | a track | `unload` |
 | none | none | nothing |
 
-Both are applied before the turn's jog records and ring events, and both are traced, so a
-replay makes them again. A load asked, under way or refused moves no deck: it plays on what
+Both are applied before the turn's jog records and ring events, whatever their times: a press
+learnt in the turn a track is taken in acts on that track. Both are traced, so a replay makes
+them again. A lane is `gone` only after it was `ready`: a load that fails before it can be
+played is `refused`, and its lane holds none. A load asked, under way or refused moves no deck: it plays on what
 its lane holds.
 
 **The track's marks.** The track's marks are the deck's own, kept beside the deck for
@@ -287,7 +289,8 @@ and a block made at rest.
 ## The deck's thread's turn
 
 What the deck learns each turn, each with a bound that is a count
-(`threads/deck.zig`; the whole turn is [deck-thread.md](deck-thread.md)'s): up to
+(`threads/deck.zig`; the whole turn is [deck-thread.md](deck-thread.md)'s): the track its
+lane holds, one look and at most one copy ("The deck's track"), and the track's marks; up to
 `deck.jog.records_a_turn` (16) records from the jog's node, each reply into the tracker and
 its edges into `next`; and up to
 `deck.commands_a_turn` (16) events from the ring into `next`. Each of the two comes in its

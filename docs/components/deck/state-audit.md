@@ -1,7 +1,8 @@
 # Deck state audit
 
 The rule: a deck owns its state, each piece is defined once, nothing else
-manages it, and every message is applied in the order it happened.
+manages it, and every message is applied in the order it happened; the
+track a deck has is what its lane holds, looked at once a turn before them.
 
 The rule holds in part. Core's `Deck` owns the transport, playhead, cue,
 loop, tempo value and platter, and SHIFT, the loop key held, the vinyl

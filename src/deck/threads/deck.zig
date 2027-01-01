@@ -412,7 +412,8 @@ const Track = struct {
             .empty => null,
             .loaded => |playing| playing.of,
         };
-        // a track nothing more is read of is still the lane's: what is resident plays
+        // a track nothing more is read of was ready, and is still the lane's: what is
+        // resident plays
         const track = switch (said.held) {
             .ready, .gone => |track| track,
             .none => return if (has == null) null else .unload,

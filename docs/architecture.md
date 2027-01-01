@@ -173,12 +173,14 @@ A deck's thread (`threads/deck.zig`, [deck-thread.md](components/deck/spec/deck-
 makes one block of 128 frames a turn: 2.9 ms. A turn, in order:
 
 1. One wait in its ring, for the sound device to have room.
-2. Its jog's replies are read, each fed to the tracker and its edges applied to the deck,
+2. The track its lane holds is taken, when it is another than the deck's, and the track's
+   marks.
+3. Its jog's replies are read, each fed to the tracker and its edges applied to the deck,
    and up to 16 events are taken from its ring: each in its own order, and the two by
    their times, the earlier first.
-3. The block is made and turned into the device's words.
-4. One write. After an underrun, one prepare and the same block written once more.
-5. The device's status is asked; the report is published; the turn's cost is counted
+4. The block is made and turned into the device's words.
+5. One write. After an underrun, one prepare and the same block written once more.
+6. The device's status is asked; the report is published; the turn's cost is counted
    against a budget of 1,000 us, a first value.
 
 The deck moves only by a block the device took. The thread allocates nothing and takes no

@@ -227,13 +227,17 @@ test "a page-form file's marks are placed at its source's rate, as they are in t
     try testing.expect(marks[0].points.loopAt(0) != null);
 }
 
-test "a page-form file whose bytes end inside a page, short of the length it was opened with: the pages before it are the file's, that page is not made, and the lane is gone" {
+test "a page-form file whose bytes end inside a page, short of the length it was opened with: the pages before it are the file's, that page is not made, and the lane is gone; ended so before it could be played, its load is refused and the lane holds none" {
     const whole = try converted(tracks.makeWav(&source_bytes[0], 44_100, 3 * 44_100), &form_bytes[0]);
     const mark = (try form.markOf(whole[0..form.head_bytes])).?;
     // past the pages a load is ready at, and half a page more
     const cut_page = deck.config.load.ready_pages + 4;
     const held: usize = @intCast(mark.audio_offset + cut_page * Arena.page_bytes + Arena.page_bytes / 2);
-    const files = [_]desktop.File{.{ .name = "cut.wav", .bytes = .{ .held = whole[0..held] }, .grown = .init(@intCast(whole.len - held)) }};
+    const early: usize = @intCast(mark.audio_offset + 4 * Arena.page_bytes + Arena.page_bytes / 2);
+    const files = [_]desktop.File{
+        .{ .name = "cut.wav", .bytes = .{ .held = whole[0..held] }, .grown = .init(@intCast(whole.len - held)) },
+        .{ .name = "early.wav", .bytes = .{ .held = whole[0..early] }, .grown = .init(@intCast(whole.len - early)) },
+    };
     try session.begin(&files);
     defer session.finish();
     const shared = &session.running.shared;
@@ -249,4 +253,10 @@ test "a page-form file whose bytes end inside a page, short of the length it was
         };
     }
     try testing.expectEqual(@as(u32, page_frames), deck.arena.read.run(Arena, session.running.arena(), gone.loaded, cut_page * page_frames, &heard));
+
+    // the same file ending a few pages in
+    try desktop.load(shared, .left, 2, &page, 1);
+    const refused = try lanes.awaitLane(shared, lane.of(.left), .refused, 2);
+    try testing.expectEqual(deck.core.Refusal.incomplete, refused.asked.refused.why);
+    try testing.expectEqual(lane.Held.none, refused.held);
 }
