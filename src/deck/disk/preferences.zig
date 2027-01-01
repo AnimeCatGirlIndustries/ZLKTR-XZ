@@ -24,8 +24,9 @@
 //! once, neither its wait nor a load waited for.
 //!
 //! The values written are those that are not the table's defaults, in the file the drive had:
-//! a person's comments stay in it where they were, and a wrong line becomes one (core's
-//! `Codec.write`). With no such text, a file of the defaults is empty.
+//! a person's comments stay in it where they were, blank lines and the space at a line's ends
+//! apart, and a wrong line becomes one (core's `Codec.write`). With no such text, a file of
+//! the defaults is empty.
 const std = @import("std");
 const board = @import("board");
 const core = @import("zlktr_core");
@@ -956,7 +957,7 @@ test "a wrong line costs only itself: it is said, the rest is applied, and nothi
     // a change, and another after its save: each is made in the file as it was read
     var held = read.preferences;
     for ([_]struct { u16, []const u8 }{ .{ 200, "jog.display = info\n" }, .{ 300, "" } }, 2..) |change, generation| {
-        const at = 60 * sec * generation;
+        const at = 60 * sec * @as(u64, generation);
         held.deck[1].start_ms = change[0];
         held.jog_display = if (change[1].len > 0) .info else .simple;
         k.heard(&held, @intCast(generation), at);
@@ -964,11 +965,29 @@ test "a wrong line costs only itself: it is said, the rest is applied, and nothi
         var text: [256]u8 = undefined;
         const want = try std.fmt.bufPrint(&text, "# the DJ's\nvinyl.brake_ms = 700 # slow\n# vinyl.start_ms = fast\nvinyl.locked = on\ndeck2.vinyl.start_ms = {d}\n{s}", change);
         try testing.expectEqualStrings(want, k.job.?.work.writing.machine.bytes);
-        try testing.expect(try through(&k, write, at + 5 * sec, usb_1_only, &noFile) == .kept);
+        // the first save fails: the text is kept for the next
+        const went = try through(&k, write, at + 5 * sec, usb_1_only, if (generation == 2) &full else &noFile);
+        try testing.expect(if (generation == 2) went == .failed else went == .kept);
     }
     // the drive gone, its text is no other drive's
     try noneHaveFiles(&k, 300 * sec, usb_2_only);
     try testing.expectEqualStrings("vinyl.brake_ms = 700\ndeck2.vinyl.start_ms = 300\nvinyl.locked = on\n", k.job.?.work.writing.machine.bytes);
+}
+
+test "more wrong lines than are named are counted" {
+    var k: Keeper = .{};
+    k.heard(&.{}, 1, 0);
+    const lines = config.preferences.wrong_named + 4;
+    says = comptime repeated: {
+        var text: []const u8 = "vinyl.brake_ms = 700\n";
+        for (0..lines) |_| text = text ++ "no setting\n";
+        break :repeated text;
+    };
+    const op = k.next(1 * sec, usb_1_only, none).?;
+    const read = (try through(&k, op, 1 * sec, usb_1_only, &hasFile)).read;
+    try testing.expectEqual(@as(usize, lines), read.wrong.count);
+    try testing.expectEqual(@as(usize, config.preferences.wrong_named), read.wrong.named().len);
+    for (read.wrong.named(), 2..) |wrong, line| try testing.expectEqual(line, wrong.line);
 }
 
 test "a file that cannot be read is not tried again while its drive is in" {
@@ -989,15 +1008,16 @@ fn unreadable(op: files.Op) files.Done {
     };
 }
 
-test "a file longer than core's codec reads is said, not applied, and written over at a change" {
+test "a file longer than core's codec reads is said, not applied, and written over at a change: its drive is the one kept on, before one with no file" {
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
     const long: [core.config_file.max_bytes + 1]u8 = @splat('#');
     says = &long;
-    const op = k.next(1 * sec, usb_1_only, none).?;
-    try testing.expectEqual(Ended{ .too_long = .usb_1 }, try through(&k, op, 1 * sec, usb_1_only, &hasFile));
-    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
+    try testing.expectEqual(Ended{ .absent = .usb_1 }, try through(&k, k.next(1 * sec, both, none).?, 1 * sec, both, &noFile));
+    try testing.expectEqual(Ended{ .too_long = .usb_2 }, try through(&k, k.next(1 * sec, both, none).?, 1 * sec, both, &hasFile));
+    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, both, none));
     k.heard(&brake(10), 2, 61 * sec);
-    _ = k.next(66 * sec, usb_1_only, none).?;
+    _ = k.next(66 * sec, both, none).?;
+    try testing.expectEqual(Socket.usb_2, k.job.?.socket);
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 10\n", k.job.?.work.writing.machine.bytes);
 }

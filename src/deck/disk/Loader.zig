@@ -796,10 +796,11 @@ fn parse(self: *Loader, w: *Work) void {
     };
     const info = core.audio.parse(window(w)) catch |e| {
         // the parser wanted bytes that have not arrived: it is run again when more have,
-        // unless the window is full of what is before the audio
+        // unless the window is full: of what is before the audio, or of an MP3 that
+        // does not say its length, whose frames are counted to its end
         if (e == error.ReadFailed) {
             if (load.reads.arrived < w.region.len) return;
-            log.warn("lane {d}: {s} has more than the load window's {d} bytes before its audio: not loaded", .{ l, w.path[0..w.path_len], w.region.len });
+            log.warn("lane {d}: {s}'s header is not read within the load window's {d} bytes: not loaded", .{ l, w.path[0..w.path_len], w.region.len });
             return self.refuse(l, .incomplete);
         }
         return self.refuse(l, core.audio.refusal(e));

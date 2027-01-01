@@ -678,14 +678,19 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
             if (more > 0) log.warn("USB {d}: {s}: {d} more wrong lines passed over", .{ r.socket.label(), preferences.file_name, more });
         },
         .absent => |socket| log.info("USB {d}: no {s}", .{ socket.label(), preferences.file_name }),
-        .too_long => |socket| log.warn("USB {d}: {s} is longer than {d} bytes: not applied{s}", .{ socket.label(), preferences.file_name, core.config_file.max_bytes, if (self.keeper.read_only[@backingInt(socket)]) "" else ", and written over at the next change" }),
-        .unreadable => |u| log.warn("USB {d}: {s} could not be read ({t})", .{ u.socket.label(), preferences.file_name, u.why }),
+        .too_long => |socket| log.warn("USB {d}: {s} is longer than {d} bytes: not applied{s}", .{ socket.label(), preferences.file_name, core.config_file.max_bytes, self.overwritten(socket) }),
+        .unreadable => |u| log.warn("USB {d}: {s} could not be read ({t}): not applied{s}", .{ u.socket.label(), preferences.file_name, u.why, self.overwritten(u.socket) }),
         .kept => |k| log.info("USB {d}: the settings are kept in {s} ({d} bytes)", .{ k.socket.label(), preferences.file_name, k.bytes }),
         .failed => |f| log.warn("USB {d}: the settings could not be kept ({t}); tried again {s}", .{ f.socket.label(), f.why, switch (f.until) {
             .change => "at the next change",
             .mounted => "once the drive is plugged in again",
         } }),
     }
+}
+
+/// What becomes of a drive's settings that were not applied, as its log line says it.
+fn overwritten(self: *const Disk, socket: Socket) []const u8 {
+    return if (self.keeper.read_only[@backingInt(socket)]) "" else ", and written over at the next change";
 }
 
 /// Whether anything is owed that no completion will bring.

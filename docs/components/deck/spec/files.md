@@ -424,8 +424,8 @@ zlktr-core's `audio.parse` reads the header, through the load window as a source
 |---|---|---|
 | WAV | `RIFF`, `WAVE` | integer PCM, plain or extensible, stereo, 16 or 24 bits, little endian; `fmt ` and `data` among the first 64 chunks (`core.constants.audio.max_chunks`) |
 | AIFF, AIFF-C | `FORM`, `AIFF` or `AIFC` | stereo, 16 or 24 bits, big endian; AIFF-C `NONE`, `twos` and `sowt` (little endian); `COMM` and `SSND` among the first 64 chunks, in any order; a rate that is a whole number; the frames no more than `SSND` holds |
-| FLAC | `fLaC` | stereo, 16 or 24 bits, frames of at most 16,384 samples (`core.constants.audio.flac_max_block`), a length said in its header; its frames decoded by core's `audio.flac.decode`. A frame out of place is refused whatever is held (`out_of_place`): a file whose first frame is not numbered 0 commits and then loses its lane by that name, where before the decoding moved to core it played from that frame |
-| MP3 | `ID3`, or a frame's sync | MPEG Layer III, one or two channels (one is both). Its first frame after an ID3v2 tag must carry a Xing or Info tag with the frame count (else `incomplete`); the LAME tag's delay and padding and the decoder's 529 samples are taken off, so the length is exact; its frames decoded by minimp3 (core's `zlktr_mp3`), given whole frames by core's `audio.mp3.frameHeader` |
+| FLAC | `fLaC`, at the file's start or behind an ID3v2 tag | stereo, 16 or 24 bits, frames of at most 16,384 samples (`core.constants.audio.flac_max_block`), a length said in its header; its frames decoded by core's `audio.flac.decode`. A frame out of place is refused whatever is held (`out_of_place`): a file whose first frame is not numbered 0 commits and then loses its lane by that name, where before the decoding moved to core it played from that frame |
+| MP3 | `ID3`, or a frame's sync | MPEG Layer III, one or two channels (one is both). Its length is its Xing or Info tag's frame count, or with none its frames counted to the file's end, which the loader has to do within its window: one longer than `config.load.window_bytes` is refused `incomplete` once the window is full (not built: core's `audio.start`, which goes on counting as the file arrives). The LAME tag's delay and padding and the decoder's 529 samples are taken off, so the length is exact; its frames decoded by minimp3 (core's `zlktr_mp3`), given whole frames by core's `audio.mp3.frameHeader` |
 
 | | |
 |---|---|
@@ -491,8 +491,8 @@ entered sends the navigator back to the first page. Its ops are a volume's as an
 `disk/preferences.zig`, run by the disk thread. `Preferences` is what the controls thread
 holds; it is written to `deck.conf` in a drive's root with zlktr-core's `config_file`
 codec, which writes only what is not the table's default, into the file the drive had when it
-was read: a person's comments and the lines a change leaves alone stay as they were, and a
-wrong line becomes a comment (its `docs/spec/config-file.md`, "What a save writes"). With no
+was read: a person's comments and the lines a change leaves alone stay where they were, without
+blank lines and the space at a line's ends, and a wrong line becomes a comment (its `docs/spec/config-file.md`, "What a save writes"). With no
 such text a file of the defaults is empty.
 
 | Key | Value | Default |
@@ -514,7 +514,7 @@ A value both decks share is one line; one they do not is a line a deck
 
 | When | The keeper (`Keeper`), one job at a time |
 |---|---|
-| A drive is present and none is kept on | its file is read (`whole.Read`), USB 1 first. Read: published in `Shared.read`, and the drive is the one kept on; the controls thread applies it only if no hand has changed anything since the start. A wrong line sets nothing and the rest is applied: the log names the first `config.preferences.wrong_named` (8) by line and reason, and counts the others. Over 16 KiB: nothing is applied, the drive is still the one kept on, and the next change writes over it. Absent: the next present drive. Unreadable: not tried again while that drive is in |
+| A drive is present and none is kept on | its file is read (`whole.Read`), USB 1 first. Read: published in `Shared.read`, and the drive is the one kept on; the controls thread applies it only if no hand has changed anything since the start. A wrong line sets nothing and the rest is applied: the log names the first `config.preferences.wrong_named` (8) by line and reason, and counts the others. Over 16 KiB: nothing is applied, the drive is still the one kept on, and the next change writes over it. Absent: the next present drive. Unreadable: not tried again while that drive is in, and written over, whatever a person wrote in it, if the next change goes to that drive |
 | The controls thread's first value | the start's: nothing is written |
 | A hand changes something | the whole held value is owed `config.preferences.write_after_ms` (5,000) after the last change; a value changed back to what the drive holds is not owed |
 | The wait is out | written to the drive kept on, else the first present that takes writes, USB 1 first; not begun while a load reads that drive |
@@ -687,7 +687,7 @@ Unbuilt, or a stand-in:
 - The peer's default rule takes only the first library; one peer at a time, a desktop.
 - The navigator shows nothing of a folder until its listing ends. A listing buffer's merge is on the disk thread, one buffer a turn, and nothing holds it to a time: a load, a refill of a streamed track and the waveform after a jump wait while it runs. The audio does not: it is another thread's, from pages in memory. How long the merge takes on the unit is not measured. What settles it: a folder of about 4,000 files listed cold and again warm, the share of that in `statx`, and the longest turn of the disk thread while the other deck loads; the loader keeps one op in flight, so a read of `config.load.read_bytes` is several messages one after another.
 - Waveform bands are 0; one stem.
-- An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
+- An MP3 longer than the load window whose tag does not say its length, and a header with more than the window before its audio, are refused `incomplete`, after the window has filled.
 - A converted track's waveform is made on the deck though its file carries one, and its jog's picture is late: reading either early takes a read out of the file's order, which the loader does not have.
 - On the emulator an MP3 and a FLAC are loaded only as a test's own frames, not an encoder's: the reference encoders' files go through the loader's decoding on the host (`tests/encoded/`), not on the emulator's stick.
 - Not run by a test: a pull at each step of the settings' write; a stick pulled with a listing's or a settings' read in flight; a file asked from one source while a track from another is still being made; a list asked again after it found no room.
