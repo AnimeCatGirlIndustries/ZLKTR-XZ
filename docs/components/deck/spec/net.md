@@ -248,7 +248,7 @@ another deck playing its stick, is further off (Open).
 | Part | The disk thread |
 |---|---|
 | It is asked `played` with a deck and its load | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: a play is kept, with 8 random bytes for its uid and what the lane kept at the load: the device's uid, the library and the path under its `audio/` as core reads them (`ninep.tree.parseAudio`: a library named otherwise than as a uid is written makes no play, and the log says nothing of it), and the file's qid version as its open gave it. A stick's file makes nothing: the deck writes no library to a drive. A play no line can hold (a name beginning with a dot) is not kept, and the log says so |
-| The plays kept | core's `plays.Reports`, `net.plays` of them, an answer of not now asked again after `net.reconnect_ms`. In memory only. Full, the oldest gives way and the log counts it |
+| The plays kept | core's `plays.Reports`, `net.plays` of them, an answer of not now asked again after `net.reconnect_ms`, behind the others waiting. In memory only. Full, the first in line gives way and the log counts it |
 | The ask | three ops on the peer's volume, each with the navigator's deadline (`load.read_within_ms`), asked after the loader's and the navigator's ops of the same turn |
 | The program stops | no new ask begins; one in hand ends with the session, at once |
 
