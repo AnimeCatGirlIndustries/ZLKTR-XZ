@@ -5,16 +5,21 @@
 //!
 //! It asks the threads what the screen and the keys ask, on the same rings, and says what they
 //! publish: the desktop is found, paired with, reached, browsed and loaded from by the deck's own
-//! code alone. `net-deck INTERFACE` runs until its input ends. A line in, DECK being `left` or
+//! code alone. Not here: a deck thread, so there is no playhead and nothing is played; the
+//! settings kept; memory locked; the interface found by its driver, which is named instead. A
+//! thread that ends by itself ends the program with an error, where the deck starts the network's
+//! again. `net-deck INTERFACE` runs until its input ends. A line in, DECK being `left` or
 //! `right`, and PATH the rest of the line, from the desktop's `lib`:
 //!
 //!     pair
 //!     cancel
 //!     list PATH                 the browser taken to a folder, page by page
 //!     load DECK PATH            the browser taken to a file's folder, and LOAD on its row
+//!     again DECK                the frames of the track it holds read from the first once more
 //!     played DECK               the deck's load has been heard for as long as counts
 //!
-//! A line out says what was published, when it changes, and what came of a line in:
+//! A line out says what was published, when it changes, and what came of a line in. The threads'
+//! own log is among them, a line a write, each with its level first:
 //!
 //!     serving UID
 //!     code DIGITS               said again when the tries left change
@@ -27,17 +32,19 @@
 //!     refused DECK REQUEST WHY
 //!     ready DECK REQUEST FRAMES
 //!     whole DECK REQUEST SHA256 every frame of it is in the arena: the hash of them, each
-//!                               sample 24 bits, as the deck's engine reads them
+//!                               sample 24 bits, as the deck's engine reads them. Only of a
+//!                               track that fits its lane: a longer one is streamed around the
+//!                               playhead
 //!     gone DECK REQUEST         nothing more of it is read
+//!     empty DECK                it holds no track any more
 //!     failed WORD LINE          the line in, and why it came to nothing: `no_such_line`,
-//!                               `too_long`, `no_such_row`, `not_answered`, or a listing's fault
+//!                               `too_long`, `no_such_row`, `not_answered`, `not_held`, or a listing's fault
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
 const net_running = @import("net_running.zig");
 
 const linux = std.os.linux;
-const config = deck.config;
 const core = deck.core;
 const browser = deck.disk.browser;
 const Arena = deck.arena.Deck;
@@ -50,7 +57,7 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 const path_bytes = core.constants.files.path_bytes;
 
 /// How long a page or the desktop is waited for: against a hang, and no measure of either.
-const within_ns = 60 * std.time.ns_per_s;
+const within_ns = 30 * std.time.ns_per_s;
 const look_ns = 2 * std.time.ns_per_ms;
 const look_ms = look_ns / std.time.ns_per_ms;
 
@@ -64,13 +71,15 @@ var view: browser.View = undefined;
 var lanes: [std.enums.values(Which).len]Lane = @splat(.{});
 var requests: u32 = 0;
 
+pub const std_options: std.Options = .{ .logFn = os.log.write };
+
 pub fn main(init: std.process.Init.Minimal) !void {
     var arguments = init.args.iterate();
     _ = arguments.skip();
     const interface = arguments.next() orelse return error.NoInterfaceGiven;
 
     tracks.init(os.sys.mapAnonymous(Arena.memory_bytes) orelse return error.OutOfMemory);
-    const region = os.sys.mapAnonymous(config.load.window_bytes) orelse return error.OutOfMemory;
+    const region = os.sys.mapAnonymous(deck.disk.Loader.region_bytes) orelse return error.OutOfMemory;
     try net_shared.init();
     defer net_shared.deinit();
     try shared.init();
@@ -93,6 +102,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var len: usize = 0;
     while (true) {
         observe();
+        if (disk.thread.current() != .in_place) return error.DiskThreadEnded;
+        if (net.thread.current() != .in_place) return error.NetworkThreadEnded;
         if (!os.sys.poll(0, linux.POLL.IN | linux.POLL.HUP, look_ms)) continue;
         const got = switch (os.sys.read(0, line[len..])) {
             .bytes => |bytes| bytes.len,
@@ -105,6 +116,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
                 error.NoSuchLine => "no_such_line",
                 error.NoSuchRow => "no_such_row",
                 error.NotAnswered => "not_answered",
+                error.NotHeld => "not_held",
                 error.NotListed => @tagName(view.state.failed),
             }, line[0..end] });
             std.mem.copyForwards(u8, &line, line[end + 1 .. len]);
@@ -120,8 +132,8 @@ fn inPlace(thread: *deck.Thread) !void {
 
 // ---- a line in
 
-const Error = error{ NoSuchLine, NoSuchRow, NotAnswered, NotListed };
-const Asked = enum { pair, cancel, list, load, played };
+const Error = error{ NoSuchLine, NoSuchRow, NotAnswered, NotHeld, NotListed };
+const Asked = enum { pair, cancel, list, load, again, played };
 
 fn take(line: []const u8) Error!void {
     const word, const rest = cut(line, ' ');
@@ -133,9 +145,14 @@ fn take(line: []const u8) Error!void {
             const which, const path = cut(rest, ' ');
             try load(std.meta.stringToEnum(Which, which) orelse return error.NoSuchLine, path);
         },
+        .again => {
+            const lane = &lanes[deck.disk.lane.of(std.meta.stringToEnum(Which, rest) orelse return error.NoSuchLine)];
+            if (lane.said.held != .ready) return error.NotHeld;
+            lane.fromFirst();
+        },
         .played => {
             const which = std.meta.stringToEnum(Which, rest) orelse return error.NoSuchLine;
-            ask(.{ .played = .{ .deck = which, .request = lanes[@backingInt(which)].asked } });
+            ask(.{ .played = .{ .deck = which, .request = lanes[deck.disk.lane.of(which)].asked } });
         },
     }
 }
@@ -173,18 +190,21 @@ fn load(which: Which, path: []const u8) Error!void {
     try enter(path[0 .. slash orelse 0]);
     const row = try rowOf(path[if (slash) |at| at + 1 else 0..], .file);
     requests += 1;
-    lanes[@backingInt(which)].asked = requests;
+    lanes[deck.disk.lane.of(which)].asked = requests;
     say("asked {t} {d}\n", .{ which, requests });
     ask(.{ .load = .{ .deck = which, .request = requests, .choice = .{ .generation = view.generation, .row = row } } });
 }
 
 /// The browser taken from the sources into the desktop, and down to a folder below its `lib`.
 fn enter(path: []const u8) Error!void {
-    while (!shown(null)) pause();
+    const until = os.sys.monotonicNs() + within_ns;
+    while (!shown(null)) {
+        if (os.sys.monotonicNs() >= until) return error.NotAnswered;
+        pause();
+    }
     // a folder passed on the way up may be there no more: its page fails, and up leads on from it
     while (view.place != null) move(.{ .up = view.generation }) catch |e| if (e != error.NotListed) return e;
     const desktop = browser.rowOf(.peer);
-    const until = os.sys.monotonicNs() + within_ns;
     while (!view.rows[desktop].opens()) : (_ = shown(null)) {
         if (os.sys.monotonicNs() >= until) return error.NotAnswered;
         pause();
@@ -244,7 +264,7 @@ const Lane = struct {
 
     fn look(self: *Lane, which: Which) void {
         var now: deck.disk.lane.Said = undefined;
-        if (shared.lane[@backingInt(which)].read(&now)) |generation| if (self.generation != generation) {
+        if (shared.lane[deck.disk.lane.of(which)].read(&now)) |generation| if (self.generation != generation) {
             self.generation = generation;
             self.tell(which, now);
             self.said = now;
@@ -253,20 +273,25 @@ const Lane = struct {
     }
 
     fn tell(self: *Lane, which: Which, now: deck.disk.lane.Said) void {
+        // what it holds first: a load's refusal is then said after what it cost
+        if (!std.meta.eql(now.held, self.said.held)) switch (now.held) {
+            .none => say("empty {t}\n", .{which}),
+            .ready => |track| {
+                self.fromFirst();
+                say("ready {t} {d} {d}\n", .{ which, track.request, track.frames });
+            },
+            .gone => |track| say("gone {t} {d}\n", .{ which, track.request }),
+        };
         if (!std.meta.eql(now.asked, self.said.asked)) switch (now.asked) {
             .none => {},
             .loading => |l| say("loading {t} {d}\n", .{ which, l.request }),
             .refused => |r| say("refused {t} {d} {t}\n", .{ which, r.request, r.why }),
         };
-        if (!std.meta.eql(now.held, self.said.held)) switch (now.held) {
-            .none => {},
-            .ready => |track| {
-                self.at = 0;
-                self.hash = .init(.{});
-                say("ready {t} {d} {d}\n", .{ which, track.request, track.frames });
-            },
-            .gone => |track| say("gone {t} {d}\n", .{ which, track.request }),
-        };
+    }
+
+    fn fromFirst(self: *Lane) void {
+        self.at = 0;
+        self.hash = .init(.{});
     }
 
     /// The track's next frames that are resident, and the hash of all once the last is.
