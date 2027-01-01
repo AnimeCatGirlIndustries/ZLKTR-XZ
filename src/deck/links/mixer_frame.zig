@@ -1,9 +1,10 @@
 //! The frame written to the mixer, 96 bytes (docs/components/deck/spec/links.md, "The
 //! mixer"), made from its fields. Based on the firmware analysis every field is named: the
-//! mixer's own code says what it does with each and the stock host's builder of the frame
-//! names each. The seven settings of `Settings` are the deck's to set and were each seen to
-//! move alone on the unit under the stock software's utility menu; the other settings are
-//! sent as the unit had them (`as_recorded`), and no player's or beat record is sent. With
+//! stock host's builder of the frame names each, and the mixer's own code says where it
+//! keeps each and, for all but the MIDI messages' mode, what it does with it. The seven
+//! settings of `Settings` are the deck's to set and were each seen to move alone on the unit
+//! under the stock software's utility menu; the other settings are sent as the unit had them
+//! (`as_recorded`), players 1 and 2 are sent with no track, and no beat record is sent. With
 //! the defaults the frame is the one the stock program settles on after its start, as
 //! recorded on the unit in two traced starts, which a test holds it to.
 //!
@@ -102,8 +103,8 @@ pub const carried_at = 11;
 /// track's own speed. The mixer uses them for its beat effects' quantize and tempo alone.
 pub const players_at = 12;
 pub const player_len = 12;
-/// Four beat records of 8 bytes from byte 60: the BPM times 100 and the milliseconds to the
-/// next beat. None is sent.
+/// Four beat records of 8 bytes from byte 60: the BPM times 100, and the time from this
+/// beat to the next in milliseconds at the track's own speed. None is sent.
 pub const beats_at = 60;
 
 /// The settings nobody sets under this program yet, as the unit had them when the stock
@@ -111,24 +112,24 @@ pub const beats_at = 60;
 /// track loaded.
 const as_recorded = struct {
     /// Byte 4 bit 3: the microphones to the booth output too.
-    const mic_to_booth: u8 = 1;
+    const mic_to_booth: u1 = 1;
     /// Byte 4 bit 4: the talkover's mode, 0 ADVANCED and 1 NORMAL, by the menu at rest.
-    const talkover_mode: u8 = 0;
+    const talkover_mode: u1 = 0;
     /// Byte 4 bit 5: the headphones in stereo; 0 is MONO SPLIT.
-    const headphones_stereo: u8 = 1;
+    const headphones_stereo: u1 = 1;
     /// Byte 4 bits 6 and 7: CH3's and CH4's control tone, 0 PHONO and 1 LINE, which the
     /// mixer uses while the channel's input selector is at the computer.
-    const control_tone: [2]u8 = .{ 0, 0 };
+    const control_tone: [2]u1 = .{ 0, 0 };
     /// The mixer's MIDI messages: 0 off, 1 sent, 2 sent with the time parameter.
-    const midi: u8 = 1;
+    const midi: u2 = 1;
     /// The talkover's level: −24, −18, −12, −6 dB as 0 to 3.
-    const talkover_level: u8 = 1;
+    const talkover_level: u2 = 1;
     /// The USB output's level: −19, −15, −10, −5 dB as 0 to 3.
-    const usb_level: u8 = 0;
+    const usb_level: u2 = 0;
     /// The FX quantize mode: the host's first mode is 2, its second 3.
-    const fx_quantize: u8 = 2;
+    const fx_quantize: u2 = 2;
     /// Players 1 and 2 linked, and their records carried.
-    const linked: u8 = 0x03;
+    const linked: u4 = 0x03;
     const carried: u8 = 0x30;
     /// A player with no track: the play state 0, no BPM, and the ratio as the stock program
     /// settles it, 0.
@@ -143,20 +144,20 @@ pub fn of(settings: Settings, buttons: u2) [frame_len]u8 {
     f[settings_at] = @as(u8, @backingInt(settings.eq_curve)) |
         @as(u8, @backingInt(settings.master_eq)) << 1 |
         @as(u8, @intFromBool(settings.peak_limiter)) << 2 |
-        as_recorded.mic_to_booth << 3 |
-        as_recorded.talkover_mode << 4 |
-        as_recorded.headphones_stereo << 5 |
-        as_recorded.control_tone[0] << 6 |
-        as_recorded.control_tone[1] << 7;
+        @as(u8, as_recorded.mic_to_booth) << 3 |
+        @as(u8, as_recorded.talkover_mode) << 4 |
+        @as(u8, as_recorded.headphones_stereo) << 5 |
+        @as(u8, as_recorded.control_tone[0]) << 6 |
+        @as(u8, as_recorded.control_tone[1]) << 7;
     f[midi_at] = as_recorded.midi;
     f[curves_at] = @as(u8, @backingInt(settings.channel_fader_curve)) |
         @as(u8, @backingInt(settings.crossfader_curve)) << 2 |
         @as(u8, @backingInt(settings.master_attenuator)) << 4 |
         @as(u8, @backingInt(settings.booth_attenuator)) << 6;
-    f[levels_at] = as_recorded.talkover_level |
-        as_recorded.usb_level << 2 |
+    f[levels_at] = @as(u8, as_recorded.talkover_level) |
+        @as(u8, as_recorded.usb_level) << 2 |
         @as(u8, buttons) << 4 |
-        as_recorded.fx_quantize << 6;
+        @as(u8, as_recorded.fx_quantize) << 6;
     f[linked_at] = as_recorded.linked;
     f[carried_at] = as_recorded.carried;
     for (0..2) |n| f[players_at + n * player_len ..][0..player_len].* = as_recorded.player;
