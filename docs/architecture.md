@@ -402,8 +402,8 @@ build looks before Alpine's mirror: a pin goes on working after the mirror drops
 | `zig build run` | runs the deck program on the build machine |
 | `zig build deck`, `tools`, `probes`, `measure` | install the deck program's two builds; the supervisor and the recovery tools; the probe; the measuring program |
 | `zig build net-server` | installs the deck's 9P server as a program for the host, which also reads from the desktop that paired with it: the umbrella runs the desktop against it (`tools/test desktop-deck`) |
-| `zig build test` | `test-pure` and `test-system` together |
-| `zig build test-deck` | every test, built for the deck, on the emulator |
+| `zig build test` | `test-pure` and `test-system`, and the pure tests again built for the deck (`test-pure-deck`, 32-bit, in an ARMv7 container) |
+| `zig build test-deck` | the system and machine tests, built for the deck, on the emulator |
 | `zig build root`, `system-volume`, `recovery-root` | make an image and its manifest; each has a `-publish` twin that copies it to a store under its SHA-256 |
 | `zig build stick` | a stick's image for the drive tests |
 
@@ -412,24 +412,23 @@ The image steps need Docker, the network and the keys' file, and are run only wh
 
 A test is one of three kinds, decided by where its file is. A pure test sits beside its code
 and needs nothing of the kernel. A system test (`tests/system/<area>/`) calls the kernel.
-Both run on the host, in a Linux container. A machine test (`tests/machine/<area>/`) needs
-the whole machine and runs on the emulator only. The catalog is `zbuild/tests.zig`: 20 test
-binaries. `zig build test` also runs the build tools' own tests and checks the decoders
+Both run on the host, in a Linux container; the system tests run again on the emulator, where
+the kernel is the deck's and a call's arguments are 32 bits wide. A machine test
+(`tests/machine/<area>/`) needs the whole machine and runs on the emulator only. The catalog is
+`zbuild/tests.zig`. `zig build test` also runs the build tools' own tests and checks the decoders
 against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
-32-bit machine under the emulator's lease, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is eleven starts of the
+32-bit machine under the emulator's lease, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is nine starts of the
 machine, one after another:
 
-1. The tests: every test binary, run by an init that ends any still running at its budget.
-2. The boot: the supervisor as the first program, with the deck program, to a switch-off.
-3. The boot with a deck program that hangs: started again, then ended at the stop's deadline.
-4. The restart by the switch: the power switch moved back on while the program stops.
-5. The restart from standby by the key.
-6. The restart by SIGTERM, the switch never moved.
-7. The root: the utility root image, with an address by DHCP and questions asked over SSH.
-8. The recovery: the recovery root image on the kernel's `recovery` variant.
-9. The probe: the probe image, its deck program held, the charting probe run in it.
-10. The release's volumes laid out, on the `recovery` variant.
-11. The release: the system volume as the root, on the kernel's `release` variant.
+1. The tests: every system and machine test binary, run by an init that ends any still running at its budget.
+2. The boot with a deck program that hangs: started again, then ended at the stop's deadline.
+3. The restart by the switch: the power switch moved back on while the program stops.
+4. The restart from standby by the key, with the deck program.
+5. The restart by SIGTERM, the switch never moved.
+6. The root: the utility root image with the deck program, an address by DHCP, questions asked over SSH and a switch-off.
+7. The recovery: the recovery root image on the kernel's `recovery` variant.
+8. The release's volumes laid out, on the `recovery` variant.
+9. The release: the system volume as the root, on the kernel's `release` variant.
 
 `-Dtest-area` narrows a run to named areas and `-Dtest-filter` to named cases. The emulator
 is not the unit: the links' microcontrollers are a test's own frames, the graphics core

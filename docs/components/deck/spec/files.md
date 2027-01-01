@@ -587,7 +587,7 @@ and `files-machine` (a stick under the ring, the desktop's volume), and `stream-
 emulator (`zbuild/stick.zig`: an empty 31 MiB exFAT volume made by the pinned
 `mkfs.exfat`, behind a partition table; `zig build stick`). `stream-desktop-machine` (a desktop's converted track longer than the share) needs no stick. `zig build test` runs the
 pure and system tests and `codec-encoded`; `zig build test-deck -Dtest-area=drive`, `files`, `stream` and `stream_desktop` the
-machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 32 bits.
+machine tests, one binary each; `-Dtest-area=deck` the system tests at 32 bits.
 
 | Part | Tests |
 |---|---|

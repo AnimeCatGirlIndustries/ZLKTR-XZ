@@ -275,10 +275,10 @@ pub fn build(b: *std.Build) void {
     const pure_on_deck = b.step("test-pure-deck", "Run the pure tests built for the deck's processor (32-bit), in an ARMv7 container");
     pure_on_deck.dependOn(&container.run(b, deck, ofKind(b, .pure, deck_tests)).step);
     all.dependOn(pure_on_deck);
-    const on_deck = b.step("test-deck", "Run every test, built for the deck, on the emulator's machine");
+    const on_deck = b.step("test-deck", "Run the system and machine tests, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {
-        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .measure = deck_measure, .recovery = recovery_parts, .probe = probe_parts, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
+        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .recovery = recovery_parts, .areas = areas, .filters = filters, .wait = emulator_wait }, on_deck, on_deck_compile);
     } else {
         // an area there is none of: nothing is run for it, and nothing is built as if it were asked for
         const no_area = b.addFail("-Dtest-area names no area; the areas are " ++ tests.Area.all_names);

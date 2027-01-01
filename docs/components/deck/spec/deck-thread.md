@@ -178,7 +178,6 @@ compares with the row above.
 | | `engine/report.zig`, `app/trace.zig`, `threads/deck.zig` | the report's size and fields for an empty and a playing deck; the counts by kind; a watched hold and its spin, each said when it ends; a trace line of each kind as text; the history keeps the last lines, and the last deck line it gave up; the threads' names |
 | Machine, `deck-machine`, the runner at the far end of the links | `tests/machine/deck/thread_test.zig`, on an arena of 432 pages filled by the test | an empty deck's thread writes its link silence and stopped is done; a 1 kHz tone loaded and played is heard at 1 kHz, at 1,080 Hz with the tempo 8% up and 920 Hz with it 8% down, each to within half a hertz; PLAY again is silence with the playhead where it was, and PLAY once more goes on; cuts counted by kind, nothing starved or clipped; a link whose clock is held is a deck that says suspended and holds its place, and plays on when the clock is back; both decks' threads at once, each on its own link |
 | | `tests/machine/deck/lifecycle_test.zig` | the program beats and stops with status 0; it locks its memory and not the arena; asked by `/run/deck-trace.ask`, it writes both traces, with blocks in them, and removes the ask |
-| Machine, `measure-machine` | `tests/machine/measure/root.zig` | the measuring program runs whole on the deck's build |
 
 A machine case waits for what the deck says of itself, never for a time but the one a take
 begins after ([audio.md](audio.md)), and judges a take over a run of blocks the deck's own

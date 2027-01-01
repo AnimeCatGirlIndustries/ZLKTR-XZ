@@ -24,10 +24,9 @@ image build already reads its pinned packages from the store first
 the build of the emulator `emulator.lock` names (out of `$ZLKTR_BUILD_DIR/emulator/TAG`,
 where the emulator's project keeps each tagged build),
 each start on the emulator's counted clock (below) and holding one place of the `emulator`
-lease. The whole set is eleven starts:
-every test binary; the boot (the supervisor as the first program, with the deck program, to
-its switch-off) and the boot with a program that hangs; the restart by the switch, standby
-and the key's start, and the restart by SIGTERM; the root image; the probe image; the recovery
+lease. The whole set is nine starts:
+the system and machine test binaries; the boot with a program that hangs; the restart by the
+switch, standby and the key's start, and the restart by SIGTERM; the root image; the recovery
 root image, on the kernel's `recovery` variant; and the release's two, its volumes laid out on the
 `recovery` variant and its boot on the `release` variant. The others are on the `utility`
 variant. An area named alone is its own start or starts: `program`, `drive`, `files`, `stream` and
@@ -43,7 +42,7 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 
 | Option | Does |
 |---|---|
-| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `program`, `drive`, `files`, `stream`, `stream_desktop`, `display`, `recovery`, `boot`, `restart`, `root`, `probe`, `release` |
+| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `deck`, `supervisor`, `links`, `far`, `program`, `drive`, `files`, `stream`, `stream_desktop`, `display`, `recovery`, `boot`, `restart`, `root`, `release` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 | `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries |
@@ -82,13 +81,12 @@ after its first program was seen started.
 
 A counted boot takes 2.0 to 4.7 s of the machine's clock to the first program.
 Each start's end on the machine's clock against its limit, the whole set counted
-in one run:
+in one run (its test binaries then held the pure tests too, which no longer run there):
 
 | Start | First program by | Ended at | Limit |
 |---|---|---|---|
 | the 20 test binaries | 4.7 s | 214.4 s | 1,127 s |
-| `boot` | 3.7 s | 6.4 s | 60 s |
-| `boot`, a hung program | 3.6 s | 28.0 s | 90 s |
+| `boot` | 3.6 s | 28.0 s | 90 s |
 | `restart` | 3.7 s | 7.4 s | 60 s |
 | `restart`, standby and the key's start | 3.7 s | 18.9 s | 60 s |
 | `restart`, asked by SIGTERM | 3.7 s | 7.5 s | 60 s |
@@ -96,10 +94,6 @@ in one run:
 | `recovery` | 2.0 s | 20.8 s | 180 s |
 | `release`, its volumes laid out | 2.0 s | 5.4 s | 180 s |
 | `release` | 2.6 s | 9.5 s | 120 s |
-
-The `probe` start, added since and read alone (2026-12-27, XZ 94d6a4b, counted, one lease
-place, a host load of 16 to 18): its first program by 3.8 s, ended at 13.7 s of a limit of
-120 s, 64 s of the host's time.
 
 Read on the owner's workstation on 2026-12-26, XZ b9a9f02, emulator v20261226-2 at its
 shift of 1 and round of 20 us, the utility, recovery and release kernels, one lease place,

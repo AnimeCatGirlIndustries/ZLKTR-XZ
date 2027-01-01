@@ -26,7 +26,6 @@ written in Zig and runs on Linux only.
 | `src/recovery/` | the two tools the recovery image carries for writing the unit's flash |
 | `src/os/` | the only place system calls are made |
 | `src/board/` | the hardware's facts: cores, priorities, links, USB sockets |
-| `src/draw/` | the drawing library |
 | `src/measure/`, `src/probes/` | programs run by hand on the unit |
 | `tests/` | tests that need a kernel (`system/`), the emulated machine (`machine/`, `emulator/`), or reference encoders' files (`encoded/`); tests that need neither sit beside their code |
 | `zbuild/`, `build.zig`, `tools/` | the build and its host tools |

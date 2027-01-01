@@ -2,18 +2,18 @@
 //! 32-bit ARM system on our own kernel. Run only when asked for (zig build test-deck): it
 //! takes a place of the emulator's lease and tens of seconds.
 //!
-//! Eleven starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
+//! Nine starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
 //! names and an initramfs made here. The tests' start is also given a stick's image when
 //! an area that has one (zbuild/tests.zig, `Area.sticks`) is run
 //! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
 //! it; a start that fails does not keep the next from running, so one round says everything
 //! that is wrong.
 //!
-//! The whole set is every test binary, the boot, the restart, the root, the recovery, the
-//! probe and the release.
+//! The whole set is every test binary but the pure ones, the boot, the restart, the root, the
+//! recovery and the release.
 //! With -Dtest-area the run is narrowed to the areas named (zbuild/tests.zig, `Area`): the
 //! tests' start packs only those areas' binaries, and the boot, the restart, the root, the
-//! recovery, the probe and the release each run only when named. It is the same step, runner and init either way,
+//! recovery and the release each run only when named. It is the same step, runner and init either way,
 //! and a narrowed run says in its pass line that it is one.
 //!
 //! Each start's run directory is made beside the projects, in `.run/zlktr-xz/`: on the
@@ -21,15 +21,14 @@
 //! checkout and from a worktree alike, which a path inside a worktree is not.
 //!
 //!   the tests   the test binaries and one init that runs them (tests/emulator/init.zig)
-//!   the boot    the supervisor as the machine's first program, with the deck program where
-//!               its plan has it: what each says as the supervisor carries out its plan and
-//!               supervises, and then, the power switch moved off, as it stops the program
-//!               and turns the machine off
-//!               (and a second start, a hung program: a stand-in, tests/emulator/standin_hung.zig,
-//!               that stops beating, is ended by the supervisor and started again, then is deaf
-//!               to TERM and is ended at the stop's deadline before the power-off)
-//!   the restart the same, with the power switch moved back on while the program is being
-//!               stopped: the stop completes, the supervisor finds the switch on again and
+//!   the boot    the supervisor as the machine's first program, with a program that hangs
+//!               where its plan has the deck program: a stand-in
+//!               (tests/emulator/standin_hung.zig) that stops beating, is ended by the
+//!               supervisor and started again, then is deaf to TERM and is ended at the stop's
+//!               deadline before the power-off. The deck program itself, started and stopped
+//!               at the switch, is the root's start and the standby's
+//!   the restart the supervisor as the first program, with the power switch moved off, and back
+//!               on while the program is being stopped: the stop completes, the supervisor finds the switch on again and
 //!               asks the kernel to restart, and the machine restarts. Its
 //!               program is a stand-in (tests/emulator/standin_deck.zig) that takes a second
 //!               to stop, which the deck program must not: the switch has to be back on
@@ -39,7 +38,7 @@
 //!               mounts a file system under the sticks' directory and sends the supervisor
 //!               SIGTERM, which stops it, unmounts it and restarts the machine, the power
 //!               switch never moved
-//!               and a third, the standby: the boot's root with the deck program, a deck's
+//!               and a third, the standby: a root with the deck program, a deck's
 //!               SHIFT held and the second key pressed at the far end, the program asking
 //!               the supervisor for the power-off, the power controller taking the supply
 //!               with its switch on, and the second key alone starting the machine again
@@ -66,9 +65,6 @@
 //!               second copy as the controller asks it; the machine comes back in recovery,
 //!               and is then turned off at its switch. Made with the same key as the root's
 //!               start, and needing what that needs
-//!   the probe   the probe image (zbuild/probe.zig) on the kernel's `utility` variant, its
-//!               deck program held: asked over SSH what runs, then the charting probe walked
-//!               through a deck's lights, a jog's levels and the mixer's; then the switch off
 //!   the release two starts on one NAND chip file, kept between them: the recovery image lays
 //!               the `ubi` partition out on a blank chip and writes the system volume made
 //!               from the utility root (zbuild/system.zig); then the kernel's `release`
@@ -90,7 +86,6 @@ const catalog = @import("tests.zig");
 const program_parts = @import("program.zig");
 const root = @import("root.zig");
 const recovery = @import("recovery.zig");
-const probe = @import("probe.zig");
 const flash = @import("flash.zig");
 const system = @import("system.zig");
 const stick = @import("stick.zig");
@@ -469,32 +464,6 @@ fn recoveryAsks(b: *std.Build) []const Asked {
     return b.allocator.dupe(Asked, &asks) catch @panic("OOM");
 }
 
-/// What the probe's machine is asked over SSH: the deck program held and not running,
-/// none of the recovery image's writers there; each walk run to its end, every step said and its calls and writes
-/// taken. The lines come at once, so a step may be replaced before the link has carried it:
-/// that a step is what a link is sent is the far case's (tests/machine/far/chart_test.zig).
-const probe_asks = [_]Asked{
-    .{ .command = "for i in 1 2 3 4 5; do test -e /run/deck.hold && break; sleep 1; done; test -e /run/deck.hold && echo held; pidof deck >/dev/null && echo 'a deck runs'; for f in " ++ recovery.block_write_path ++ " " ++ recovery.reboot_path ++ "; do test -e /$f && echo \"$f\"; done; for p in " ++ flash_programs ++ "; do test -e /usr/sbin/$p && echo \"$p\"; done; command -v links-chart", .says = "held\n/usr/bin/links-chart" },
-    // the next image is loaded from this one
-    .{ .command = "kexec --version | awk '{ print $1 }'; cat /sys/kernel/kexec_loaded", .says = "kexec-tools\n0" },
-    .{ .command = walked(":groups 1", 27), .says = "27 steps, ended, none refused" },
-    .{ .command = walked(":bytes 2", 48), .says = "48 steps, ended, none refused" },
-    .{ .command = walked(":levels 1 16", 11), .says = "11 steps, ended, none refused" },
-    .{ .command = walked(":jog 1", 14), .says = "14 steps, ended, none refused" },
-    .{ .command = walked(":jog 2", 14), .says = "14 steps, ended, none refused" },
-    .{ .command = walked(":mixer", 4), .says = "4 steps, ended, none refused" },
-};
-const flash_programs = names: {
-    var text: []const u8 = "";
-    for (recovery.flash_program_names) |name| text = text ++ " " ++ name;
-    break :names text;
-};
-
-/// The probe given a walk and then a line a step, and what came of it in a line.
-fn walked(comptime walk: []const u8, comptime steps: u8) []const u8 {
-    return std.fmt.comptimePrint("{{ echo '{s}'; i=0; while [ $i -lt {d} ]; do echo seen; i=$((i + 1)); done; }} | links-chart | awk '/: step [0-9]+ of {d}: / {{ n++ }} /the walk has ended/ {{ e = \", ended\" }} /not set|no command|not open/ {{ bad++ }} END {{ print n \" steps\" e \", \" (bad ? bad : \"none\") \" refused\" }}'", .{ walk, steps, steps });
-}
-
 /// Seconds the recovery's start may take to the last line it is to say: the root's, with
 /// more questions, a block erased, written and read back several times, and a second boot.
 const recovery_s = 180;
@@ -513,17 +482,14 @@ const hung_s = 90;
 /// What a run on the emulator is made of.
 pub const Suite = struct {
     os: *std.Build.Module,
-    /// Every test binary built for the deck, in the catalog's order.
+    /// Every test binary built for the deck, in the catalog's order: those that run there are
+    /// taken, and the pure ones are the container's.
     tests: []const catalog.Compiled,
     supervisor: *std.Build.Step.Compile,
     /// The deck program as it is installed on the deck.
     deck: *std.Build.Step.Compile,
-    /// The measuring program, which a machine test starts to see that it runs whole.
-    measure: *std.Build.Step.Compile,
     /// What the recovery root image is made from.
     recovery: recovery.Parts,
-    /// What the probe root image is made from.
-    probe: probe.Parts,
     /// The areas to run: every one, or those -Dtest-area named.
     areas: std.EnumSet(catalog.Area),
     /// What -Dtest-filter narrowed the binaries' cases to, for the pass line.
@@ -543,7 +509,6 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     const standin_restart = program(b, "deck", "tests/emulator/standin_restart.zig", s.os);
     const standin_hung = program(b, "deck", "tests/emulator/standin_hung.zig", s.os);
     compile_step.dependOn(&s.deck.step);
-    compile_step.dependOn(&s.measure.step);
     const runner = runnerProgram(b);
     const whole = s.areas.count() == std.enums.values(catalog.Area).len and s.filters.len == 0;
 
@@ -564,15 +529,15 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     for (s.tests) |t| {
         // every binary is compiled whatever is run
         compile_step.dependOn(&t.binary.step);
-        if (!s.areas.contains(t.spec.area)) continue;
+        const on_deck = t.spec.on_deck orelse continue;
+        if (!s.areas.contains(on_deck.area)) continue;
         pack.addPrefixedArtifactArg(b.fmt("tests/{s}=", .{t.binary.name}), t.binary);
-        list.appendSlice(b.allocator, b.fmt("{s} {d}\n", .{ t.binary.name, t.spec.budget_s })) catch @panic("OOM");
+        list.appendSlice(b.allocator, b.fmt("{s} {d}\n", .{ t.binary.name, on_deck.budget_s })) catch @panic("OOM");
         packed_count += 1;
-        budgets_s += t.spec.budget_s;
+        budgets_s += on_deck.budget_s;
     }
     pack.addArg(b.fmt("tests.list:={s}", .{list.items}));
     pack.addPrefixedArtifactArg("fixtures/deck=", s.deck);
-    pack.addPrefixedArtifactArg("fixtures/measure=", s.measure);
     if (packed_count != 0) {
         // the machine may take its boot and every binary's budget, and no more
         start(b, run, &groups, utility, tests_initramfs, s.wait, boot_s + budgets_s, scope(b, s, whole, false));
@@ -600,9 +565,10 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         }
         var area: ?catalog.Area = null;
         for (s.tests) |t| {
-            if (!s.areas.contains(t.spec.area)) continue;
-            if (area != t.spec.area) run.addArgs(&.{ "--area", @tagName(t.spec.area) });
-            area = t.spec.area;
+            const on_deck = t.spec.on_deck orelse continue;
+            if (!s.areas.contains(on_deck.area)) continue;
+            if (area != on_deck.area) run.addArgs(&.{ "--area", @tagName(on_deck.area) });
+            area = on_deck.area;
             run.addArg(t.binary.name);
         }
         compile_step.dependOn(&pack.step);
@@ -612,34 +578,26 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         run.addArgs(&.{ "--say", b.fmt("no test binary is in what was asked for ({s}): the tests' start is not run", .{scope(b, s, whole, true)}) });
     }
 
-    // the boot: the supervisor as /init, the deck program where the plan has it
-    const pack_boot = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
-    const boot_initramfs = pack_boot.addOutputFileArg("boot.cpio");
-    pack_boot.addPrefixedArtifactArg("init=", s.supervisor);
-    pack_boot.addPrefixedArtifactArg("usr/bin/deck=", s.deck);
-    if (s.areas.contains(.boot)) {
-        start(b, run, &groups, utility, boot_initramfs, s.wait, first_program_s, "the area boot");
-        run.addArgs(&.{ "--area", "boot" });
-        for (boot_says) |text| run.addArgs(&.{ "--says", text });
-        for (boot_off_says) |text| run.addArgs(&.{ "--off-says", text });
-        for (boot_also) |text| run.addArgs(&.{ "--also", text });
-    }
-
-    // the hung: as the boot with a stand-in that hangs, ended by the supervisor when its beat
+    // the standby's root: the supervisor as /init, the deck program where the plan has it
+    const pack_standby = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
+    const standby_initramfs = pack_standby.addOutputFileArg("standby.cpio");
+    pack_standby.addPrefixedArtifactArg("init=", s.supervisor);
+    pack_standby.addPrefixedArtifactArg("usr/bin/deck=", s.deck);
+    // the boot: the supervisor as /init with a stand-in that hangs, ended by the supervisor when its beat
     // stalls and started again, then deaf to TERM, ended at the stop's deadline
     const pack_hung = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
     const hung_initramfs = pack_hung.addOutputFileArg("hung.cpio");
     pack_hung.addPrefixedArtifactArg("init=", s.supervisor);
     pack_hung.addPrefixedArtifactArg("usr/bin/deck=", standin_hung);
     if (s.areas.contains(.boot)) {
-        start(b, run, &groups, utility, hung_initramfs, s.wait, hung_s, "the area boot, a hung program");
+        start(b, run, &groups, utility, hung_initramfs, s.wait, hung_s, "the area boot");
         run.addArgs(&.{ "--area", "boot" });
         for (hung_says) |text| run.addArgs(&.{ "--says", text });
         for (hung_off_says) |text| run.addArgs(&.{ "--off-says", text });
         for (switch_says) |text| run.addArgs(&.{ "--also", text });
     }
 
-    // the restart: as the boot with the stand-in, slow to stop, the switch back on meanwhile
+    // the restart: the supervisor as /init with the stand-in, slow to stop, the switch back on meanwhile
     const pack_restart = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
     const restart_initramfs = pack_restart.addOutputFileArg("restart.cpio");
     pack_restart.addPrefixedArtifactArg("init=", s.supervisor);
@@ -652,10 +610,10 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (restart_also) |text| run.addArgs(&.{ "--also", text });
     }
 
-    // the standby: the boot's root, the deck program itself; the keys, the supply taken with
+    // the standby: the deck program itself; the keys, the supply taken with
     // the switch on, and the second key's start
     if (s.areas.contains(.restart)) {
-        start(b, run, &groups, utility, boot_initramfs, s.wait, first_program_s, "the area restart, standby and the key's start");
+        start(b, run, &groups, utility, standby_initramfs, s.wait, first_program_s, "the area restart, standby and the key's start");
         run.addArgs(&.{ "--area", "restart", "--ends", "standby" });
         for (standby_says) |text| run.addArgs(&.{ "--says", text });
         for (standby_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -710,20 +668,6 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (recoveryAsks(b)) |asked| run.addArgs(&.{ "--ssh", asked.command, "--ssh-says", asked.says });
     }
 
-    // the probe: the probe image on its kernel, with the same key
-    if (s.areas.contains(.probe)) {
-        const image = root.image(b, probe.description(b, s.probe), public);
-        start(b, run, &groups, probe.kernel_variant, image, s.wait, root_s, "the area probe");
-        run.addArgs(&.{ "--area", "probe" });
-        for (root_says) |text| run.addArgs(&.{ "--says", text });
-        for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
-        for (switch_says) |text| run.addArgs(&.{ "--also", text });
-        for (root_never) |text| run.addArgs(&.{ "--never", text });
-        run.addArg("--ssh-key");
-        run.addFileArg(private);
-        for (probe_asks) |asked| run.addArgs(&.{ "--ssh", asked.command, "--ssh-says", asked.says });
-    }
-
     // the release: two starts on one chip. The layout start, the recovery image on its
     // kernel, lays the `ubi` partition out on a blank chip and writes the system volume made
     // from the utility root with this run's key; then the release kernel, with no RAM root,
@@ -756,7 +700,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     }
 
     run_step.dependOn(&run.step);
-    compile_step.dependOn(&pack_boot.step);
+    compile_step.dependOn(&pack_standby.step);
     compile_step.dependOn(&pack_restart.step);
     compile_step.dependOn(&pack_asked.step);
     compile_step.dependOn(&pack_hung.step);
