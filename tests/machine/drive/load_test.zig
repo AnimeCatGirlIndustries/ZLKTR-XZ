@@ -479,7 +479,10 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
     const second = (try awaitLane(shared, right, .ready, 22)).held.ready;
     try testing.expect(!resident(arena, first.loaded, 86));
 
-    try bench.loadNamed(shared, .left, 23, .{ .drive = .usb_1 }, "notes.txt");
+    // (from the page shown: listing again would wait for the first's reads, until its last)
+    const shown = try bench.awaitPage(shared, null);
+    try testing.expectEqualStrings("notes.txt", shown.rows[2].name.slice());
+    try ask(shared, .{ .load = .{ .deck = .left, .request = 23, .choice = .{ .generation = shown.generation, .row = 2 } } });
     _ = try awaitLane(shared, left, .refused, 23);
     try testing.expectEqual(first.loaded, saidOf(shared, left).?.held.ready.loaded);
     try testing.expect(!resident(arena, first.loaded, 86));
@@ -500,7 +503,11 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
     try ask(shared, .{ .load = .{ .deck = .left, .request = 25, .choice = .{ .generation = again.generation, .row = 1 } } });
     _ = try awaitLane(shared, left, .loading, 25);
     far.stickPull(.usb_1);
-    try testing.expectEqual(deck.core.Refusal.no_stick, (try awaitLane(shared, left, .refused, 25)).asked.refused.why);
+    // a read or an open can fail before the drive's removal is heard
+    switch ((try awaitLane(shared, left, .refused, 25)).asked.refused.why) {
+        .no_stick, .open_failed, .read_failed => {},
+        else => return error.TestUnexpectedResult,
+    }
     _ = try awaitLane(shared, right, .gone, 24);
     try expectToneThenSilence(arena, first.loaded, long_frames, long_frames);
     _ = try bench.awaitState(shared, .usb_1, .absent);

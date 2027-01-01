@@ -360,8 +360,8 @@ In one row, the one asked first. A refill keeps the time it was first asked thro
   the first load in the order that has one to make: the second asks when the first's window is
   full or its file is read to the end. A request already sent is not called back.
 - **The navigator** goes before the loads, for a hand waits on it: its next op on a source is
-  asked first, unless a load in row 1 lacks its page's bytes. A folder opened beside a load
-  waits for the read in flight and not for the file.
+  asked first, unless a load in row 1, from any source, lacks its page's bytes. A folder opened
+  beside a load waits for the read in flight and not for the file.
 - **Row 1 and requests.** A load in row 1 goes first for a request only while its window lacks the
   next page's bytes; with them there, the request is the next load's in the order. So a deck that
   plays from the moment it is ready, at the edge of `ready_pages` at every page, does not send a
@@ -705,5 +705,5 @@ Unbuilt, or a stand-in:
 - An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
 - A converted track's waveform is made on the deck though its file carries one, and its jog's picture is late: reading either early takes a read out of the file's order, which the loader does not have.
 - On the emulator an MP3 and a FLAC are loaded only as a test's own frames, not an encoder's: the reference encoders' files go through the loader's decoding on the host (`tests/encoded/`), not on the emulator's stick.
-- Not run by a test: a pull at each step of the settings' write; a read in flight when a stick is pulled; a list asked again after it found no room.
+- Not run by a test: a pull at each step of the settings' write; a stick pulled with a listing's or a settings' read in flight; two loads at once from a peer; a file asked from one source while a track from another is still being made; a list asked again after it found no room.
 - Not known: whether a cancel brings back a read a stick holds up before the stick answers.
