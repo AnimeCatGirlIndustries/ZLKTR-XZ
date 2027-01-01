@@ -18,6 +18,8 @@ const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 const bench = @import("bench.zig");
+const jog = @import("jog.zig");
+const tone = @import("tone.zig");
 
 const linux = std.os.linux;
 const testing = std.testing;
@@ -27,11 +29,7 @@ const Arena = deck.arena.Deck;
 const DeckThread = deck.threads.deck.Of(Arena);
 const rate = deck.config.arena.rate;
 
-/// The track's tone, as the deck's cases have it: 1 kHz at half of full scale on both
-/// channels, ten cycles 441 frames; here as a 16-bit WAV, so half scale is 16,384.
 const tone_hertz = 1000;
-const tone_level = 4_194_304;
-const tone_period = 441;
 /// Forty seconds, as the deck's cases have it: longer than this case plays it for on an
 /// emulator that stalls, where each of its waits may take twenty seconds and the deck plays
 /// on through them. A track that ran out under it fails by name, never as a wrong tone.
@@ -40,31 +38,10 @@ const track_frames = 40 * rate;
 /// Room after the tone for a tag: the marked track's.
 const tag_room = 1024;
 
-var file_bytes: [44 + track_frames * 4 + tag_room]u8 = undefined;
+var file_bytes: [tone.fileBytes(track_frames) + tag_room]u8 = undefined;
 
-/// The tone's WAV: its header a field at a time, then its frames, each the tone's sample
-/// rounded to 16 bits.
 fn makeTone() []const u8 {
-    const buf = &file_bytes;
-    @memcpy(buf[0..4], "RIFF");
-    std.mem.writeInt(u32, buf[4..8], 36 + track_frames * 4, .little);
-    @memcpy(buf[8..16], "WAVEfmt ");
-    std.mem.writeInt(u32, buf[16..20], 16, .little);
-    std.mem.writeInt(u16, buf[20..22], 1, .little);
-    std.mem.writeInt(u16, buf[22..24], 2, .little);
-    std.mem.writeInt(u32, buf[24..28], rate, .little);
-    std.mem.writeInt(u32, buf[28..32], rate * 4, .little);
-    std.mem.writeInt(u16, buf[32..34], 4, .little);
-    std.mem.writeInt(u16, buf[34..36], 16, .little);
-    @memcpy(buf[36..40], "data");
-    std.mem.writeInt(u32, buf[40..44], track_frames * 4, .little);
-    var cycle: [tone_period]i16 = undefined;
-    for (&cycle, 0..) |*s, n| s.* = @intFromFloat(@round(tone_level / 256 * @sin(2 * std.math.pi * tone_hertz * @as(f64, @floatFromInt(n)) / rate)));
-    for (0..track_frames) |i| {
-        std.mem.writeInt(i16, buf[44 + i * 4 ..][0..2], cycle[i % tone_period], .little);
-        std.mem.writeInt(i16, buf[46 + i * 4 ..][0..2], cycle[i % tone_period], .little);
-    }
-    return buf[0 .. 44 + track_frames * 4];
+    return tone.wav(&file_bytes, tone_hertz, track_frames);
 }
 
 /// The marked track's marks: its fourth hot cue ten seconds in, a stored loop, and a grid
@@ -81,7 +58,7 @@ var tag_bytes: [512]u8 = undefined;
 /// The tone with its marks in a tag after its audio, as Serato writes them: an ID3 tag in a
 /// chunk of the file's own, holding the markers and the beat grid.
 fn makeMarkedTone() []const u8 {
-    const tone = makeTone();
+    const audio = makeTone();
     var markers: bench.Made = .{ .buf = &markers_bytes };
     bench.seratoMarkers(&markers, cue_pad, 10_000, 0, 20_000, 22_000);
     var grid: bench.Made = .{ .buf = &grid_bytes };
@@ -91,7 +68,7 @@ fn makeMarkedTone() []const u8 {
     bench.geobFrame(&frames, "Serato BeatGrid", grid.slice());
     var tag: bench.Made = .{ .buf = &tag_bytes };
     bench.id3Tag(&tag, frames.slice());
-    var file: bench.Made = .{ .buf = &file_bytes, .len = tone.len };
+    var file: bench.Made = .{ .buf = &file_bytes, .len = audio.len };
     file.add("id3 ");
     file.word(@intCast(tag.len), .little);
     file.add(tag.slice());
@@ -108,30 +85,10 @@ var left: DeckThread = undefined;
 /// busy host needs.
 const patience_ns = 20 * std.time.ns_per_s;
 
-/// The deck's jog answering at its far end with PLAY down or up, its platter still at one
-/// count and untouched: what a hand on PLAY makes the jog's link say (spec/controls.md, "The
-/// jog's reply"). The deck's thread reads its own jog.
-fn jogPlay(link: board.links.Id, down: bool) void {
-    var frame: [deck.jog.reply.len]u8 = @splat(0);
-    frame[4] = @intFromBool(down);
-    std.mem.writeInt(u16, frame[8..10], 1000, .big);
-    board.links.stamp(&frame);
-    far.reply(link, &frame);
-}
-
-/// PLAY pressed and let go at the deck's jog: up first, so that the press is an edge and not
-/// a key found down at the link's first reply.
-fn pressPlay(link: board.links.Id) !void {
-    for ([_]bool{ false, true, false }) |down| {
-        jogPlay(link, down);
-        try far.replied(link);
-    }
-}
-
 /// `deck_of`'s jog's display opened, write-only, and written its first frame with nothing
 /// loaded, as the controls thread does at the start. Closed by the caller.
 fn show(deck_of: board.Deck) !deck.links.Link {
-    var display = deck.links.Link.init(jogOf(deck_of), .write);
+    var display = deck.links.Link.init(jog.linkOf(deck_of), .write);
     try testing.expect(display.open());
     errdefer display.close();
     var shown: [board.links.of(.jog_l).write]u8 = undefined;
@@ -144,14 +101,6 @@ fn show(deck_of: board.Deck) !deck.links.Link {
         .failed => return error.TestUnexpectedResult,
     }
     return display;
-}
-
-/// The jog's link of a deck.
-fn jogOf(which: board.Deck) board.links.Id {
-    return switch (which) {
-        .left => .jog_l,
-        .right => .jog_r,
-    };
 }
 
 /// The left deck as the case sees it: its report and counts as last read whole.
@@ -172,7 +121,7 @@ const Deck = struct {
 
     /// PLAY pressed at the left deck's jog.
     fn play(_: *Deck) !void {
-        try pressPlay(.jog_l);
+        try jog.pressPlay(.left);
     }
 
     /// The tempo slider read where it asks `ppm` over the range a deck begins at, a tenth,
@@ -269,16 +218,6 @@ fn pastReady(report: *const engine.Report) bool {
 const clean_frames = rate / 10;
 const judged_frames = clean_frames / 2;
 
-/// The tone as the far end is to find it at a tempo, as the deck's cases judge it.
-fn heard(tempo_ppm: i32) far.Tone {
-    return .{
-        .millihertz = @intCast(@divTrunc(@as(i64, tone_hertz) * 1000 * (1_000_000 + tempo_ppm), 1_000_000)),
-        .within = 500,
-        .low = tone_level - tone_level * 3 / 100,
-        .high = tone_level + tone_level * 3 / 100,
-    };
-}
-
 test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past the pages it was ready on while the rest is still read, at a tempo 8% up, and PLAY again pauses it; nothing played was missing" {
     // the disk thread reading the decks' reports where their threads publish them, and the
     // left deck's thread over the arena the disk thread fills
@@ -290,7 +229,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     // from a known reply, untouched, before the deck opens it
     var display = try show(.left);
     defer display.close();
-    jogPlay(.jog_l, false);
+    jog.play(.left, false);
     try far.replied(.jog_l);
     left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
     try left.start();
@@ -325,13 +264,13 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     try d.until(pastReady, "that it had played past the pages its track was ready on");
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
-    try far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, tone.heard(tone_hertz, 0));
     // the tempo 8% up: 1,080 Hz
     d.tempo(80_000);
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
     try testing.expectEqual(@as(i32, 80_000), d.report.view.tempo);
-    try far.soundTone(.left, judged_frames, heard(80_000));
+    try far.soundTone(.left, judged_frames, tone.heard(tone_hertz, 80_000));
     // PLAY again: paused, silent
     try d.play();
     try d.until(stopped, "that it had stopped");
@@ -385,7 +324,7 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     defer running.end();
     var display = try show(.left);
     defer display.close();
-    jogPlay(.jog_l, false);
+    jog.play(.left, false);
     try far.replied(.jog_l);
     left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
     try left.start();
@@ -422,7 +361,7 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
         std.debug.print("the deck had no tenth of a second without a stall while the save was under way\n", .{});
         return error.TestUnexpectedResult;
     }
-    try far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, tone.heard(tone_hertz, 0));
     // more changes, close together, while it is written
     for ([_]u16{ 800, 900, 1000 }) |ms| {
         changed.deck[1].brake_ms = ms;
@@ -550,7 +489,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     defer running.end();
     var display = try show(.left);
     defer display.close();
-    jogPlay(.jog_l, false);
+    jog.play(.left, false);
     try far.replied(.jog_l);
     left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
     try left.start();
@@ -591,7 +530,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.send(.{ .pad_up = cue_pad });
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
-    try far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, tone.heard(tone_hertz, 0));
 
     // a pad with no point: one is set where the deck is, between where it was seen before
     // the press and after the deck said the point, and the deck plays on
@@ -691,7 +630,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try testing.expect(d.report.view.at.frame >= under);
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
-    try far.soundTone(.left, judged_frames, heard(0));
+    try far.soundTone(.left, judged_frames, tone.heard(tone_hertz, 0));
 
     // SLIP pressed, as the controls send it, and the file's hot cue's pad
     // held: the deck plays from the point, ten seconds in, while its motor's place goes on;

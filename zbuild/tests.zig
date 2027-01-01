@@ -44,9 +44,9 @@ pub const Kind = enum {
 /// utility root image, `probe` from the probe image (zbuild/probe.zig), `release` from the system volume on the emulator's NAND as the release
 /// kernel's root. `recovery` is a binary, the pure tests of the recovery image's tools, and a
 /// start of its own as well: the recovery root image on the kernel's recovery variant
-/// (zbuild/recovery.zig). `drive`, `files` and `stream` are the areas whose binaries need a
-/// stick, one binary each so that each is a start of a few minutes named by what changed
-/// (the load and play of a track, the file layer's volumes, a track streamed past its
+/// (zbuild/recovery.zig). `program`, `drive`, `files` and `stream` are the areas whose binaries
+/// need a stick, one binary each so that each is a start of a few minutes named by what changed
+/// (the whole program used by its keys, the load and play of a track, the file layer's volumes, a track streamed past its
 /// window): the tests' start is given the stick's image when one of them is among the areas
 /// run (zbuild/stick.zig).
 pub const Area = enum {
@@ -56,6 +56,7 @@ pub const Area = enum {
     supervisor,
     links,
     far,
+    program,
     drive,
     files,
     stream,
@@ -78,7 +79,7 @@ pub const Area = enum {
 
     /// Whether the area's binary plugs a stick: its start is given the stick's image.
     pub fn sticks(area: Area) bool {
-        return area == .drive or area == .files or area == .stream;
+        return area == .program or area == .drive or area == .files or area == .stream;
     }
 
     /// Every area's name, for a message: "os, board, ...".
@@ -174,6 +175,9 @@ pub const specs = [_]Spec{
     // case plays on until it has a run of blocks with no stall in it, so a loaded host makes
     // it longer: 44,929 ms at the host's load 8.5 with fourteen seconds of stalls in one case
     .{ .name = "deck-machine", .kind = .machine, .area = .deck, .budget_s = 60, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    // the deck program itself, started and used: a binary of its own, since it takes every
+    // device the program does
+    .{ .name = "program-machine", .kind = .machine, .area = .program, .budget_s = 120, .root = .{ .file = .{ .path = "tests/machine/drive/program_test.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .area = .drive, .budget_s = 200, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },

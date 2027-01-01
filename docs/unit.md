@@ -30,9 +30,11 @@ its switch-off) and the boot with a program that hangs; the restart by the switc
 and the key's start, and the restart by SIGTERM; the root image; the probe image; the recovery
 root image, on the kernel's `recovery` variant; and the release's two, its volumes laid out on the
 `recovery` variant and its boot on the `release` variant. The others are on the `utility`
-variant. An area named alone is its own start or starts: `drive`, `files`, `stream` and `stream_desktop` are
-one binary each, so a change to storage is checked by the one that covers it and the four
-run together only in the whole set. The recovery's start asks the machine over SSH for what the controller's software
+variant. An area named alone is its own start or starts: `program`, `drive`, `files`, `stream` and
+`stream_desktop` are one binary each, so a change is checked by the one that covers it and
+the five run together only in the whole set. `program` is the deck program itself, used by its
+keys and heard: a stick browsed, a track loaded and played on each deck, one loaded while the
+other plays, and the program told to stop. The recovery's start asks the machine over SSH for what the controller's software
 relies on in recovery, writes one erase block of the emulator's blank chip with
 `mtd-block-write` and reads it back, has `recovery-reboot` restart the machine, and turns
 it off at its switch once it is back ([recovery](components/recovery/spec/README.md),
@@ -40,7 +42,7 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 
 | Option | Does |
 |---|---|
-| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `drive`, `files`, `stream`, `stream_desktop`, `display`, `recovery`, `boot`, `restart`, `root`, `probe`, `release` |
+| `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `board`, `deck`, `supervisor`, `links`, `far`, `program`, `drive`, `files`, `stream`, `stream_desktop`, `display`, `recovery`, `boot`, `restart`, `root`, `probe`, `release` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
 | `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 | `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries |
