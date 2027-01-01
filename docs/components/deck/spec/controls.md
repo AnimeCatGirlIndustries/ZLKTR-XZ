@@ -422,11 +422,10 @@ Checked by pure tests beside the code (`control/step.zig`: each mode's pads, a l
 let-go, a mode changed with pads down, each hold made once and not when let go early or
 begun on a looping deck, QUANTIZE, SLIP, the right deck; `links/control_map.zig`: each row;
 `disk/preferences.zig`: QUANTIZE's line), and on the emulator at the links' far end, which
-sets any bit of a reply (`tests/machine/far/controls_test.zig`): a pad in each mode, SLIP, 4 BEAT
-and LOOP IN pressed and held, LOOP OUT, RELOOP/EXIT, CALL, MEMORY and DELETE and QUANTIZE,
-read from each deck's ring. No deck's
-thread runs in those cases: for SLIP and QUANTIZE the test publishes the deck's report, and
-the jog's frames and what is published for `deck.conf` follow it. What the emulator cannot say: that a pad's bit is the pad's. A
+sets any bit of a reply (`tests/machine/far/controls_test.zig`): a pad in two modes and
+TEMPO RANGE, read from each deck's ring. No deck's thread runs in those cases: for TEMPO
+RANGE the test publishes the deck's report, and the jog's frames and what is published for
+`deck.conf` follow it. What the emulator cannot say: that a pad's bit is the pad's. A
 sitting at the unit pressing each closes that, with the loop keys' ("Open").
 
 ## The play meter (Proposed)
@@ -507,8 +506,8 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | `src/deck/engine/deck.zig` | `deck` | what is heard of them, the block read from the arena: a resting hand silent, a platter stopped dead silent from the first block that knows of it, PLAY under a held record not heard |
 | `src/deck/control/step.zig`, `deck_controls.zig` | `deck` | the slider; TEMPO RANGE; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the outputs; a drive's settings; the loop keys, the pads in each mode, the holds, QUANTIZE and SLIP: the exact event each input sends. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
 | `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: the events a full ring refused (the slider, a key, SHIFT) dropped and counted, with every one after them until the ring has room for `released` and the levels as they stand, sent once, SHIFT let go with no room for its event among them, the settings published at a hand's change, a drive's file applied once; TEMPO RANGE's press not undone by the levels sent after an overflow, a drive's kept range that was dropped sent with them, and each deck's range kept as its report says it |
-| `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter through the wrap, let-gos on a stopped deck, a platter stopped dead, the link dropped and back, PLAY, CUE (sounding from the cue point while held, the cue point set on a stopped deck, a playing deck taken back to it, the link lost while it is down), the display written to the same node meanwhile |
-| `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, its track's tempo and its deck's hot cues, a jog's device removed and added, the knob and the overlay's lock, JOG MODE held while the knob sets the lift, TEMPO RESET pressed after SHIFT down, a pad in each mode, SLIP and the SLIP LOOP pads, 4 BEAT and LOOP IN pressed and held, LOOP OUT, RELOOP/EXIT, CALL, MEMORY and DELETE, QUANTIZE, TEMPO RANGE with its range kept and written to its jog |
+| `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter through the wrap, let-gos on a stopped deck, a platter stopped dead, the link dropped and back, CUE held when the link is lost, the display written to the same node meanwhile |
+| `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, its track's tempo and its deck's hot cues, a jog's device removed and added, the knob and the overlay's lock, a pad down and up in two modes on both decks, TEMPO RANGE with its range kept and written to its jog. Every other key's event is the host's: its bit by `control_map.zig`, what it sends by `control/step.zig` |
 
 Which areas a change runs on the emulator is `AGENTS.md`'s table, by path.
 

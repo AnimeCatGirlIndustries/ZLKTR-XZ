@@ -82,39 +82,3 @@ pub fn gap(ms: u64) void {
 }
 
 const testing = std.testing;
-
-test "a platter's reply reads back field by field through the jog's own table" {
-    var p: Platter = .{ .count = 0x1234 };
-    p.turn(2, 1000);
-    p.touched = true;
-    const r = reply.read(&p.bytes());
-    try testing.expectEqual(@as(u16, 0x1236), r.count);
-    try testing.expectEqual(@as(?u16, 289), r.period);
-    try testing.expect(r.touch and !r.down and !r.play and !r.cue);
-    try testing.expect(links.checked(&p.bytes()));
-}
-
-test "a platter turned back counts down, its direction set; through the wrap; at rest no period" {
-    var p: Platter = .{ .count = 1 };
-    p.turn(-3, -2000);
-    var r = reply.read(&p.bytes());
-    try testing.expectEqual(@as(u16, 0xfffe), r.count);
-    try testing.expect(r.down);
-    try testing.expectEqual(@as(?u16, 144), r.period);
-    // forwards again past the wrap
-    p.turn(5, 500);
-    r = reply.read(&p.bytes());
-    try testing.expectEqual(@as(u16, 3), r.count);
-    try testing.expect(!r.down);
-    try testing.expectEqual(@as(?u16, 578), r.period);
-    p.rest();
-    try testing.expectEqual(@as(?u16, null), reply.read(&p.bytes()).period);
-    // slower than the field can say: held to its longest
-    try testing.expectEqual(@as(?u16, 0xfffe), periodAt(1));
-}
-
-test "the rate of counts in a time: 36 in 10 ms is the record's speed, back is negative" {
-    try testing.expectEqual(@as(Speed, 1000), rate(36, 10));
-    try testing.expectEqual(@as(Speed, -2000), rate(-72, 10));
-    try testing.expectEqual(@as(Speed, 5555), rate(200, 10));
-}

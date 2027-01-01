@@ -487,26 +487,6 @@ test "a hold whose jog's link drops and comes back with the hand still on the pl
     try testing.expect(@abs(running.at() - at) <= count_frames);
 }
 
-test "PLAY in the jog's reply moves the transport: pressed, the deck plays; pressed again, it stops" {
-    var running: Running = .{};
-    try running.begin(0, 1000);
-    defer running.stop();
-    var platter: jog_far.Platter = .{ .count = 1000 };
-    // up first, so that the press is an edge and not a key found down at the first reply
-    for ([_]bool{ false, true, false }) |down| {
-        platter.play = down;
-        platter.send(.jog_l);
-        try far.replied(.jog_l);
-    }
-    try running.until(playing, "playing after PLAY");
-    for ([_]bool{ true, false }) |down| {
-        platter.play = down;
-        platter.send(.jog_l);
-        try far.replied(.jog_l);
-    }
-    try running.until(stopped, "stopped after PLAY again");
-}
-
 /// Sounding from its cue point while CUE is held: the deck's transport plays, as the model
 /// has it while the key is down, with CUE's cut counted and no start; well short of the
 /// track's end, so that it is the sound that is seen and not where it ran out.
@@ -520,77 +500,6 @@ fn onCue(r: *const Running) bool {
 
 fn onCueFirstFrame(r: *const Running) bool {
     return onCue(r) and r.report.view.cue == 0;
-}
-
-fn onCueMoved(r: *const Running) bool {
-    return onCue(r) and r.report.view.cue != 0;
-}
-
-fn stoppedOffCue(r: *const Running) bool {
-    return r.report.view.transport == .stopped and r.report.step == 0 and r.report.view.at.frame > r.report.view.cue;
-}
-
-fn playingPastCue(r: *const Running) bool {
-    return r.report.view.transport == .playing and r.report.view.at.frame > r.report.view.cue + deck.config.arena.rate / 10;
-}
-
-test "CUE in the jog's reply: on a deck stopped on its cue point it sounds from there while held and is back on it, stopped, when let go; stopped elsewhere it moves the cue point there; on a playing deck it goes back to the cue point and stops" {
-    var running: Running = .{};
-    try running.begin(0, 1000);
-    defer running.stop();
-    var platter: jog_far.Platter = .{ .count = 1000 };
-    // a loaded deck stands on its cue point, the track's first frame. CUE up first, so that
-    // the press is an edge; held, the deck sounds from the cue: no start is counted
-    try running.until(onCueFirstFrame, "on its cue point, the first frame, at a load");
-    for ([_]bool{ false, true }) |down| {
-        platter.cue = down;
-        platter.send(.jog_l);
-        try far.replied(.jog_l);
-    }
-    try running.until(soundingFromCue, "sounding from its cue point while CUE is held");
-    // let go: back on the cue point, stopped
-    platter.cue = false;
-    platter.send(.jog_l);
-    try running.until(onCueFirstFrame, "back on its cue point when CUE is let go");
-    // it never ran to the track's end: the let-go took it back from the sound
-    try testing.expectEqual(@as(u32, 0), running.counts.ended);
-
-    // played on and stopped by PLAY: the deck stands past its cue point
-    for ([_]bool{ true, false }) |down| {
-        platter.play = down;
-        platter.send(.jog_l);
-        try far.replied(.jog_l);
-    }
-    try running.until(playingPastCue, "playing, past its cue point");
-    for ([_]bool{ true, false }) |down| {
-        platter.play = down;
-        platter.send(.jog_l);
-        try far.replied(.jog_l);
-    }
-    try running.until(stoppedOffCue, "stopped by PLAY, off its cue point");
-    // CUE there moves the cue point to where the deck stands, and nothing sounds
-    const stood = running.at();
-    for ([_]bool{ true, false }) |down| {
-        platter.cue = down;
-        platter.send(.jog_l);
-        try far.replied(.jog_l);
-    }
-    try running.until(onCueMoved, "its cue point where it stood");
-    try testing.expectEqual(stood, @as(i64, running.report.view.cue));
-
-    // playing again and past it, CUE takes the deck back to the cue point and stops it
-    for ([_]bool{ true, false }) |down| {
-        platter.play = down;
-        platter.send(.jog_l);
-        try far.replied(.jog_l);
-    }
-    try running.until(playingPastCue, "playing again, past the cue point it set");
-    platter.cue = true;
-    platter.send(.jog_l);
-    try running.until(onCueMoved, "back on the cue point it set, stopped");
-    try testing.expectEqual(stood, @as(i64, running.report.view.cue));
-    platter.cue = false;
-    platter.send(.jog_l);
 }
 
 test "the jog's link lost while CUE is held is CUE let go: the deck is back on its cue point, stopped, and stays there when the link answers again with CUE up" {

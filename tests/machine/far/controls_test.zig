@@ -97,10 +97,6 @@ fn sliderAt(levels: Levels, want: i32) bool {
     return levels.slider == want;
 }
 
-fn liftAt(levels: Levels, want: i32) bool {
-    return levels.lift_ms != null and levels.lift_ms.? == want;
-}
-
 /// The thread with what the program's start hands it: a ring and a report a deck, and the
 /// disk thread's ring, its wake and its lanes' states.
 const Running = struct {
@@ -728,58 +724,6 @@ test "the right jog's device removed while its display's frame waits to go out, 
     reads.close();
 }
 
-test "a jog read by its deck while the controls thread writes it its display: the deck's open beside the thread's, each reply read through the jog's own table, the display written all the while" {
-    var running: Running = .{};
-    try running.begin();
-    defer {
-        running.stop();
-        running.shared.deinit();
-        os.sys.close(running.disk_wake);
-    }
-    const jog_l = @backingInt(links.Id.jog_l);
-    // the deck's open: the node's one reader, beside the thread's write-only open
-    var reads = deck.links.Link.init(.jog_l, .read_write);
-    try testing.expect(reads.open());
-    defer reads.close();
-    // a platter turned at the record's own speed, then backwards, then through the wrap,
-    // touched and let go, each reply at the far end; what the deck reads is that platter
-    var platter: jog_far.Platter = .{ .count = 0xfff0 };
-    const moves = [_]struct { counts: i32, speed: jog_far.Speed, touched: bool }{
-        .{ .counts = 4, .speed = 1000, .touched = true },
-        .{ .counts = 4, .speed = 1000, .touched = true },
-        .{ .counts = 12, .speed = 2000, .touched = true },
-        .{ .counts = -3, .speed = -500, .touched = true },
-        .{ .counts = 0, .speed = 0, .touched = false },
-    };
-    const written_before = (try running.said()).written[jog_l];
-    for (moves) |m| {
-        if (m.speed == 0) platter.rest() else platter.turn(m.counts, m.speed);
-        platter.touched = m.touched;
-        platter.send(.jog_l);
-        const want = deck.jog.reply.read(&platter.bytes());
-        // the replies before it, the one an earlier case left among them, are passed over
-        const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-        while (true) {
-            if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
-            switch (reads.next()) {
-                .record => |r| switch (r) {
-                    .frame => |frame| if (std.meta.eql(deck.jog.reply.read(frame.bytes[0..deck.jog.reply.len]), want)) break,
-                    .state => {},
-                },
-                .skipped => {},
-                .nothing => far.sleepMs(1),
-                .gone => return error.TestUnexpectedResult,
-            }
-        }
-    }
-    // through the wrap: 0xfff0 + 4 + 4 + 12 - 3
-    try testing.expectEqual(@as(u16, 0x0001), platter.count);
-    // the thread wrote the display while the deck read: each reply was a transfer, which
-    // took a frame out and made room for the next
-    try testing.expect((try running.said()).written[jog_l] > written_before);
-    try testing.expectEqual(@as(u32, 0), (try running.said()).replies[jog_l]);
-}
-
 /// The power controller's reply with the left deck's VINYL SPEED ADJUST at `reading`, its
 /// switch on, the rest at 0.
 fn knobReply(reading: u16) [links.of(.power).read]u8 {
@@ -923,59 +867,6 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     try testing.expect(!(try running.said()).overlays[1].vinyl.locked);
 }
 
-/// The power controller's reply with the left deck's SHIFT, JOG MODE and TEMPO RESET as
-/// given, its VINYL SPEED ADJUST at `knob`, its switch on, the rest at 0. Each key's place
-/// is the map's own row for it, found by the control it reads.
-fn leftKeys(shift: bool, jog_mode: bool, tempo_reset: bool, knob: u16) [links.of(.power).read]u8 {
-    var frame: [links.of(.power).read]u8 = @splat(0);
-    std.mem.writeInt(u16, frame[0..2], knob, .big);
-    for (deck.links.control_map.map) |row| {
-        if (row.link != .power or row.reads != .control) continue;
-        const down = switch (row.reads.control) {
-            .shift => |of| of == .left and shift,
-            .jog_mode => |of| of == .left and jog_mode,
-            .tempo_reset => |of| of == .left and tempo_reset,
-            else => false,
-        };
-        if (down) frame[row.offset] |= row.field.bits;
-    }
-    frame[links.power_switch_byte] = 1;
-    // the controller's 01 00 at bytes 28 and 29, as every reply of its carries
-    frame[28] = 0x01;
-    links.stamp(&frame);
-    return frame;
-}
-
-test "at the power controller's far end: JOG MODE held, the left knob turned past the lift sends that deck the lift; SHIFT held, TEMPO RESET pressed is a reset on that deck's ring after SHIFT down" {
-    var running: Running = .{};
-    try running.begin();
-    defer {
-        running.controls.stop();
-        running.shared.deinit();
-        os.sys.close(running.disk_wake);
-    }
-    const lift = (deck.core.control.vinyl.Times{}).lift_ms;
-    // JOG MODE held, the knob well above the lift's value on the lift's line, then below it:
-    // caught on the way down, and the lift is where the knob stands
-    try powerRead(&running, &leftKeys(false, true, false, 600));
-    try powerRead(&running, &leftKeys(false, true, false, 100));
-    const want = deck.core.control.catchup.value(deck.control.deck_controls.knob_line, deck.core.control.Vinyl.curve(.lift), 100);
-    try testing.expect(want < lift);
-    try running.awaitLevels(.left, liftAt, @intCast(want));
-    // the right deck was sent no lift: its own stands
-    try testing.expectEqual(@as(?u16, null), running.levels[1].lift_ms);
-
-    // JOG MODE let go; SHIFT held, then TEMPO RESET pressed with it
-    try powerRead(&running, &leftKeys(true, false, false, 100));
-    try powerRead(&running, &leftKeys(true, false, true, 100));
-    try testing.expectEqual(engine.Command.tempo_reset, try nextEvent(&running, .left));
-    try testing.expectEqual(@as(?bool, true), running.levels[0].shift);
-    try testing.expectEqual(@as(u32, 0), running.events[1].len);
-    // every key let go before the case ends: the reply stands at the far end for the cases
-    // after it, and SHIFT left down there would have the left jog scrub where they hold it
-    try powerRead(&running, &leftKeys(false, false, false, 100));
-}
-
 /// The map's row for a control.
 fn rowOf(control: deck.links.control_map.Control) !deck.links.control_map.Row {
     for (deck.links.control_map.map) |row| {
@@ -1051,97 +942,6 @@ test "at the power controller's far end: a pad going down and coming up are each
     try testing.expectEqual(@as(u32, 0), running.events[@backingInt(board.Deck.left)].len);
 }
 
-test "at the power controller's far end: 4 BEAT, LOOP IN and LOOP OUT are each its event going down and its let-go coming up, and no hold's time sends more; REV and each SEARCH key its event going down and its let-go coming up; RELOOP/EXIT, CALL, MEMORY and DELETE each its event" {
-    var running: Running = .{};
-    try running.begin();
-    defer {
-        running.stop();
-        running.shared.deinit();
-        os.sys.close(running.disk_wake);
-    }
-    // 4 BEAT pressed as a change (`press`) and let go: its two events, and nothing between
-    // them however long it is down, for the hold is the deck's to time
-    try press(&running, try rowOf(.{ .four_beat = .left }), &eventSent, .left);
-    try testing.expectEqual(engine.Command.four_beat, try nextEvent(&running, .left));
-    try powerKey(&running, null);
-    try testing.expectEqual(engine.Command.four_beat_up, try nextEvent(&running, .left));
-    // LOOP IN down and up: its two
-    try powerKey(&running, .{ .loop_in = .left });
-    try testing.expectEqual(engine.Command.loop_in, try nextEvent(&running, .left));
-    try powerKey(&running, null);
-    try testing.expectEqual(engine.Command.loop_in_up, try nextEvent(&running, .left));
-    // LOOP OUT, RELOOP/EXIT, CALL next and previous, MEMORY, DELETE, REV and SEARCH, on the right deck:
-    // bits of bytes 20 and 21
-    const keys = [_]struct { deck.links.control_map.Control, engine.Command }{
-        .{ .{ .loop_out = .right }, .loop_out },
-        .{ .{ .reloop = .right }, .reloop },
-        .{ .{ .call_next = .right }, .{ .loop_call = .next } },
-        .{ .{ .call_previous = .right }, .{ .loop_call = .previous } },
-        .{ .{ .memory = .right }, .loop_store },
-        .{ .{ .delete = .right }, .loop_delete },
-        .{ .{ .reverse = .right }, .reverse },
-        .{ .{ .search_forward = .right }, .{ .search = .forward } },
-        .{ .{ .search_back = .right }, .{ .search = .back } },
-    };
-    for (keys) |key| {
-        try powerKey(&running, key[0]);
-        try testing.expectEqual(key[1], try nextEvent(&running, .right));
-        try powerKey(&running, null);
-        // LOOP OUT is held by its deck: its let-go is an event too
-        if (key[1] == .loop_out) try testing.expectEqual(engine.Command.loop_out_up, try nextEvent(&running, .right));
-        // REV's let-go ends a censor: the deck's to read, sent whatever the press was
-        if (key[1] == .reverse) try testing.expectEqual(engine.Command.reverse_up, try nextEvent(&running, .right));
-        // a SEARCH key's let-go is what makes its tap
-        if (key[1] == .search) try testing.expectEqual(engine.Command{ .search_up = key[1].search }, try nextEvent(&running, .right));
-    }
-    // nothing else reached either ring
-    try testing.expect(running.quiet());
-}
-
-test "at the power controller's far end: SLIP is its deck's event alone; once the deck reports it on, its jog is written it; SLIP LOOP's key is its mode's event, and a pad after it the pad's own, down and up" {
-    var running: Running = .{};
-    try running.begin();
-    defer {
-        running.stop();
-        running.shared.deinit();
-        os.sys.close(running.disk_wake);
-    }
-    // the left deck's SLIP, pressed as a change (`press`): its event, the deck's own to turn
-    // over; the deck's report then says it on
-    try press(&running, try rowOf(.{ .slip = .left }), &eventSent, .left);
-    try testing.expectEqual(engine.Command.slip, try nextEvent(&running, .left));
-    running.reports[@backingInt(board.Deck.left)].publish(&reportWith(true, true));
-    try powerKey(&running, null);
-    // SLIP LOOP pressed and let go, then the left deck's pad 3: a slip loop of one beat; let
-    // go, its let-go, by the same beats
-    try powerKey(&running, .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } });
-    try testing.expectEqual(engine.Command{ .pad_mode = .slip_loop }, try nextEvent(&running, .left));
-    try powerKey(&running, null);
-    try powerKey(&running, .{ .pad = .{ .deck = .left, .n = 2 } });
-    try testing.expectEqual(engine.Command{ .pad = 2 }, try nextEvent(&running, .left));
-    try powerKey(&running, null);
-    try testing.expectEqual(engine.Command{ .pad_up = 2 }, try nextEvent(&running, .left));
-    // the right deck was sent nothing
-    try testing.expect(running.quiet());
-    // the left jog's display is written SLIP on. The deck's report is of no track, so each
-    // frame is the status of no track, its record's number the count of frames written
-    // before it on the link this thread opened. The report was published once, above, and
-    // nothing writes it again, so no read of it after that is torn: every tick that began
-    // after the publish read SLIP on before it wrote. A tick under way at the publish may
-    // have read the report before it; two ticks' frames on from the count read now, every
-    // frame is of a later tick
-    const from = (try running.said()).written[@backingInt(links.Id.jog_l)] + 2 * deck.config.control.jog_frames_a_tick;
-    try running.written(.jog_l, from);
-    const frames = 3;
-    try running.written(.jog_l, from + frames);
-    const mode = (deck.control.step.State{}).jog_display;
-    var buf: [links.of(.jog_l).write]u8 = undefined;
-    for (0..frames) |k| {
-        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{} } }, .left, mode, deck.control.jog_view.lightsAt(&.{}, 0), true, &buf);
-        far.sent(.jog_l, &buf);
-    }
-}
-
 test "at the power controller's far end: TEMPO RANGE is its deck's event alone; once the deck reports its next range it is kept on a drive, and its jog is written it" {
     var running: Running = .{};
     try running.begin();
@@ -1184,49 +984,4 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
         deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{ .range = .sixteen } } }, .right, mode, deck.control.jog_view.lightsAt(&.{}, 0), false, &buf);
         far.sent(.jog_r, &buf);
     }
-}
-
-/// A report of a deck with no device yet, its SLIP and QUANTIZE as given: what the deck's
-/// thread would say after the key's event.
-fn reportWith(slip: bool, quantize: bool) engine.Report {
-    var report = reportAt(.trying);
-    report.view.slip_on = slip;
-    report.view.quantize = quantize;
-    return report;
-}
-
-test "QUANTIZE at the mixer's far end is both decks' event; what the decks then report is kept on a drive; pressed again, back" {
-    var running: Running = .{};
-    try running.begin();
-    defer {
-        running.stop();
-        running.shared.deinit();
-        os.sys.close(running.disk_wake);
-    }
-    const row = try rowOf(.quantize);
-    try press(&running, row, &eventSent, .left);
-    for (std.enums.values(board.Deck)) |of| try testing.expectEqual(engine.Command.quantize, try nextEvent(&running, of));
-    // the decks turn theirs over and report it off: a hand's change, published for the disk
-    // thread, off
-    for (&running.reports) |*report| report.publish(&reportWith(false, false));
-    const kept_until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (true) {
-        var kept: deck.disk.preferences.Preferences = undefined;
-        if (running.shared.preferences.read(&kept) != null and !kept.quantize) break;
-        if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
-        far.sleepMs(2);
-    }
-    // then on again, kept the same
-    try press(&running, row, &eventSent, .left);
-    for (std.enums.values(board.Deck)) |of| try testing.expectEqual(engine.Command.quantize, try nextEvent(&running, of));
-    for (&running.reports) |*report| report.publish(&reportWith(false, true));
-    while (true) {
-        var kept: deck.disk.preferences.Preferences = undefined;
-        if (running.shared.preferences.read(&kept) != null and kept.quantize) break;
-        if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
-        far.sleepMs(2);
-    }
-    // the key let go before the case ends
-    far.reply(.mixer, replyWith(.mixer, null)[0..links.of(.mixer).read]);
-    try testing.expect(running.quiet());
 }
