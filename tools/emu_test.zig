@@ -729,7 +729,10 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var sticks: [2]Stick = .{ .{ .port = 1 }, .{ .port = 2 } };
     if (args.stick.len != 0) for (&sticks) |*stick| {
         stick.image = try std.fmt.allocPrint(arena, "{s}/stick-{d}.img", .{ run_dir, stick.port });
-        try cwd.copyFile(args.stick, cwd, stick.image, io, .{});
+        cwd.copyFile(args.stick, cwd, stick.image, io, .{}) catch |e| {
+            try say.print("test-deck: the stick's image {s} could not be copied to {s} ({t})\n", .{ args.stick, stick.image, e });
+            return 1;
+        };
     };
     const asked = Io.Timestamp.now(io, .awake);
     var direct: std.ArrayList([]const u8) = .empty;
@@ -1678,11 +1681,11 @@ const Stick = struct {
     plugs: u32 = 0,
 
     /// The number in this plug's names in the machine: its nodes, its device, its throttle
-    /// group. A new one each plug: the machine has answered that it took a pulled stick's
-    /// node away and then, for more than five seconds, refused the next plug's node of the
-    /// same name as a duplicate (its monitor's record, one of origin's runs). With names of
-    /// its own a plug meets nothing of the last one; and the image's file is opened without
-    /// the machine's lock on it, which a node still on its way out would hold.
+    /// group. A new one each plug: the machine can answer that it took a pulled stick's node
+    /// away and still hold it, for more than five seconds, and a node of the same name is
+    /// refused as a duplicate. With names of its own a plug meets nothing of the last one;
+    /// and the image's file is opened without the machine's lock on it, which a node still
+    /// on its way out would hold.
     fn plugId(stick: *const Stick) u32 {
         return @as(u32, stick.port) * 1000 + stick.plugs;
     }
@@ -3366,6 +3369,17 @@ test "what a test asks of a stick: plugged, pulled, slowed, made to fail reads a
         "stick fail 1 4096 2 3",
         "stick clean",
     }) |text| try testing.expectError(error.Malformed, Mark.parse(arena, text));
+}
+
+test "a start given no stick refuses whatever a test asks of one; a stick never plugged is not judged clean" {
+    // refused before the machine is asked: there is no monitor here
+    var none: Stick = .{ .port = 1 };
+    for ([_]Stick.Act{ .{ .plug = .writable }, .pull, .clean }) |act| {
+        try testing.expectEqualStrings("this start was given no stick (--stick)", (try none.do(testing.allocator, testing.io, "", act)).?);
+    }
+    var never: Stick = .{ .port = 2, .image = "stick-2.img" };
+    try testing.expectEqualStrings("no stick has been in that port", (try never.do(testing.allocator, testing.io, "", .clean)).?);
+    try testing.expect(!never.to_be_clean);
 }
 
 test "a stick is its image and what checks it, together, and only in a start of tests" {
