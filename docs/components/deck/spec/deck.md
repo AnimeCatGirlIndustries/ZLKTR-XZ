@@ -467,7 +467,7 @@ Unbuilt, or a stand-in:
 - Stems: one stereo file a deck. Stems are the second alpha's; `deck.stems` (1) still sizes the arena's lanes and the lane numbering.
 - Nothing shows the tempo's lock or whether the slider has caught the tempo: the deck keeps both (`Tempo.locked`, `caught`), and the report carries neither until a reader asks.
 - Of the track's marks the deck publishes its hot cues, its stored loops and the beats of the loop it plays ([deck-thread.md](deck-thread.md#the-points)): the screen draws them, with the file's grid from the lane's marks, and the loader keeps a streamed track's pages round each ([files.md](files.md), "The points"). The jog's display is written the track's tempo and the hot cues, not the stored loops ([jog-display.md](jog-display.md), "The hot cues (`3f`)" and Open).
-- Slip: a pause in slip is not built, and what is felt of slip is first choices for physical verification (core's `docs/spec/deck.md`, Open, "Slip, what is not built"). A trace's `s` line does not say a deck is held away or which way it goes: a replay begun from one in the middle of a slip does not know of it, and one begun on a deck in reverse begins forward.
+- Slip: a pause in slip is not built, and what is felt of slip is first choices for physical verification (core's `docs/spec/deck.md`, Open, "Slip, what is not built"). What of it a trace's `s` line does not say is in [deck-thread.md](deck-thread.md).
 - No machine test presses a pad at the links' far end on a deck whose track has marks: the drive area's case sends the deck's thread the pads' events as the controls would, and the far area presses the keys with no deck's thread.
 
 Never measured on the unit:

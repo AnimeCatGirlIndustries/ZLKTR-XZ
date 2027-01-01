@@ -17,6 +17,13 @@ const deck = @import("deck.zig");
 const platter = @import("zlktr_core").jog.platter;
 const ranges_ppm = core.control.tempo.ranges_ppm;
 
+/// The place among the deck's tempo ranges of the one that gives `ppm` at the slider's stop;
+/// null when there is none such.
+pub fn rangePlace(ppm: i64) ?u8 {
+    for (ranges_ppm, 0..) |range, place| if (range == ppm) return @intCast(place);
+    return null;
+}
+
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
 
@@ -434,9 +441,7 @@ pub const TraceState = struct {
         }
         d.slip = self.slip;
         d.quantize = self.quantize;
-        for (ranges_ppm, 0..) |range, place| if (range == self.range) {
-            d.tempo.range = @intCast(place);
-        };
+        if (rangePlace(self.range)) |place| d.tempo.range = place;
         d.tempo.slider = self.slider;
     }
 
