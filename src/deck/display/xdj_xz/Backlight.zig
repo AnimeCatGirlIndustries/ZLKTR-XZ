@@ -34,7 +34,7 @@ fn defaultOf(max: u32) u32 {
 
 test "the default light is the same share of the greatest level, however many levels there are" {
     try std.testing.expectEqual(@as(u32, 89), defaultOf(248));
-    try std.testing.expectEqual(@as(u32, 23_517), defaultOf(65_531));
+    try std.testing.expectEqual(@as(u32, 1_184), defaultOf(3_300));
     // too few levels for the share: the least that lights
     try std.testing.expectEqual(@as(u32, 1), defaultOf(1));
     try std.testing.expect(defaultOf(std.math.maxInt(u32)) < std.math.maxInt(u32));
