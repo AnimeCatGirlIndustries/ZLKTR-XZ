@@ -270,8 +270,7 @@ const Clock = struct {
     count: u32 = 0,
     ns: u64 = 0,
     asked: ?Io.Timestamp = null,
-    /// Seconds of the host's time the monitor has for the connection and for each of its
-    /// answers to a question.
+    /// Seconds of the host's time a question has from its connection to its answer.
     answer_s: u31 = 5,
 
     /// Milliseconds of the host's time between one question and the next.
@@ -2347,7 +2346,8 @@ const Qmp = struct {
     /// One command and what answers it. The machine says its greeting and events of its own
     /// whenever they happen, so an answer is known by the `id` its command was given. All of
     /// it has `seconds` from here, whatever else is said meanwhile: then `error.NoAnswer`. A
-    /// question with no answer that can be read is kept in the run's record with what came.
+    /// question that was connected and had no answer that can be read is kept in the run's
+    /// record with what came.
     fn exchange(arena: std.mem.Allocator, io: Io, socket: []const u8, command: []const u8, seconds: u31) !Said {
         const posix = std.posix;
         var address: posix.sockaddr.un = .{ .family = posix.AF.UNIX, .path = @splat(0) };
@@ -2405,7 +2405,10 @@ const Qmp = struct {
         fn limitWrites(self: *const Lines) !void {
             const left = try self.leftMs();
             const within: std.posix.timeval = .{ .sec = @divTrunc(left, std.time.ms_per_s), .usec = @rem(left, std.time.ms_per_s) * std.time.us_per_ms };
-            try std.posix.setsockopt(self.fd, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, std.mem.asBytes(&within));
+            // the system's own call: macOS refuses it once the machine has closed its end, which
+            // the library's takes for a defect
+            const rc = std.posix.system.setsockopt(self.fd, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, &within, @sizeOf(std.posix.timeval));
+            if (std.posix.errno(rc) != .SUCCESS) return error.NotSaid;
         }
 
         fn next(self: *Lines) ![]const u8 {
@@ -3081,14 +3084,14 @@ const SaidMonitor = struct {
     answer: []const u8 = "",
     /// Events said every 100 ms in place of the answer, until the client is gone.
     only_events: bool = false,
-    failed: bool = false,
+    /// The client let go of as soon as it is greeted, as a machine that ends lets go of one.
+    closes: bool = false,
 
     const event = "{\"timestamp\": {\"seconds\": 1, \"microseconds\": 2}, \"event\": \"RTC_CHANGE\", \"data\": {\"offset\": 0}}\r\n";
 
     fn run(self: *SaidMonitor) void {
-        self.serve() catch {
-            self.failed = true;
-        };
+        // a client that stopped reading is a case's own doing
+        self.serve() catch {};
     }
 
     fn serve(self: *SaidMonitor) !void {
@@ -3101,6 +3104,7 @@ const SaidMonitor = struct {
         const w = &writer.interface;
         try w.writeAll(event ++ "{\"QMP\": {\"version\": {\"qemu\": {\"micro\": 0, \"minor\": 1, \"major\": 10}, \"package\": \"\"}, \"capabilities\": [\"oob\"]}}\r\n");
         try w.flush();
+        if (self.closes) return;
         for ([_][]const u8{ "{\"return\": {}, \"id\": \"ID\"}", self.answer }, 0..) |answer, turn| {
             const line = try reader.interface.takeDelimiterInclusive('\n');
             var held: [1024]u8 = undefined;
@@ -3206,6 +3210,14 @@ test "the monitor's answer is the command's own, whatever is said before it; wha
     try testing.expectError(error.NoAnswer, status);
     try testing.expect(began.untilNow(io, .awake).toMilliseconds() < 5 * std.time.ms_per_s);
     try testing.expect(std.mem.startsWith(u8, record, command ++ "NoAnswer: "));
+    monitor.only_events = false;
+    // a machine that ends during a question, wherever in it: an error each time, and the run
+    // goes on
+    monitor.closes = true;
+    for (0..300) |_| {
+        const none, _ = try monitor.asks(arena, "", SaidMonitor.status);
+        try testing.expect(std.meta.isError(none));
+    }
 }
 
 test "a monitor that takes the connection and never answers costs the clock's question its answer time, and leaves no reading" {
