@@ -436,7 +436,7 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
 
 /// A deck's load was heard for as long as counts as a play. A file of another device's is
 /// kept to report to that device; a stick's makes nothing.
-fn counted(self: *Disk, deck: board.Deck, loaded: lane.Loaded) void {
+fn counted(self: *Disk, deck: board.Deck, loaded: arena.Loaded) void {
     const of = self.loader.played(deck, loaded) orelse return;
     var bits: [8]u8 = undefined;
     fillRandom(&bits);
