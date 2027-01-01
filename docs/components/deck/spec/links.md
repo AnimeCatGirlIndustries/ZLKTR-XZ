@@ -201,8 +201,9 @@ The rest of the frame's lights: byte 104 bit 0 is the REC/WAKE light, 1 lit. Byt
 them in 11 scans of 21, about half, and 2 and 3 in every scan; the pads, the USB STOP
 lights and REC do not change with it. The stock host sends its pad and button brightness
 setting, 1 to 4, less one; the driver sends 2. Byte 108 is the controller's own: 1 puts
-every light out and 2 lights every one, whatever else the frame says; the driver sends 0
-and has no field for it. Bytes 49, 104 and 105 are applied when they differ from the value
+every light out and 2 lights every one, whatever else the frame says; the stock host sends
+them in its display test, with the mixer's and the jogs' test patterns 1 and 2; the driver
+sends 0 and has no field for it. Bytes 49, 104 and 105 are applied when they differ from the value
 the controller last applied; the colours are copied from every frame.
 
 What the controller does by itself, which a look at the lights will show:
@@ -232,7 +233,7 @@ SEARCH, TRACK SEARCH or SHIFT in any frame.
 | 0, `0x10` | known, bound to nothing | the mixer's test mode entered, its pattern in byte 1 bits 0–2 | read |
 | 0, `0x08` | known, bound to nothing | the mixer idle, which permits the host to stand by by itself; 0 to 1 after its first reply | read |
 | 0, `0x40`; 1, `0x07` | known, bound to nothing | the frame's byte 0 bit 6 echoed; the test pattern's number | read |
-| 8, `0x3f` | known, bound to nothing | the CH3, the CH4 and the AUX input selectors, two bits each from bit 0, from the panel's controller | read |
+| 8, `0x3f` | known, bound to nothing | the CH3, the CH4 and the AUX input selectors, two bits each from bit 0, from the panel's controller. A channel's: 0 LINE, 1 the computer's (USB), 2 PHONO. AUX's: 0 LINE, 1 OFF, 2 PORTABLE. 3 is not made | read |
 | 9 | known, bound to nothing | the crossfader assign of channels 1 to 4, two bits each from bit 0: 0 through, 1 side A, 2 side B | read |
 | 10, `0x0f` | known, bound to nothing | MIC1 on (bits 0 and 1 read 1) and MIC2 on (bits 2 and 3) | read |
 | 11, `0x01`, `0x80` | known, bound to nothing | the feedback eliminator's switch; the level of a port line of the mixer's, the factory's test | read |
@@ -251,7 +252,7 @@ SEARCH, TRACK SEARCH or SHIFT in any frame.
 | 24 | `on_air` left | channel 1's on-air flag, 1 when the mixer's own rule says the channel is on air: its fader past the curve's threshold, its EQ knobs, the crossfader and more (mixer.md), for the play meter ([controls.md](controls.md#the-play-meter)) | validated, with a fader moved alone |
 | 25 | `on_air` right | channel 2's. It keeps no play from counting until it is validated | seen |
 | 26, 27 | known, bound to nothing | channels 3's and 4's | read |
-| 28–39 | known, bound to nothing | the beat effect: 28 on; 29 its type, the selector's position, 0 to 13; 30 its channel, 0 to 10, `ff` none; 31 quantize (1 or 3 on); 32 the beats' index plus one; 33 tap; 34 out of range; 35 high half the master's level not zero, low half the AUX's; 36–37 the BPM times ten; 38–39 a parameter | read |
+| 28–39 | known, bound to nothing | the beat effect: 28 on; 29 its type, the selector's position, 0 to 13; 30 its channel, 0 to 10, `ff` none; 31 quantize (1 or 3 on); 32 the beats' index plus one; 33 tap; 34 out of range; 35 high half the master's level not zero, low half the AUX's; 36–37 the BPM times ten; 38–39 a parameter. The types, 0 to 13: DELAY, ECHO, PING PONG, SPIRAL, REVERB, TRANS, FILTER, FLANGER, PHASER, PITCH, SLIP ROLL, ROLL, VINYL BRAKE, HELIX (the host's table of their pictures; that the code is the picture's number is inferred). The channels, 0 to 10, inferred from what the host tests for each, as it has no name for them: CH1 to CH4, MIC, crossfader A, crossfader B, MASTER, AUX, and two of the microphones' own | read |
 | 40–41, 44–45, 46–47, 48–49 | known, bound to nothing | versions: the sound processor's, the panel controller's, the touch strip's, the mixer controller's | read |
 | 52–53 | the check | | |
 
@@ -269,11 +270,11 @@ on them itself.
 
 ### Written (96 bytes), at each open
 
-The frame the stock program settles on, as recorded with the unit's settings as they were,
-with the seven validated settings written over it from the deck's (`mixer_frame.of`,
-`Settings`; below, "The mixer's settings") and the buttons' level from the lights' value.
-What else is known of its bytes is named in `mixer_frame.zig`, and its test holds the
-recording to those names. Written by the owner of
+Made from its fields (`mixer_frame.of`): the seven validated settings from the deck's
+(`Settings`; below, "The mixer's settings"), the buttons' level from the lights' value, and
+every other field as the unit had it when the stock program's settled frame was recorded
+(`as_recorded`). With the defaults it is that recorded frame, which its test holds it to.
+Written by the owner of
 the machine's state at the start, and by the controls thread again whenever a setting changes.
 
 | Bytes | Name in the code | Written | Is | Standing |
@@ -286,19 +287,24 @@ the machine's state at the start, and by the controls thread again whenever a se
 | 4, bit 0 | `Settings.eq_curve` | `equalizer` by default | EQUALIZER or ISOLATOR | validated |
 | 4, bit 1 | `Settings.master_eq` | `master_out` by default | MASTER OUT, or MASTER OUT and BOOTH | validated |
 | 4, bit 2 | `Settings.peak_limiter` | on by default | the peak limiter | validated |
-| 4, bit 3 | `settings_at` | 1 | the microphones to the booth output too | read |
-| 4, bit 4 | `settings_at` | 0 | one of two talkover modes, which is which not known | read |
-| 4, bit 5 | `settings_at` | 1 | | read |
+| 4, bit 3 | `as_recorded.mic_to_booth` | 1 | the microphones to the booth output too | read |
+| 4, bit 4 | `as_recorded.talkover_mode` | 0 | the talkover's mode: ADVANCED, and 1 NORMAL, by the menu at rest | read |
+| 4, bit 5 | `as_recorded.headphones_stereo` | 1 | the headphones in stereo; 0 is MONO SPLIT | read |
+| 4, bits 6, 7 | `as_recorded.control_tone` | 0 | CH3's and CH4's control tone: 0 PHONO, 1 LINE. The mixer uses it while the channel's input selector is at the computer | read |
+| 5, bits 0–1 | `as_recorded.midi` | 1 | the mixer's MIDI messages: 0 off, 1 sent, 2 sent with the time parameter | read |
 | 6, bits 0–1, 2–3 | `Settings.channel_fader_curve`, `crossfader_curve` | `curve2` by default | the channel faders' and the crossfader's curve: CURVE 1, 2, 3 as 0, 1, 2 | validated |
 | 6, bits 4–5, 6–7 | `Settings.master_attenuator`, `booth_attenuator` | `db0` by default | the master's and the booth's attenuation, 0, −6, −12 dB as 0, 1, 2: the master's are the mixer's own −6 and −12 dB lines, not its converters | validated |
-| 7, bits 0–1 | `levels_at` | 1 | the talkover's level, −24, −18, −12, −6 dB as 0 to 3 | read |
+| 7, bits 0–1 | `as_recorded.talkover_level` | 1 | the talkover's level, −24, −18, −12, −6 dB as 0 to 3 | read |
+| 7, bits 2–3 | `as_recorded.usb_level` | 0 | the USB output's level, −19, −15, −10, −5 dB as 0 to 3 | read |
 | 7, bits 4–5 | `levels_at` | 2 | the brightness of the mixer section's lights, which the mixer passes to the panel's controller. Two levels: 0 and 1 light them in 11 counts of 21, about half; 2 and 3 in every count. Every light and meter of the mixer section but MIC ON, the microphones' CLIP and input lights | read |
-| 7, bits 6–7 | `levels_at` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
+| 7, bits 6–7 | `as_recorded.fx_quantize` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
 | 8–9 | `counter_at` | zero | the driver's; the mixer reads bytes 10–91 only from a frame whose counter moved | the driver's |
 | 92–95 | | zero | the check, two zeros | the driver's |
 | 2 bits 7, 6 | | 0 | SHIFT held on deck 2 (bit 7), on deck 1 (bit 6): with byte 1's bit for that channel under a computer's control, the mixer locks the channel CUE keys and holds their lights lit | read |
-| 4 bits 6–7, 5 bits 0–1, 7 bits 2–3 | | as recorded | the stock host's utility settings 141, 142, 143 and 140. The mixer stores the first two and reads them nowhere; 143 is a mode three of its tasks read; 140 is a word of the sound processor's. Their names in the utility menu are not read yet | copied |
-| 10–91 | | as recorded | byte 10 bits 0 to 3 the players' link flags; byte 11 which players' records (bits 4 to 7) and beat records (bits 0 to 3) this frame carries; 12–59 four players' records (play state, BPM × 100, the slider's tempo at 2^20 its own speed); 60–91 four beat records. The mixer takes a record only when its bit in byte 11 is set and the counter moved, and uses them for its beat effects' quantize and tempo alone: [The mixer's settings](#the-mixers-settings) | read; sent as recorded |
+| 10, bits 0–3 | `linked_at` | `03` | a link flag for each player, from player 1: players 1 and 2 | read |
+| 11 | `carried_at` | `30` | bits 4 to 7 which players' records this frame carries, bits 0 to 3 which players' beat records are new: players 1's and 2's records, no beat | read |
+| 12–59 | `players_at` | players 1 and 2 with no track, the rest zero | four players' records of 12 bytes, three big-endian words each: the play state, the track's BPM × 100 before the slider (`7fffffff` none; the mixer drops the top bit), the tempo as a ratio, 2^20 the track's own speed. The states by the host's names: 0 no track, 2 track search, 3 playing, 4 looping, 5 paused, 6 standing at the cue, 7 and 8 the cue's and the jog's sampler, 9 scan, 10 stopped, 14 an error, 16 a computer's, 17 the end, 18 the emergency loop. The mixer takes 3, 4 and 7 as running, and 5 too in one of its modes, and tests no other | read |
+| 60–91 | `beats_at` | zero | four beat records of 8 bytes: the BPM × 100, and the time from this beat to the next in milliseconds at the track's own speed (`ffffffff` none; the unit is inferred from the host's sum and the mixer's division by the ratio). The mixer takes a record only when its bit in byte 11 is set and the counter moved, and uses the players' and the beats' records for its beat effects' quantize and tempo alone: [The mixer's settings](#the-mixers-settings) | read |
 
 No field of the frame mutes the mixer's converters.
 
@@ -518,17 +524,19 @@ What the mixer's frame carries, besides its counter and check.
 | 4, bit 1 | master equalizer | 0 MASTER OUT, 1 MASTER OUT and BOOTH | validated |
 | 4, bit 2 | peak limiter | 1 on | validated |
 | 4, bit 3 | microphone to the booth | set at rest | read |
-| 4, bit 4 | talkover mode | an enumeration, labels not known | read |
+| 4, bit 4 | talkover mode | 0 ADVANCED, 1 NORMAL | read |
 | 4, bit 5 | headphones in stereo | set at rest | read |
 | 7, bits 0–1 | talkover level | 0–3 = −24, −18, −12, −6 dB; −18 at rest | read |
 | 7, bits 4–5 | the buttons' brightness less one | 2 at rest | read |
-| 7, bits 6–7 | FX quantize | an enumeration, labels not known | read |
+| 7, bits 2–3 | the USB output's level | 0–3 = −19, −15, −10, −5 dB; −19 at rest | read |
+| 7, bits 6–7 | FX quantize | the host's first mode 2, its second 3; 2 at rest | read |
 | 0, bits 7, 5, 4; 1 | standby, startup, test mode; the test pattern, port state, a computer's controller | as [Written](#written-96-bytes-at-each-open) | read |
 | 2 bits 7, 6 | SHIFT held on deck 2, on deck 1 | 0 | read |
-| 4 bits 6–7, 5 bits 0–1, 7 bits 2–3 | the stock host's utility settings 141, 142, 143 and 140, their names not read | as recorded | copied |
+| 4, bits 6, 7 | CH3's, CH4's control tone | 0 PHONO, 1 LINE; PHONO at rest | read |
+| 5, bits 0–1 | the mixer's MIDI messages | 0 off, 1 sent, 2 sent with the time parameter; sent at rest | read |
 | 11, bits 4–7 and 0–3 | which players' records are valid; a new beat of each | `30` at rest: players 1 and 2 | read |
-| 12–59 | four players' records, 12 bytes each: play state, BPM × 100, the slider's tempo (1,048,576 its own speed), each a big-endian word | a loaded 83 BPM track read `8000206c`, the top bit a flag not known; an empty player's BPM `7fffffff` | read; seen filling at a load |
-| 60–91 | four beat records, 8 bytes each: BPM and a time whose unit is not known; zero but at a new beat | | read |
+| 12–59 | four players' records, 12 bytes each: play state, BPM × 100, the slider's tempo (1,048,576 its own speed), each a big-endian word | a loaded 83 BPM track read `8000206c`, whose top bit the mixer drops; an empty player's BPM `7fffffff` | read; seen filling at a load |
+| 60–91 | four beat records, 8 bytes each: BPM × 100 and the milliseconds to the next beat at the track's own speed; zero but at a new beat | | read; the unit inferred |
 
 Each validated setting moved in its bits within 2 ms of the utility menu's encoder being
 turned, and nothing else moved; the mixer echoes nothing. Byte 33, `0x10` early in a stock start,
@@ -539,7 +547,7 @@ machine, their options in `mixer_frame`'s enums' order); they are kept in `deck.
 and stepped in the menu's MIXER tab ([screen.md](screen.md)), held in the controls' step
 (`State.mixer`), and written in the mixer's frame (`mixer_frame.of`), which the controls
 thread writes again whenever one changes: one write, which the driver then repeats. The rest
-of the frame stays copied. Not seen at the unit under this program.
+of the frame is as the unit had it (`as_recorded`). Not seen at the unit under this program.
 
 Proposed, not built: the players' and the beat records written with what each deck reports
 once BEAT FX or the mixer's sync needs them. Until then they stay as at rest. To settle
@@ -561,9 +569,9 @@ and match the captured idle frame. Verify each field independently on the unit.
 | talkover mode | 4, bit 4 | ADVANCED, NORMAL | ADVANCED | read; which value is which from the menu at rest |
 | headphones | 4, bit 5 | MONO SPLIT, STEREO | STEREO | read |
 | talkover level | 7, bits 0–1 | −24, −18, −12, −6 dB | −18 dB | read |
-| USB output level | 7, bits 2–3 | −19, −15, −10, −5 dB | −19 dB | read as the host's setting 140; paired with the menu's row by its four values, in order, and its value at rest |
-| CH3 control tone, CH4 control tone | 4, bits 6, 7 | PHONO, LINE | PHONO | inferred: the host's settings 141 and 142, two one-bit fields in the menu's order; the mixer's firmware stores them and no reader of them was found |
-| mixer MIDI message | not known | ON, OFF | | not paired: the field left, byte 5 bits 0–1 (the host's setting 143, 1 at rest), takes three values against the menu's two |
+| USB output level | 7, bits 2–3 | −19, −15, −10, −5 dB | −19 dB | read: the host's setting of that name |
+| CH3 control tone, CH4 control tone | 4, bits 6, 7 | PHONO, LINE | PHONO | read: the host's settings of those names; the mixer uses them while the channel's selector is at the computer |
+| mixer MIDI message | 5, bits 0–1 | OFF, SEND, SEND WITH TIME PARAM | SEND | read: the host's setting of that name and its three options |
 
 Also in the frame and not in the menu's MIXER group: the pads' and buttons' brightness (byte
 7 bits 4–5, 1 to 4 sent less one; the menu's GENERAL group) and FX quantize (byte 7 bits
@@ -657,16 +665,15 @@ What the analysis leaves, and why:
 | Byte 108's two modes, and the level of byte 105 | read in the controller's code; the driver has no field for either | a field of the driver's, when one is wanted (the kernel's link spec has the level proposed) |
 | The REC light's first 1 not applied | read in the controller's code; the driver's frames carry a 0 first, so it does not show | nothing under this driver |
 | Which stop of VINYL SPEED ADJUST reads 0 | the controller does not invert it and the drawing puts ground at the left; which side of the drawing is the knob's is not said | one turn with the probe |
-| The names behind the BEAT FX selector's fourteen positions and the channel selector's eleven; which contact of an input selector is PC, LINE or PHONO | the firmware's tables give codes; the switches' drawings were not traced | more reading |
-| The utility settings 140 to 143 by name | the mixer stores them; the stock host's utility table is not read yet | more reading |
-| A player record's play state values and a beat record's time | the mixer's quantize task is not read yet | more reading, when the beat effects are to follow the decks |
+| The BEAT FX channel selector's eleven names | the host has no name for a code; each is inferred from what the host tests for it, and the last two are the microphones' own without saying which is which | the selector turned with the probe |
+| Whether the stock host's player records carry the unit's own decks | the one writer found of the host's table is a received status packet's; who sends the unit's own decks' was not found. The beats of its own decks do arrive | more reading, when the beat effects are to follow the decks |
 | Every time in real time | each is the firmware's count of its own ticks | a measurement, where one matters |
 
 ## Tests
 
 | Test | Shows |
 |---|---|
-| `record.zig`, `control_map.zig`, `mixer_frame.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every control at its byte and bit, held to a table written out apart from the map, told alone when it moves, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame as recorded, held to its names, its counter and check left zero for the driver; the touch decoder and the line |
+| `record.zig`, `control_map.zig`, `mixer_frame.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every control at its byte and bit, held to a table written out apart from the map, told alone when it moves, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame made from its fields and the defaults' held to the recording, its counter and check left zero for the driver; the touch decoder and the line |
 | `src/deck/lights/root.zig`, `deck_block.zig`, `Backlight.zig` (pure) | a deck walked through its states with its jog's byte 6 written out at each: each pattern of the rule, a cue marked beside a loop, a load on a deck that holds a track, and each blink counted from when its state began; each jog its own deck's lights; dark, whatever the deck does, with the levels sent as they are; the levels the configuration's; the erp frame's deck block: the twelve colour lights at their bytes, a light's four bytes, the eight key lights' bits, the USB STOP light, the dark block; the backlight's default share |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the outputs call, one reader, a write-only open beside a reader, the mixer's first frame taken and answered, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
@@ -697,7 +704,5 @@ What the analysis leaves, and why:
 - The mixer's standby, startup and test bits, and the reply's standby prepared, are read from
   the stock host's code and not tried on the unit. The program never asks standby; when it
   does, only before a power-down.
-- The mixer's frame is still the recorded one with its settings written over it. By the
-  analysis every byte of it has its reader in the mixer named, four utility settings but
-  for their names in the menu, so it is to be made from its fields, the players' and beat
-  records left out until the beat effects follow the decks.
+- The mixer's players' and beat records are not written from the decks: players 1 and 2
+  are sent with no track, which the beat effects' quantize and tempo follow.

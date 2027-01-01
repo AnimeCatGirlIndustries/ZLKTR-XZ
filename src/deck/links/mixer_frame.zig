@@ -1,13 +1,13 @@
 //! The frame written to the mixer, 96 bytes (docs/components/deck/spec/links.md, "The
-//! mixer"): the frame the stock program settles on after its start, as recorded on the unit,
-//! the same in two traced starts with the unit's settings as they were, with the mixer's
-//! seven validated settings written over it from the deck's settings (`Settings`). What else
-//! is known of its bytes is named below; every other byte is copied, sent as the stock
-//! program sends it until it is understood or built.
+//! mixer"), made from its fields. Based on the firmware analysis every field is named: the
+//! mixer's own code says what it does with each and the stock host's builder of the frame
+//! names each. The seven settings of `Settings` are the deck's to set and were each seen to
+//! move alone on the unit under the stock software's utility menu; the other settings are
+//! sent as the unit had them (`as_recorded`), and no player's or beat record is sent. With
+//! the defaults the frame is the one the stock program settles on after its start, as
+//! recorded on the unit in two traced starts, which a test holds it to.
 //!
-//! The stock host and mixer define the fields in the kernel's mculink spec. Seven settings were
-//! each seen to move alone on the unit under the stock software's utility menu. What the
-//! mixer does with the start, standby and test bits has not been tried on the unit.
+//! What the mixer does with the start, standby and test bits has not been tried on the unit.
 //!
 //! The counter (8 and 9) and the check are the link driver's: it stamps both on every
 //! transfer, so they are left zero here (links.md, "The driver, as the program meets it").
@@ -15,7 +15,6 @@
 //! the mixer reads bytes 10 to 91 only from a frame whose counter has moved.
 const std = @import("std");
 const board = @import("board");
-const hex = @import("hex.zig").hex;
 
 const links = board.links;
 
@@ -69,63 +68,115 @@ pub const startup: u8 = 0x20;
 pub const test_mode: u8 = 0x10;
 
 /// Byte 1: bits 0 to 2 the test pattern, 3 and 4 the host's port state, 6 and 7 a
-/// computer's controller on channel 1 and on channel 2. As recorded: none of them.
+/// computer's controller on channel 1 and on channel 2. None of them is sent.
 pub const host_at = 1;
 
-/// Byte 4, the utility settings, a bit each unless said: 0 the equalizer's curve, 1 the
-/// master equalizer on the booth too, 2 the peak limiter (these three `Settings`), 3 the
-/// microphones to the booth, 4 the talkover's mode (two; which is which is not known), 5
-/// the headphones in stereo. Bits 6 and 7 not known.
+/// Byte 2: bit 6 SHIFT held on deck 1, bit 7 on deck 2, which with byte 1's bit for the
+/// channel locks the channel CUE keys under a computer's control. Not sent.
+pub const shift_at = 2;
+
+/// Byte 4, the utility settings, a bit each: 0 the equalizer's curve, 1 the master
+/// equalizer on the booth too, 2 the peak limiter (these three `Settings`), 3 the
+/// microphones to the booth, 4 the talkover's mode, 5 the headphones in stereo, 6 and 7
+/// CH3's and CH4's control tone.
 pub const settings_at = 4;
+/// Byte 5, bits 0 and 1: the mixer's MIDI messages.
+pub const midi_at = 5;
 /// Byte 6, two bits each: the channel faders' curve, the crossfader's, the master's and the
 /// booth's attenuation (all four `Settings`).
 pub const curves_at = 6;
-/// Byte 7: bits 0 and 1 the talkover's level (−24, −18, −12, −6 dB), 4 and 5 the buttons'
-/// brightness less one (`of`'s `buttons`), 6 and 7 the FX quantize mode as sent (the host's
-/// first mode 2, its second 3). Bits 2 and 3 not known.
+/// Byte 7, two bits each: the talkover's level, the USB output's level, the buttons'
+/// brightness less one (`of`'s `buttons`), the FX quantize mode.
 pub const levels_at = 7;
 
 /// Bytes 8 and 9, the counter: the driver's.
 pub const counter_at = 8;
 
-/// copied: as recorded, its counter and check zeroed for the driver. What else it holds:
-///   2 bit 6 SHIFT held on deck 1, bit 7 on deck 2; 5 bits 0, 1 a utility setting of the
-///               stock host's whose name is not read
-///   10, 11      the link's and the beats' flags (11 = 0x30: players 1 and 2 valid)
-///   12 to 59    four players: play state, BPM times 100, slider tempo (2^20 its own speed),
-///               each a big-endian word; an empty player's BPM 0x7fffffff
-///   60 to 91    the four channels' beats
-const recorded: [frame_len]u8 = made: {
-    var f = hex("200000002c0105a1002d0330000000007fffffff00000000000000007fffffff" ++
-        "0000000000000000000000000000000000000000000000000000000000000000" ++
-        "00000000000000000000000000000000000000000000000000000000b8a50000");
-    @memset(f[counter_at..][0..2], 0);
-    @memset(f[frame_len - links.tail_len ..], 0);
-    break :made f;
+/// Byte 10, bits 0 to 3: a link flag for each player, from player 1.
+pub const linked_at = 10;
+/// Byte 11: bits 4 to 7 which players' records this frame carries, from player 1; bits 0 to
+/// 3 which players' beat records are new.
+pub const carried_at = 11;
+/// Four players' records of 12 bytes from byte 12, each three big-endian words: the play
+/// state, the track's BPM times 100 before the slider, and the tempo as a ratio, 2^20 the
+/// track's own speed. The mixer uses them for its beat effects' quantize and tempo alone.
+pub const players_at = 12;
+pub const player_len = 12;
+/// Four beat records of 8 bytes from byte 60: the BPM times 100 and the milliseconds to the
+/// next beat. None is sent.
+pub const beats_at = 60;
+
+/// The settings nobody sets under this program yet, as the unit had them when the stock
+/// program's frame was recorded, and the players as the stock program says them with no
+/// track loaded.
+const as_recorded = struct {
+    /// Byte 4 bit 3: the microphones to the booth output too.
+    const mic_to_booth: u8 = 1;
+    /// Byte 4 bit 4: the talkover's mode, 0 ADVANCED and 1 NORMAL, by the menu at rest.
+    const talkover_mode: u8 = 0;
+    /// Byte 4 bit 5: the headphones in stereo; 0 is MONO SPLIT.
+    const headphones_stereo: u8 = 1;
+    /// Byte 4 bits 6 and 7: CH3's and CH4's control tone, 0 PHONO and 1 LINE, which the
+    /// mixer uses while the channel's input selector is at the computer.
+    const control_tone: [2]u8 = .{ 0, 0 };
+    /// The mixer's MIDI messages: 0 off, 1 sent, 2 sent with the time parameter.
+    const midi: u8 = 1;
+    /// The talkover's level: −24, −18, −12, −6 dB as 0 to 3.
+    const talkover_level: u8 = 1;
+    /// The USB output's level: −19, −15, −10, −5 dB as 0 to 3.
+    const usb_level: u8 = 0;
+    /// The FX quantize mode: the host's first mode is 2, its second 3.
+    const fx_quantize: u8 = 2;
+    /// Players 1 and 2 linked, and their records carried.
+    const linked: u8 = 0x03;
+    const carried: u8 = 0x30;
+    /// A player with no track: the play state 0, no BPM, and the ratio as the stock program
+    /// settles it, 0.
+    const player = [player_len]u8{ 0, 0, 0, 0, 0x7f, 0xff, 0xff, 0xff, 0, 0, 0, 0 };
 };
 
 /// The frame with `settings` and the buttons' brightness less one, `buttons` (the lights'
-/// value's to say), written over the recorded one's bits for them.
+/// value's to say); every other field as `as_recorded`.
 pub fn of(settings: Settings, buttons: u2) [frame_len]u8 {
-    var f = recorded;
-    // byte 7: bits 4 and 5 the buttons' level, the rest as recorded
-    f[levels_at] = (f[levels_at] & ~@as(u8, 0x30)) | @as(u8, buttons) << 4;
-    // byte 4: bits 0 to 2 the settings', the rest as recorded
-    f[settings_at] = (f[settings_at] & ~@as(u8, 0x07)) |
-        @as(u8, @backingInt(settings.eq_curve)) |
+    var f: [frame_len]u8 = @splat(0);
+    f[flags_at] = startup;
+    f[settings_at] = @as(u8, @backingInt(settings.eq_curve)) |
         @as(u8, @backingInt(settings.master_eq)) << 1 |
-        @as(u8, @intFromBool(settings.peak_limiter)) << 2;
-    // byte 6: all four's
+        @as(u8, @intFromBool(settings.peak_limiter)) << 2 |
+        as_recorded.mic_to_booth << 3 |
+        as_recorded.talkover_mode << 4 |
+        as_recorded.headphones_stereo << 5 |
+        as_recorded.control_tone[0] << 6 |
+        as_recorded.control_tone[1] << 7;
+    f[midi_at] = as_recorded.midi;
     f[curves_at] = @as(u8, @backingInt(settings.channel_fader_curve)) |
         @as(u8, @backingInt(settings.crossfader_curve)) << 2 |
         @as(u8, @backingInt(settings.master_attenuator)) << 4 |
         @as(u8, @backingInt(settings.booth_attenuator)) << 6;
+    f[levels_at] = as_recorded.talkover_level |
+        as_recorded.usb_level << 2 |
+        @as(u8, buttons) << 4 |
+        as_recorded.fx_quantize << 6;
+    f[linked_at] = as_recorded.linked;
+    f[carried_at] = as_recorded.carried;
+    for (0..2) |n| f[players_at + n * player_len ..][0..player_len].* = as_recorded.player;
     return f;
 }
 
 const testing = std.testing;
 /// The buttons' level the program sends, which is the recorded frame's.
 const recorded_buttons: u2 = @import("config").lights.levels.mixer_buttons_less_one;
+
+/// The frame the stock program settles on after its start, as recorded on the unit, with
+/// its counter (8, 9) and its check (92, 93) zeroed for the driver.
+const recorded: [frame_len]u8 = made: {
+    var f = @import("hex.zig").hex("200000002c0105a1002d0330000000007fffffff00000000000000007fffffff" ++
+        "0000000000000000000000000000000000000000000000000000000000000000" ++
+        "00000000000000000000000000000000000000000000000000000000b8a50000");
+    @memset(f[counter_at..][0..2], 0);
+    @memset(f[frame_len - links.tail_len ..], 0);
+    break :made f;
+};
 
 test "the defaults make the frame as recorded: its flags the startup alone; no computer's controller; the settings and levels as the unit had them; its counter and check left zero" {
     const f = of(.{}, recorded_buttons);
@@ -138,8 +189,19 @@ test "the defaults make the frame as recorded: its flags the startup alone; no c
     try testing.expectEqual(@as(u8, 0x2c), f[settings_at] & 0x3f);
     // both curves CURVE 2, no attenuation
     try testing.expectEqual(@as(u8, 0x05), f[curves_at]);
-    // talkover −18 dB, brightness 2, FX quantize 2
-    try testing.expectEqual(@as(u8, 0xa1), f[levels_at] & 0xf3);
+    // CH3's and CH4's control tone PHONO; the MIDI messages sent
+    try testing.expectEqual(@as(u8, 0), f[settings_at] & 0xc0);
+    try testing.expectEqual(@as(u8, 0x01), f[midi_at]);
+    // talkover −18 dB, the USB output −19 dB, brightness 2, FX quantize 2
+    try testing.expectEqual(@as(u8, 0xa1), f[levels_at]);
+    // SHIFT on neither deck; players 1 and 2 linked and carried, each with no track, and
+    // nothing of players 3 and 4 or of any beat
+    try testing.expectEqual(@as(u8, 0), f[shift_at]);
+    try testing.expectEqualSlices(u8, &.{ 0x03, 0x30 }, f[linked_at..][0..2]);
+    for (0..2) |n| try testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0, 0x7f, 0xff, 0xff, 0xff, 0, 0, 0, 0 }, f[players_at + n * player_len ..][0..player_len]);
+    try testing.expectEqual(beats_at, players_at + 4 * player_len);
+    for (f[players_at + 2 * player_len .. beats_at]) |byte| try testing.expectEqual(@as(u8, 0), byte);
+    for (f[beats_at..]) |byte| try testing.expectEqual(@as(u8, 0), byte);
     try testing.expectEqualSlices(u8, &.{ 0, 0 }, f[counter_at..][0..2]);
     try testing.expectEqualSlices(u8, &@as([links.tail_len]u8, @splat(0)), f[frame_len - links.tail_len ..]);
 }
