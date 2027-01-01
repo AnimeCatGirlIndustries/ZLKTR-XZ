@@ -217,7 +217,6 @@ library plan; this plan takes deck, jog, control, audio and tempo.
 |---|---|
 | `layout.for_tests`, and `pub` on `catchup.reaches`, `Resampler.begins`, `deck_phase.stop_blocks` | No caller outside tests |
 | Five deck tests here that repeat Core's model tests, with their duplicated hand helpers | Same behavior asserted twice |
-| Three block tests here that repeat Core's resampler tests | Same behavior asserted twice |
 | The spec statements listed below | They contradict the code |
 
 A size or field order that is a wire, ioctl or file layout is a contract
