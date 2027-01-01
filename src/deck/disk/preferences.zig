@@ -954,9 +954,9 @@ test "a wrong line costs only itself: it is said, the rest is applied, and nothi
     try testing.expectEqual(@as(u16, 700), read.preferences.deck[0].brake_ms);
     try testing.expect(read.preferences.deck[1].locked);
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
-    // a change, and another after its save: each is made in the file as it was read
+    // three changes, the first not saved and the others saved: each is made in the file as it was read
     var held = read.preferences;
-    for ([_]struct { u16, []const u8 }{ .{ 200, "jog.display = info\n" }, .{ 300, "" } }, 2..) |change, generation| {
+    for ([_]struct { u16, []const u8 }{ .{ 200, "jog.display = info\n" }, .{ 300, "" }, .{ 400, "" } }, 2..) |change, generation| {
         const at = 60 * sec * @as(u64, generation);
         held.deck[1].start_ms = change[0];
         held.jog_display = if (change[1].len > 0) .info else .simple;
@@ -965,13 +965,13 @@ test "a wrong line costs only itself: it is said, the rest is applied, and nothi
         var text: [256]u8 = undefined;
         const want = try std.fmt.bufPrint(&text, "# the DJ's\nvinyl.brake_ms = 700 # slow\n# vinyl.start_ms = fast\nvinyl.locked = on\ndeck2.vinyl.start_ms = {d}\n{s}", change);
         try testing.expectEqualStrings(want, k.job.?.work.writing.machine.bytes);
-        // the first save fails: the text is kept for the next
+        // the text is kept for the next, whatever became of this save
         const went = try through(&k, write, at + 5 * sec, usb_1_only, if (generation == 2) &full else &noFile);
         try testing.expect(if (generation == 2) went == .failed else went == .kept);
     }
     // the drive gone, its text is no other drive's
     try noneHaveFiles(&k, 300 * sec, usb_2_only);
-    try testing.expectEqualStrings("vinyl.brake_ms = 700\ndeck2.vinyl.start_ms = 300\nvinyl.locked = on\n", k.job.?.work.writing.machine.bytes);
+    try testing.expectEqualStrings("vinyl.brake_ms = 700\ndeck2.vinyl.start_ms = 400\nvinyl.locked = on\n", k.job.?.work.writing.machine.bytes);
 }
 
 test "more wrong lines than are named are counted" {

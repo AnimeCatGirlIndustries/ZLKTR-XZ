@@ -690,7 +690,7 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
 
 /// What becomes of a drive's settings that were not applied, as its log line says it.
 fn overwritten(self: *const Disk, socket: Socket) []const u8 {
-    return if (self.keeper.read_only[@backingInt(socket)]) "" else ", and written over at the next change";
+    return if (self.keeper.read_only[@backingInt(socket)]) "" else ", and written over if the next change goes to that drive";
 }
 
 /// Whether anything is owed that no completion will bring.
