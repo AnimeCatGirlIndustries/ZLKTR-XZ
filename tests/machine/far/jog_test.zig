@@ -406,6 +406,101 @@ test "let go on a stopped deck, at several speeds either way and however its rep
     try testing.expect(!failed);
 }
 
+/// A platter that turns, a reply of it each time the case looks at the deck: however slowly
+/// the machine runs, it has not stopped while the case waits.
+const Turning = struct {
+    running: *Running,
+    platter: *jog_far.Platter,
+
+    /// The deck's blocks it may take to be at a speed it goes to at once: half a second of
+    /// them, for the replies on their way.
+    const blocks = 170;
+
+    /// 14 counts in 2 ms, about twice the record's speed.
+    fn on(self: Turning) void {
+        far.sleepMs(2);
+        self.platter.turn(14, jog_far.rate(14, 2));
+        self.platter.send(.jog_l);
+        self.running.look();
+    }
+
+    /// Turned until the deck says `is`.
+    fn until(self: Turning, comptime is: fn (*const Running) bool, what: []const u8) !void {
+        const limit = os.sys.monotonicNs() + patience_ns;
+        while (!is(self.running)) {
+            if (os.sys.monotonicNs() > limit) {
+                std.debug.print("the platter turning, the deck never said {s}: its report {any}\n", .{ what, self.running.report });
+                return error.TestUnexpectedResult;
+            }
+            self.on();
+        }
+    }
+
+    /// Whether the deck says `is` within `blocks` of its blocks, the platter turned throughout.
+    fn soon(self: Turning, comptime is: fn (*const Running) bool) !bool {
+        const from = self.running.report.written;
+        const limit = os.sys.monotonicNs() + patience_ns;
+        while (self.running.report.written - from < blocks * deck.config.audio.block_frames) {
+            if (is(self.running)) return true;
+            if (os.sys.monotonicNs() > limit) return error.TestUnexpectedResult;
+            self.on();
+        }
+        return is(self.running);
+    }
+
+    /// PLAY pressed and let go of, its press taken in when the deck says `is`.
+    fn press(self: Turning, comptime is: fn (*const Running) bool, what: []const u8) !void {
+        self.platter.play = true;
+        try self.until(is, what);
+        self.platter.play = false;
+        self.on();
+    }
+};
+
+fn letGo(r: *const Running) bool {
+    return !r.report.touch and r.platter != .free;
+}
+
+fn atTempo(r: *const Running) bool {
+    return r.report.step == deck.core.sinc.position.unit;
+}
+
+fn silent(r: *const Running) bool {
+    return r.report.step == 0;
+}
+
+// The expected contract, not yet the deck's: today the deck follows the platter until it is
+// still, and neither press is heard before that.
+test "PLAY and a pause pressed while a platter let go still turns are heard at once, with no start or brake time set: the deck is at its tempo, then silent, the platter turning on" {
+    var running: Running = .{};
+    try running.begin(0, 4000);
+    defer running.stop();
+    // a long lift, so the second let-go is still returning to the tempo at the pause
+    std.debug.assert(running.shared.commands.push(&.at(os.sys.monotonicNs(), .{ .lift_ms = 2000 })));
+    var platter: jog_far.Platter = .{ .count = 4000 };
+    const turning: Turning = .{ .running = &running, .platter = &platter };
+
+    // a stopped deck, spun and let go, then PLAY
+    platter.touched = true;
+    try turning.until(held, "the platter held");
+    platter.touched = false;
+    try turning.until(letGo, "the hand let go on a stopped deck");
+    try turning.press(playing, "PLAY pressed");
+    const started = try turning.soon(atTempo);
+    if (!started) std.debug.print("PLAY not heard while the platter turned: the platter {t}, the deck's step {d}\n", .{ running.platter, running.report.step });
+
+    // the same deck playing, spun and let go, then a pause
+    platter.touched = true;
+    try turning.until(held, "the platter held again");
+    platter.touched = false;
+    try turning.until(letGo, "the hand let go on a playing deck");
+    try turning.press(stopped, "PLAY pressed again");
+    const paused = try turning.soon(silent);
+    if (!paused) std.debug.print("the pause not heard while the platter turned: the platter {t}, the deck's step {d}\n", .{ running.platter, running.report.step });
+
+    try testing.expect(started and paused);
+}
+
 test "a platter under the hand stopped dead from 5.6 times the record's speed: the deck at step 0 on its place, and it stays there, no crawl back" {
     var running: Running = .{};
     try running.begin(0, 4000);
