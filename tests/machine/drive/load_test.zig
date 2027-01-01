@@ -543,7 +543,7 @@ const stick_limit = 400_000;
 /// The first page not whole in the loader's reads before the one that holds page 70's start.
 const failing_from = (pageAt(70) / deck.config.load.read_bytes * deck.config.load.read_bytes - pageAt(0)) / (4096 * 4);
 
-test "a page's read that fails is asked again, and the load goes on; reads that fail every time a page is asked leave the track gone, what is resident still reading" {
+test "a page's read that fails is asked again, and the load goes on; reads that fail every time a page is asked leave the track gone, what is resident still reading, or its load refused and the lane holding none when it was not yet ready" {
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
@@ -600,7 +600,19 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
     far.stickPull(.usb_2);
     _ = try bench.awaitState(shared, .usb_2, .absent);
     far.stickPlug(.usb_2);
-    _ = try bench.awaitState(shared, .usb_2, .present);
+    const again = (try bench.awaitState(shared, .usb_2, .present)).present;
+
+    // a page of the second read failing every time: the header was had in the first, and the
+    // pages a load is ready at are not all there
+    const early = 18;
+    comptime std.debug.assert(pageAt(early) > deck.config.load.read_bytes and early < deck.config.load.ready_pages);
+    far.stickFail(.usb_2, try sectorOf(again.slice(), path, pageAt(early)), 64);
+    try far.caughtUp();
+    try bench.loadNamed(shared, .right, 13, .{ .drive = .usb_2 }, "a long tone.wav");
+    const refused = try awaitLane(shared, right, .refused, 13);
+    try testing.expectEqual(deck.core.Refusal.read_failed, refused.asked.refused.why);
+    try testing.expectEqual(lane.Held.none, refused.held);
+
     try bench.takeFile(path);
     far.stickPull(.usb_2);
     _ = try bench.awaitState(shared, .usb_2, .absent);

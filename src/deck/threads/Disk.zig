@@ -496,7 +496,7 @@ fn browse(self: *Disk, all: *Files) !void {
 
 /// Each eject asked: the drive let go once the settings' read or write it holds, or one
 /// owed it, is done. A load reading it is let go as at a pull: a track whole in the arena
-/// plays on, one still loading is gone.
+/// plays on, one still being made is gone once it was ready, and its load refused before.
 fn eject(self: *Disk, all: *Files) !void {
     var present: [sockets]bool = undefined;
     for (std.enums.values(Socket)) |socket| present[@backingInt(socket)] = self.drives[@backingInt(socket)].state == .present;

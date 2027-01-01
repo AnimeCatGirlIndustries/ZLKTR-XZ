@@ -147,7 +147,7 @@ cannot start or ends by itself the program ends with status 7. It is the arena's
 | A drive says `mount`, `unmount` | asks the helper and feeds its answer back |
 | A drive says `attach`, `detach` | attaches its root to `Files`; or tells the loader the drive left, then detaches it |
 | It is woken | pops every request: `browse` to the navigator, `load` with its choice resolved by the navigator, `eject` of a present drive marked owed, and the settings' keeper hurried (`Keeper.hurry`: what is owed that drive written now, with no wait and no load waited for) |
-| An eject is owed | once the keeper holds nothing of that drive (`Keeper.holds`: its read or write in hand, or a write owed going to it; not a cut save, which its next mount finishes), the drive is told `eject`: let go as at a pull, its files closed, unmounted, and `ejected`. A load reading it is let go as at a pull: a track whole in the arena plays on, one still loading is gone |
+| An eject is owed | once the keeper holds nothing of that drive (`Keeper.holds`: its read or write in hand, or a write owed going to it; not a cut save, which its next mount finishes), the drive is told `eject`: let go as at a pull, its files closed, unmounted, and `ejected`. A load reading it is let go as at a pull: a track whole in the arena plays on, one still being made is `gone` once it was ready and its load `refused` before |
 | It is asked to stop | gives the peer up at once; writes owed settings, for at most `config.preferences.at_stop_within_ms` (3,000); then tells each drive `stop`; ends when every drive is at rest or `config.disk.stop_within_ms` (4,000) has passed; stops the helper |
 
 `Disk.Shared`, placed once by the program. Every `rt.Published` is written by the disk
@@ -221,8 +221,9 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`, `overlook`).
 
 `lane.Said` is all another thread hears of a load: two parts, `held` (the track the lane
 holds, which a deck may play) and `asked` (the load asked that it does not hold as ready).
-A load asked keeps the track held until the new file is known to load; a load refused leaves
-it as it was. The thread loads nothing unasked, and only a deck's stem 0.
+A load asked keeps the track held until the new file is known to load (committed); a load
+refused before that leaves it as it was, and one that fails after it, before it is ready,
+leaves the lane holding none. The thread loads nothing unasked, and only a deck's stem 0.
 
 | `held` | Is | Carries |
 |---|---|---|
@@ -234,7 +235,7 @@ it as it was. The thread loads nothing unasked, and only a deck's stem 0.
 |---|---|---|
 | `none` | none since the last was held, or let go | |
 | `loading` | under way: waiting for a place, opened, its header read, its first pages made | the request's number and the file's last name |
-| `refused` | not made; what is held is as it was | the request's number and why, a zlktr-core `Refusal` |
+| `refused` | not made; what was held stays, unless the file had been committed: then `held` is `none` | the request's number and why, a zlktr-core `Refusal` |
 
 ## How LOAD chooses a file
 
@@ -281,11 +282,11 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 
 | When | The lane |
 |---|---|
-| A read fails | its bytes are asked again. After `config.load.read_tries` (3) of the same bytes, with all before them there: before commit `refused` `read_failed`; after it, what arrived is made into pages and the lane is `gone` at the first page whose bytes are missing |
+| A read fails | its bytes are asked again. After `config.load.read_tries` (3) of the same bytes, with all before them there: before commit `refused` `read_failed`; after it, what arrived is made into pages and at the first page whose bytes are missing the lane is `gone`, or, its track not yet ready, `refused` `read_failed` and holds none |
 | Its drive or the peer leaves before commit | `refused` `no_stick`; the track held stays |
-| It leaves after commit, the track not whole | nothing more is read; as a read failed to the end |
+| It leaves after commit, the track not whole | nothing more is read; as a read failed to the end, a track not yet ready refused `no_stick` |
 | It leaves once the track is whole | `gone` |
-| A FLAC frame does not decode, or is not where the last ended; the window is full of bytes that make no page | `gone` |
+| A FLAC frame does not decode, or is not where the last ended; the window is full of bytes that make no page | `gone`; its track not yet ready, `refused` `incomplete` and holds none |
 | Every page made, its picture not yet found | the load reads on, the window kept from the audio's end (a WAV's or an AIFF's tag lies after the audio), until the picture is found or no more of the file will come; the window full of what follows the audio ends it without the picture |
 | Another load is asked | the load asked before is let go; the track held stays until the new one is committed, and one that is ready goes on being made meanwhile: a file refused takes nothing from it. One committed and not yet ready is let go at once |
 | A row of a page the browser no longer shows is chosen | `refused` `unknown_item`, the track held staying |
@@ -326,7 +327,7 @@ file, a plain 44,100 Hz 24-bit WAV among them, takes the way above.
 | Stage | Differs in |
 |---|---|
 | Commit | before the header's parser, `form.markOf` on the first 84 bytes, which are waited for (`Loader.formOf`). A mark of a layout not known is refused `unsupported_encoding`; one that can be of no file, `incomplete`. So is a file whose length is not the mark's `fileBytes`, or whose header gives any other audio than the mark's (`Loader.audioOf`: its place, bytes, frames, rate, depth and order; a second `fmt ` chunk can): cut short, still being written, or not what it says. Then the parser and every check after it, as for any file; the track held stays through them all |
-| A page's bytes | `data`'s, at the audio's offset and the page's number times a page's bytes (`Loader.storedPage`), copied into the arena's page in one step once they have all arrived; the track's last page is silence after its last frame. When no more will come and the page is not whole, the lane is `gone` there: what arrived of it is not made. The arena's answers, the overview, the rows, the budget between pages and the pages past a streamed lane's share are as for any page |
+| A page's bytes | `data`'s, at the audio's offset and the page's number times a page's bytes (`Loader.storedPage`), copied into the arena's page in one step once they have all arrived; the track's last page is silence after its last frame. When no more will come and the page is not whole, the lane is `gone` there, or its load refused before it was ready: what arrived of it is not made. The arena's answers, the overview, the rows, the budget between pages and the pages past a streamed lane's share are as for any page |
 | The window | the bytes still to be used begin at the next page's own |
 | A refill | read from its first page's own bytes; no resume point is noted or used |
 | Its marks | read at its source's rate and frames, which the mark gives, and then made the arena's: its tags are the source's, so each point is at the frame the source itself gives |
@@ -606,11 +607,11 @@ machine tests, one binary each; `-Dtest-area=deck` the system tests at 32 bits.
 | A name kept for the screen, cut at a character's end | zlktr-core's `src/text.zig` |
 | Which load goes first, and where a load stands | `disk/order.zig` |
 | Several reads in flight: their results in every order, what has arrived never past a gap and the end said only once reached; tries a place, one that is gone no try, and a place out of them no end to asking for those before it; a file that ends short; no more asked than there is room for | `disk/Reads.zig` |
-| From a desktop: a file's four reads answered last first, and a folder listed meanwhile; a second deck's file then asked for first, the first's at most four more times until it is ready; a load let go of with its four replies already sent, none of them taken for the next load's; the desktop gone with four in flight before a header is whole, `no_stick`, the track held staying | `tests/machine/drive/peer_reads_test.zig` |
+| From a desktop: a file's four reads answered last first, and a folder listed meanwhile; a second deck's file then asked for first, the first's at most four more times until it is ready; a load let go of with its four replies already sent, none of them taken for the next load's; the desktop gone with four in flight before a header is whole, `no_stick`, the track held staying; gone with four in flight after the header, the track not yet ready, `no_stick` and the lane holding none | `tests/machine/drive/peer_reads_test.zig` |
 | Two decks' loads side by side from one stick, one file compressed and the navigator used meanwhile; files asked one on another; a refusal beside a track still being made; the stick pulled with one load committed and one asked | `tests/machine/drive/load_test.zig` |
 | The program itself, by its keys: two decks' loads at once from one stick, the second ready before the first is whole, each heard at its pitch while both still load with no block starved, and a third file loaded into one while the other plays on | `tests/machine/drive/program_test.zig` |
-| The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
-| A desktop's file in the page form, made by zlktr-core's own writer from an MP3, a FLAC, an AIFF and a 48,000 Hz WAV: every frame its `data`'s and what the deck makes of the source itself, silence after the last, the overviews equal; each way a mark is not true of its file refused by why, the track held staying; one whose bytes end inside a page, that page not made and the lane `gone`; the marks of a 22,050 Hz source at the source's frames | `tests/machine/drive/form_test.zig` |
+| The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads (one asked again; the same one failing every time after the track is ready, and before), a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
+| A desktop's file in the page form, made by zlktr-core's own writer from an MP3, a FLAC, an AIFF and a 48,000 Hz WAV: every frame its `data`'s and what the deck makes of the source itself, silence after the last, the overviews equal; each way a mark is not true of its file refused by why, the track held staying; one whose bytes end inside a page, that page not made and the lane `gone`, or the load refused `incomplete` and the lane holding none when that is before it is ready; the marks of a 22,050 Hz source at the source's frames | `tests/machine/drive/form_test.zig` |
 | One longer than the share, from a desktop: its first pass, a refill from the file's middle that reads no more than its pages and what the window holds, and the file grown since, the lane `gone` | `tests/machine/drive/stream_desktop_test.zig` |
 | A track loaded and heard through a deck's thread; a track with marks in its tag loaded under one, its hot cue's pad heard, a point set and cleared, a loop of four beats, that loop kept and deleted | `tests/machine/drive/play_test.zig` |
 | A track longer than the share streamed: the first pass keeps the share and makes the whole overview; the playhead moved near the end and back, the window refilled from the resume points, the pages outside it given up; the cue marked at page 700 and its pages kept with the playhead near the end; a hot cue and a stored loop said past the window, each one's fifteen seconds made and kept, a cleared one's given up, another load's none of the track's, resident at CUE; each page its own; its file then replaced by another, and the lane `gone` at the next refill, with nothing of the other made and what is held still the track's | `tests/machine/drive/stream_test.zig` |

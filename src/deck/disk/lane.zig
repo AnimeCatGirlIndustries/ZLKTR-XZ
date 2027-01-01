@@ -56,7 +56,9 @@ pub const Track = struct {
 
 /// What a lane says: the track it holds, which a deck may play, and the load asked of it
 /// that it does not hold yet. A load asked keeps the track held until the new file is known
-/// to load (its header taken and its pages reserved); a load refused leaves it as it was.
+/// to load (its header taken and its pages reserved); a load refused
+/// before that leaves it as it was, and one that fails after it, before its track is ready,
+/// leaves the lane holding none.
 pub const Said = struct {
     held: Held = .none,
     asked: Asked = .none,
@@ -84,7 +86,8 @@ pub const Asked = union(enum) {
     none,
     /// Under way: the file is waited for, opened, its header read, its first pages made.
     loading: struct { request: u32, name: Name },
-    /// Not made, and what the lane held is as it was.
+    /// Not made. What the lane held stays, unless the file had been committed: `held` is then
+    /// `none`.
     refused: struct { request: u32, why: core.Refusal },
 };
 

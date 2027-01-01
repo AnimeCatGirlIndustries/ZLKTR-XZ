@@ -137,3 +137,21 @@ test "a desktop's file is read with four requests in flight: answered in no orde
     _ = try awaitLane(shared, left, .gone, 5);
     try lanes.expectTone(arena, again.loaded, 0, long_frames, long_frames);
 }
+
+test "the desktop gone with four reads in flight after a file's header, its track not yet ready: the load is refused and the lane holds none" {
+    const files = [_]desktop.File{.{ .name = "a long.wav", .bytes = .{ .held = tracks.makeWav(&long_bytes, 44_100, long_frames) } }};
+    try session.begin(&files);
+    defer session.finish();
+    const shared = &session.running.shared;
+    const end = &session.end.far;
+    // the first read answered, which the header is in, and no other
+    end.held_file = long;
+    end.hold.store(true, .release);
+    const page = try desktop.enterAudio(shared);
+    try desktop.load(shared, .left, 1, &page, long);
+    try awaitHeld();
+    _ = linux.shutdown(session.end.connection.load(.acquire), linux.SHUT.RDWR);
+    const refused = try awaitLane(shared, lane.of(.left), .refused, 1);
+    try testing.expectEqual(deck.core.Refusal.no_stick, refused.asked.refused.why);
+    try testing.expectEqual(lane.Held.none, refused.held);
+}

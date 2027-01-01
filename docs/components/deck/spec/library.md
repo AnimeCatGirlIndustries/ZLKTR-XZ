@@ -77,8 +77,8 @@ generation and the choice are the same.
 
 | | |
 |---|---|
-| Eject | **built** for the settings (the plays wait on the library): a touch on `EJECT`, at the right end of a present stick's row on the browser's first page. The disk thread writes what is owed it (the settings, at once, not after their wait), closes its files, unmounts, and says `ejected`: the row says `EJECTED`, and the stick may be pulled. A track whole in the arena plays on; one still loading from it is gone, as at a pull |
-| A pull | as today: what is in flight fails `gone`, the drive is let go; with the library, one open on it is closed with nothing written; tracks whole in the arena play on, a track still loading is `gone`, a streamed one as [files.md](files.md) says |
+| Eject | **built** for the settings (the plays wait on the library): a touch on `EJECT`, at the right end of a present stick's row on the browser's first page. The disk thread writes what is owed it (the settings, at once, not after their wait), closes its files, unmounts, and says `ejected`: the row says `EJECTED`, and the stick may be pulled. A track whole in the arena plays on; one still being made from it is `gone` once it was ready, and its load refused before, as at a pull |
+| A pull | as today: what is in flight fails `gone`, the drive is let go; with the library, one open on it is closed with nothing written; tracks whole in the arena play on, a track still being made is `gone` once it was ready and its load refused before, a streamed one as [files.md](files.md) says |
 | Space | not built: a drive's free space read at mount and after each write, through the helper (`statfs`), and published with the drive's state; a write that would not fit is not begun |
 | Read-only | a drive the kernel mounted read-only, or turned read-only on an error, plays, and a write to it is refused `read_only`. Saying so on the screen is not built |
 | A drive's health | not built: exFAT's dirty mark read at mount and published; the deck repairs nothing, and the screen says to check the stick on a computer |
