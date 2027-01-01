@@ -41,20 +41,24 @@ pub fn begin(from: u64, end: u64) Reads {
 
 /// The next read to ask, of `step` bytes at most, with `free` bytes of the window after the
 /// last asked: a place whose read failed again, the first of them first; else the next of the
-/// file. Null when there is none, or a place has failed for the last time.
+/// file. Past a place that has failed for the last time nothing is asked; those before it
+/// still are, until they are in or lost themselves, so a load never stands with one to ask.
 pub fn next(self: *const Reads, step: u32, free: usize) ?Ask {
     if (self.stopped) return null;
     var again: ?Ask = null;
     var open: ?u8 = null;
+    var lost_at: ?u64 = null;
     for (self.place, 0..) |maybe, i| {
         const p = maybe orelse {
             if (open == null) open = @intCast(i);
             continue;
         };
         if (p.state != .failed) continue;
-        if (p.failures >= tries) return null;
-        if (again == null or p.at < again.?.at) again = .{ .place = @intCast(i), .at = p.at, .len = p.len };
+        if (p.failures >= tries) {
+            lost_at = @min(lost_at orelse p.at, p.at);
+        } else if (again == null or p.at < again.?.at) again = .{ .place = @intCast(i), .at = p.at, .len = p.len };
     }
+    if (lost_at) |at| return if (again != null and again.?.at < at) again else null;
     if (again) |ask| return ask;
     const len: u32 = @intCast(@min(step, free, self.end -| self.asked));
     return if (len == 0) null else .{ .place = open orelse return null, .at = self.asked, .len = len };
@@ -201,6 +205,30 @@ test "a place is asked again as its read fails, before any new one; its tries ar
         gone.failed(0, false);
     }
     try testing.expect(!gone.lost() and gone.next(100, 4096) != null);
+}
+
+test "a place that failed for the last time ends what is asked past it, and not the asking again of a place before it" {
+    var reads: Reads = .begin(0, 1000);
+    try testing.expectEqual(@as(u8, 4), askAll(&reads, 100, 4096));
+    for (0..tries) |n| {
+        if (n != 0) reads.flew(.{ .place = 1, .at = 100, .len = 100 });
+        reads.failed(1, true);
+    }
+    reads.failed(0, true);
+    reads.failed(3, true);
+    // the first is asked until it is in or its own tries are out; the last, past the loss, never
+    try testing.expect(!reads.lost());
+    try testing.expectEqual(Ask{ .place = 0, .at = 0, .len = 100 }, reads.next(100, 4096).?);
+    try testing.expectEqual(@as(u8, 1), askAll(&reads, 100, 4096));
+    reads.landed(2, 100);
+    var out = reads;
+    reads.landed(0, 100);
+    try testing.expect(reads.lost() and reads.next(100, 4096) == null);
+    while (!out.lost()) {
+        out.failed(0, true);
+        if (out.next(100, 4096)) |ask| out.flew(ask);
+    }
+    try testing.expectEqual(@as(u64, 0), out.arrived);
 }
 
 test "a read that comes short is where the file ends, whatever its length was given as: the places past it are none of it" {

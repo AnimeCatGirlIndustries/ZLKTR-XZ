@@ -66,7 +66,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 One a thread, on that thread's `std.os.linux.IoUring`; every call is that thread's. The
 disk thread's shape: `config.files.in_flight` (10) ops in flight, 4 volumes,
 `config.files.open` (12) files, a peer of `config.files.peer_files` (8) files and
-`config.files.peer_in_flight` (4) requests at `config.net.msize` (64 KiB).
+`config.files.peer_in_flight` (6) requests at `config.net.msize` (64 KiB).
 
 | Call | Does |
 |---|---|
@@ -390,7 +390,7 @@ whole sooner.
 | How many | `config.load.peer_reads` a peer, 4, a first value, whichever lanes they are for: 262,100 bytes, 22 ms of a 100 Mbit/s wire, which is over the longest turn and a round trip together. A drive's one, as now |
 | Where they land | each at its own place in the window, one after another from `arrived`. Replies come in any order; `arrived` moves over the first places that are whole, so the parser and the pages read one run of bytes (`disk/Reads.zig`) |
 | The file's end | the length its open gave, or where an earlier reply came short of its place. The last place asked is cut to the length. `read_end` is said when `arrived` has reached the end: until then bytes are still coming, and a page that waits for them is not lost |
-| A failed read | its place is asked again, and tries are counted a place: `read_tries` at one place is the load's failure, said once the places before it have landed. A peer's `gone` is no try: its session's end is told in the same turn, and decides. A drive's counts as any failure, as now: its leaving is told apart from the read, and may come late |
+| A failed read | its place is asked again, and tries are counted a place: `read_tries` at one place is the load's failure, said once the places before it have landed. Nothing past it is asked from then; a place before it that fails is, until it lands or is out of tries itself. A peer's `gone` is no try: its session's end is told in the same turn, and decides. A drive's counts as any failure, as now: its leaving is told apart from the read, and may come late |
 | A window that is full | counts the bytes asked as well as those arrived. It moves, and a load ends for want of room, only with no read of its own in flight |
 | A load ended | every read in flight is abandoned, and the region stays theirs until each result is back. The region's pages are given back to the furthest place asked, not to `arrived` |
 
@@ -398,9 +398,10 @@ A result carries a count alone, so who asked it holds the read's place (`io.Who`
 `config.files.peer_in_flight` (6) is the four reads, and two for a listing, a report or a close;
 `in_flight` (10) those, a stick's one each and two first sectors.
 
-The desktop holds 8 requests before it answers `busy`. Reads given up hold their places in both
-tables, and count among the four, until their flush is answered: a load asked just then waits
-for that.
+The desktop holds 8 requests before it answers `busy`. Reads given up count among the four no
+more, and the region they were for is free, at once; the session's own table holds them until
+their flush is answered. So a load asked just then has two requests and not four until it is,
+and a listing may find the table full and is asked again at the next turn.
 
 Not measured on the unit since. It can be no faster than the greater of two times. The wire's is about 6.2 s for
 72.6 MB at 100 Mbit/s. The disk thread's was 5.05 s of counted work for that track, which a file
@@ -604,8 +605,8 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
 | A name kept for the screen, cut at a character's end | zlktr-core's `src/text.zig` |
 | Which load goes first, and where a load stands | `disk/order.zig` |
-| Several reads in flight: their results in every order, what has arrived never past a gap and the end said only once reached; tries a place, one that is gone no try; a file that ends short; no more asked than there is room for | `disk/Reads.zig` |
-| From a desktop: a file's four reads answered last first, and a folder listed meanwhile; a second deck's file then asked for first, the first's at most four more times until it is ready; a load let go of with its four replies already sent, nothing of it in the next; the desktop gone with four in flight before a header is whole, `no_stick`, the track held staying | `tests/machine/drive/peer_reads_test.zig` |
+| Several reads in flight: their results in every order, what has arrived never past a gap and the end said only once reached; tries a place, one that is gone no try, and a place out of them no end to asking for those before it; a file that ends short; no more asked than there is room for | `disk/Reads.zig` |
+| From a desktop: a file's four reads answered last first, and a folder listed meanwhile; a second deck's file then asked for first, the first's at most four more times until it is ready; a load let go of with its four replies already sent, none of them taken for the next load's; the desktop gone with four in flight before a header is whole, `no_stick`, the track held staying | `tests/machine/drive/peer_reads_test.zig` |
 | Two decks' loads side by side from one stick, one file compressed and the navigator used meanwhile; files asked one on another; a refusal beside a track still being made; the stick pulled with one load committed and one asked | `tests/machine/drive/load_test.zig` |
 | The program itself, by its keys: two decks' loads at once from one stick, the second ready before the first is whole, each heard at its pitch while both still load with no block starved, and a third file loaded into one while the other plays on | `tests/machine/drive/program_test.zig` |
 | The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |

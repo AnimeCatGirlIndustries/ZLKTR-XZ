@@ -56,7 +56,7 @@ fn awaitHeld() !void {
     }
 }
 
-test "a desktop's file is read with four requests in flight: answered in no order, it is whole and right; a second deck's file is then asked for first; one let go of with its replies already sent leaves nothing in the next; the desktop gone with four in flight before a header is whole, the load is refused and the track held stays" {
+test "a desktop's file is read with four requests in flight: answered in no order, it is whole and right; a second deck's file is then asked for first; one let go of with its replies already sent, none is taken for the next's; the desktop gone with four in flight before a header is whole, the load is refused and the track held stays" {
     const files = [_]desktop.File{
         .{ .name = "a long.wav", .bytes = .{ .held = tracks.makeWav(&long_bytes, 44_100, long_frames) } },
         .{ .name = "b other.wav", .bytes = .{ .held = tracks.makeOther(&other_bytes, other_frames) } },

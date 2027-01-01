@@ -200,8 +200,8 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
 
     // a load let go of while a read of its is in flight: the next asked of the same lane is
-    // the file chosen for it, and the first is never ready. Its reads are given up at once:
-    // the next is ready while the far end still keeps them.
+    // the file chosen for it, and the first is never ready, though the far end never answers
+    // its reads.
     const right = lane.of(.right);
     far_end.far.hold.store(true, .release);
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 4, .choice = .{ .generation = page.generation, .row = 1 } } }));

@@ -678,8 +678,8 @@ pub const load = struct {
     /// refill reading two minutes of the file.
     pub const stream_refill_pages = 1_292;
 
-    /// A choice: reads of a file that may fail one after another before nothing more of it
-    /// is read.
+    /// A choice: how often a read of the same bytes of a file may fail before nothing past
+    /// them is read.
     pub const read_tries = 3;
 
     /// A read's deadline on a drive: over the longest a stick was seen to stall after a

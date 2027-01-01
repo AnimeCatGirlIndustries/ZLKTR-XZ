@@ -7,8 +7,9 @@
 //!
 //! Loads go on side by side, each in a place of its own (`Work`): a region, a decoder and a
 //! picture. A lane has two, so the track it holds goes on being made while the file asked
-//! after it is opened and its header read. What the loads share is one request at a time of
-//! a source and the thread's turn, and `order.zig` says whose each is.
+//! after it is opened and its header read. What the loads share is the requests a source
+//! may have in flight, one of a drive's and a few of a peer's, and the thread's turn;
+//! `order.zig` says whose each is.
 //!
 //! A region is a window of a file's bytes read ahead of the decoder: read front to back in
 //! large reads, the bytes a page still needs moved to the window's start when there is no room.
@@ -360,11 +361,15 @@ pub fn holding(self: *const Loader) bool {
     return false;
 }
 
-/// Whether a load is reading a socket's drive now: a write to it waits.
+/// Whether a load is reading a socket's drive now, or is about to, its file not yet open: a
+/// write to it waits.
 pub fn reading(self: *const Loader, socket: Socket) bool {
     for (&self.work) |*w| {
         const load = w.load orelse continue;
-        if (std.meta.eql(load.source, Source{ .drive = socket }) and (!load.reads.ended() or load.flying() != 0)) return true;
+        if (!std.meta.eql(load.source, Source{ .drive = socket })) continue;
+        // its file is let go of as its reading stops, with pages still to make
+        const to_open = load.file == null and !load.over and !load.reads.stopped;
+        if (to_open or !load.reads.ended() or load.flying() != 0) return true;
     }
     return false;
 }
