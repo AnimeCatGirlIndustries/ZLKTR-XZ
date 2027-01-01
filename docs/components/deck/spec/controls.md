@@ -42,7 +42,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | From | To | What | How |
 |---|---|---|---|
 | the jog's link | the deck | every reply, with its time and its number | the deck's own read of its node, up to `deck.jog.records_a_turn` (16) a turn, never waiting |
-| the controls | the deck | events, each with the time what it says happened (`engine.command.Sent`), and nothing else: `tempo_reset`, a loop key's and a pad's ("The pads and the rest of the cue and loop keys"), and each change of SHIFT, the loop's end the jog moves (`adjust`), where the slider stands, TEMPO RANGE's press, `brake_ms`, `start_ms`, `lift_ms`, SLIP, QUANTIZE, REV going down and coming up and each SEARCH key's ([deck.md](deck.md), "What a deck is sent, and what it reads") | the deck's ring (`Shared.commands`, `deck.command_ring`, 64). The controls thread is its one producer. An event the ring has no room for is dropped and counted (`events_dropped`, said at the beat, logged once), and every event after it until the ring has room for `released` and every level as it stands (`step.levels`), which the deck is then sent, at an event or a tick (`Controls.recover`). Nothing is kept beside the ring ([deck.md](deck.md), "A full ring") |
+| the controls | the deck | events, each with the time what it says happened (`engine.command.Sent`), and nothing else: `tempo_reset`, a loop key's and a pad's ("The pads and the rest of the cue and loop keys"), and each change of SHIFT, where the slider stands, TEMPO RANGE's press, `brake_ms`, `start_ms`, `lift_ms`, SLIP, QUANTIZE, REV going down and coming up and each SEARCH key's ([deck.md](deck.md), "What a deck is sent, and what it reads") | the deck's ring (`Shared.commands`, `deck.command_ring`, 64). The controls thread is its one producer. An event the ring has no room for is dropped and counted (`events_dropped`, said at the beat, logged once), and every event after it until the ring has room for `released` and every level as it stands (`step.levels`), which the deck is then sent, at an event or a tick (`Controls.recover`). Nothing is kept beside the ring ([deck.md](deck.md), "A full ring") |
 | the deck | every thread | its report, its SLIP and QUANTIZE in it | `Shared.report`, published once a turn |
 | the controls | the screen | each deck's core's `src/scene/overlay.zig` `PanelView` (its `Vinyl`, the overlay's times, which value the knob sets), the menu, the browser, the jog display's mode, counts | `Controls.Shared.said`, published after each wake |
 | the controls | the disk thread | what is kept in `deck.conf` | `Controls.Shared.preferences`, published at the start and after each change a hand makes, with the disk thread's wake |
@@ -318,7 +318,11 @@ the flick. A let-go above 8 carries 8.
 
 ## The gating table
 
-Every input of a deck in every state. It is `deck.next` and the state machine.
+The jog's inputs, and those of a deck's that the platter's state decides, in every state. It
+is `deck.next` and the state machine. While LOOP IN or LOOP OUT is held on a looping deck the
+jog moves that end of the loop and the platter is given none of it
+([deck.md](deck.md), "CUE under the platter, and IN and OUT ADJUST"). What the pads, the loop
+keys, SEARCH, SLIP and REV do in each state is core's `docs/spec/deck.md`.
 
 | Input | Free | Nudge | Held | Spin | Scrub |
 |---|---|---|---|---|---|
@@ -330,7 +334,7 @@ Every input of a deck in every state. It is `deck.next` and the state machine.
 | SHIFT held, and a turn | Scrub | Scrub | Scrub | Scrub; the spin ends | jumps the playhead |
 | SHIFT let go | | | | | Held if touched, else Free, coasting. No cool-down |
 | PLAY pressed | the motor starts or brakes | as Free | the motor starts or brakes underneath, heard after the let-go | the spin aims at the motor; a deck now stopped follows the platter from the next block | as Free |
-| CUE pressed, let go | by what the deck does and how its platter stands: [deck.md](deck.md), "CUE under the platter, and IN and OUT ADJUST" and the table before it. Nothing in a scrub | | | | |
+| CUE pressed, let go | by what the deck does and how its platter stands: [deck.md](deck.md), "CUE under the platter, and IN and OUT ADJUST" and the table before it. A press does nothing in a scrub; a let-go acts in every state | | | | |
 | `load`, `unload` | the track taken or dropped, stopped at its first frame | the nudge ends, Free: the load stops the motor it bent | the hold goes on at the first frame | the spin ends: Held if touched (at rest if the platter is still at the load), else Free | the scrub goes on |
 | `tempo_reset`, the slider, the vinyl times | the same in every state ([deck.md](deck.md)) | | | | |
 | JOG MODE | nothing to the deck in any state | | | | |
@@ -344,11 +348,11 @@ first reply holds the platter at once.
 
 `control/step.zig`: one pure function, `step(state, input)`, the one writer of `State`, which
 returns effects the thread carries out. Its inputs are a control's change (from
-`links/control_map.zig`, each with its time and whether it is a level), a lane's state, the
-tick (its time, and each deck's load and whether it plays, from its report), whether the
-mixer answers, a touch on the screen, a drive's settings, the file list and the pairing
-dialog. Its effects are an event on a deck's ring and a request to the disk or the network
-thread.
+`links/control_map.zig`, each with its time and whether it is a level), the tick (its time,
+and each deck's load and whether it plays, from its report), whether the mixer answers, that
+the disk thread's ring took a play asked or had no room for the browser's request, a touch on
+the screen, a drive's settings, the file list and the pairing dialog. Its effects are an event
+on a deck's ring and a request to the disk or the network thread.
 
 The thread (`threads/Controls.zig`) waits in one ring: each link it reads, each jog's node
 writable, the touch screen's device, its tick (`control.tick_ms`, 10) and its wake. It takes
@@ -358,24 +362,28 @@ takes its polls back, waiting at most `control.let_go_within_ms` (200) for them.
 
 | In `State` | Is | Rule |
 |---|---|---|
-| `controls[deck]` | SHIFT, JOG MODE, the vinyl settings and their overlay's times, the slider's last place | below. The controls' own: the deck is sent each change as an event and holds its own |
+| `controls[deck]` | SHIFT, JOG MODE, the vinyl settings and their overlay's times, the slider's last place | SHIFT held, or let go less than its cool-down ago, turns the brake knob to the start, and JOG MODE the same to the lift; the lock keeps the knob from setting anything. The deck is sent each change of SHIFT, the three times and the slider's place, and holds its own; JOG MODE, the lock and the overlay stay here |
 | `request` | the number of the load last asked of the disk thread | LOAD pressed with the browser open on a file asks the disk thread to load that row's file under the next number; on a folder or the browser's first page (the sources), nothing; with the browser closed it opens it (the menu closes) on the source last used and asks nothing. The deck takes its track from its lane itself ([deck.md](deck.md), "The deck's track") |
 | (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "The start") |
-| `changed` | the changes a hand has made to what is kept on a drive | below |
+| `changed` | the changes a hand has made to what is kept on a drive | while it is 0 a drive's settings are applied; after a hand's change, none are |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |
 | `on_air`, `plays` | each channel on air as the mixer last said, and how long each deck's load has been heard | [The play meter](#the-play-meter) |
 
-What a deck does with each event is zlktr-core's `docs/spec/deck.md`,
-felt, for physical verification; this is the controls' half: the bytes
-(`links/control_map.zig`), and what is sent (`control/step.zig`). The bits are stated from
-the firmware analysis and were each pressed twice on each deck at the sitting of 2026-11-23
-([links.md](links.md), "The power controller"), the right deck's each the left's
-byte plus 12; the pads' and the mode
-keys' lights are [links.md](links.md)'s.
+The rest of `State` is the touch's press, the menu, the browser with its list, the pairing
+dialog, the mixer's settings and whether it answers, and a kept tempo range still owed to a
+deck.
+
+### The pads and the rest of the cue and loop keys
+
+What a deck does with each event is core's `docs/spec/deck.md`; this is the controls' half:
+the bytes (`links/control_map.zig`), and what is sent (`control/step.zig`). The bits are
+stated from the firmware analysis, and [links.md](links.md) says of each how far the unit has
+confirmed it. On the power controller's link the right deck's are the left's byte plus 12. The
+pads' and the mode keys' lights are [links.md](links.md)'s.
 
 | Control | Where | The controls do |
 |---|---|---|
-| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press sends that deck `pad_mode` with the key's mode. The mode is the deck's own (core's `docs/spec/deck.md`, "The pads"), HOT CUE at a start, said in its report (`Report.pads`), which the screen's band shows. The controls keep nothing of it. |
+| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press sends that deck `pad_mode` with the key's mode. The mode is the deck's own (core's `docs/spec/deck.md`, "The pads"), HOT CUE at a start, said in its report (`Report.view.pads`), which the screen's band shows. The controls keep nothing of it |
 | REV | byte 9, bit 2 (from analysis of the firmware; not yet seen in a reply off the unit) | a press sends that deck `reverse` and the let-go `reverse_up`; after a gap in the replies REV found down sends nothing and REV found up sends `reverse_up`, as a pad found up is its let-go, so a censor whose let-go the gap lost ends. The deck reads the press against its own SHIFT: up, it turns its direction over; down, it begins a censor that the let-go ends (core's `docs/spec/deck.md`, "Reverse" and "Censor"). The controls hold no direction; the report says it (`Report.view.reverse`) |
 | SEARCH forward, back | byte 10, bits 0 and 1 | each key going down sends that deck `search` with its way and coming up `search_up`; found down after a gap sends nothing and found up sends `search_up`, which a deck that does not hold the key passes over. The controls time nothing: the deck holds the key, and its let-go before the hold's time is a tap (core's `docs/spec/deck.md`, "Search"). The scan a held key makes is the deck's too, made in its blocks; the jog picking its speed is not built |
 | SLIP | byte 9, bit 1 | a press sends that deck `slip`: with its SHIFT down the deck turns its instant start over (core's `docs/spec/deck-transport.md`, "Instant start"; said in its report, `Report.view.instant`, shown by no light yet), and otherwise the deck turns its own SLIP over, one a deck, off at every start and kept nowhere. The controls hold no SLIP: the thread reads each deck's from its report at its tick (`Report.view.slip_on`) for each frame of the deck's jog's display, and the screen reads it from the same report ([jog-display.md](jog-display.md)). What a deck does while it is on is core's `docs/spec/deck.md`, "Slip": a hand on the platter, a loop or a held hot cue's pad has the deck elsewhere while its motor's place goes on, and the deck is back there when they end |
@@ -394,7 +402,7 @@ keys' lights are [links.md](links.md)'s.
 | SLIP LOOP | the BEAT LOOP pads' beats. The deck loops that long while the pad is down, whatever SLIP is, and its motor's place goes on | the deck is where its motor has gone on to |
 | BEAT JUMP | pads 1 to 8 are 1 back, 1 on, 2 back, 2 on, 4 back, 4 on, 8 back, 8 on | nothing |
 
-Rules, beside those of the loop keys:
+Rules:
 
 - A pad found down at a link's first reply, or the first after lost replies, is a level:
   no press is sent. A pad found up is sent as its let-go, as a loop key is: the controls
@@ -415,14 +423,13 @@ Rules, beside those of the loop keys:
   what the ring has no room for is dropped as any event is. `Effects.max`, the
   most one input leaves to be done, is 10: a drive's settings, which send each deck its three
   times, and QUANTIZE and its tempo range as kept.
-- In standby each of these keys, pressed, wakes the machine and does nothing else.
 - The step's rules for these keys take the map's controls as they stand; they move to core
-  with the step's vocabulary ("Open"), after the deck's model, and the hold with them: core's
-  `control.hold` is a key's cool-down and has no hold's time.
+  with the step's vocabulary ("Open"). The holds are in core's model already; core's
+  `control.hold` is a key's cool-down and no hold.
 
-Checked by pure tests beside the code (`control/step.zig`: each mode's pads, a level, a
-let-go, a mode changed with pads down, each hold made once and not when let go early or
-begun on a looping deck, QUANTIZE, SLIP, the right deck; `links/control_map.zig`: each row;
+Checked by pure tests beside the code (`control/step.zig`: each key's event going down and
+coming up, a level, a mode's key with nothing kept of it, no tick making anything of a key
+held, QUANTIZE, SLIP, the right deck; the holds and the modes are core's model's tests; `links/control_map.zig`: each row;
 `disk/preferences.zig`: every setting's line), and on the emulator at the links' far end, which
 sets any bit of a reply (`tests/machine/far/controls_test.zig`): a pad in two modes and
 TEMPO RANGE, read from each deck's ring. No deck's thread runs in those cases: for TEMPO
@@ -496,7 +503,7 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | core's `src/jog/platter.zig` | core's `core-test` | the follow point and the band; the correction; a count's frames; the nudge's bend; a load and CUE; every transition compiled |
 | core's `src/deck/model.zig` | core's `core-test` | every transition through `next` and a block's step and what the block leaves: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
 | `src/deck/engine/deck.zig` | `deck` | what is heard of them, the block read from the arena: a resting hand silent, a platter stopped dead silent from the first block that knows of it, PLAY under a held record not heard |
-| `src/deck/control/step.zig`, `deck_controls.zig` | `deck` | the slider; TEMPO RANGE; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the play meter: heard long enough, off the air, the right deck's byte, a ring that is full; the outputs; a drive's settings; the loop keys, the pads in each mode, the holds, QUANTIZE and SLIP: the exact event each input sends. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
+| `src/deck/control/step.zig`, `deck_controls.zig` | `deck` | the slider; TEMPO RANGE; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the play meter: heard long enough, off the air, the right deck's byte, a ring that is full; a drive's settings; the loop keys, the pads, the pad mode keys, SEARCH, REV, QUANTIZE and SLIP: the exact event each input sends. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
 | `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: the events a full ring refused (the slider, a key, SHIFT) dropped and counted, with every one after them until the ring has room for `released` and the levels as they stand, sent once, SHIFT let go with no room for its event among them, the settings published at a hand's change, a drive's file applied once; TEMPO RANGE's press not undone by the levels sent after an overflow, a drive's kept range that was dropped sent with them, and each deck's range kept as its report says it; a track a deck plays asked of the disk thread as a play, once, and not while it is paused, held still or its device's clock away |
 | `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter through the wrap, let-gos on a stopped deck, a platter stopped dead, the link dropped and back, CUE held when the link is lost, the display written to the same node meanwhile |
 | `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, its track's tempo and its deck's hot cues, a jog's device removed and added, the knob and the overlay's lock, a pad down and up in two modes on both decks, TEMPO RANGE with its range kept and written to its jog. Every other key's event is the host's: its bit by `control_map.zig`, what it sends by `control/step.zig` |
@@ -580,8 +587,6 @@ gives 23.5. The tracker's numbers are a compile-time parameter, tried by a rebui
 
 Unbuilt, or a stand-in:
 
-- The controls hold state that is a deck's and send it as a level a turn: the
-  [deck state audit](../state-audit.md) lists it and the order of its remedy.
 - The outputs' settle and what the outputs call does are the machine's ([machine.md](machine.md)).
 - A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame: the pads', the mode keys', SLIP's, 4 BEAT's, CALL's, MEMORY's and DELETE's lights and QUANTIZE's are not driven ([links.md](links.md), "Proposed: the pads' and the keys' lights").
 - SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open). REV's light is not sent.
@@ -595,7 +600,7 @@ to core", "Controls: what a control means"):
 
 | File | Refactor | To core |
 |---|---|---|
-| `control/step.zig` | one function over five concerns: a deck's controls (SHIFT, JOG MODE, the knob, the slider, TEMPO RESET, the loop keys, the pads and their holds, QUANTIZE), loads (LOAD and the lanes), the menu, browser and pairing (the touch screen's routing and the browse encoder), the outputs, a drive's settings. Split into a sub-step for each, each with its own part of `State` and its own tests, under the one `step` that stays the only writer. `Input.control` is `control_map.Change`, whose `Control` is the XDJ-XZ's map: the step should take a controller's vocabulary (a deck's slider, its SHIFT, its knob, its loop keys) that the map produces, so the map is the only file that knows bytes | the deck's controls' rules, once they take that vocabulary: what a slider, a SHIFT, a knob mean to a deck is another controller's too. The touch routing stays: it is this panel's geometry (core's `src/scene/targets.zig`) |
+| `control/step.zig` | one function over five concerns: a deck's controls (SHIFT, JOG MODE, the knob, the slider, and the keys' and pads' events), loads (LOAD), the menu, browser and pairing (the touch screen's routing and the browse encoder), the play meter, a drive's settings. Split into a sub-step for each, each with its own part of `State` and its own tests, under the one `step` that stays the only writer. `Input.control` is `control_map.Change`, whose `Control` is the XDJ-XZ's map: the step should take a controller's vocabulary (a deck's slider, its SHIFT, its knob, its loop keys) that the map produces, so the map is the only file that knows bytes | the deck's controls' rules, once they take that vocabulary: what a slider, a SHIFT, a knob mean to a deck is another controller's too. The touch routing stays: it is this panel's geometry (core's `src/scene/targets.zig`) |
 | `control/settings.zig` | done: deleted. `deck.conf`'s value takes core's `vinyl.Kept`, read and written through the settings table (`Kept.of`, `into`) | done: core's `catchup` and `vinyl` (core `c2e8783`), the knob's range, top and band given as `deck_controls.knob_line`. The overlay's times stay with the screen, beside the deck's `Vinyl` in `deck_controls.Deck` |
 | `control/deck_controls.zig` | done: `Hold` gone from it; `Deck` publishes nothing: each change of it a deck acts on is sent as an event | done for `Hold`: core's `hold`, its cool-down a parameter. `Deck` goes with the board's "A deck's model" decision |
 | `control/tempo.zig` | done: deleted; the step calls core's `tempo.ppm` with the deck's calibration | done: core's `tempo`; the calibration stays in `config.zig` as the XDJ-XZ's |

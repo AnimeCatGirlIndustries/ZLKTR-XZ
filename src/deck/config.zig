@@ -373,7 +373,7 @@ pub const control = struct {
 
     /// A choice: VINYL SPEED ADJUST's readings either side of its last change that are not a
     /// change, of its 1,023: a raw wobble at rest neither keeps the overlay up nor moves a
-    /// value (spec/controls.md, "The overlay").
+    /// value.
     pub const knob_dead_band = 8;
 
     /// A choice: the controls thread's tick, in milliseconds: how often it looks at the

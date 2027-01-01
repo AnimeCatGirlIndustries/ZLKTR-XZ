@@ -105,14 +105,14 @@ replay restate Core's `Surface` and `Command` by hand.
 
 | Work | State | Bearing |
 |---|---|---|
-| Tracker and platter to Core | Landed. No copy remains here. `spec/controls.md` still lists it as open | None |
+| Tracker and platter to Core | Landed. No copy remains here. | None |
 | Deck model (`next`, `step`, `after`) to Core | Landed for the model. The turn, block, report, marks and trace stayed here | The model moved; ownership did not |
 | Decks read their own jog; controls publish a surface value | Landed. It is the origin of the once-a-turn surface copy | Created finding 1 |
 | The surface proposal: three seams, one view model, a lights model, six phases | Not built as written: stages 1, 2 and 4 of the [foundation plan](foundation-plan.md) replace it | Would have removed findings 2 to 4 on the controls side |
 | CDJ jog mode (a top touch locks the tempo, counts add to the deck's tempo) | Built before the jog rebuild of 2026-11-25 and lost in it. `spec/controls.md` says it does not exist | Tempo ownership: it was to act on the deck's one tempo value |
 | Knob readings and settings in the log | Built, held, never landed | None |
 | Platter easing past the newest reply; jog command times | Superseded by Core's tracker; dropped | None |
-| Foundation plan stages 1, 3 to 8 | Not started. Of stage 2, the ten key rows landed | Stages 1, 2 and 4 are this remediation |
+| Foundation plan stages 1, 3 to 8 | Not started, but for stage 3's tempo range, which is built. Of stage 2, the ten key rows landed | Stages 1, 2 and 4 are this remediation |
 
 ## Remediation
 

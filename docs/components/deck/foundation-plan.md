@@ -228,7 +228,7 @@ Tests kept are of three kinds: a unit test of one rule in Core, a fixture
 test replaying a recorded hand, and a machine case that drives a deck
 from a link frame to its audio and lights.
 
-Spec corrections in this repository: the stop order, a full ring dropping
+Spec corrections in this repository: a full ring dropping
 events and the platter in the report in
 [architecture.md](../../architecture.md) and
 [deck-thread.md](spec/deck-thread.md); the light routes and the key
@@ -279,7 +279,7 @@ library plan's decision, not a third declaration of Core's modules.
 
 Stale statements in other repositories are reported, not edited here: the
 Linux `mculink` status and mixer spec cite files that do not exist, and the
-driver's comment in `link.zig` says 48 levels for twelve colour lights of
+driver's comment in `drivers/misc/mculink/link.zig` says 48 levels for twelve colour lights of
 four bytes.
 
 ## Readings from the unit, 2026-12-21

@@ -147,7 +147,7 @@ has changed since the line was last said (`Counts.movedSince`).
 | The start's order | the disk thread, told where each deck publishes its report; the network thread; both decks' threads, started and then each waited for up to 5 s to be in place; the controls thread, handed each deck's ring, report and points; the draw thread |
 | A deck's thread not started, not in place, or ended by itself | the program ends with status 4 (`Exit.audio`) |
 | The beat, every `config.heartbeat.period_ms` (1,000) | each deck's counts and episodes said, INFO's status gathered, the traces drained and written when asked. The beat is given to the supervisor only if each deck's report has been published since the last beat, or it is the first; else a warning is logged. The supervisor stops kicking the watchdog when the beat is 10 s old (`src/supervisor/plan.zig`, `heartbeat_limit_s`) |
-| The stop's order | both decks asked to stop, so that they fade together; the controls thread stopped, which waits up to `config.control.stop_within_ms` (500) for both to say `done` and takes the outputs down; the decks waited for; the draw thread; the network thread; the disk thread |
+| The stop's order | the machine's owner first, on the controls thread: it fades both decks together and waits for them ([machine.md](machine.md), "The stop"); then each deck's thread asked to end and waited for; then the draw, network and disk threads |
 
 ## What a turn costs on the unit
 

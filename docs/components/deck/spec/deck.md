@@ -27,8 +27,8 @@ the gating table are in [controls.md](controls.md).
 
 ## What a deck is sent, and what it reads
 
-**The ring.** `command.Ring`, `deck.command_ring` (64) events, each a command of at most 16 bytes and its time (`command.Sent`, at most 24), one producer (the
-controls thread), popped by the deck's thread. Events: each happened once, and the deck applies them in the
+**The ring.** `command.Ring`, `deck.command_ring` (64) events, each a command of at most 16
+bytes and its time (`command.Sent`, at most 24), one producer (the controls thread), popped by the deck's thread. Events: each happened once, and the deck applies them in the
 order they were sent. A deck is sent nothing else by the controls: every level it acts on
 is its own field, changed only by an event (core's `docs/spec/deck.md`, "One stream of
 events"). A command holds no pointer. The program's stop is not a command: it is asked through the thread.
@@ -168,7 +168,7 @@ What every input does in every platter state is the gating table of
 | `reverse`, SHIFT down, a playing deck | a censor begun: the deck is heard the other way from its motor while the motor's place goes on underneath; `reverse_up`, `released` or PLAY ends it and the deck is at that place | `slip`, at its end |
 | a reply's touch edge | `platter.touched` | |
 | a reply's counts moved | `platter.turned` | `jump`, for each block a scrub moved the playhead |
-| CUE pressed, let go | as the table of CUE and the loop below | |
+| CUE pressed, let go | as "Cues and loops" below has it | |
 
 In one reply the touch is applied first, then PLAY, then the turn.
 
