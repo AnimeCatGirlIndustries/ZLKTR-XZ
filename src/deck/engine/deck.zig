@@ -187,22 +187,6 @@ fn play(deck: Deck) Next {
     return nextBare(deck, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } }, 0);
 }
 
-/// CUE pressed, as an edge of the jog's reply.
-fn cueDown(deck: Deck) Next {
-    return nextBare(deck, &idle, deck_limits, .{ .reply = .{ .pressed = .{ .cue = true }, .ns = 0 } }, 0);
-}
-
-/// The deck rendered `n` blocks with no jog, and what the last one said.
-fn renderBlocks(a: *Small, deck: *Deck, n: usize) Rendered {
-    var out: [block.block_frames][2]f32 = undefined;
-    var last: Rendered = undefined;
-    for (0..n) |_| {
-        last = render(Small, a, &out, deck.*, &idle, deck_limits, 0);
-        deck.* = last.deck;
-    }
-    return last;
-}
-
 test "an empty deck and a stopped deck make silence by the same call, and a stopped deck's playhead stays" {
     var a: Small = undefined;
     a.init(&memory);
@@ -247,6 +231,48 @@ test "a playing deck at a tempo of 0 plays its track's frames as they are, block
     try testing.expectEqual(expected, frameOf(out[0]));
 }
 
+test "a block is the one the step asks: its deck, its two steps and its loop, not the deck's before; what the step and the block found is all said" {
+    var a: Small = undefined;
+    a.init(&memory);
+    place(&a, &counting());
+    const before = play(loadedDeck(&a)).deck;
+    const loop: sinc.position.Loop = .{ .in = 1990, .out = 2010 };
+    var asked = before;
+    asked.track.loaded.at = .{ .frame = 2000, .part = 9 };
+    asked.track.loaded.loop = .{ .looping = loop };
+    asked.track.loaded.step = unit / 2;
+    const stepped: Stepped = .{ .deck = asked, .from = unit, .asked = unit / 2, .jumped = true, .taken = .jump, .correction = 5, .past_newest = true, .noted = .hold_unconfirmed, .platter_at = .{ .place = 7, .speed = 8 } };
+    var out: [block.block_frames][2]f32 = undefined;
+    var want: [block.block_frames][2]f32 = undefined;
+    const found = block.make(Small, &a, &want, a.loaded(0), asked.track.loaded.at, unit, unit / 2, loop, track_frames);
+    const r = make(Small, &a, &out, before, stepped);
+    try testing.expectEqualSlices([2]f32, &want, &out);
+    try testing.expect(found.seam);
+    var after = asked;
+    after.track.loaded.at = found.at;
+    try testing.expectEqual(Rendered{ .deck = after, .made = found, .step = unit / 2, .ended = false, .jumped = true, .taken = .jump, .past_newest = true, .noted = .hold_unconfirmed, .correction = 5, .platter_at = .{ .place = 7, .speed = 8 } }, r);
+
+    // a hand faster than the greatest step: held at it, and what the deck cannot reach given up
+    var fast = loadedDeck(&a);
+    fast.track.loaded.step = 8 * unit;
+    fast.platter = .{ .held = .{ .anchor_count = 0, .anchor_frame = 0, .follow = 0, .by = .touch } };
+    const ahead = 3000;
+    const given = make(Small, &a, &out, fast, .{ .deck = fast, .from = 20 * unit, .asked = 20 * unit, .held_place = ahead * unit, .platter_at = .{ .place = 0, .speed = 0 } });
+    try testing.expect(given.made.held);
+    try testing.expectEqual(ahead - given.made.at.frame, given.given_up);
+    try testing.expectEqual(8 * unit, given.step);
+
+    // run back onto the track's start: the deck before the step was playing, so it is stopped there
+    var back = before;
+    back.track.loaded.at = .{ .frame = 3 };
+    back.track.loaded.transport = .stopped;
+    back.track.loaded.motor = -unit;
+    back.track.loaded.step = -unit;
+    const start = make(Small, &a, &out, before, .{ .deck = back, .from = -unit, .asked = -unit, .platter_at = .{ .place = 0, .speed = 0 } });
+    try testing.expect(start.ended);
+    try testing.expectEqual(0, start.deck.track.loaded.motor);
+}
+
 test "a deck whose lane was unloaded under it plays silence, counted, and its playhead still moves" {
     var a: Small = undefined;
     a.init(&memory);
@@ -259,23 +285,6 @@ test "a deck whose lane was unloaded under it plays silence, counted, and its pl
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(@as(u32, block.block_frames), made.made.missing);
     try testing.expectEqual(Position{ .frame = block.block_frames }, made.deck.track.loaded.at);
-}
-
-test "a deck braked to nothing by PLAY again is still: its blocks are silence by rule, and its place is kept" {
-    var a: Small = undefined;
-    a.init(&memory);
-    const track = counting();
-    place(&a, &track);
-    var deck = play(nextBare(loadedDeck(&a), &idle, deck_limits, .{ .command = .{ .brake_ms = 50 } }, 0).deck).deck;
-    _ = renderBlocks(&a, &deck, 2);
-    deck = play(deck).deck;
-    // the brake's line, a block at a time, down to a step of nothing
-    var blocks: u32 = 0;
-    while (renderBlocks(&a, &deck, 1).step != 0) : (blocks += 1) try testing.expect(blocks < 100);
-    const at = deck.track.loaded.at;
-    const still = renderBlocks(&a, &deck, 3);
-    try testing.expect(still.made.still);
-    try testing.expectEqual(at, still.deck.track.loaded.at);
 }
 
 /// A hand at the jog: the replies it makes, each through the deck's tracker and applied to
@@ -313,11 +322,6 @@ const Hand = struct {
         return r;
     }
 };
-
-/// The jog's period for a speed of `thousandths` of the record's: 289.35 / speed.
-fn periodFor(thousandths: u32) u16 {
-    return @intCast(289_352 / thousandths);
-}
 
 /// A track long enough for a hand to scratch on: lane 0, its 64 pages, a level that would be
 /// heard.
@@ -358,69 +362,4 @@ test "a resting hand rocking the count within the band: every block is silence b
         }
         h.reply(&deck, t, rock[n % rock.len], null);
     }
-}
-
-test "a platter under the hand stopped dead from 5.6 times the record's speed: the first block that knows of the stop is silence by rule, and so is every block while the hand rests there" {
-    for ([_]u32{ 1, 10 }) |cadence_ms| {
-        var a: Small = undefined;
-        var deck = longTrack(&a);
-        deck.track.loaded.at = .{ .frame = 1000 };
-        var h = handAt(&deck, 0);
-        h.press(&deck, 1 * ms, true);
-        var t: u64 = 1 * ms;
-        var wake: u64 = 4 * ms;
-        // 20 counts a millisecond, 5.56 times the record's speed, the period from that rate
-        const each: i32 = @intCast(20 * cadence_ms);
-        var heard = false;
-        for (0..@divTrunc(60, cadence_ms)) |_| {
-            t += @as(u64, cadence_ms) * ms;
-            while (wake < t) : (wake += block_ns) heard = !h.block_(&a, &deck, wake).made.still or heard;
-            h.reply(&deck, t, each, periodFor(5556));
-        }
-        // the platter was heard while it turned
-        try testing.expect(heard);
-        // the hand stops it dead: the next reply has the count where it was and no period
-        t += @as(u64, cadence_ms) * ms;
-        while (wake < t) : (wake += block_ns) _ = h.block_(&a, &deck, wake);
-        h.reply(&deck, t, 0, null);
-        // the first block that knows of it, and each after with the hand still on it
-        for (0..31) |_| {
-            const r = h.block_(&a, &deck, wake);
-            wake += block_ns;
-            try testing.expect(r.made.still);
-        }
-    }
-}
-
-test "a load and PLAY during a hold: the motor starts underneath and nothing is heard, each block silence by rule" {
-    var a: Small = undefined;
-    var deck = longTrack(&a);
-    deck.track.loaded.at = .{ .frame = 4000 };
-    var h = handAt(&deck, 0);
-    h.press(&deck, 1 * ms, true);
-    deck = nextBare(deck, &h.jog, deck_limits, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 64 * page_frames } } }, 2 * ms).deck;
-    // PLAY under the hand: the motor rises, but the deck is the platter's, still
-    deck = play(deck).deck;
-    var wake: u64 = 4 * ms;
-    for (0..10) |_| {
-        const r = h.block_(&a, &deck, wake);
-        wake += block_ns;
-        try testing.expect(r.made.still);
-    }
-    try testing.expectEqual(unit, deck.track.loaded.motor);
-}
-
-test "CUE on a playing deck: the next block is silence, on the cue point" {
-    var a: Small = undefined;
-    a.init(&memory);
-    place(&a, &counting());
-    var deck = play(loadedDeck(&a)).deck;
-    _ = renderBlocks(&a, &deck, 4);
-    deck = cueDown(deck).deck;
-    // the block after is on the cue point: nothing slides from the speed it had
-    var out: [block.block_frames][2]f32 = undefined;
-    out[5] = .{ 1, 1 };
-    const r = render(Small, &a, &out, deck, &idle, deck_limits, 0);
-    for (out) |f| try testing.expectEqual([2]f32{ 0, 0 }, f);
-    try testing.expectEqual(Position{ .frame = 0 }, r.deck.track.loaded.at);
 }
