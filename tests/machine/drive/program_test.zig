@@ -158,8 +158,8 @@ const second_hertz = 700;
 /// machine's second may be up to eight of the host's (`bench.slowStick`), so the first is ten
 /// of its seconds or more from whole, and the two seconds a deck needs to be ready are a few.
 const loading_bytes_a_second = 100_000;
-/// And while they are played: two decks play 353,000 of the machine's seconds. At eight of the
-/// host's a second, what is left of the two takes three.
+/// And while they are played: two decks play 353,000 bytes in each of the machine's seconds.
+/// At eight of the host's to one, what is left of the two takes three.
 const playing_bytes_a_second = 600_000;
 
 /// A tenth of a second of what a deck is heard as, out of half a second listened to: an
@@ -177,7 +177,7 @@ fn hear(left_hertz: ?u32, right_hertz: ?u32) !void {
 
 var log: Log = undefined;
 
-/// What the line of a deck's counts begins with, the left's and the right's.
+/// What the line of a deck's counts holds, the left's and the right's.
 const said_by = [_][]const u8{ "deck-1: cuts:", "deck-2: cuts:" };
 
 test "LOAD pressed on both decks, the second ready before the first is whole, and PLAY on both: each heard at its own pitch while they still load; then a third file loaded into the left while the right plays on: nothing either played was missing, and told to stop the program ends with status 0" {

@@ -10,8 +10,6 @@
 //! each deck's jog at its far end, as a person at the unit does, and nothing between.
 const std = @import("std");
 const os = @import("os");
-const board = @import("board");
-const deck = @import("deck");
 const far = @import("far");
 
 const linux = std.os.linux;
@@ -28,20 +26,11 @@ const look_ns = 20 * std.time.ns_per_ms;
 /// The line the program asks for PLAY with (src/measure/turn.zig).
 const asks = "press PLAY on deck 1 and deck 2";
 
-/// A jog's reply at its far end with PLAY down or up, its platter still.
-fn jogPlay(link: board.links.Id, down: bool) void {
-    var frame: [deck.jog.reply.len]u8 = @splat(0);
-    frame[4] = @intFromBool(down);
-    std.mem.writeInt(u16, frame[8..10], 1000, .big);
-    board.links.stamp(&frame);
-    far.reply(link, &frame);
-}
-
 /// PLAY pressed once on each deck's jog: up first, so that the press is an edge.
 fn pressBoth() !void {
     for ([_]bool{ false, true, false }) |down| {
-        jogPlay(.jog_l, down);
-        jogPlay(.jog_r, down);
+        far.jog.play(.left, down);
+        far.jog.play(.right, down);
         try far.replied(.jog_l);
         try far.replied(.jog_r);
     }
