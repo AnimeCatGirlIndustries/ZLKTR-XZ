@@ -292,7 +292,7 @@ whenever a setting changes. This table is the one place the frame's fields are s
 | 4, bit 4 | `as_recorded.talkover_mode` | 0 | the talkover's mode: ADVANCED, and 1 NORMAL, by the menu at rest | read |
 | 4, bit 5 | `as_recorded.headphones_stereo` | 1 | the headphones in stereo; 0 is MONO SPLIT | read |
 | 4, bits 6, 7 | `as_recorded.control_tone` | 0 | CH3's and CH4's control tone: 0 PHONO, 1 LINE. The mixer uses it while the channel's input selector is at the computer | read |
-| 5, bits 0–1 | `as_recorded.midi` | 1 | the mixer's MIDI messages: 0 off, 1 sent, 2 sent with the time parameter. The mixer stores it; what it does with it is not read | read |
+| 5, bits 0–1 | `as_recorded.midi` | 1 | the mixer's MIDI messages: 0 off, 1 sent, 2 sent with the time parameter. Three of the mixer's tasks read it, and at 1 the browse selector's steps sent to USB are held to a range (the kernel's spec, xz-linux, `xz/docs/mculink/spec/mixer.md`); what else it changes in the messages is not read | read |
 | 6, bits 0–1, 2–3 | `Settings.channel_fader_curve`, `crossfader_curve` | `curve2` by default | the channel faders' and the crossfader's curve: CURVE 1, 2, 3 as 0, 1, 2 | validated |
 | 6, bits 4–5, 6–7 | `Settings.master_attenuator`, `booth_attenuator` | `db0` by default | the master's and the booth's attenuation, 0, −6, −12 dB as 0, 1, 2: the master's are the mixer's own −6 and −12 dB lines, not its converters | validated |
 | 7, bits 0–1 | `as_recorded.talkover_level` | 1 | the talkover's level, −24, −18, −12, −6 dB as 0 to 3 | read |
@@ -640,7 +640,7 @@ What the analysis leaves, and why:
 | Which stop of VINYL SPEED ADJUST reads 0 | the controller does not invert it and the drawing puts ground at the left; which side of the drawing is the knob's is not said | one turn with the probe |
 | The BEAT FX channel selector's eleven names | the host has no name for a code; each is inferred from what the host tests for it, and the panel's legend for the positions is in no text read | the selector turned with the probe |
 | Whether the stock host's player records carry the unit's own decks, and which play states its engine gives | the one writer found of the host's table is a received status packet's; who sends the unit's own decks' was not found. The beats of its own decks do arrive | more reading, when the beat effects are to follow the decks |
-| What the mixer does with its MIDI message mode | the mixer stores the setting; no reader of it was found | more reading, when a computer's control is wanted |
+| What the mixer's MIDI message mode changes in its messages | three of the mixer's tasks read the setting, and at 1 the browse selector's steps sent to USB are held to a range; the rest is not read | more reading, when a computer's control is wanted |
 | Every time in real time | each is the firmware's count of its own ticks | a measurement, where one matters |
 
 ## Tests
