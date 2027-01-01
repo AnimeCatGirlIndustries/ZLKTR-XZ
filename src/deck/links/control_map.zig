@@ -513,112 +513,159 @@ test "the browse encoder and QUANTIZE are told; a byte the map knows and binds t
     try testing.expectEqual(@as(u32, 1), d.uncharted);
 }
 
-test "TEMPO RANGE is byte 8 bit 3 on the left deck and byte 20 bit 3 on the right: each its own deck's key, down and up" {
-    var d: Decoder = .{};
-    var out: [max_changes]Change = undefined;
-    var f = reply(.power, &.{});
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
-    f = reply(.power, &.{.{ 8, 0x08 }});
-    try testing.expectEqualSlices(Change, &.{.{ .control = .{ .tempo_range = .left }, .value = 1, .t_ns = 1, .level = false }}, d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &f }, &out));
-    f = reply(.power, &.{.{ 20, 0x08 }});
-    try testing.expectEqualSlices(Change, &.{
-        .{ .control = .{ .tempo_range = .left }, .value = 0, .t_ns = 2, .level = false },
-        .{ .control = .{ .tempo_range = .right }, .value = 1, .t_ns = 2, .level = false },
-    }, d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out));
-}
+/// Where each control is, written out from spec/links.md's two tables and not from `map`: the
+/// byte of its link's reply, its bit or its whole width, and the control told; null for a field
+/// known and bound to nothing. A row of the map at another byte or bit, or bound to another
+/// control, disagrees with its line here.
+const placed = [_]struct { links.Id, u8, Field, ?Control }{
+    .{ .power, 0, .word, .{ .vinyl_speed = .left } },
+    .{ .power, 2, .word, .{ .tempo = .left } },
+    .{ .power, 6, .{ .bits = 0x01 }, .{ .pad_mode = .{ .deck = .left, .key = .hot_cue } } },
+    .{ .power, 6, .{ .bits = 0x02 }, .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } } },
+    .{ .power, 6, .{ .bits = 0x04 }, .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } } },
+    .{ .power, 6, .{ .bits = 0x08 }, .{ .pad_mode = .{ .deck = .left, .key = .beat_jump } } },
+    .{ .power, 7, .{ .bits = 0x01 }, .{ .pad = .{ .deck = .left, .n = 0 } } },
+    .{ .power, 7, .{ .bits = 0x02 }, .{ .pad = .{ .deck = .left, .n = 1 } } },
+    .{ .power, 7, .{ .bits = 0x04 }, .{ .pad = .{ .deck = .left, .n = 2 } } },
+    .{ .power, 7, .{ .bits = 0x08 }, .{ .pad = .{ .deck = .left, .n = 3 } } },
+    .{ .power, 7, .{ .bits = 0x10 }, .{ .pad = .{ .deck = .left, .n = 4 } } },
+    .{ .power, 7, .{ .bits = 0x20 }, .{ .pad = .{ .deck = .left, .n = 5 } } },
+    .{ .power, 7, .{ .bits = 0x40 }, .{ .pad = .{ .deck = .left, .n = 6 } } },
+    .{ .power, 7, .{ .bits = 0x80 }, .{ .pad = .{ .deck = .left, .n = 7 } } },
+    .{ .power, 8, .{ .bits = 0x01 }, .{ .loop_in = .left } },
+    .{ .power, 8, .{ .bits = 0x02 }, .{ .loop_out = .left } },
+    .{ .power, 8, .{ .bits = 0x04 }, .{ .four_beat = .left } },
+    .{ .power, 8, .{ .bits = 0x08 }, .{ .tempo_range = .left } },
+    .{ .power, 8, .{ .bits = 0x10 }, .{ .call_next = .left } },
+    .{ .power, 8, .{ .bits = 0x20 }, .{ .call_previous = .left } },
+    .{ .power, 8, .{ .bits = 0x40 }, .{ .memory = .left } },
+    .{ .power, 8, .{ .bits = 0x80 }, .{ .delete = .left } },
+    .{ .power, 9, .{ .bits = 0x01 }, .{ .reloop = .left } },
+    .{ .power, 9, .{ .bits = 0x02 }, .{ .slip = .left } },
+    .{ .power, 9, .{ .bits = 0x04 }, .{ .reverse = .left } },
+    .{ .power, 9, .{ .bits = 0x08 }, .{ .jog_mode = .left } },
+    .{ .power, 9, .{ .bits = 0x10 }, null }, // MASTER
+    .{ .power, 9, .{ .bits = 0x20 }, null }, // BEAT SYNC
+    .{ .power, 9, .{ .bits = 0x40 }, null }, // MASTER TEMPO
+    .{ .power, 9, .{ .bits = 0x80 }, .{ .tempo_reset = .left } },
+    .{ .power, 10, .{ .bits = 0x01 }, .{ .search_forward = .left } },
+    .{ .power, 10, .{ .bits = 0x02 }, .{ .search_back = .left } },
+    .{ .power, 10, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
+    .{ .power, 10, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
+    .{ .power, 10, .{ .bits = 0x10 }, null }, // USB STOP
+    .{ .power, 11, .{ .bits = 0x01 }, .{ .shift = .left } },
+    .{ .power, 12, .word, .{ .vinyl_speed = .right } },
+    .{ .power, 14, .word, .{ .tempo = .right } },
+    .{ .power, 18, .{ .bits = 0x01 }, .{ .pad_mode = .{ .deck = .right, .key = .hot_cue } } },
+    .{ .power, 18, .{ .bits = 0x02 }, .{ .pad_mode = .{ .deck = .right, .key = .beat_loop } } },
+    .{ .power, 18, .{ .bits = 0x04 }, .{ .pad_mode = .{ .deck = .right, .key = .slip_loop } } },
+    .{ .power, 18, .{ .bits = 0x08 }, .{ .pad_mode = .{ .deck = .right, .key = .beat_jump } } },
+    .{ .power, 19, .{ .bits = 0x01 }, .{ .pad = .{ .deck = .right, .n = 0 } } },
+    .{ .power, 19, .{ .bits = 0x02 }, .{ .pad = .{ .deck = .right, .n = 1 } } },
+    .{ .power, 19, .{ .bits = 0x04 }, .{ .pad = .{ .deck = .right, .n = 2 } } },
+    .{ .power, 19, .{ .bits = 0x08 }, .{ .pad = .{ .deck = .right, .n = 3 } } },
+    .{ .power, 19, .{ .bits = 0x10 }, .{ .pad = .{ .deck = .right, .n = 4 } } },
+    .{ .power, 19, .{ .bits = 0x20 }, .{ .pad = .{ .deck = .right, .n = 5 } } },
+    .{ .power, 19, .{ .bits = 0x40 }, .{ .pad = .{ .deck = .right, .n = 6 } } },
+    .{ .power, 19, .{ .bits = 0x80 }, .{ .pad = .{ .deck = .right, .n = 7 } } },
+    .{ .power, 20, .{ .bits = 0x01 }, .{ .loop_in = .right } },
+    .{ .power, 20, .{ .bits = 0x02 }, .{ .loop_out = .right } },
+    .{ .power, 20, .{ .bits = 0x04 }, .{ .four_beat = .right } },
+    .{ .power, 20, .{ .bits = 0x08 }, .{ .tempo_range = .right } },
+    .{ .power, 20, .{ .bits = 0x10 }, .{ .call_next = .right } },
+    .{ .power, 20, .{ .bits = 0x20 }, .{ .call_previous = .right } },
+    .{ .power, 20, .{ .bits = 0x40 }, .{ .memory = .right } },
+    .{ .power, 20, .{ .bits = 0x80 }, .{ .delete = .right } },
+    .{ .power, 21, .{ .bits = 0x01 }, .{ .reloop = .right } },
+    .{ .power, 21, .{ .bits = 0x02 }, .{ .slip = .right } },
+    .{ .power, 21, .{ .bits = 0x04 }, .{ .reverse = .right } },
+    .{ .power, 21, .{ .bits = 0x08 }, .{ .jog_mode = .right } },
+    .{ .power, 21, .{ .bits = 0x10 }, null }, // MASTER
+    .{ .power, 21, .{ .bits = 0x20 }, null }, // BEAT SYNC
+    .{ .power, 21, .{ .bits = 0x40 }, null }, // MASTER TEMPO
+    .{ .power, 21, .{ .bits = 0x80 }, .{ .tempo_reset = .right } },
+    .{ .power, 22, .{ .bits = 0x01 }, .{ .search_forward = .right } },
+    .{ .power, 22, .{ .bits = 0x02 }, .{ .search_back = .right } },
+    .{ .power, 22, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
+    .{ .power, 22, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
+    .{ .power, 22, .{ .bits = 0x10 }, null }, // USB STOP
+    .{ .power, 23, .{ .bits = 0x01 }, .{ .shift = .right } },
+    .{ .power, 24, .{ .bits = 0x01 }, .standby },
+    .{ .power, 25, .{ .bits = 0x01 }, null }, // a key not known
+    .{ .power, 28, .byte, null }, // 01 in every reply
+    .{ .mixer, 0, .{ .bits = 0x80 }, null }, // standby prepared
+    .{ .mixer, 0, .{ .bits = 0x10 }, null }, // the test mode
+    .{ .mixer, 0, .{ .bits = 0x08 }, null }, // idle
+    .{ .mixer, 16, .{ .bits = 0x01 }, .browse_open },
+    .{ .mixer, 16, .{ .bits = 0x08 }, .menu },
+    .{ .mixer, 17, .{ .bits = 0x10 }, .{ .load = .left } },
+    .{ .mixer, 17, .{ .bits = 0x20 }, .{ .load = .right } },
+    .{ .mixer, 17, .{ .bits = 0x80 }, .quantize },
+    .{ .mixer, 19, .{ .bits = 0x01 }, .browse_push },
+    .{ .mixer, 20, .word, .browse },
+    .{ .mixer, 24, .byte, null }, // channel 1 on air
+    .{ .mixer, 25, .byte, null }, // channel 2 on air
+};
 
-test "a deck key with no function yet is known: MASTER, BEAT SYNC, MASTER TEMPO, TRACK SEARCH and USB STOP change nothing and are not uncharted" {
-    var d: Decoder = .{};
-    var out: [max_changes]Change = undefined;
-    var f = reply(.power, &.{});
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
-    // the left deck's byte and bit, and the right deck's twelve bytes on
-    const keys = [_]struct { usize, u8 }{
-        .{ 9, 0x10 }, // MASTER
-        .{ 9, 0x20 }, // BEAT SYNC
-        .{ 9, 0x40 }, // MASTER TEMPO
-        .{ 10, 0x04 }, .{ 10, 0x08 }, // TRACK SEARCH forward, back
-        .{ 10, 0x10 }, // USB STOP
-    };
-    var seq: u32 = 1;
-    for ([_]usize{ 0, 12 }) |deck| for (keys) |key| {
-        f = reply(.power, &.{.{ key[0] + deck, key[1] }});
-        try testing.expectEqual(@as(usize, 0), d.feed(.power, .{ .t_ns = seq, .seq = seq, .bytes = &f }, &out).len);
-        seq += 1;
-    };
-    try testing.expectEqual(@as(u32, 0), d.uncharted);
-}
+test "every control is at its byte and bit, told alone when it moves and when it moves back, every other bit of the reply down or up; a field bound to nothing is told as nothing, and is not uncharted" {
+    var known: [links.count][max_covered]u8 = @splat(@splat(0));
+    for (placed) |place| {
+        const id, const offset, const field, const control = place;
+        errdefer std.debug.print("{t} byte {d} {any}\n", .{ id, offset, field });
+        const len = links.of(id).read;
+        for ([_]u8{ 0x00, 0xff }) |others| {
+            var rest: [links.max_read]u8 = @splat(others);
+            var moved = rest;
+            const read_known = &known[@backingInt(id)];
+            const before: u16, const after: u16 = switch (field) {
+                .bits => |bit| values: {
+                    moved[offset] ^= bit;
+                    read_known[offset] |= bit;
+                    break :values .{ others & 1, ~others & 1 };
+                },
+                .byte => values: {
+                    moved[offset] = 0x5a;
+                    read_known[offset] = 0xff;
+                    break :values .{ others, 0x5a };
+                },
+                // high byte first
+                .word => values: {
+                    moved[offset..][0..2].* = .{ 0x12, 0x34 };
+                    read_known[offset..][0..2].* = .{ 0xff, 0xff };
+                    break :values .{ others * @as(u16, 0x101), 0x1234 };
+                },
+            };
+            links.stamp(rest[0..len]);
+            links.stamp(moved[0..len]);
 
-test "a deck's pads are a bit each of one byte, told in the pads' order after its pad mode key; the right deck's are the left's bytes plus 12" {
-    var d: Decoder = .{};
-    var out: [max_changes]Change = undefined;
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.power, &.{}) }, &out);
-    // the left deck's BEAT LOOP key, byte 6 bit 1, and its pads 1, 3 and 8, byte 7 bits 0, 2
-    // and 7, down in one reply
-    const left = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &reply(.power, &.{ .{ 6, 0x02 }, .{ 7, 0x85 } }) }, &out);
-    try testing.expectEqual(@as(usize, 4), left.len);
-    try testing.expectEqual(Change{ .control = .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } }, .value = 1, .t_ns = 1, .level = false }, left[0]);
-    for ([_]u3{ 0, 2, 7 }, left[1..]) |n, told| {
-        try testing.expectEqual(Change{ .control = .{ .pad = .{ .deck = .left, .n = n } }, .value = 1, .t_ns = 1, .level = false }, told);
+            var d: Decoder = .{};
+            var out: [max_changes]Change = undefined;
+            _ = d.feed(id, .{ .t_ns = 1, .seq = 10, .bytes = rest[0..len] }, &out);
+            for ([_][]const u8{ moved[0..len], rest[0..len] }, [_]u16{ after, before }, 2..) |bytes, value, t| {
+                const told = d.feed(id, .{ .t_ns = t, .seq = @intCast(9 + t), .bytes = bytes }, &out);
+                const want = [_]Change{.{ .control = control orelse .browse, .value = value, .t_ns = t, .level = false }};
+                try testing.expectEqualSlices(Change, if (control == null) &.{} else &want, told);
+            }
+            try testing.expectEqual(@as(u32, 0), d.uncharted);
+        }
     }
-    // the right deck's BEAT JUMP key, byte 18 bit 3, and all eight of its pads, byte 19, the
-    // left's held: the right's alone, each pad once, 1 to 8
-    const right = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &reply(.power, &.{ .{ 6, 0x02 }, .{ 7, 0x85 }, .{ 18, 0x08 }, .{ 19, 0xff } }) }, &out);
-    try testing.expectEqual(@as(usize, 1 + pads), right.len);
-    try testing.expectEqual(Change{ .control = .{ .pad_mode = .{ .deck = .right, .key = .beat_jump } }, .value = 1, .t_ns = 2, .level = false }, right[0]);
-    for (right[1..], 0..) |told, n| {
-        try testing.expectEqual(Change{ .control = .{ .pad = .{ .deck = .right, .n = @intCast(n) } }, .value = 1, .t_ns = 2, .level = false }, told);
-    }
-    try testing.expectEqual(@as(u32, 0), d.uncharted);
+    // and the map reads no bit that has no line above
+    try testing.expectEqual(known, charted);
 }
 
-test "4 BEAT, CALL next and previous, MEMORY and DELETE are bits 2, 4, 5, 6 and 7 of LOOP IN's byte, each told alone" {
-    var d: Decoder = .{};
+test "a deck's pad mode key and its pads down in one reply are told the key first, then the pads in their order" {
     var out: [max_changes]Change = undefined;
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.power, &.{}) }, &out);
-    const keys = [_]struct { u8, Control }{
-        .{ 0x04, .{ .four_beat = .left } },
-        .{ 0x10, .{ .call_next = .left } },
-        .{ 0x20, .{ .call_previous = .left } },
-        .{ 0x40, .{ .memory = .left } },
-        .{ 0x80, .{ .delete = .left } },
-    };
-    var seq: u32 = 1;
-    for (keys) |key| {
-        // LOOP IN, bit 0 of the same byte, held throughout: it is told once, with the first
-        const told = d.feed(.power, .{ .t_ns = seq, .seq = seq, .bytes = &reply(.power, &.{.{ 8, 0x01 | key[0] }}) }, &out);
-        try testing.expectEqual(Change{ .control = key[1], .value = 1, .t_ns = seq, .level = false }, told[told.len - 1]);
-        try testing.expectEqual(@as(usize, if (seq == 1) 2 else 1), told.len);
-        seq += 1;
-        // let go, LOOP IN still down
-        const up = d.feed(.power, .{ .t_ns = seq, .seq = seq, .bytes = &reply(.power, &.{.{ 8, 0x01 }}) }, &out);
-        try testing.expectEqual(@as(usize, 1), up.len);
-        try testing.expectEqual(Change{ .control = key[1], .value = 0, .t_ns = seq, .level = false }, up[0]);
-        seq += 1;
+    for ([_]board.Deck{ .left, .right }, [_]usize{ 6, 18 }) |deck, at| {
+        var d: Decoder = .{};
+        var bytes = reply(.power, &.{});
+        _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &bytes }, &out);
+        bytes[at..][0..2].* = .{ 0x08, 0xff };
+        links.stamp(&bytes);
+        const told = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &bytes }, &out);
+        try testing.expectEqual(@as(usize, 1 + pads), told.len);
+        try testing.expectEqual(Control{ .pad_mode = .{ .deck = deck, .key = .beat_jump } }, told[0].control);
+        for (told[1..], 0..) |pad, n| try testing.expectEqual(Control{ .pad = .{ .deck = deck, .n = @intCast(n) } }, pad.control);
     }
-    // the right deck's DELETE is byte 20 bit 7
-    const right = d.feed(.power, .{ .t_ns = seq, .seq = seq, .bytes = &reply(.power, &.{ .{ 8, 0x01 }, .{ 20, 0x80 } }) }, &out);
-    try testing.expectEqual(@as(usize, 1), right.len);
-    try testing.expectEqual(Change{ .control = .{ .delete = .right }, .value = 1, .t_ns = seq, .level = false }, right[0]);
-    try testing.expectEqual(@as(u32, 0), d.uncharted);
-}
-
-test "SLIP is bit 1 of RELOOP/EXIT's byte, told alone; the right deck's is the left's byte plus 12" {
-    var d: Decoder = .{};
-    var out: [max_changes]Change = undefined;
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.power, &.{}) }, &out);
-    // RELOOP/EXIT, bit 0 of the same byte, held throughout: told once, with the first
-    const down = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &reply(.power, &.{.{ 9, 0x01 | 0x02 }}) }, &out);
-    try testing.expectEqual(@as(usize, 2), down.len);
-    try testing.expectEqual(Change{ .control = .{ .reloop = .left }, .value = 1, .t_ns = 1, .level = false }, down[0]);
-    try testing.expectEqual(Change{ .control = .{ .slip = .left }, .value = 1, .t_ns = 1, .level = false }, down[1]);
-    const up = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &reply(.power, &.{.{ 9, 0x01 }}) }, &out);
-    try testing.expectEqual(@as(usize, 1), up.len);
-    try testing.expectEqual(Change{ .control = .{ .slip = .left }, .value = 0, .t_ns = 2, .level = false }, up[0]);
-    const right = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &reply(.power, &.{ .{ 9, 0x01 }, .{ 21, 0x02 } }) }, &out);
-    try testing.expectEqual(@as(usize, 1), right.len);
-    try testing.expectEqual(Change{ .control = .{ .slip = .right }, .value = 1, .t_ns = 3, .level = false }, right[0]);
-    try testing.expectEqual(@as(u32, 0), d.uncharted);
 }
 
 test "SHIFT and VINYL SPEED ADJUST moved in one reply are told SHIFT first" {
@@ -633,50 +680,6 @@ test "SHIFT and VINYL SPEED ADJUST moved in one reply are told SHIFT first" {
     try testing.expectEqual(Change{ .control = .{ .vinyl_speed = .right }, .value = 0x3ff, .t_ns = 1, .level = false }, told[1]);
 }
 
-test "every row bound to a control is told, with its value, when its own bytes change, and no other control is" {
-    // For each row that names a control: its link's reply at rest (all zeros), then the
-    // same reply with only that row's bytes moved. The change told is that control alone,
-    // with the value its field reads. A row added to the map is held to this with no test
-    // of its own written.
-    for (map) |row| {
-        const control = switch (row.reads) {
-            .control => |c| c,
-            .charted => continue,
-        };
-        const len = links.of(row.link).read;
-        var rest: [links.max_read]u8 = @splat(0);
-        links.stamp(rest[0..len]);
-        var moved: [links.max_read]u8 = @splat(0);
-        const want: u16 = switch (row.field) {
-            .bits => |mask| value: {
-                moved[row.offset] = mask;
-                break :value 1;
-            },
-            .byte => value: {
-                moved[row.offset] = 0x5a;
-                break :value 0x5a;
-            },
-            .word => value: {
-                std.mem.writeInt(u16, moved[row.offset..][0..2], 0x1234, .big);
-                break :value 0x1234;
-            },
-        };
-        links.stamp(moved[0..len]);
-
-        var d: Decoder = .{};
-        var out: [max_changes]Change = undefined;
-        // the link's first reply: its controls as they stand, levels
-        for (d.feed(row.link, .{ .t_ns = 1, .seq = 10, .bytes = rest[0..len] }, &out)) |change| try testing.expect(change.level);
-        const told = d.feed(row.link, .{ .t_ns = 2, .seq = 11, .bytes = moved[0..len] }, &out);
-        try testing.expectEqual(@as(usize, 1), told.len);
-        try testing.expectEqual(Change{ .control = control, .value = want, .t_ns = 2, .level = false }, told[0]);
-        // and back at rest: the control told again, at rest
-        const back = d.feed(row.link, .{ .t_ns = 3, .seq = 12, .bytes = rest[0..len] }, &out);
-        try testing.expectEqual(@as(usize, 1), back.len);
-        try testing.expectEqual(Change{ .control = control, .value = 0, .t_ns = 3, .level = false }, back[0]);
-    }
-}
-
 test "every row lies inside its link's checked bytes and no two rows of a link read the same bit" {
     for (map, 0..) |a, i| {
         try testing.expect(a.offset + a.field.len() <= covered(a.link));
@@ -688,38 +691,4 @@ test "every row lies inside its link's checked bytes and no two rows of a link r
             try testing.expect(apart or bits_apart);
         }
     }
-    // the power controller's sixty-one: each deck's slider, SHIFT, JOG MODE, TEMPO RESET,
-    // TEMPO RANGE, LOOP IN, LOOP OUT, RELOOP, SLIP, REV and knob, its four pad mode keys, its eight pads, 4 BEAT,
-    // CALL next and previous, MEMORY and DELETE, SEARCH forward and back, and the standby key
-    try testing.expectEqual(@as(usize, 61), max_changes);
-}
-
-test "SEARCH forward and back are a deck's keys: each told going down and coming up, the left deck's in bits 0 and 1 of byte 10 and the right's twelve bytes on" {
-    var d: Decoder = .{};
-    var out: [max_changes]Change = undefined;
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.power, &.{}) }, &out);
-    const down = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &reply(.power, &.{.{ 10, 0x01 }}) }, &out);
-    try testing.expectEqual(@as(usize, 1), down.len);
-    try testing.expectEqual(Change{ .control = .{ .search_forward = .left }, .value = 1, .t_ns = 1, .level = false }, down[0]);
-    const other = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &reply(.power, &.{.{ 22, 0x02 }}) }, &out);
-    try testing.expectEqual(@as(usize, 2), other.len);
-    try testing.expectEqual(Change{ .control = .{ .search_forward = .left }, .value = 0, .t_ns = 2, .level = false }, other[0]);
-    try testing.expectEqual(Change{ .control = .{ .search_back = .right }, .value = 1, .t_ns = 2, .level = false }, other[1]);
-    try testing.expectEqual(@as(u32, 0), d.uncharted);
-}
-
-test "REV is a deck's key: its press and its let-go are each told, the left deck's in bit 2 of byte 9 and the right's twelve bytes on" {
-    var d: Decoder = .{};
-    var out: [max_changes]Change = undefined;
-    _ = d.feed(.power, .{ .t_ns = 0, .seq = 0, .bytes = &reply(.power, &.{}) }, &out);
-    const down = d.feed(.power, .{ .t_ns = 1, .seq = 1, .bytes = &reply(.power, &.{.{ 9, 0x04 }}) }, &out);
-    try testing.expectEqual(@as(usize, 1), down.len);
-    try testing.expectEqual(Change{ .control = .{ .reverse = .left }, .value = 1, .t_ns = 1, .level = false }, down[0]);
-    const up = d.feed(.power, .{ .t_ns = 2, .seq = 2, .bytes = &reply(.power, &.{}) }, &out);
-    try testing.expectEqual(@as(usize, 1), up.len);
-    try testing.expectEqual(Change{ .control = .{ .reverse = .left }, .value = 0, .t_ns = 2, .level = false }, up[0]);
-    const right = d.feed(.power, .{ .t_ns = 3, .seq = 3, .bytes = &reply(.power, &.{.{ 21, 0x04 }}) }, &out);
-    try testing.expectEqual(@as(usize, 1), right.len);
-    try testing.expectEqual(Change{ .control = .{ .reverse = .right }, .value = 1, .t_ns = 3, .level = false }, right[0]);
-    try testing.expectEqual(@as(u32, 0), d.uncharted);
 }
