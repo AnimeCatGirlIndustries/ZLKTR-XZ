@@ -465,8 +465,9 @@ fn read(self: *Controls, i: usize) void {
                         if (!self.takenByMachine(change)) self.feed(.{ .control = change });
                     }
                 },
-                // whether a device answers is the driver's to say and the links' to count
-                .state => {},
+                // whether a device answers is the driver's to say and the links' to count; the
+                // mixer's word on what is heard stands only while it does
+                .state => |said| if (of.id == .mixer) self.feed(.{ .mixer_answers = said.now == .answering }),
             },
             .skipped => {},
             .nothing => break,
@@ -530,7 +531,7 @@ pub fn feed(self: *Controls, input: step.Input) void {
     const ns = switch (input) {
         .control => |change| change.t_ns,
         .touch => |t| t.t_ns,
-        .decks, .preferences, .listing, .pairing, .browse_refused, .play_asked => os.sys.monotonicNs(),
+        .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .play_asked => os.sys.monotonicNs(),
     };
     self.apply(step.step(&self.state, input), ns);
     if (self.state.changed != self.published_changed and self.kept_due == 0) self.publishPreferences();
@@ -659,6 +660,8 @@ pub fn look(self: *Controls) void {
         self.feed(.{ .preferences = kept });
     };
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
+    // its node gone, until the driver of one added again says that it answers
+    if (!self.links[@backingInt(board.links.Id.mixer)].isOpen()) self.feed(.{ .mixer_answers = false });
     self.seeDecks(now_ms);
     self.seeLevels();
     const erp = &self.links[@backingInt(board.links.Id.erp)];
@@ -917,13 +920,13 @@ fn recover(self: *Controls, deck: board.Deck) void {
 }
 
 /// A request onto the disk thread's ring, and the thread woken. One the ring has no room
-/// for is counted: the press that asked it is lost, and LOAD is pressed again.
+/// for is counted: the press that asked it is lost, and LOAD is pressed again. A play is
+/// neither: nobody pressed it, and the step asks it again at the next tick.
 fn ask(self: *Controls, request: loader.Request) void {
     if (self.disk.requests.push(&request)) {
         os.sys.signal(self.disk.wake);
         if (request == .played) self.feed(.{ .play_asked = request.played.deck });
     } else if (request != .played) {
-        // a play is not dropped: it is asked again at the next tick
         self.requests_dropped +%= 1;
         if (request == .browse) self.feed(.browse_refused);
     }

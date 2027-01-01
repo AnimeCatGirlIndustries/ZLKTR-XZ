@@ -207,6 +207,22 @@ test "a track loaded by its key and played is asked of the disk thread as a play
     try testing.expectEqual(deck.disk.Request{ .played = .{ .deck = .left, .loaded = loaded } }, request);
     try testing.expect(!made.requests.pop(&request));
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
+
+    // the right deck's own report is the right deck's play, and not the left's again
+    const other: deck.arena.Loaded = .{ .lane = lane.of(.right), .load = 5 };
+    report.view.of = other;
+    made.reports[1].publish(&report);
+    Ran.ticks(controls, &now, counted + 1000);
+    try testing.expect(made.requests.pop(&request));
+    try testing.expectEqual(deck.disk.Request{ .played = .{ .deck = .right, .loaded = other } }, request);
+    try testing.expect(!made.requests.pop(&request));
+
+    // the thread's own tick is what gives the meters the reports
+    const next: deck.arena.Loaded = .{ .lane = lane.of(.right), .load = 6 };
+    report.view.of = next;
+    made.reports[1].publish(&report);
+    controls.look();
+    try testing.expectEqual(@as(?u32, @bitCast(next)), controls.state.plays[1].load);
 }
 
 test "a request the disk thread's ring has no room for is counted and wakes nobody" {

@@ -65,6 +65,9 @@ pub const State = struct {
     pairing: ?net.pairing.Pairing = null,
     /// Whether each deck's channel is on air, as the mixer last said; null before it has.
     on_air: [board.decks]?bool = @splat(null),
+    /// Whether the mixer answers, as its link's driver last said, and its node is there. While
+    /// it does not, what it last said of a channel is nothing anyone knows.
+    mixer_answers: bool = true,
     /// How long each deck's load has been heard, and whether it is a play yet.
     plays: [board.decks]core.plays.Meter = @splat(.{}),
 };
@@ -136,6 +139,8 @@ pub const Input = union(enum) {
     /// The thread's tick: how long it is since the kernel's start (the monotonic clock, the
     /// one a reply's time is on), and each deck as it plays.
     decks: struct { since_start_ms: u64, playing: [board.decks]Playing = @splat(.{}) },
+    /// The mixer answers its link, or does not, or its node is gone.
+    mixer_answers: bool,
     /// The disk thread's ring took the play asked for this deck's load.
     play_asked: board.Deck,
     /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
@@ -381,10 +386,11 @@ pub fn step(state: *State, input: Input) Effects {
             if (state.press.due(now_ns)) |at| touched(state, at, true, now_ns, &effects);
             // a load heard long enough is a play: asked at every tick until the ring takes it
             for (&state.plays, decks.playing, state.on_air, on_air_sure, std.enums.values(board.Deck)) |*meter, seen, on_air, sure, deck| {
-                meter.tick(if (seen.of) |of| @bitCast(of) else null, .from(now_ns), seen.playing, if (sure) on_air else null);
+                meter.tick(if (seen.of) |of| @bitCast(of) else null, .from(now_ns), seen.playing, if (sure and state.mixer_answers) on_air else null);
                 if (meter.due()) |of| effects.add(.{ .disk = .{ .played = .{ .deck = deck, .loaded = @bitCast(of) } } });
             }
         },
+        .mixer_answers => |answers| state.mixer_answers = answers,
         .play_asked => |deck| state.plays[@backingInt(deck)].taken(),
         // A finger on a deck's block on its flank opens its overlay or keeps it up, at any
         // time, locked or not. On the overlay while it is whole it keeps it up, and put down
@@ -1566,6 +1572,20 @@ test "the left deck off the air or not playing is not heard; before the mixer ha
         // its channel up again, it is heard from there
         _ = step(&state, changed(.{ .on_air = .left }, 1));
         try testing.expectEqual(@as(u32, 1), playFor(&state, ran.now, heard_ms, on).asked[0]);
+    }
+    // a mixer that has stopped answering says nothing, whatever it said last; its last word
+    // stands again once it answers, as a reply that repeats is told as no change
+    {
+        var state: State = .{};
+        _ = step(&state, level(.{ .on_air = .left }, 0));
+        try expectNothing(step(&state, .{ .mixer_answers = false }));
+        var ran = playFor(&state, 1000, heard_ms, on);
+        try testing.expectEqual(@as(u32, 0), ran.asked[0]);
+        try expectNothing(step(&state, .{ .mixer_answers = true }));
+        ran = playFor(&state, ran.now, long, on);
+        try testing.expectEqual(@as(u32, 0), ran.asked[0]);
+        try expectNothing(step(&state, .{ .mixer_answers = false }));
+        try testing.expect(playFor(&state, ran.now, 2 * config.control.tick_ms, on).asked[0] > 0);
     }
     {
         var state: State = .{};

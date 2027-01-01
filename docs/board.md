@@ -27,7 +27,7 @@ state is held outside the deck and the steps that end it; they come first.
 |---|---|---|
 | [Drives](components/deck/spec/files.md) | exFAT mounting, browsing, LOAD, streaming, settings and eject. | Exercise removal during reads, full and read-only media, invalid settings and failed unmounts. Confirm browser behavior while closed. |
 | [Library](components/deck/spec/library.md) | File browsing works without a catalogue. | Decide catalogue layout, schema, write ownership and whether the deck creates a library. Define where marks and play counts persist. |
-| [Network](components/deck/spec/net.md) | Direct LAN discovery, pairing, browsing and streamed playback. Session keys are volatile. | Check silent peers, connection deadlines, interface loss, replacement, simultaneous decks and full read paths with a real peer. Decide play reporting and persistent IPv6 secret handling. |
+| [Network](components/deck/spec/net.md) | Direct LAN discovery, pairing, browsing and streamed playback. Session keys are volatile. | Check silent peers, connection deadlines, interface loss, replacement, simultaneous decks and full read paths with a real peer. Check a play reported to a real peer, and the right channel's on-air byte at the unit. Decide persistent IPv6 secret handling. |
 | [Supervisor](components/supervisor/spec/README.md) and [recovery](components/recovery/spec/README.md) | PID 1, watchdog, restart, root images and recovery tools. | Check repeated failure policy, shutdown signal coverage and boot handoff. Qualify recovery and release separately. |
 
 ## What moves to Core
