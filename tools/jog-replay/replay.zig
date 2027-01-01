@@ -30,6 +30,7 @@ const std = @import("std");
 const deck_lib = @import("deck");
 const engine = deck_lib.engine;
 const report = engine.report;
+const trace_line_max = deck_lib.trace.line_max;
 const arena_mod = deck_lib.arena;
 const config = deck_lib.config;
 const Tracker = deck_lib.jog.Tracker;
@@ -100,7 +101,7 @@ const Replay = struct {
     differ: u32 = 0,
     states_compared: u32 = 0,
     states_differ: u32 = 0,
-    first: ?struct { line: u32, said: [400]u8, len: usize } = null,
+    first: ?struct { line: u32, said: [2 * trace_line_max + 64]u8, len: usize } = null,
 
     fn take(self: *Replay, line: []const u8, number: u32) !void {
         var w = std.mem.tokenizeScalar(u8, line, ' ');
@@ -195,9 +196,7 @@ const Replay = struct {
                 const made: report.TraceState = .of(self.wake, &self.deck);
                 if (!made.same(s)) {
                     self.states_differ += 1;
-                    var theirs: [160]u8 = undefined;
-                    var ours: [160]u8 = undefined;
-                    self.differs(number, "the deck: the trace's {s}; the replay's {s}", .{ stateLine(&theirs, s), stateLine(&ours, made) });
+                    self.differs(number, "the deck", .{ .state = s }, .{ .state = made });
                 }
             },
             'b' => {
@@ -233,7 +232,7 @@ const Replay = struct {
                         if (@as(u32, @truncate(@as(u64, @bitCast(ours.place)))) == @as(u32, @truncate(@as(u64, @bitCast(theirs.place))))) same_origin.place = theirs.place;
                         if (!std.meta.eql(same_origin, theirs)) {
                             self.differ += 1;
-                            self.differs(number, "the block: the trace's {any}, the replay's {any}", .{ theirs, ours });
+                            self.differs(number, "the block", .{ .block = theirs }, .{ .block = ours });
                         }
                     }
                 }
@@ -275,21 +274,24 @@ const Replay = struct {
     }
 
     fn write(self: *Replay, l: report.Trace) !void {
-        var buf: [160]u8 = undefined;
+        var buf: [trace_line_max]u8 = undefined;
         try self.out.writeAll(deck_lib.trace.format(&buf, l));
     }
 
-    fn differs(self: *Replay, number: u32, comptime fmt: []const u8, args: anytype) void {
+    /// The first difference kept, as the trace's line and the replay's.
+    fn differs(self: *Replay, number: u32, what: []const u8, theirs: report.Trace, ours: report.Trace) void {
         if (self.first != null) return;
         self.first = .{ .line = number, .said = undefined, .len = 0 };
         const f = &self.first.?;
-        f.len = if (std.fmt.bufPrint(&f.said, fmt, args)) |s| s.len else |_| f.said.len;
+        var a_line: [trace_line_max]u8 = undefined;
+        var b_line: [trace_line_max]u8 = undefined;
+        f.len = (std.fmt.bufPrint(&f.said, "{s}: the trace's {s}; the replay's {s}", .{ what, lineOf(&a_line, theirs), lineOf(&b_line, ours) }) catch unreachable).len;
     }
 };
 
-/// A deck's state as its `s` line, without the line's end.
-fn stateLine(buf: *[160]u8, s: report.TraceState) []const u8 {
-    return std.mem.trimEnd(u8, deck_lib.trace.format(buf, .{ .state = s }), "\n");
+/// A line of a trace without its end.
+fn lineOf(buf: *[trace_line_max]u8, line: report.Trace) []const u8 {
+    return std.mem.trimEnd(u8, deck_lib.trace.format(buf, line), "\n");
 }
 
 /// Whether a command reads the track's marks, which the trace does not hold. With QUANTIZE

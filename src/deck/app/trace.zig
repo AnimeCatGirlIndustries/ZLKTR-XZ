@@ -103,15 +103,19 @@ fn write(path: [:0]const u8, history: *const History) error{ Open, Write }!u32 {
 }
 
 fn writeLine(fd: i32, line: engine.report.Trace) error{Write}!void {
-    var buf: [160]u8 = undefined;
+    var buf: [line_max]u8 = undefined;
     switch (os.sys.write(fd, format(&buf, line))) {
         .wrote => {},
         .err => return error.Write,
     }
 }
 
+/// The most bytes of a line of the trace, its end with it: a deck's, every number at its
+/// longest.
+pub const line_max = 160;
+
 /// A line of the trace as text: the program's, and the replay's (`tools/jog-replay/`).
-pub fn format(buf: []u8, line: engine.report.Trace) []const u8 {
+pub fn format(buf: *[line_max]u8, line: engine.report.Trace) []const u8 {
     return switch (line) {
         .reply => |r| std.fmt.bufPrint(buf, "r {d} {d} {d} {d} {d} {d} {d} {d}\n", .{ r.ns, r.count, r.period, @intFromBool(r.down), @intFromBool(r.touch), @intFromBool(r.play), @intFromBool(r.cue), r.wake }),
         .lost => |wake| std.fmt.bufPrint(buf, "l {d}\n", .{wake}),
@@ -126,7 +130,7 @@ pub fn format(buf: []u8, line: engine.report.Trace) []const u8 {
 const testing = std.testing;
 
 test "a line of the trace is its numbers, whole" {
-    var buf: [160]u8 = undefined;
+    var buf: [line_max]u8 = undefined;
     try testing.expectEqualStrings("r 5 1000 289 0 1 0 1 8\n", format(&buf, .{ .reply = .{ .ns = 5, .count = 1000, .period = 289, .down = false, .touch = true, .play = false, .cue = true, .wake = 8 } }));
     try testing.expectEqualStrings("l 6\n", format(&buf, .{ .lost = 6 }));
     try testing.expectEqualStrings("p 7 fading\n", format(&buf, .{ .phase = .{ .wake = 7, .phase = .fading } }));
