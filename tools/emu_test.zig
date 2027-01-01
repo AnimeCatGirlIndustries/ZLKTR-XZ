@@ -6,11 +6,11 @@
 //! it is given:
 //!
 //!   --lock kernel.lock --variant NAME --xzk DIR EMULATOR --runs DIR --initramfs FILE
-//!   --wait SECONDS --limit SECONDS --covers TEXT (--area AREA NAME...)...
+//!   --limit SECONDS --covers TEXT (--area AREA NAME...)...
 //!   [--stick IMAGE --stick-tools APK --stick-container NAME] [--sound yes] [--picture yes]
 //!
 //!   --lock kernel.lock --variant NAME --xzk DIR EMULATOR --runs DIR --initramfs FILE
-//!   --wait SECONDS --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
+//!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
 //!   [--also TEXT...] [--ends restart (--on-again-at TEXT | --switch stays-on) | --ends standby] [--never TEXT...]
 //!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)... [--restarted-says TEXT...]]
 //!
@@ -31,18 +31,18 @@
 //! says TEXT: what was asked for had nothing to run in it.
 //!
 //! It boots the kernel kernel.lock names, with the emulator's device tree from the same
-//! build. The machine is started by the emulator project's command, which takes a place of
-//! the emulator's lease itself; `--wait` is how long it may queue for one, 0 to be refused
-//! at once. A wait is never silent: when no place is free this program says so at once, with
-//! the holders as the lease names them and how long it will wait, and says again when it has
-//! its place.
+//! build. The machine is started at once by the emulator project's command, whatever other
+//! machines the host runs.
 //!
 //! Each start has a run directory of its own, made in `--runs`: the machine's sockets, its
 //! console's log, and what this program told the machine's monitor with each answer, and
-//! each question of it that was refused or had no answer that could be read (`monitor.log`). A pass removes it, and so does a start that got no place of the lease,
-//! which had no machine; any other failure keeps it. The machine is given no NAND image: the
-//! emulator then gives it a blank chip in memory, forgotten when the machine stops: what a
-//! start's machine writes there, as the recovery's start does, is that start's alone.
+//! each question of it that was refused or had no answer that could be read (`monitor.log`).
+//! A pass removes it, and so does a start with no emulator to run; any other failure keeps
+//! it. A machine given no NAND image has a blank chip in the emulator's memory,
+//! forgotten when the machine stops: what it writes there, as the recovery's start does, is
+//! that start's alone. Starts that share a chip (`--nand`) share a file this run makes for
+//! itself and removes at its end, so two runs at once never write one chip. A run ended by
+//! SIGINT, SIGTERM or SIGHUP stops its machine and removes that file first.
 //!
 //! Every start has this program at the far end of each of the deck's microcontroller links
 //! (the run directory's sockets `erp`, `mixer`, `jog-l`, `jog-r`), standing in for the
@@ -138,12 +138,10 @@
 //! machine that was not there to test: the emulator did not start it, or before its first
 //! program was started a far end or the monitor could not be reached or it ended. Nothing of ours
 //! ran, so the start is made once more; each such start is said, its run directory kept, and
-//! a line added to `fell-over.log` beside the run directories (when, why, who held it), so
+//! a line added to `fell-over.log` beside the run directories (when, why, who ran it), so
 //! that a machine or a host that falls over is seen and counted and never hidden by the
 //! second try. Twice running, the status is 69. Everything else is a finding and is never
-//! tried again: a start the lease refused (exit status 75, with the refusal's own words: no
-//! place within the wait, or another reason), a
-//! machine that did not start, a kernel panic, a machine that reset and started again, a
+//! tried again: a kernel panic, a machine that reset and started again, a
 //! monitor that stopped answering once our program had run, a step never acknowledged, a run directory whose path is too long for the machine's sockets,
 //! the time limit, a binary with no result or another status, a
 //! TEXT the console never held, a machine left on, a marked line that is malformed, a frame a
@@ -151,7 +149,7 @@
 //!
 //! Every start is on the emulator's counted clock: the machine's clock moves by the
 //! instructions it runs, and the times this program guards are counted on it (`Guard`,
-//! `Clock`), so the host's load runs none out. A start takes one place of the lease.
+//! `Clock`), so the host's load runs none out.
 //!
 //! Everything read of the console is read of it put back together (`Mended`): the console
 //! is one wire the kernel and the programs both write, and a kernel line that falls inside
@@ -159,9 +157,9 @@
 //! looked for. The log on disk is as the port sent it. How many lines were put back together
 //! is said in the start's line, each time it is not none.
 //!
-//! A pass is one line (after the two of a wait, when it waited): what ran, how long the lease
-//! and the machine took, on which kernel and which emulator. A failure says what failed with what the console held, keeps the run
-//! directory and names its console log.
+//! A pass is one line: what ran, how long the machine took, on which kernel and which
+//! emulator. A failure says what failed with what the console held, keeps the run directory
+//! and names its console log.
 const std = @import("std");
 const board = @import("board");
 const Io = std.Io;
@@ -195,8 +193,9 @@ const kernel_starts = "Booting Linux on physical CPU";
 /// The kernel's line as it starts the machine's first program from a RAM root: a start's
 /// first program unless it names another (`--first-program`, as a root on the NAND's does).
 const first_program = "Run /init as init process";
-/// How long the emulator's command may take to start the machine once it has its place.
-const start_seconds = 60;
+/// How long the emulator's command may take to start the machine: it reads and hashes its
+/// QEMU, the kernel and the root first, on a host that may be running other machines.
+const start_seconds = 180;
 /// How many of ssh's probes, 2 s of the host's time apart, a machine may leave unanswered
 /// before its connection is given up: 2 minutes.
 const ssh_alive = 60;
@@ -241,21 +240,6 @@ const Guard = struct {
         return if (host_ns > limit_ns * stopped_factor) .stopped else null;
     }
 };
-
-/// What is said of a start the lease refused: that nothing was run, and the lease's own words
-/// for why, which may be the places held or a disk too full.
-fn refusal(arena: std.mem.Allocator, wait_s: u64, said: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(arena, "test-deck: the emulator was not started and nothing was run (asked with {d} s to wait for a place). It said:\n{s}", .{ wait_s, said });
-}
-
-test "a refused start says that nothing was run and gives the refusal's own words, no reason of its own" {
-    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena_state.deinit();
-    const text = try refusal(arena_state.allocator(), 600, "not started: 3.1 GB free on the disk\n");
-    try testing.expect(std.mem.endsWith(u8, text, "\nnot started: 3.1 GB free on the disk\n"));
-    try testing.expect(std.mem.indexOf(u8, text, "nothing was run") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "came free") == null);
-}
 
 /// The machine's clock (`/machine`, `clock-ns`), asked of the monitor by the one
 /// thread that asks it anything: the monitor takes one client and refuses a second, so the
@@ -373,9 +357,6 @@ test "a guarded time is the machine's own, and the host's is only a bound for a 
 /// machine's sockets inside it, and a socket's path is at most 104. The emulator's own rule.
 const run_dir_limit = 80;
 
-/// The lease's refusal (sysexits' EX_TEMPFAIL), passed on as this program's own status.
-const refused_status = 75;
-
 /// A machine that was not there to test, twice running (sysexits' EX_UNAVAILABLE).
 const fell_over_status = 69;
 
@@ -384,6 +365,34 @@ const no_result = "no result on the console";
 
 /// Beside the run directories: a line a start that fell over.
 const fell_over_log = "fell-over.log";
+
+/// What this run must not leave behind when a signal ends it: the chip its starts share and
+/// the machine it has running. SIGKILL alone leaves them.
+const Leavings = struct {
+    chip: std.atomic.Value(?[*:0]const u8) = .init(null),
+    machine: std.atomic.Value(std.posix.pid_t) = .init(0),
+
+    /// Both gone. Only calls a signal's handler may make.
+    fn clear(l: *Leavings) void {
+        const machine = l.machine.swap(0, .acq_rel);
+        if (machine != 0) std.posix.kill(machine, .TERM) catch {};
+        if (l.chip.swap(null, .acq_rel)) |path| _ = std.posix.system.unlink(path);
+    }
+
+    /// The handler: then the signal's own end, so the status is the signal's.
+    fn ended(signal: std.posix.SIG) callconv(.c) void {
+        leavings.clear();
+        std.posix.sigaction(signal, &.{ .handler = .{ .handler = std.posix.SIG.DFL }, .mask = std.posix.sigemptyset(), .flags = 0 }, null);
+        std.posix.raise(signal) catch {};
+    }
+
+    fn watch() void {
+        for ([_]std.posix.SIG{ .INT, .TERM, .HUP }) |signal| {
+            std.posix.sigaction(signal, &.{ .handler = .{ .handler = ended }, .mask = std.posix.sigemptyset(), .flags = 0 }, null);
+        }
+    }
+};
+var leavings: Leavings = .{};
 
 /// The run's own record of what it told the machine's monitor and what the monitor answered
 /// (`Qmp.tell`), and each question that was refused or had no answer that could be read
@@ -395,10 +404,6 @@ var monitor_log: ?[]const u8 = null;
 /// What `ssh` ends with when it could not reach or log in to the server: its own failure,
 /// never a command's status.
 const ssh_failed_status = 255;
-
-/// What the lease's command begins its one line with when it starts to wait for a place; the
-/// rest of the line is the holders.
-const lease_waits = "waiting for emulator: ";
 
 const Args = struct {
     lock: []const u8 = "",
@@ -418,8 +423,10 @@ const Args = struct {
     /// The RAM root the kernel is given; none, and the kernel takes its root where its tree
     /// says, as a release kernel takes the NAND's.
     initramfs: []const u8 = "",
-    /// The NAND chip's file, raw with its spare bytes, written as the machine runs: kept across
-    /// the starts joined by `--then`, so one lays the flash out and the next boots from it.
+    /// The NAND chip's file, raw with its spare bytes, written as the machine runs: one file for
+    /// the starts joined by `--then` that name it, so one lays the flash out and the next boots
+    /// from it. The file is this run's own: the name given here with the time the run began,
+    /// removed at the run's end.
     nand: []const u8 = "",
     /// The chip made blank (every byte 0xFF) at this start, this many bytes, before the machine
     /// is started: the first start of those that share it.
@@ -427,7 +434,6 @@ const Args = struct {
     /// The kernel's line as it starts the first program, by which the runner knows its own
     /// part has begun.
     first_program: []const u8 = first_program,
-    wait: u32 = 0,
     /// Seconds the machine may take from its start to the last thing it is to say.
     limit: u32 = 0,
     /// What this start is of all there is to run, for its pass line.
@@ -488,15 +494,22 @@ pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const starts = try parse(arena, try init.minimal.args.toSlice(arena));
     const holder = init.environ_map.get("ZLKTR_HOLDER") orelse "nobody named";
-    // a start with a finding, one whose machine was not there twice, and one refused its
-    // place: in that order of rank
+    // a start with a finding goes before one whose machine was not there twice
     var failed = false;
     var fell_over = false;
-    var refused = false;
-    for (starts) |args| {
-        if (args.say.len != 0) {
-            std.debug.print("test-deck: {s}\n", .{args.say});
+    const began: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+    Leavings.watch();
+    defer leavings.clear();
+    for (starts) |asked| {
+        if (asked.say.len != 0) {
+            std.debug.print("test-deck: {s}\n", .{asked.say});
             continue;
+        }
+        var args = asked;
+        if (args.nand.len != 0) {
+            const chip = try ownChip(arena, args.nand, began);
+            leavings.chip.store(chip, .release);
+            args.nand = chip;
         }
         var report: std.Io.Writer.Allocating = .init(arena);
         var facts: Facts = .{};
@@ -538,12 +551,11 @@ pub fn main(init: std.process.Init) !u8 {
             const after = if (facts.mended == 0) fell else try std.fmt.allocPrint(arena, "{s}; {d} of the console's lines had a kernel line inside and were put back together", .{ fell, facts.mended });
             const first = if (facts.first_ms) |ms| try std.fmt.allocPrint(arena, ", its first program by {d} ms", .{ms}) else "";
             const clock = if (facts.clock_ms) |ms| try std.fmt.allocPrint(arena, "; the machine's clock last read {d} ms{s}", .{ ms, first }) else "";
-            std.debug.print("test-deck: {s} ({s}) in {d} ms (lease wait {d} ms; kernel {s} {s}; emulator {s}{s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.lease_wait_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, clock, after });
+            std.debug.print("test-deck: {s} ({s}) in {d} ms (kernel {s} {s}; emulator {s}{s}){s}\n", .{ did, args.covers, facts.machine_ms, facts.kernel[0..@min(12, facts.kernel.len)], args.variant, facts.emulator, clock, after });
             continue;
         }
         std.debug.print("{s}", .{report.written()});
         switch (status) {
-            refused_status => refused = true,
             fell_over_status => {
                 fell_over = true;
                 std.debug.print("test-deck: the machine was not there to test twice running; nothing of ours ran. Both directories are kept, and {s}/{s} has a line for each\n", .{ args.runs, fell_over_log });
@@ -551,17 +563,27 @@ pub fn main(init: std.process.Init) !u8 {
             else => failed = true,
         }
     }
-    if (!failed and !fell_over and refused) std.debug.print("test-deck: status {d}: nothing here is a failure; what was refused is to be run again\n", .{refused_status});
-    return if (failed) 1 else if (fell_over) fell_over_status else if (refused) refused_status else 0;
+    return if (failed) 1 else if (fell_over) fell_over_status else 0;
+}
+
+/// The chip's file of the run that began then, which every start of it that names the chip
+/// shares and no other run has.
+fn ownChip(arena: std.mem.Allocator, name: []const u8, began: u64) ![:0]const u8 {
+    return std.fmt.allocPrintSentinel(arena, "{s}.{x}", .{ name, began }, 0);
 }
 
 /// One line for a start whose machine was not there to test, added to the file beside the
-/// run directories: when, why, who held the lease's place, what the start was of, and where
+/// run directories: when, why, who ran it, what the start was of, and where
 /// what it left is.
 fn fellOver(arena: std.mem.Allocator, io: Io, args: Args, facts: *const Facts, holder: []const u8) !void {
     const line = try fellOverLine(arena, @intCast(@divTrunc(Io.Timestamp.now(io, .real).nanoseconds, std.time.ns_per_s)), facts.fell_over, holder, args.covers, facts.run_dir);
     const path = try std.fs.path.join(arena, &.{ args.runs, fell_over_log });
-    const file = try Io.Dir.cwd().createFile(io, path, .{ .truncate = false });
+    try addLine(io, path, line);
+}
+
+/// Adds a line to a file other runs may be adding to: one at a time.
+fn addLine(io: Io, path: []const u8, line: []const u8) !void {
+    const file = try Io.Dir.cwd().createFile(io, path, .{ .truncate = false, .lock = .exclusive });
     defer file.close(io);
     try file.writePositionalAll(io, line, try file.length(io));
 }
@@ -571,7 +593,7 @@ fn fellOverLine(arena: std.mem.Allocator, epoch_seconds: u64, why: []const u8, h
     const day = seconds.getEpochDay().calculateYearDay();
     const month = day.calculateMonthDay();
     const time = seconds.getDaySeconds();
-    return std.fmt.allocPrint(arena, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z {s}; held by {s}; {s}; {s}\n", .{
+    return std.fmt.allocPrint(arena, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z {s}; run by {s}; {s}; {s}\n", .{
         day.year,               month.month.numeric(),     @as(u32, month.day_index) + 1,
         time.getHoursIntoDay(), time.getMinutesIntoHour(), time.getSecondsIntoMinute(),
         why,                    holder,                    covers,
@@ -624,7 +646,6 @@ fn allDigits(text: []const u8) bool {
 const Facts = struct {
     kernel: []const u8 = "",
     emulator: []const u8 = "",
-    lease_wait_ms: i96 = 0,
     machine_ms: i96 = 0,
     /// The machine's own clock at its last reading and at the first reading asked after its
     /// first program was seen started, in milliseconds; null where there was none.
@@ -676,12 +697,11 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     const console_path = try std.fs.path.join(arena, &.{ run_dir, "console.log" });
     const machine_log = try std.fs.path.join(arena, &.{ run_dir, "machine.log" });
     // what is left behind, once the machine is stopped (the deferred steps below run before
-    // these): a run that passed leaves nothing, and neither does one refused its place, whose
-    // one log is in what this program says; one that failed keeps its directory for its
-    // console's log
+    // these): a run that passed leaves nothing, and neither does one with no emulator to run;
+    // one that failed keeps its directory for its console's log
     var passed = false;
-    var refused = false;
-    defer if (passed or refused) cwd.deleteTree(io, run_dir) catch {};
+    var no_emulator = false;
+    defer if (passed or no_emulator) cwd.deleteTree(io, run_dir) catch {};
 
     // the emulator's command: the one named, or the store's build of the tag emulator.lock
     // names, which must be the build of the commit the lock gives
@@ -691,24 +711,22 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     };
     const zlktr_emu = if (locked) |l| try std.fs.path.join(arena, &.{ args.emulators, l.tag, ".venv", "bin", "zlktr-emu" }) else args.zlktr_emu;
     if (locked) |l| cwd.access(io, zlktr_emu, .{}) catch {
-        refused = true;
+        no_emulator = true;
         try say.print("test-deck: the emulators' store has no build {s} ({s}): emulator.lock names it, and the emulator's project keeps each tagged build there\n", .{ l.tag, zlktr_emu });
         return 1;
     };
 
-    // the machine: what it and the lease's command say goes to a file, read if it fails
+    // the machine: what it says goes to a file, read if it fails
     const log = try cwd.createFile(io, machine_log, .{});
     defer log.close(io);
-    const wait_text = try std.fmt.allocPrint(arena, "{d}", .{args.wait});
-    const asked = Io.Timestamp.now(io, .awake);
     if (args.nand_blank != 0) try blankChip(io, args.nand, args.nand_blank);
+    const asked = Io.Timestamp.now(io, .awake);
     var direct: std.ArrayList([]const u8) = .empty;
     try direct.appendSlice(arena, &.{
         zlktr_emu,        "direct",
         "--run",          run_dir,
         "--kernel",       try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
         "--dtb",          try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
-        "--wait",         wait_text,
         // the mixer's and the jogs' ready lines held after each frame
         "--link-hold-us", args.link_hold_us,
     });
@@ -725,50 +743,37 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .stderr = .{ .file = log },
     });
     const machine_pid = machine.id.?;
+    leavings.machine.store(machine_pid, .release);
     var waiter: Waiter = .{ .machine = &machine, .io = io };
     const waiting = try std.Thread.spawn(.{}, Waiter.wait, .{&waiter});
-    // on every way out the machine is stopped and seen to be gone, so no run keeps a place of
-    // the lease: by the emulator's own command, and by a signal to the machine itself if that
-    // command could not do it
+    // on every way out the machine is stopped and seen to be gone: by the emulator's own
+    // command, and by a signal to the machine itself if that command could not do it
     defer {
         if (!waiter.gone.load(.acquire)) {
             const stopped = std.process.run(arena, io, .{ .argv = &.{ zlktr_emu, "stop", "--run", run_dir } }) catch null;
             if (stopped == null or !stopped.?.term.success()) std.posix.kill(machine_pid, .TERM) catch {};
         }
         waiting.join();
+        leavings.machine.store(0, .release);
     }
 
-    // until the machine starts: it queues for its place first, which is said here as soon as
-    // the lease's command says it, and at the wait's end it is refused
-    const start_limit: i96 = (@as(i96, args.wait) + start_seconds) * std.time.ns_per_s;
-    var queued = false;
+    // until the machine starts
     while (true) {
         if (cwd.access(io, console_path, .{})) |_| break else |_| {}
-        const said = cwd.readFileAlloc(io, machine_log, arena, .unlimited) catch "";
-        if (!queued) if (lineAfter(said, lease_waits)) |holders| {
-            queued = true;
-            std.debug.print("test-deck: no place of the emulator's lease is free; waiting up to {d} s for one: {s}\n", .{ args.wait, holders });
-        };
         if (waiter.gone.load(.acquire)) {
-            if (waiter.status == refused_status) {
-                refused = true;
-                try say.writeAll(try refusal(arena, args.wait, said));
-                return refused_status;
-            }
+            const said = cwd.readFileAlloc(io, machine_log, arena, .unlimited) catch "";
             try say.print("test-deck: the machine did not start (status {d}):\n{s}", .{ waiter.status, said });
             facts.fell_over = try std.fmt.allocPrint(arena, "the emulator did not start the machine (status {d})", .{waiter.status});
             return fell_over_status;
         }
-        if (asked.untilNow(io, .awake).nanoseconds > start_limit) {
-            try say.print("test-deck: no machine after {d} s (log: {s})\n", .{ @divTrunc(start_limit, std.time.ns_per_s), machine_log });
-            facts.fell_over = try std.fmt.allocPrint(arena, "no machine {d} s after it was asked for", .{@divTrunc(start_limit, std.time.ns_per_s)});
+        if (asked.untilNow(io, .awake).nanoseconds > start_seconds * std.time.ns_per_s) {
+            try say.print("test-deck: no machine after {d} s (log: {s})\n", .{ start_seconds, machine_log });
+            facts.fell_over = try std.fmt.allocPrint(arena, "no machine {d} s after it was asked for", .{start_seconds});
             return fell_over_status;
         }
         try io.sleep(.fromMilliseconds(100), .awake);
     }
     const started = Io.Timestamp.now(io, .awake);
-    facts.lease_wait_ms = @divTrunc(asked.durationTo(started).nanoseconds, std.time.ns_per_ms);
-    if (queued) std.debug.print("test-deck: a place of the emulator's lease after {d} ms\n", .{facts.lease_wait_ms});
     facts.emulator = try qemuBuild(arena, io, run_dir);
     // the store's build is the lock's by its tag; that it was made from the lock's commit is
     // checked, so the lock's `commit` is true or the run fails
@@ -776,7 +781,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         try say.print("test-deck: emulator.lock says commit {s}; the build {s} in the store says {s}\n", .{ l.commit, l.tag, facts.emulator });
         return 1;
     };
-    try say.print("lease wait {d} ms\nemulator build {s}\n", .{ facts.lease_wait_ms, facts.emulator });
+    try say.print("emulator build {s}\n", .{facts.emulator});
 
     // the far end of each link; the power controller's with the switch on from the start
     var far: [links.count]FarEnd = undefined;
@@ -2528,17 +2533,6 @@ fn resultOf(console: []const u8, name: []const u8) Result {
     return .{ .passed = false, .how = no_result, .output = console[before..] };
 }
 
-/// The rest of the first line of `text` that begins with `prefix`, when a whole such line is
-/// there: one still being written is not yet a line.
-fn lineAfter(text: []const u8, prefix: []const u8) ?[]const u8 {
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    while (lines.next()) |line| {
-        if (lines.peek() == null) return null;
-        if (std.mem.cutPrefix(u8, line, prefix)) |rest| return rest;
-    }
-    return null;
-}
-
 /// The machine's console log, read as it grows and put back together (`Mended`): what is
 /// looked for is looked for in `text`, never in the file's raw bytes.
 const Console = struct {
@@ -2802,8 +2796,6 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             // what the command named just before it is to write
             if (ssh.items.len == 0 or ssh.items[ssh.items.len - 1].says != null) return error.Usage;
             ssh.items[ssh.items.len - 1].says = value;
-        } else if (std.mem.eql(u8, arg, "--wait")) {
-            args.wait = try std.fmt.parseInt(u32, value, 10);
         } else if (std.mem.eql(u8, arg, "--limit")) {
             args.limit = try std.fmt.parseInt(u32, value, 10);
         } else return error.Usage;
@@ -2871,7 +2863,7 @@ const sample =
     \\
 ;
 
-const common = [_][]const u8{ "--lock", "l", "--variant", "utility", "--xzk", "x", "--zlktr-emu", "e", "--runs", "r", "--initramfs", "i", "--wait", "5", "--limit", "60" };
+const common = [_][]const u8{ "--lock", "l", "--variant", "utility", "--xzk", "x", "--zlktr-emu", "e", "--runs", "r", "--initramfs", "i", "--limit", "60" };
 
 test "the command line is one start or several: binaries each of the area named before them, then the boot" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -2886,7 +2878,7 @@ test "the command line is one start or several: binaries each of the area named 
     try testing.expectEqualStrings("os", starts[0].name_areas[1]);
     try testing.expectEqualStrings("links", starts[0].name_areas[2]);
     try testing.expectEqualStrings("the whole set", starts[0].covers);
-    try testing.expectEqual(@as(u32, 5), starts[0].wait);
+    try testing.expectEqual(@as(u32, 60), starts[0].limit);
     try testing.expectEqualStrings("boot", starts[1].area);
     try testing.expectEqualStrings("a", starts[1].says[0]);
     // a group that only says something, then a start
@@ -2908,7 +2900,7 @@ test "a command line that does not say what it covers, or whose area a binary is
     // nothing after a `--then`, and nothing at all
     try testing.expectError(error.Usage, parse(arena, &(head ++ [_][]const u8{ "--covers", "c", "--area", "os", "os", "--then" })));
     try testing.expectError(error.Usage, parse(arena, &.{"emu_test"}));
-    try testing.expectError(error.Usage, parse(arena, &.{ "emu_test", "--say", "x", "--wait", "1" }));
+    try testing.expectError(error.Usage, parse(arena, &.{ "emu_test", "--say", "x", "--limit", "1" }));
     // a start that ends in a restart says when the switch comes back on, and is no tests' start
     const first = head ++ [_][]const u8{ "--covers", "c", "--area", "restart", "--says", "a" };
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "restart" })));
@@ -2986,11 +2978,60 @@ test "a start names the kernel's variant it boots; a restart on the way is asked
     try testing.expectError(error.Usage, parse(arena, &(before ++ [_][]const u8{ "--zlktr-emu", "e", "--emulator-lock", "e.lock", "--emulators", "store" } ++ rest)));
 }
 
+test "two runs at once have a chip each, which the starts of one share" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try testing.expectEqualStrings("/runs/release.nand.1f", try ownChip(arena, "/runs/release.nand", 0x1f));
+    try testing.expectEqualStrings("/runs/release.nand.20", try ownChip(arena, "/runs/release.nand", 0x20));
+}
+
+test "a run that a signal ends leaves no machine running and no chip" {
+    const io = testing.io;
+    var dir = testing.tmpDir(.{});
+    defer dir.cleanup();
+    try dir.dir.writeFile(io, .{ .sub_path = "chip", .data = "flash" });
+    var path: [std.fs.max_path_bytes:0]u8 = undefined;
+    const len = try dir.dir.realPathFile(io, "chip", &path);
+    path[len] = 0;
+    var machine = try std.process.spawn(io, .{ .argv = &.{ "sleep", "600" } });
+    var l: Leavings = .{ .chip = .init(path[0..len :0]), .machine = .init(machine.id.?) };
+    l.clear();
+    try testing.expectEqual(std.process.Child.Term{ .signal = .TERM }, try machine.wait(io));
+    try testing.expectError(error.FileNotFound, dir.dir.access(io, "chip", .{}));
+    // nothing is left to be cleared twice
+    l.clear();
+}
+
+test "lines added by several runs at once are all there" {
+    const io = testing.io;
+    var dir = testing.tmpDir(.{});
+    defer dir.cleanup();
+    var path: [std.fs.max_path_bytes]u8 = undefined;
+    const root = path[0..try dir.dir.realPath(io, &path)];
+    const log = try std.fs.path.join(testing.allocator, &.{ root, "log" });
+    defer testing.allocator.free(log);
+    const Adds = struct {
+        fn run(at: []const u8, failed: *std.atomic.Value(bool)) void {
+            for (0..50) |_| addLine(testing.io, at, "a line\n") catch failed.store(true, .release);
+        }
+    };
+    var failed: std.atomic.Value(bool) = .init(false);
+    var runs: [8]std.Thread = undefined;
+    for (&runs) |*run_| run_.* = try std.Thread.spawn(.{}, Adds.run, .{ log, &failed });
+    for (runs) |run_| run_.join();
+    try testing.expect(!failed.load(.acquire));
+    const text = try dir.dir.readFileAlloc(io, "log", testing.allocator, .unlimited);
+    defer testing.allocator.free(text);
+    try testing.expectEqual(@as(usize, 400), std.mem.count(u8, text, "a line\n"));
+    try testing.expectEqual(400 * "a line\n".len, text.len);
+}
+
 test "a start on the NAND: a chip made blank and kept across starts, no RAM root, the first program named, a file put into the machine over SSH" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const base = [_][]const u8{ "--lock", "l", "--xzk", "x", "--zlktr-emu", "e", "--runs", "r", "--wait", "5", "--limit", "60", "--covers", "c" };
+    const base = [_][]const u8{ "--lock", "l", "--xzk", "x", "--zlktr-emu", "e", "--runs", "r", "--limit", "60", "--covers", "c" };
     const layout = [_][]const u8{ "emu_test", "--variant", "recovery", "--initramfs", "i", "--nand", "chip", "--nand-blank", "276824064" } ++ base ++ [_][]const u8{
         "--area", "release", "--says", "a", "--ssh-key", "k", "--ssh", "ubiupdatevol /dev/ubi0_0 -", "--ssh-input", "system.ubifs", "--ssh-says", "",
     };
@@ -3011,12 +3052,12 @@ test "a start on the NAND: a chip made blank and kept across starts, no RAM root
     try testing.expectError(error.Usage, parse(arena, &([_][]const u8{ "emu_test", "--variant", "release", "--initramfs", "i" } ++ base ++ [_][]const u8{ "--area", "release", "--says", "b", "--ssh-key", "k", "--ssh-tty", "cat", "--ssh-input", "f", "--ssh-says", "" })));
 }
 
-test "a start that fell over is one line: when, why, who held it, what it was of, where it is" {
+test "a start that fell over is one line: when, why, who ran it, what it was of, where it is" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     // 2026-11-22 19:12:24 UTC
     try testing.expectEqualStrings(
-        "2026-11-22T19:12:24Z no machine 180 s after it was asked for; held by a session; the area boot; /runs/18ea\n",
+        "2026-11-22T19:12:24Z no machine 180 s after it was asked for; run by a session; the area boot; /runs/18ea\n",
         try fellOverLine(arena_state.allocator(), 1795374744, "no machine 180 s after it was asked for", "a session", "the area boot", "/runs/18ea"),
     );
 }
@@ -3243,16 +3284,6 @@ test "a monitor that takes the connection and never answers costs the clock's qu
     var clock: Clock = .{ .answer_s = 1 };
     clock.look(arena, io, socket);
     try testing.expectEqual(null, clock.reading());
-}
-
-test "the lease's wait is its command's own line, whole, with the holders after its first words" {
-    const holders = "slot 1: a, for b, since c, pid 1; slot 2: d, for e, since f, pid 2";
-    try testing.expectEqualStrings(holders, lineAfter("some warning\n" ++ lease_waits ++ holders ++ "\n", lease_waits).?);
-    // a line still being written is not passed on in part
-    try testing.expect(lineAfter(lease_waits ++ "slot 1: a, for", lease_waits) == null);
-    // the refusal's line at the wait's end is another line
-    try testing.expect(lineAfter("emulator is held: " ++ holders ++ "\n", lease_waits) == null);
-    try testing.expect(lineAfter("", lease_waits) == null);
 }
 
 test "the power controller's two replies: the switch in its byte and the check, as the emulator's project has them" {

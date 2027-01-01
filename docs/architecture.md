@@ -433,7 +433,7 @@ the kernel is the deck's and a call's arguments are 32 bits wide. A machine test
 (`tests/machine/<area>/`) needs the whole machine and runs on the emulator only. The catalog is
 `zbuild/tests.zig`. `zig build test` also runs the build tools' own tests and checks the decoders
 against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
-32-bit machine under the emulator's lease, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is nine starts of the
+32-bit machine, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is nine starts of the
 machine, one after another:
 
 1. The tests: every system and machine test binary, run by an init that ends any still running at its budget.

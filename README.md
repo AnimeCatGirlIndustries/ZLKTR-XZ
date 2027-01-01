@@ -91,19 +91,16 @@ compiling and the tests on this machine need none, so a lone clone runs them.
 Zig keeps a build's configuration while its options are unchanged, so the
 environment and the setting are read, and the directory looked for, when the
 configuration is made; give another directory by the option. The machine tests' commands are given
-the same directory as `ZLKTR_BUILD_DIR`. Set
-`ZLKTR_SERVICES_DIR` to use another Services checkout. Use one shared
-`XS_STORE` for leases across worktrees. Pass absolute paths for shared stores.
+the same directory as `ZLKTR_BUILD_DIR`. Pass absolute paths for shared stores.
 
 The machine tests run on the emulated XDJ-XZ and need more than this repository: the
 emulator's release `emulator.lock` names
 ([ZLKTR-Emulation](https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation)), unpacked as
-`emulator/TAG` in the shared build directory `ZLKTR_BUILD_DIR` names (or `-Dbuild-dir`); the kernel build `kernel.lock`
+`emulator/TAG` in the shared build directory `ZLKTR_BUILD_DIR` names (or `-Dbuild-dir`); and the kernel build `kernel.lock`
 names ([ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux)), fetched by
-that project's command in `xz-linux` beside this one; and the lease's command
-([ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services)) in
-`zlktr-services`, which keeps its leases in the store `XS_STORE` names. `.github/workflows/ci.yml` is the whole of it, step by step. The emulator's own command
-takes the emulator's lease for each start (one place a start), and `ZLKTR_HOLDER` names who holds it.
+that project's command in `xz-linux` beside this one.
+`.github/workflows/ci.yml` is the whole of it, step by step. A machine is started at once,
+whatever else the host runs; the emulator records each under the name `ZLKTR_HOLDER` gives.
 
 ```sh
 ZLKTR_HOLDER='<who you are>' zig build test-deck                     # every start
@@ -144,4 +141,4 @@ each spec ends with what is open.
 | [ZLKTR-Linux](https://github.com/AnimeCatGirlIndustries/ZLKTR-Linux) | The Linux kernel for the XDJ-XZ, with its drivers: the microcontroller links, the audio card, the display |
 | [ZLKTR-UBoot](https://github.com/AnimeCatGirlIndustries/ZLKTR-UBoot) | The U-Boot loader and boot tooling for the XDJ-XZ: network boot by TFTP and the NAND slots |
 | [ZLKTR-Emulation](https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation) | QEMU, its extensions and tooling for emulating the XDJ-XZ, used to test without the hardware |
-| [ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services) | Development tools for the project's resources: image packaging, the TFTP server, unit and emulator leases, NAND writers |
+| [ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services) | Development tools for the project's resources: image packaging, the TFTP server, unit leases, NAND writers |

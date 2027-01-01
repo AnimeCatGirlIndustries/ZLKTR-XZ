@@ -6,7 +6,7 @@
 #             kernel build kernel.lock names, fetched from the kernel project's release by
 #             its own command (xzk fetch), and the emulator emulator.lock names, from the
 #             emulator project's release, unpacked where the build keeps its emulators (one
-#             directory a tag), started under the controller's lease
+#             directory a tag)
 #
 # The runner is arm64, as the development machine is: the tests' container and the reference
 # encoders' are built for that processor (zbuild/container.zig, zbuild/stick.zig), and so is
@@ -126,10 +126,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
-      ZLKTR_SERVICES_DIR: ${{ github.workspace }}/zlktr-services
-      # the controller's store, where the emulator's lease is kept: a run's own, which the
-      # run makes before its first lease (the lease's command is given a store that is there)
-      XS_STORE: ${{ github.workspace }}/xs-store
       ZLKTR_HOLDER: origin's checks, run ${{ github.run_id }}
     defaults:
       run:
@@ -146,12 +142,6 @@ jobs:
           repository: AnimeCatGirlIndustries/ZLKTR-Linux
           path: xz-linux
           sparse-checkout: xz
-      # the controller's project, for the lease a machine is started under
-      - name: The lease's command
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AnimeCatGirlIndustries/ZLKTR-Services
-          path: zlktr-services
       - name: Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
@@ -209,8 +199,6 @@ jobs:
           grep -q "\"commit\": \"$commit\"" "$store/build/qemu/build.json"
           (cd "$store" && uv sync --quiet)
           "$store/.venv/bin/zlktr-emu" --help > /dev/null
-      - name: The lease
-        run: mkdir -p "$XS_STORE" && (cd "$GITHUB_WORKSPACE/zlktr-services" && uv sync --quiet) && "$GITHUB_WORKSPACE/zlktr-services/.venv/bin/xs" lease status emulator
       - name: The containers' image
         run: |
           {

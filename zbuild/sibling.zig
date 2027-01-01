@@ -1,6 +1,6 @@
-//! Where the projects beside this one are: the kernel's, the emulator's, the
-//! controller's. A build finds them from git's common directory, which is
-//! the same from a checkout and from every worktree of it under `.claude/worktrees/`. Three
+//! Where the kernel's project beside this one is, where the runs are kept and where the
+//! machine's shared stores are. A build finds them from git's common directory, which is the
+//! same from a checkout and from every worktree of it under `.claude/worktrees/`. Three
 //! layouts:
 //!
 //!   the umbrella   `ZLKTR`, every project a submodule: the common directory is
@@ -65,7 +65,7 @@ pub fn project(b: *std.Build, name: []const u8) []const u8 {
     return std.mem.trimEnd(u8, chosen, "\n");
 }
 
-/// This project's runs: each start's directory, and what starts share (`release.nand`).
+/// This project's runs: each start's directory, and the chip the release's starts share.
 pub fn runs(b: *std.Build) []const u8 {
     return b.pathJoin(&.{ layout(b).holder, ".run", "zlktr-xz" });
 }

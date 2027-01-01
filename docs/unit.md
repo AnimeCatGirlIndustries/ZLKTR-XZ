@@ -1,16 +1,7 @@
 # Unit and emulator checks
 
-Use the smallest relevant [test](../AGENTS.md#test-selection). For machine
-runs, configure the shared stores as in [README.md](../README.md).
-
-```sh
-export ZLKTR_HOLDER='<unique holder>'
-xs() { "${ZLKTR_SERVICES_DIR:-../zlktr-services}/.venv/bin/xs" "$@"; }
-xs lease status
-```
-
-`zbuild/sibling.zig` has no default build directory, and the rule is in
-[README.md](../README.md). An image build reads its pinned packages from the store
+Use the smallest relevant [test](../AGENTS.md#test-selection). The shared build directory
+is named as [README.md](../README.md) says. An image build reads its pinned packages from the store
 before it downloads any (`zbuild/apk.zig`).
 
 ## The emulator
@@ -18,8 +9,10 @@ before it downloads any (`zbuild/apk.zig`).
 `zig build test-deck` starts the kernel named by `kernel.lock` on the emulator's 32-bit machine,
 the build of the emulator `emulator.lock` names (out of `$ZLKTR_BUILD_DIR/emulator/TAG`,
 where the emulator's project keeps each tagged build),
-each start on the emulator's counted clock (below) and holding one place of the `emulator`
-lease. The whole set is nine starts:
+each start on the emulator's counted clock (below). A machine is started at once, whatever
+else the host runs: read `zlktr-emu status` (the command is
+`$ZLKTR_BUILD_DIR/emulator/TAG/.venv/bin/zlktr-emu`), which lists the machines that run, and
+choose how many. The whole set is nine starts:
 the system and machine test binaries; the boot with a program that hangs; the restart by the
 switch, standby and the key's start, and the restart by SIGTERM; the root image; the recovery
 root image, on the kernel's `recovery` variant; and the release's two, its volumes laid out on the
@@ -39,9 +32,8 @@ it off at its switch once it is back ([recovery](components/recovery/spec/README
 |---|---|
 | `-Dtest-area=AREA` (repeatable) | only that area's binaries and starts: `os`, `deck`, `supervisor`, `links`, `far`, `program`, `drive`, `files`, `stream`, `stream_desktop`, `display`, `recovery`, `boot`, `restart`, `root`, `release` |
 | `-Dtest-filter=TEXT` | only the cases whose names hold TEXT |
-| `-Demulator-wait=SECONDS` | how long to queue for a lease place (120 by default; then status 75) |
 | `-Dlink-hold-us=MICROSECONDS` | how long the emulator holds the mixer's and the jogs' ready lines after each frame: 20,000 by default, which `origin`'s 4-core runners need; `0` runs those links at the unit's rate, which an 8-core machine carries |
-| `-Dzlktr-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged |
+| `-Dzlktr-emu=PATH` | a checkout of the emulator to start in place of the build `emulator.lock` names: for a build its project has not tagged. It starts a machine with no lease, as the locked build does |
 
 Each binary is ended at a budget and each first program's start at a limit.
 
@@ -91,12 +83,12 @@ in one run:
 | `release` | 2.6 s | 9.5 s | 120 s |
 
 Read on the owner's workstation on 2026-12-26, XZ b9a9f02, emulator v20261226-2 at its
-shift of 1 and round of 20 us, the utility, recovery and release kernels, one lease place,
+shift of 1 and round of 20 us, the utility, recovery and release kernels, one machine of this run at a time,
 other machines on the host for part of it: exit 0 in 779 s of the host's time. A start of
 that run took 1.5 to 2.5 s of the host's time for each of the machine's, the hung program's
 the most:
-the host's time from the machine's appearing to its being done (neither the lease's wait
-nor the emulator's starting it is in it), over the machine's clock at its last reading.
+the host's time from the machine's appearing to its being done (the emulator's starting it
+is not in it), over the machine's clock at its last reading.
 Why the round is bounded is in the umbrella's `DEVELOPMENT.md` ("Emulator time", the
 paragraph "The counted boot's spread, measured").
 
@@ -110,16 +102,11 @@ The storage areas, each alone as a start of one test binary:
 | `stream_desktop` | 3.7 s | 105.6 s | 250 s | not read alone: 567.1 s with the start and its checks |
 
 Read on the owner's workstation on 2026-12-26, XZ 3976615, the same emulator, the utility
-kernel, counted, one lease place, other machines on the host; the host's load was not
+kernel, counted, other machines on the host; the host's load was not
 recorded. The limit is the start's: the binary's budget (`zbuild/tests.zig`) and 30 s for
 the boot. `stream` took 3.5 s of the host's time for each of the machine's, the most read;
 whether that is the area or the host's load at that run is not measured. `stream_desktop` is
 of 2026-12-27, the area's first commit, with the host's load at 17 to 20, and passed.
-
-A start not made, the emulator held or the disk short, is the runner's status 75, with a last
-line that says nothing was a failure. `zig build` reports the step as failed with its own status, so a caller that is to
-tell 75 from a failure runs the area through `tools/test-deck`, which reads that line and
-takes the same options (`tools/test-deck -Dtest-area=AREA`).
 
 A failure names its kind. A finding (a status, a signal, a timeout, a line never said, a
 panic) is ours and is not retried. A machine that was not there to test (the emulator did
@@ -135,6 +122,15 @@ the GPU executes 2D only, audio has no clock master, and timing means nothing. S
 Physical trials, power cycles, deployment and flash writes require separate
 authorization. Reserve the unit in Services, check the active image and keep
 a verified recovery path. An emulator pass does not establish physical timing.
+
+The unit's lease is taken with Services' `xs`, under the name `ZLKTR_HOLDER` gives, in the
+one store every worktree shares, which `XS_STORE` names by its absolute path:
+
+```sh
+export ZLKTR_HOLDER='<unique holder>' XS_STORE='<shared store>'
+xs() { "${ZLKTR_SERVICES_DIR:-../zlktr-services}/.venv/bin/xs" "$@"; }
+xs lease status
+```
 
 ### A new image
 

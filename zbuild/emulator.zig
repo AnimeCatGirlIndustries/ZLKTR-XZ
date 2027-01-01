@@ -1,6 +1,6 @@
 //! The one way a test binary built for the deck is run: on the emulator's machine, a whole
 //! 32-bit ARM system on our own kernel. Run only when asked for (zig build test-deck): it
-//! takes a place of the emulator's lease and tens of seconds.
+//! takes tens of seconds.
 //!
 //! Nine starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
 //! names and an initramfs made here. The tests' start is also given a stick's image when
@@ -393,8 +393,9 @@ const release_off_says = boot_off_says ++ [_][]const u8{
 /// What its console may not hold beside the root's: a root that cannot be mounted.
 const release_never = root_never ++ [_][]const u8{"VFS: Unable to mount root"};
 
-/// The release's two starts share one chip file, kept between them: the layout start makes
-/// it blank and writes the volumes, the release start boots from it.
+/// The release's two starts share one chip: the layout start makes it blank and writes the
+/// volumes, the release start boots from it. The runner makes the file under this name
+/// and the time its run began, and removes it at the run's end.
 fn releaseChip(b: *std.Build) []const u8 {
     return b.pathJoin(&.{ sibling.runs(b), "release.nand" });
 }
@@ -495,9 +496,6 @@ pub const Suite = struct {
     areas: std.EnumSet(catalog.Area),
     /// What -Dtest-filter narrowed the binaries' cases to, for the pass line.
     filters: []const []const u8,
-    /// How long a start may queue for a place of the emulator's lease, in seconds, the
-    /// runner saying that it waits; 0 is refused at once when none is free.
-    wait: u32,
 };
 
 /// Makes `run_step` run the suite's areas on the emulator's machine, and `compile_step` build
@@ -541,7 +539,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack.addPrefixedArtifactArg("fixtures/deck=", s.deck);
     if (packed_count != 0) {
         // the machine may take its boot and every binary's budget, and no more
-        start(b, run, &groups, utility, tests_initramfs, s.wait, boot_s + budgets_s, scope(b, s, whole, false));
+        start(b, run, &groups, utility, tests_initramfs, boot_s + budgets_s, scope(b, s, whole, false));
         var sticks = false;
         for (std.enums.values(catalog.Area)) |area| sticks = sticks or (area.sticks() and s.areas.contains(area));
         // the stick a drive's cases ask the runner for, and what checks it afterwards: made
@@ -591,7 +589,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack_hung.addPrefixedArtifactArg("init=", s.supervisor);
     pack_hung.addPrefixedArtifactArg("usr/bin/deck=", standin_hung);
     if (s.areas.contains(.boot)) {
-        start(b, run, &groups, utility, hung_initramfs, s.wait, hung_s, "the area boot");
+        start(b, run, &groups, utility, hung_initramfs, hung_s, "the area boot");
         run.addArgs(&.{ "--area", "boot" });
         for (hung_says) |text| run.addArgs(&.{ "--says", text });
         for (hung_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -604,7 +602,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack_restart.addPrefixedArtifactArg("init=", s.supervisor);
     pack_restart.addPrefixedArtifactArg("usr/bin/deck=", standin);
     if (s.areas.contains(.restart)) {
-        start(b, run, &groups, utility, restart_initramfs, s.wait, first_program_s, "the area restart");
+        start(b, run, &groups, utility, restart_initramfs, first_program_s, "the area restart");
         run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--on-again-at", restart_on_again_at });
         for (boot_says) |text| run.addArgs(&.{ "--says", text });
         for (restart_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -614,7 +612,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     // the standby: the deck program itself; the keys, the supply taken with
     // the switch on, and the second key's start
     if (s.areas.contains(.restart)) {
-        start(b, run, &groups, utility, standby_initramfs, s.wait, first_program_s, "the area restart, standby and the key's start");
+        start(b, run, &groups, utility, standby_initramfs, first_program_s, "the area restart, standby and the key's start");
         run.addArgs(&.{ "--area", "restart", "--ends", "standby" });
         for (standby_says) |text| run.addArgs(&.{ "--says", text });
         for (standby_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -629,7 +627,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     pack_asked.addPrefixedArtifactArg("init=", s.supervisor);
     pack_asked.addPrefixedArtifactArg("usr/bin/deck=", standin_restart);
     if (s.areas.contains(.restart)) {
-        start(b, run, &groups, utility, asked_initramfs, s.wait, first_program_s, "the area restart, asked by SIGTERM");
+        start(b, run, &groups, utility, asked_initramfs, first_program_s, "the area restart, asked by SIGTERM");
         run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--switch", "stays-on" });
         for (asked_restart_says) |text| run.addArgs(&.{ "--says", text });
     }
@@ -643,7 +641,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     // the root: the utility image
     if (s.areas.contains(.root)) {
         const image = root.image(b, root.utility(b, s.supervisor, s.deck), public);
-        start(b, run, &groups, utility, image, s.wait, root_s, "the area root");
+        start(b, run, &groups, utility, image, root_s, "the area root");
         run.addArgs(&.{ "--area", "root" });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (boot_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -657,7 +655,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     // the recovery: the recovery image on the kernel's recovery variant, with the same key
     if (s.areas.contains(.recovery)) {
         const image = root.image(b, recovery.description(b, s.recovery), public);
-        start(b, run, &groups, recovery.kernel_variant, image, s.wait, recovery_s, "the area recovery");
+        start(b, run, &groups, recovery.kernel_variant, image, recovery_s, "the area recovery");
         run.addArgs(&.{ "--area", "recovery" });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (recovery_restarted_says) |text| run.addArgs(&.{ "--restarted-says", text });
@@ -676,7 +674,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     if (s.areas.contains(.release)) {
         const volume = system.image(b, root.image(b, root.utility(b, s.supervisor, s.deck), public));
         const layout = root.image(b, recovery.description(b, s.recovery), public);
-        start(b, run, &groups, recovery.kernel_variant, layout, s.wait, recovery_s, "the area release, its volumes laid out");
+        start(b, run, &groups, recovery.kernel_variant, layout, recovery_s, "the area release, its volumes laid out");
         run.addArgs(&.{ "--area", "release", "--nand", releaseChip(b), "--nand-blank", b.fmt("{d}", .{flash.chip_file_bytes}) });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -689,7 +687,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         run.addArgs(&.{ "--ssh-says", "taken" });
         run.addArgs(&.{ "--ssh", system_laid_out, "--ssh-says", "3 volumes, the system volume written and read back\ndetached" });
 
-        start(b, run, &groups, "release", null, s.wait, root_s, "the area release");
+        start(b, run, &groups, "release", null, root_s, "the area release");
         run.addArgs(&.{ "--area", "release", "--nand", releaseChip(b), "--first-program", release_first_program });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (release_off_says) |text| run.addArgs(&.{ "--off-says", text });
@@ -742,15 +740,14 @@ const utility = "utility";
 
 /// One start of the machine on a variant of the kernel and an initramfs: the arguments every
 /// start has. What the start is to do follows them.
-fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []const u8, initramfs: ?std.Build.LazyPath, wait: u32, limit_s: u32, covers: []const u8) void {
+fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []const u8, initramfs: ?std.Build.LazyPath, limit_s: u32, covers: []const u8) void {
     separate(run, groups);
     run.addArg("--lock");
     run.addFileArg(b.path("kernel.lock"));
     run.addArgs(&.{ "--variant", variant });
     run.addArgs(&.{ "--xzk", b.pathJoin(&.{ sibling.project(b, "xz-linux"), "xz" }) });
     // the emulator: the build emulator.lock names, out of the emulators' store; or the
-    // checkout `-Dzlktr-emu` names. Started outside its project's checkout it cannot find the
-    // lease's command beside itself, so it is told where the controller's project is
+    // checkout `-Dzlktr-emu` names
     if (emulatorCheckout(b)) |checkout| {
         run.addArgs(&.{ "--zlktr-emu", b.pathJoin(&.{ checkout, ".venv", "bin", "zlktr-emu" }) });
     } else {
@@ -758,8 +755,6 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
         run.addFileArg(b.path("emulator.lock"));
         run.addArgs(&.{ "--emulators", sibling.store(b, "emulator") });
     }
-    const services = b.graph.environ_map.get("ZLKTR_SERVICES_DIR") orelse sibling.project(b, "zlktr-services");
-    run.setEnvironmentVariable("ZLKTR_SERVICES_DIR", b.pathResolve(&.{services}));
     // the kernel's xzk, which the runner asks for the kernel's files, reads the build
     // directory from its environment and nowhere else: the one this build was given
     run.setEnvironmentVariable("ZLKTR_BUILD_DIR", sibling.buildDirectory(b));
@@ -771,7 +766,6 @@ fn start(b: *std.Build, run: *std.Build.Step.Run, groups: *usize, variant: []con
         run.addArg("--initramfs");
         run.addFileArg(ram_root);
     }
-    run.addArgs(&.{ "--wait", b.fmt("{d}", .{wait}) });
     run.addArgs(&.{ "--limit", b.fmt("{d}", .{limit_s}) });
     run.addArgs(&.{ "--covers", covers });
 }

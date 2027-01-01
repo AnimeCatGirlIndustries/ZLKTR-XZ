@@ -47,8 +47,7 @@ machine nor flash. Run Core's own tests for tracker, platter and model changes.
 | System volume layout | `zig build system-volume` with configured inputs |
 | Kernel boundary, shared emulator infrastructure | Full machine suite |
 
-For machine areas use `zig build test-deck -Dtest-area=AREA` with a lease
-holder. The machine's clock is counted by the instructions it runs. Neither it nor
-held links establish physical timing, which is read on the unit. Record what ran and
-any missing coverage. Separate authorization is required for physical trials, writes,
+For machine areas use `zig build test-deck -Dtest-area=AREA`. The machine's clock is
+counted by the instructions it runs. Neither it nor held links establish physical timing,
+which is read on the unit. Record what ran and any missing coverage. Separate authorization is required for physical trials, writes,
 deployment or controller restarts. Follow [unit.md](docs/unit.md).
