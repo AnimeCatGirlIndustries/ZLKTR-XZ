@@ -657,7 +657,7 @@ fn onTick(self: *Controls) void {
 /// The lights that are not the jogs' or the mixer's, each carrier written when what it is to
 /// show differs from what it last took: the erp controller's state, and the twelve lines.
 fn showLights(self: *Controls) void {
-    self.lights.surface = .{ .quantize = self.state.kept.quantize, .browser = self.state.browser != null, .menu = self.state.menu != null };
+    self.lights.surface = .{ .quantize = self.state.kept.quantize, .browser = step.browserShown(&self.state) != null, .menu = step.menuShown(&self.state) != null };
     const erp = &self.links[@backingInt(board.links.Id.erp)];
     // a node not open is given nothing; once it opens, the state as it then stands
     if (erp.isOpen()) _ = self.erp.show(erp, self.erpLights());
@@ -965,8 +965,8 @@ pub fn publish(self: *Controls) void {
     var said: Said = .{
         .overlays = undefined,
         .touch = self.touch.fd != null,
-        .menu = self.state.menu,
-        .browser = self.state.browser,
+        .menu = step.menuShown(&self.state),
+        .browser = step.browserShown(&self.state),
         .jog_display = self.state.jog_display,
         .mixer = self.state.mixer,
         .outputs = if (self.owner.outputsOpen()) .up else .down,
@@ -986,6 +986,6 @@ pub fn publish(self: *Controls) void {
         trouble.* = .{ .lost = reader.lost, .malformed = reader.malformed, .unknown = reader.unknown };
     }
     const now: core.units.MonoNs = .from(os.sys.monotonicNs());
-    for (&said.overlays, self.state.controls) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
+    for (&said.overlays, self.state.controls, std.enums.values(board.Deck)) |*o, d, deck| o.* = .{ .vinyl = d.vinyl, .overlay = step.panelTimes(&self.state, deck), .knob = d.knob(now) };
     self.shared.said.publish(&said);
 }

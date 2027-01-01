@@ -1,11 +1,10 @@
 //! The settings menu's content, the program's: its tabs and their names, each tab's rows,
-//! how far a tab scrolls, and what a touch on a row acts on (docs/components/deck/spec/
-//! screen.md, "The settings menu"). Where a tab or a row is drawn is the screen's
-//! (`scene.targets`); what each row says is `threads/screen_model.zig`'s.
+//! and what a press on a row acts on (docs/components/deck/spec/screen.md, "The settings
+//! menu"). Where a tab or a row is and which was pressed is Core's (`scene.targets`,
+//! `ui`); what each row says is `threads/screen_model.zig`'s.
 const std = @import("std");
 const config = @import("config");
 const mixer_frame = @import("../links/mixer_frame.zig");
-const targets = @import("../screen.zig").scene.targets;
 
 /// The menu's tabs, left to right.
 pub const Tab = enum(u8) { deck, mixer, system, info, network };
@@ -23,8 +22,8 @@ comptime {
     for (tab_names, std.enums.values(Tab)) |said, tab| std.debug.assert(std.ascii.eqlIgnoreCase(said, @tagName(tab)));
 }
 
-/// The menu while it is open: the tab shown, and how many rows it is scrolled from the top.
-/// The controller holds it and the scene draws it.
+/// The menu while it is shown: the tab, and how many rows it is scrolled from the top. Said
+/// from the interface's model for the scene to draw.
 pub const Menu = struct { tab: Tab, scroll: u16 = 0 };
 
 /// INFO's rows, top to bottom: a heading before each group.
@@ -64,7 +63,7 @@ pub const SystemRow = enum(u8) { pair };
 pub const NetworkRow = enum(u8) { client, server, endpoint, port, files };
 
 /// A tab's rows.
-pub fn rows(t: Tab) u16 {
+pub fn rows(t: Tab) u8 {
     return switch (t) {
         .mixer => std.enums.values(MixerRow).len,
         .deck => std.enums.values(DeckRow).len,
@@ -74,36 +73,12 @@ pub fn rows(t: Tab) u16 {
     };
 }
 
-/// The furthest a tab scrolls: its rows less those the screen shows at once.
-pub fn scrollMost(t: Tab) u16 {
-    return targets.scrollMost(rows(t));
-}
-
-comptime {
-    // the tabs a touch acts on fit whole: `menuHit` takes a row by where it is unscrolled
-    for ([_]Tab{ .deck, .mixer, .system, .network }) |t| std.debug.assert(scrollMost(t) == 0);
-}
-
-/// A tab's place along the menu's top.
-pub fn tabBox(t: Tab) targets.Box {
-    return targets.tabBox(@backingInt(t));
-}
-
-/// The tab a touch at x, y on the open menu is on: none off them.
-pub fn tabAt(x: i32, y: i32) ?Tab {
-    const i = targets.tabAt(x, y) orelse return null;
-    return @fromBackingInt(@intCast(i));
-}
-
-/// What a touch on the open menu's rows acts on: DECK's JOG DISPLAY row, SYSTEM's PAIR row,
+/// What a press on a row of the menu acts on: DECK's JOG DISPLAY row, SYSTEM's PAIR row,
 /// NETWORK's FILES row, and each of MIXER's rows.
 pub const MenuPart = union(enum) { pair, jog_display, files, mixer: MixerRow };
 
-/// The row a touch at x, y on the open menu on `t` acts on: none off them, and none on a row
-/// that does nothing. The rows a touch acts on are not scrolled: DECK's, MIXER's, SYSTEM's
-/// and NETWORK's fit.
-pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
-    const n = targets.rowAt(x, y) orelse return null;
+/// What a press on row `n` of the tab `t` acts on: none on a row that does nothing.
+pub fn partOf(t: Tab, n: u8) ?MenuPart {
     if (n >= rows(t)) return null;
     return switch (t) {
         .deck => switch (@as(DeckRow, @fromBackingInt(@intCast(n)))) {
@@ -120,31 +95,16 @@ pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
 
 const testing = std.testing;
 
-test "a touch on the open menu is on the tab it falls in; between tabs, under them, or off the menu, on none" {
-    try testing.expectEqual(@as(?Tab, .deck), tabAt(128, 64));
-    try testing.expectEqual(@as(?Tab, .info), tabAt(458 + 101, 64 + 39));
-    try testing.expectEqual(@as(?Tab, .mixer), tabAt(300, 80));
-    try testing.expectEqual(@as(?Tab, null), tabAt(234, 80));
-    try testing.expectEqual(@as(?Tab, null), tabAt(300, 120));
-    try testing.expectEqual(@as(?Tab, null), tabAt(60, 80));
-}
-
-test "SYSTEM's PAIR row and DECK's JOG DISPLAY row are each its tab's first, touched; MIXER's each its row; INFO's none" {
-    const pair = targets.rowBox(0);
-    try testing.expectEqual(@as(?MenuPart, .pair), menuHit(.system, pair.x, pair.y));
-    try testing.expectEqual(@as(?MenuPart, .pair), menuHit(.system, @as(i32, pair.x) + pair.w - 1, @as(i32, pair.y) + pair.h - 1));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.system, pair.x, @as(i32, pair.y) + pair.h));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.info, pair.x, pair.y));
-    // MIXER's first row is where PAIR is on SYSTEM; its last, six rows down
-    try testing.expectEqual(@as(?MenuPart, .{ .mixer = .channel_fader_curve }), menuHit(.mixer, pair.x, pair.y));
-    const last = targets.rowBox(@backingInt(MixerRow.peak_limiter));
-    try testing.expectEqual(@as(?MenuPart, .{ .mixer = .peak_limiter }), menuHit(.mixer, last.x, last.y));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.mixer, last.x, @as(i32, last.y) + last.h));
-    // DECK's first row is the jogs' display's mode, in the same place
-    try testing.expectEqual(@as(?MenuPart, .jog_display), menuHit(.deck, pair.x, pair.y));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.deck, pair.x, @as(i32, pair.y) + pair.h));
-    // NETWORK's FILES, its fifth row, alone of its rows
-    const files = targets.rowBox(@backingInt(NetworkRow.files));
-    try testing.expectEqual(@as(?MenuPart, .files), menuHit(.network, files.x, files.y));
-    try testing.expectEqual(@as(?MenuPart, null), menuHit(.network, pair.x, pair.y));
+test "SYSTEM's PAIR row and DECK's JOG DISPLAY row are each its tab's first; MIXER's each its row; NETWORK's FILES alone of its rows; INFO's none" {
+    try testing.expectEqual(@as(?MenuPart, .pair), partOf(.system, 0));
+    try testing.expectEqual(@as(?MenuPart, null), partOf(.system, 1));
+    try testing.expectEqual(@as(?MenuPart, null), partOf(.info, 0));
+    try testing.expectEqual(@as(?MenuPart, .{ .mixer = .channel_fader_curve }), partOf(.mixer, 0));
+    const last: u8 = @backingInt(MixerRow.peak_limiter);
+    try testing.expectEqual(@as(?MenuPart, .{ .mixer = .peak_limiter }), partOf(.mixer, last));
+    try testing.expectEqual(@as(?MenuPart, null), partOf(.mixer, last + 1));
+    try testing.expectEqual(@as(?MenuPart, .jog_display), partOf(.deck, 0));
+    try testing.expectEqual(@as(?MenuPart, null), partOf(.deck, 1));
+    try testing.expectEqual(@as(?MenuPart, .files), partOf(.network, @backingInt(NetworkRow.files)));
+    try testing.expectEqual(@as(?MenuPart, null), partOf(.network, 0));
 }

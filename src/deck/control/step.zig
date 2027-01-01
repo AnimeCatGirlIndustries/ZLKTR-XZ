@@ -4,10 +4,13 @@
 //! each input and carries out each effect, and nothing else decides what a control does.
 //!
 //! It is what is not the platter (spec/controls.md, "The controls thread's state"): SHIFT and
-//! its cool-down, the brake, start and lift settings with the knob and the overlay, the TEMPO
+//! its cool-down, the brake, start and lift settings with the knob, the TEMPO
 //! slider's reading and TEMPO RESET's press, the loop keys, the pads with their mode and
 //! QUANTIZE (spec/controls.md, "The pads and the rest of the cue and loop keys"), LOAD and a
-//! drive's settings. The outputs are the machine's (`machine/`). The
+//! drive's settings. The menu, the browser, each deck's panel and the pairing box are Core's
+//! `ui.Model`, which Core's `ui.step` alone writes, called from here: this function makes a
+//! control or a touch its input and carries out what it leaves. The outputs are the machine's
+//! (`machine/`). The
 //! jog, PLAY and the platter's state are the deck's, read from its own link; the
 //! tempo and its lock are the deck's too, and its SLIP and QUANTIZE. What the deck is given
 //! goes one way: events on its ring, in the order they happened (a key's or a pad's press, SHIFT down and up, the slider moved, a vinyl time changed).
@@ -26,9 +29,11 @@ const Loaded = @import("../arena/root.zig").Loaded;
 const config = @import("config");
 const deck_controls = @import("deck_controls.zig");
 const touch = @import("../links/touch.zig");
-const targets = @import("../screen.zig").scene.targets;
 const menus = @import("menu.zig");
-const overlay_times = @import("../screen.zig").scene.overlay_times;
+const scene = @import("../screen.zig").scene;
+const targets = scene.targets;
+const overlay_times = scene.overlay_times;
+const ui = core.ui;
 const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
 const net = @import("../net/root.zig");
@@ -54,12 +59,13 @@ pub const State = struct {
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, one for the machine: MIXER's rows, written in the mixer's frame.
     mixer: mixer_frame.Settings = .{},
-    menu: ?menus.Menu = null,
-    last_tab: menus.Tab = .info,
-    browser: ?targets.Browser = null,
-    listing: disk.browser.View = .{},
+    /// The interface's model, Core's: the panel over the decks, the menu's tab and how far it
+    /// is scrolled, the browser's choice on the page last heard of, each deck's panel's times
+    /// and the pairing box. Core's step is its only writer, called from here.
+    model: ui.Model = start,
     browse_count: ?u16 = null,
-    pairing: ?net.pairing.Pairing = null,
+    /// Whether the network thread serves, so that PAIR asks for a code.
+    serving: bool = false,
     /// Whether each deck's channel is on air, as the mixer last said; null before it has.
     on_air: [board.decks]?bool = @splat(null),
     /// Whether the mixer answers, as its link's driver last said, and its node is there. While
@@ -216,46 +222,21 @@ pub fn step(state: *State, input: Input) Effects {
                 // before the first is ready, it asks again, and the disk thread lets the first
                 // go. A key found down at a link's first reply, or the first after a gap, is a
                 // level, not a press.
-                .load => |deck| {
-                    if (!change.level and change.value != 0) {
-                        const b = state.browser orelse {
-                            state.menu = null;
-                            openBrowser(state);
-                            return effects;
-                        };
-                        const choice = selection(state, b) orelse return effects;
-                        if (state.listing.rows[b.selected].what != .file) return effects;
-                        effects.add(.{ .disk = .{ .load = .{ .deck = deck, .choice = choice } } });
-                    }
+                .load => |deck| if (!change.level and change.value != 0) {
+                    asked(state, if (deck == .left) .load_first else .load_second, 1, now, &effects);
                 },
-                .menu => if (!change.level and change.value != 0) {
-                    if (state.browser != null) {
-                        state.browser = null;
-                        state.menu = .{ .tab = state.last_tab };
-                    } else state.menu = if (state.menu == null) .{ .tab = state.last_tab } else null;
-                },
-                .browse_push => if (!change.level and change.value != 0) {
-                    enter(state, &effects);
-                },
+                .menu => if (!change.level and change.value != 0) asked(state, .menu, 1, now, &effects),
+                .browse_push => if (!change.level and change.value != 0) asked(state, .activate, 1, now, &effects),
                 // the machine's owner's: the controls thread hands it there, never here
                 .standby => {},
-                .browse_open => if (!change.level and change.value != 0) {
-                    state.menu = null;
-                    if (state.browser != null) state.browser = null else openBrowser(state);
-                },
+                .browse_open => if (!change.level and change.value != 0) asked(state, .browser, 1, now, &effects),
+                // the encoder's count, turned: the browser's choice moved, or the menu's rows
                 .browse => {
                     const last = state.browse_count;
                     state.browse_count = change.value;
                     if (change.level or last == null) return effects;
                     const delta: i16 = @bitCast(change.value -% last.?);
-                    if (state.browser) |*b| {
-                        if (selection(state, b.*) == null) return effects;
-                        b.selected = @intCast(std.math.clamp(@as(i32, b.selected) + delta, 0, state.listing.count -| 1));
-                        if (b.selected < b.scroll) b.scroll = b.selected;
-                        if (b.selected >= b.scroll + targets.browser_rows_fit) b.scroll = b.selected - targets.browser_rows_fit + 1;
-                    } else if (state.menu) |*m| {
-                        m.scroll = @intCast(std.math.clamp(@as(i32, m.scroll) + delta, 0, menus.scrollMost(m.tab)));
-                    }
+                    asked(state, .next, delta, now, &effects);
                 },
                 // SHIFT: held, or let go into its cool-down, which is the knob's alone.
                 // The deck is given only whether it is down.
@@ -369,7 +350,9 @@ pub fn step(state: *State, input: Input) Effects {
                 .vinyl_speed => |deck| {
                     const d = &state.controls[@backingInt(deck)];
                     const was = d.vinyl.times;
-                    if (d.turned(change.value, change.level, change.t_ns)) {
+                    const turn = d.turned(change.value, change.level, now);
+                    if (turn.seen) ui.adjusted(scene, &state.model, @backingInt(deck), now);
+                    if (turn.moved) {
                         state.changed +%= 1;
                         timesSent(&effects, deck, was, d.vinyl.times);
                     }
@@ -380,9 +363,10 @@ pub fn step(state: *State, input: Input) Effects {
             // What each knob sets, again: a cool-down of SHIFT or JOG MODE ended. It moves
             // no level the deck is given.
             const now_ns = decks.since_start_ms * std.time.ns_per_ms;
-            for (&state.controls) |*d| d.follow(.from(now_ns));
+            const now: MonoNs = .from(now_ns);
+            for (&state.controls) |*d| d.follow(now);
             // a finger held still past the settling time: its press made where it rests
-            if (state.press.due(now_ns)) |at| touched(state, at, true, now_ns, &effects);
+            if (state.press.due(now_ns)) |at| touched(state, at, .press, now, &effects);
             // a load heard long enough is a play: asked at every tick until the ring takes it
             for (&state.plays, decks.playing, state.on_air, on_air_sure, std.enums.values(board.Deck)) |*meter, seen, on_air, sure, deck| {
                 meter.tick(if (seen.of) |of| @bitCast(of) else null, .from(now_ns), seen.playing, if (sure and state.mixer_answers) on_air else null);
@@ -391,32 +375,23 @@ pub fn step(state: *State, input: Input) Effects {
         },
         .mixer_answers => |answers| state.mixer_answers = answers,
         .play_asked => |deck| state.plays[@backingInt(deck)].taken(),
-        // A finger on a deck's block on its flank opens its overlay or keeps it up, at any
-        // time, locked or not. On the overlay while it is whole it keeps it up, and put down
-        // on a target it is that target's action: a preset sets brake and start, and the knob
-        // catches up with it; the lock toggles, and unlocked the knob catches up. While locked
-        // the lock is the only target; BEAT and the fractions are refused until a deck has a
-        // beat grid. Anywhere else, or while the panel grows or shrinks, a touch is nothing to
-        // the overlay.
+        // A touch's report. Settled here into a press, it is the interface's input: what it
+        // lands on and what that shows is Core's step, and what a part of a deck's panel or
+        // a row of the menu does to this program is `pressedPart` and `pressedRow`.
         .touch => |t| {
+            const now: MonoNs = .from(t.t_ns);
             const pressed = state.press.next(t.at, state.touching, t.t_ns);
             state.touching = t.at != null;
-            // a press acts at its settled place; any other report only shows what it covers
-            const down = pressed != null;
-            const at = pressed orelse t.at orelse return effects;
-            touched(state, at, down, t.t_ns, &effects);
+            // a press acts at its settled place; any other report only keeps up what it covers
+            if (pressed) |at| touched(state, at, .press, now, &effects) else if (t.at) |at| touched(state, at, .move, now, &effects);
         },
-        .listing => |page| {
-            state.listing = page.*;
-            if (state.browser) |*b| {
-                if (b.generation != page.generation) b.* = .{ .generation = page.generation };
-                if (page.state != .ready) b.selected = 0;
-            }
+        .listing => |page| ui.listed(&state.model, summary(page)),
+        .pairing => |p| {
+            state.serving = p != null;
+            const box: ui.Pairing = if (p) |of| .{ .standing = of.code != null, .ended = of.ended != null, .ended_at = .from(of.ended_ns) } else .{};
+            ui.paired(&state.model, box);
         },
-        .pairing => |p| state.pairing = p,
-        .browse_refused => if (state.browser) |*b| {
-            b.pending = false;
-        },
+        .browse_refused => ui.refused(&state.model),
         // A drive's settings, applied only if no hand has changed anything since the start
         // (else what is held stands, and the disk thread writes it over the file): each
         // deck's times and lock, the knob catching up to them; the jogs' display, the mixer's
@@ -437,95 +412,129 @@ pub fn step(state: *State, input: Input) Effects {
     return effects;
 }
 
-/// What a touch report does at `at`: the overlay it covers shown, and when it is a press
-/// (`down`) what it hits.
-fn touched(state: *State, at: touch.Point, down: bool, t_ns: u64, effects: *Effects) void {
-    var covered = false;
-    for (&state.controls, std.enums.values(board.Deck)) |*d, deck| {
-        const s = &d.vinyl;
-        if (targets.opener(deck).holds(at.x, at.y)) {
-            d.shown(t_ns);
-            covered = true;
-            continue;
-        }
-        if (!d.overlay.whole(t_ns) or !targets.panel(deck).holds(at.x, at.y)) continue;
-        d.shown(t_ns);
-        covered = true;
-        if (!down) continue;
-        const part = targets.hit(deck, at.x, at.y) orelse continue;
-        if (s.locked and part != .lock) continue;
-        const preset: core.control.vinyl.Preset = switch (part) {
-            .lock => {
-                s.toggleLock();
-                state.changed +%= 1;
-                continue;
-            },
-            .immediate => .immediate,
-            .turntable => .turntable,
-            .power => .power,
-            .beat, .eighth, .quarter, .half, .one => continue,
-            // the knob's rows: a touch does nothing to them, and `hit` gives none of them
-            .brake, .start, .lift => continue,
-        };
-        const was = s.times;
-        s.choose(preset);
-        state.changed +%= 1;
-        timesSent(effects, deck, was, s.times);
+/// The model at the program's start: the menu opens on INFO, and each tab has its rows.
+const start: ui.Model = made: {
+    var model: ui.Model = .{ .tab = @backingInt(menus.Tab.info) };
+    for (std.enums.values(menus.Tab)) |tab| model.tab_rows[@backingInt(tab)] = menus.rows(tab);
+    break :made model;
+};
+
+/// The settings menu while it is shown, under the browser or not: what the screen draws.
+pub fn menuShown(state: *const State) ?menus.Menu {
+    const model = &state.model;
+    if (model.over != .menu and !model.beneath) return null;
+    return .{ .tab = @fromBackingInt(model.tab), .scroll = model.scroll };
+}
+
+/// The browser while it is shown: what the screen draws its choice from.
+pub fn browserShown(state: *const State) ?targets.Browser {
+    const browser = &state.model.browser;
+    if (state.model.over != .browser) return null;
+    return .{ .generation = browser.listing.generation, .selected = browser.selected, .scroll = browser.scroll, .pending = browser.pending };
+}
+
+/// When a deck's panel last began to show and was last adjusted: the screen's.
+pub fn panelTimes(state: *const State, deck: board.Deck) overlay_times.Times {
+    return state.model.panels[@backingInt(deck)].times(scene);
+}
+
+/// An action a control asks of the interface, at a time.
+fn asked(state: *State, action: ui.Action, value: i16, now: MonoNs, effects: *Effects) void {
+    given(state, &.happened(now, .action, .{ .action = action, .value = value }), effects);
+}
+
+/// A touch's report at `at`: its press, or a finger that only keeps up what it covers.
+fn touched(state: *State, at: touch.Point, phase: ui.Input.Phase, now: MonoNs, effects: *Effects) void {
+    const most = std.math.maxInt(i16);
+    const place: ui.Input.Place = .{ .x = @intCast(std.math.clamp(at.x, -most, most)), .y = @intCast(std.math.clamp(at.y, -most, most)) };
+    given(state, &.happened(now, .touch, .{ .place = place, .phase = phase }), effects);
+}
+
+/// One input of the interface's: Core's step on the model, and what it leaves carried out.
+fn given(state: *State, input: *const ui.Input, effects: *Effects) void {
+    var left: ui.Effects = .{};
+    ui.step(scene, &state.model, input, &left);
+    for (left.slice()) |effect| carry(state, effect, effects);
+}
+
+/// What the interface's step left, as this program does it: a page or a load asked of the
+/// disk thread, a stick ejected, the pairing code ended, and what a part of a deck's panel
+/// or a row of the menu does here.
+fn carry(state: *State, effect: ui.Effect, effects: *Effects) void {
+    const of = effect.of;
+    const choice: disk.browser.Selection = .{ .generation = of.generation, .row = of.row };
+    switch (effect.what) {
+        .up => effects.add(.{ .disk = .{ .browse = .{ .up = of.generation } } }),
+        .previous => effects.add(.{ .disk = .{ .browse = .{ .previous = of.generation } } }),
+        .next => effects.add(.{ .disk = .{ .browse = .{ .next = of.generation } } }),
+        .refresh => effects.add(.{ .disk = .{ .browse = .{ .refresh = of.generation } } }),
+        .enter => effects.add(.{ .disk = .{ .browse = .{ .enter = choice } } }),
+        // the first page's rows are the sources in their order: the row is a stick's socket
+        .eject => switch (disk.browser.Source.all[of.row]) {
+            .drive => |socket| effects.add(.{ .disk = .{ .eject = .{ .socket = socket } } }),
+            .peer => {},
+        },
+        .load => effects.add(.{ .disk = .{ .load = .{ .deck = @fromBackingInt(@intCast(of.deck)), .choice = choice } } }),
+        .cancel => effects.add(.{ .net = .cancel }),
+        .part => pressedPart(state, @fromBackingInt(@intCast(of.deck)), @fromBackingInt(@intCast(of.row)), effects),
+        .row => pressedRow(state, @fromBackingInt(of.tab), of.row, effects),
     }
-    if (covered or !down) return;
-    if (state.pairing) |p| {
-        if (targets.pairingUp(p.code != null, if (p.ended != null) p.ended_ns else null, t_ns)) {
-            if (targets.pairingHit(at.x, at.y)) |part| {
-                if (part == .cancel and p.code != null) effects.add(.{ .net = .cancel });
-                return;
-            }
-        }
+}
+
+/// A part of a deck's panel pressed while the panel is whole: a preset sets brake and start,
+/// and the knob catches up with it; the lock toggles, and unlocked the knob catches up. While
+/// locked the lock is the only part; BEAT and the fractions are refused until a deck has a
+/// beat grid.
+fn pressedPart(state: *State, deck: board.Deck, part: targets.Part, effects: *Effects) void {
+    const s = &state.controls[@backingInt(deck)].vinyl;
+    if (s.locked and part != .lock) return;
+    const preset: core.control.vinyl.Preset = switch (part) {
+        .lock => {
+            s.toggleLock();
+            state.changed +%= 1;
+            return;
+        },
+        .immediate => .immediate,
+        .turntable => .turntable,
+        .power => .power,
+        .beat, .eighth, .quarter, .half, .one => return,
+        // the knob's rows: a touch does nothing to them, and no target is one of them
+        .brake, .start, .lift => return,
+    };
+    const was = s.times;
+    s.choose(preset);
+    state.changed +%= 1;
+    timesSent(effects, deck, was, s.times);
+}
+
+/// A row of the menu's tab pressed: PAIR asks for a code while the network thread serves,
+/// JOG DISPLAY and MIXER's rows step their setting, and FILES puts up the browser.
+fn pressedRow(state: *State, tab: menus.Tab, row: u8, effects: *Effects) void {
+    switch (menus.partOf(tab, row) orelse return) {
+        .pair => if (state.serving) effects.add(.{ .net = .pair }),
+        .jog_display => {
+            state.jog_display = nextOf(state.jog_display);
+            state.changed +%= 1;
+        },
+        .files => ui.browsed(&state.model),
+        .mixer => |setting| {
+            stepMixer(&state.mixer, setting);
+            state.changed +%= 1;
+        },
     }
-    if (state.browser) |*b| {
-        const hit = targets.browserHit(at.x, at.y) orelse return;
-        switch (hit) {
-            // On the first page a present stick's row's right end ejects it; any
-            // other row's end is the row.
-            .row_end => |row| {
-                if (ejected(state, b.*, row)) |socket| {
-                    effects.add(.{ .disk = .{ .eject = .{ .socket = socket } } });
-                    return;
-                }
-                if (!b.pending and state.listing.state == .ready and b.generation == state.listing.generation and b.scroll + row < state.listing.count) b.selected = b.scroll + row;
-            },
-            .row => |row| {
-                if (!b.pending and state.listing.state == .ready and b.generation == state.listing.generation and b.scroll + row < state.listing.count) b.selected = b.scroll + row;
-            },
-            .button => |button| switch (button) {
-                .close => state.browser = null,
-                .open => enter(state, effects),
-                .up => if (state.listing.up) askBrowse(state, effects, .{ .up = b.generation }),
-                .previous => if (state.listing.before) askBrowse(state, effects, .{ .previous = b.generation }),
-                .next => if (state.listing.after) askBrowse(state, effects, .{ .next = b.generation }),
-                .refresh => if (state.listing.place != null) askBrowse(state, effects, .{ .refresh = b.generation }),
-            },
-        }
-        return;
+}
+
+/// A page as the interface's model takes it, without its rows: which of them OPEN enters,
+/// and on the first page which are a present stick's, whose right end ejects it.
+fn summary(page: *const disk.browser.View) ui.Listing {
+    var listing: ui.Listing = .{ .generation = page.generation, .count = page.count, .ready = page.state == .ready, .inside = page.place != null, .up = page.up, .before = page.before, .after = page.after };
+    for (page.rows[0..page.count], 0..) |row, i| {
+        if (!row.opens()) continue;
+        const bit = @as(u32, 1) << @intCast(i);
+        listing.opens |= bit;
+        if (page.place == null and disk.browser.Source.all[i] == .drive) listing.ejects |= bit;
     }
-    if (state.menu) |*m| {
-        if (menus.tabAt(at.x, at.y)) |tab| {
-            m.* = .{ .tab = tab };
-            state.last_tab = tab;
-        } else if (menus.menuHit(m.tab, at.x, at.y)) |part| switch (part) {
-            .pair => if (state.pairing != null) {
-                effects.add(.{ .net = .pair });
-            },
-            .jog_display => {
-                state.jog_display = nextOf(state.jog_display);
-                state.changed +%= 1;
-            },
-            .files => openBrowser(state),
-            .mixer => |row| {
-                stepMixer(&state.mixer, row);
-                state.changed +%= 1;
-            },
-        };
-    }
+    return listing;
 }
 
 /// A touch on MIXER's row: its setting to its next value, round to its first.
@@ -544,42 +553,6 @@ fn nextOf(v: anytype) @TypeOf(v) {
     const values = comptime std.enums.values(@TypeOf(v));
     for (values, 0..) |each, i| if (each == v) return values[(i + 1) % values.len];
     unreachable;
-}
-
-fn openBrowser(state: *State) void {
-    state.browser = .{ .generation = state.listing.generation };
-}
-
-/// The stick a touch on a row's right end ejects: a present drive's row of the first page
-/// shown; none for any other.
-fn ejected(state: *const State, b: targets.Browser, row: u8) ?board.usb.Socket {
-    const page = &state.listing;
-    if (page.place != null or b.pending or b.generation != page.generation) return null;
-    const index = b.scroll + row;
-    if (index >= page.count) return null;
-    return switch (disk.browser.Source.all[index]) {
-        .drive => |socket| if (page.rows[index].opens()) socket else null,
-        .peer => null,
-    };
-}
-
-fn selection(state: *const State, b: targets.Browser) ?disk.browser.Selection {
-    if (b.pending or state.listing.state != .ready or b.generation != state.listing.generation or b.selected >= state.listing.count) return null;
-    return .{ .generation = b.generation, .row = b.selected };
-}
-
-fn enter(state: *State, effects: *Effects) void {
-    const b = state.browser orelse return;
-    const chosen = selection(state, b) orelse return;
-    if (state.listing.rows[b.selected].opens()) askBrowse(state, effects, .{ .enter = chosen });
-}
-
-fn askBrowse(state: *State, effects: *Effects, action: disk.browser.Action) void {
-    const b = state.browser orelse return;
-    if (b.pending) return;
-    effects.add(.{ .disk = .{ .browse = action } });
-    // No second touch or LOAD may act on the old page while the disk accepts navigation.
-    state.browser.?.pending = true;
 }
 
 /// What the decks hold that a drive keeps, as their reports last said it: QUANTIZE, the
@@ -760,7 +733,7 @@ test "the browse count is kept while no view is open, without another action" {
     try expectNothing(step(&state, changed(.browse, 0x8001)));
     try expectNothing(step(&state, level(.browse, 0x8000)));
     try testing.expectEqual(@as(u16, 0x8000), state.browse_count.?);
-    try testing.expect(state.browser == null and state.menu == null);
+    try testing.expect(browserShown(&state) == null and menuShown(&state) == null);
 }
 
 fn listedPage(generation: u32) disk.browser.View {
@@ -782,25 +755,25 @@ test "the navigator highlights by encoder and touch, and LOAD names that page an
     _ = step(&state, .{ .listing = &page });
     _ = step(&state, level(.browse, 0xfffe));
     try expectNothing(step(&state, level(.browse_open, 1)));
-    try testing.expect(state.browser == null);
+    try testing.expect(browserShown(&state) == null);
     _ = step(&state, changed(.browse_open, 1));
     _ = step(&state, changed(.browse, 0xffff));
     _ = step(&state, changed(.browse, 0));
-    try testing.expectEqual(@as(u8, 2), state.browser.?.selected);
+    try testing.expectEqual(@as(u8, 2), browserShown(&state).?.selected);
     _ = step(&state, changed(.browse, 10));
-    try testing.expectEqual(@as(u8, 12), state.browser.?.selected);
-    try testing.expectEqual(@as(u8, 5), state.browser.?.scroll);
+    try testing.expectEqual(@as(u8, 12), browserShown(&state).?.selected);
+    try testing.expectEqual(@as(u8, 5), browserShown(&state).?.scroll);
     const row = targets.browserRow(1);
     _ = tap(&state, touchAt(row.x + 10, row.y + 10, 1));
-    try testing.expectEqual(@as(u8, 6), state.browser.?.selected);
+    try testing.expectEqual(@as(u8, 6), browserShown(&state).?.selected);
     try expectDisk(.{ .load = .{ .deck = .left, .choice = .{ .generation = 73, .row = 6 } } }, step(&state, changed(.{ .load = .left }, 1)));
     try expectDisk(.{ .load = .{ .deck = .right, .choice = .{ .generation = 73, .row = 6 } } }, step(&state, changed(.{ .load = .right }, 1)));
     // Reopening a link reports its count as a level; it must not jump the highlight.
     _ = step(&state, level(.browse, 0x8000));
-    try testing.expectEqual(@as(u8, 6), state.browser.?.selected);
+    try testing.expectEqual(@as(u8, 6), browserShown(&state).?.selected);
     _ = step(&state, changed(.browse, 0x7ff0));
-    try testing.expectEqual(@as(u8, 0), state.browser.?.selected);
-    try testing.expectEqual(@as(u8, 0), state.browser.?.scroll);
+    try testing.expectEqual(@as(u8, 0), browserShown(&state).?.selected);
+    try testing.expectEqual(@as(u8, 0), browserShown(&state).?.scroll);
 }
 
 test "each of the navigator's page buttons names the page it was touched on" {
@@ -812,10 +785,12 @@ test "each of the navigator's page buttons names the page it was touched on" {
     var ns: u64 = 1;
     inline for (.{ .up, .previous, .next, .refresh }) |button| {
         _ = step(&state, .{ .listing = &page });
-        openBrowser(&state);
+        _ = step(&state, changed(.browse_open, 1));
         const b = targets.browserButton(button);
         try expectDisk(.{ .browse = @unionInit(disk.browser.Action, @tagName(button), 41) }, tap(&state, touchAt(b.x + 5, b.y + 5, ns)));
         _ = step(&state, lifted(ns + 1));
+        // closed: put up again, it may ask again of the page that never came
+        _ = step(&state, changed(.browse_open, 1));
         ns += 2;
     }
 }
@@ -828,19 +803,19 @@ test "the navigator enters directories, blocks loads while navigation waits, and
     _ = step(&state, changed(.browse_open, 1));
     try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
     try expectDisk(.{ .browse = .{ .enter = .{ .generation = 5, .row = 0 } } }, step(&state, changed(.browse_push, 1)));
-    try testing.expect(state.browser.?.pending);
+    try testing.expect(browserShown(&state).?.pending);
     try expectNothing(step(&state, changed(.browse_push, 1)));
     try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
     // A ring refusal restores the old page; the next press may try again.
     _ = step(&state, .browse_refused);
-    try testing.expect(!state.browser.?.pending);
+    try testing.expect(!browserShown(&state).?.pending);
     _ = step(&state, changed(.browse_push, 1));
     _ = step(&state, .{ .listing = &page });
-    try testing.expect(state.browser.?.pending);
+    try testing.expect(browserShown(&state).?.pending);
     page.generation += 1;
     page.rows[0].what = .file;
     _ = step(&state, .{ .listing = &page });
-    try testing.expect(!state.browser.?.pending);
+    try testing.expect(!browserShown(&state).?.pending);
     try expectDisk(.{ .load = .{ .deck = .left, .choice = .{ .generation = 6, .row = 0 } } }, step(&state, changed(.{ .load = .left }, 1)));
     page = firstPage(page.generation + 1, .{});
     _ = step(&state, .{ .listing = &page });
@@ -850,30 +825,50 @@ test "the navigator enters directories, blocks loads while navigation waits, and
 test "MENU opens settings, tabs and encoder scroll them, NETWORK opens files, and MENU returns from files" {
     var state: State = .{};
     try expectNothing(step(&state, level(.menu, 1)));
-    try testing.expect(state.menu == null);
+    try testing.expect(menuShown(&state) == null);
     _ = step(&state, changed(.menu, 1));
-    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.info, menuShown(&state).?.tab);
     _ = step(&state, level(.browse, 500));
     _ = step(&state, changed(.browse, 520));
-    try testing.expectEqual(menus.scrollMost(.info), state.menu.?.scroll);
-    const tab = menus.tabBox(.network);
+    try testing.expectEqual(targets.scrollMost(menus.rows(.info)), menuShown(&state).?.scroll);
+    const tab = targets.tabBox(@backingInt(menus.Tab.network));
     _ = tap(&state, touchAt(tab.x + 5, tab.y + 5, 1));
-    try testing.expectEqual(menus.Menu{ .tab = .network }, state.menu.?);
+    try testing.expectEqual(menus.Menu{ .tab = .network }, menuShown(&state).?);
     _ = step(&state, lifted(2));
     const files = targets.rowBox(@backingInt(menus.NetworkRow.files));
     _ = tap(&state, touchAt(files.x + 5, files.y + 5, 3));
-    try testing.expect(state.browser != null);
+    try testing.expect(browserShown(&state) != null);
     _ = step(&state, changed(.menu, 1));
-    try testing.expect(state.browser == null);
-    try testing.expectEqual(menus.Tab.network, state.menu.?.tab);
+    try testing.expect(browserShown(&state) == null);
+    try testing.expectEqual(menus.Tab.network, menuShown(&state).?.tab);
     _ = step(&state, changed(.menu, 1));
-    try testing.expect(state.menu == null);
+    try testing.expect(menuShown(&state) == null);
     _ = step(&state, changed(.menu, 1));
-    try testing.expectEqual(menus.Tab.network, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.network, menuShown(&state).?.tab);
+}
+
+test "the browser put up from NETWORK's FILES row stands over the menu, which CLOSE shows again; put up by BROWSE it takes the menu's place" {
+    var state: State = .{};
+    menuOn(&state, .network);
+    const files = targets.rowBox(@backingInt(menus.NetworkRow.files));
+    _ = tap(&state, touchAt(files.x + 5, files.y + 5, 3));
+    _ = step(&state, lifted(4));
+    try testing.expect(browserShown(&state) != null);
+    try testing.expectEqual(menus.Menu{ .tab = .network }, menuShown(&state).?);
+    const close = targets.browserButton(.close);
+    _ = tap(&state, touchAt(close.x + 5, close.y + 5, 5));
+    _ = step(&state, lifted(6));
+    try testing.expect(browserShown(&state) == null);
+    try testing.expectEqual(menus.Menu{ .tab = .network }, menuShown(&state).?);
+    _ = step(&state, changed(.browse_open, 1));
+    try testing.expect(browserShown(&state) != null);
+    try testing.expect(menuShown(&state) == null);
 }
 
 test "SYSTEM asks for pairing, CANCEL ends it, and an overlay takes touches before the menu" {
-    var state: State = .{ .menu = .{ .tab = .system }, .pairing = .{} };
+    var state: State = .{};
+    _ = step(&state, .{ .pairing = .{} });
+    menuOn(&state, .system);
     const pair = targets.rowBox(@backingInt(menus.SystemRow.pair));
     const asked_pair = tap(&state, touchAt(pair.x + 5, pair.y + 5, 1));
     try testing.expectEqual(@as(usize, 1), asked_pair.slice().len);
@@ -886,10 +881,19 @@ test "SYSTEM asks for pairing, CANCEL ends it, and an overlay takes touches befo
     _ = step(&state, lifted(4));
     _ = step(&state, .{ .pairing = .{} });
     const t = 100 * std.time.ns_per_s;
-    state.controls[0].shown(t);
+    _ = step(&state, level(.{ .vinyl_speed = .left }, 0));
+    _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 20, .t_ns = t, .level = false } });
     // The overlay covers the left of NETWORK's pair row. It must not start pairing.
     const taken = tap(&state, touchAt(pair.x + 5, pair.y + 5, t + overlay_times.pop_ns));
     for (taken.slice()) |effect| try testing.expect(effect != .net);
+}
+
+/// The menu put up on a tab: MENU, then a touch on the tab.
+fn menuOn(state: *State, tab: menus.Tab) void {
+    _ = step(state, changed(.menu, 1));
+    const box = targets.tabBox(@backingInt(tab));
+    _ = tap(state, touchAt(box.x + 5, box.y + 5, 1));
+    _ = step(state, lifted(1));
 }
 
 fn expectDisk(request: disk.Request, effects: Effects) !void {
@@ -903,9 +907,9 @@ test "LOAD pressed with the browser closed opens it on the source last used and 
     var state: State = .{};
     const page = listedPage(41);
     _ = step(&state, .{ .listing = &page });
-    state.menu = .{ .tab = .info };
+    _ = step(&state, changed(.menu, 1));
     try expectNothing(step(&state, changed(.{ .load = .left }, 1)));
-    try testing.expect(state.browser != null and state.menu == null);
+    try testing.expect(browserShown(&state) != null and menuShown(&state) == null);
     try expectNothing(step(&state, changed(.{ .load = .left }, 0)));
     try expectDisk(.{ .load = .{ .deck = .left, .choice = chosen_row } }, step(&state, changed(.{ .load = .left }, 1)));
     try expectDisk(.{ .load = .{ .deck = .right, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
@@ -923,11 +927,11 @@ test "on the browser's first page a touch on a present stick's row end ejects it
     _ = step(&state, .{ .touch = .{ .at = null, .t_ns = 2 } });
     const end_1 = targets.browserRowEnd(1);
     try expectNothing(tap(&state, touchAt(end_1.x + 5, end_1.y + 5, 3)));
-    try testing.expectEqual(@as(u8, 1), state.browser.?.selected);
+    try testing.expectEqual(@as(u8, 1), browserShown(&state).?.selected);
     _ = step(&state, .{ .touch = .{ .at = null, .t_ns = 4 } });
     const end_2 = targets.browserRowEnd(2);
     try expectNothing(tap(&state, touchAt(end_2.x + 5, end_2.y + 5, 5)));
-    try testing.expectEqual(@as(u8, 2), state.browser.?.selected);
+    try testing.expectEqual(@as(u8, 2), browserShown(&state).?.selected);
     // in a stick's folder a row's end is the row
     _ = step(&state, .{ .touch = .{ .at = null, .t_ns = 6 } });
     const files = listedPage(13);
@@ -1016,24 +1020,24 @@ test "a knob's wobble within its dead band is nothing: no value moves and the ov
     var state: State = .{};
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
     try expectCommand(.right, .{ .brake_ms = knobMs(400, .brake) }, step(&state, knobAt(.right, 400, 5_000)));
-    const overlay = state.controls[1].overlay;
+    const overlay = panelTimes(&state, .right);
     for ([_]u16{ 401, 399, 400 + config.control.knob_dead_band, 400 - config.control.knob_dead_band }) |r| {
         try expectNothing(step(&state, knobAt(.right, r, 6_000)));
     }
-    try testing.expectEqual(overlay, state.controls[1].overlay);
+    try testing.expectEqual(overlay, panelTimes(&state, .right));
     try testing.expectEqual(@as(u32, 1), state.changed);
 }
 
 test "a turn of VINYL SPEED ADJUST shows its deck's overlay; the knob's first reading, a level, does not" {
     var state: State = .{};
     _ = step(&state, level(.{ .vinyl_speed = .left }, 300));
-    try testing.expectEqual(overlay_times.Times{}, state.controls[0].overlay);
+    try testing.expectEqual(overlay_times.Times{}, panelTimes(&state, .left));
     const t: u64 = 5 * std.time.ns_per_s;
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 310, .t_ns = t, .level = false } });
-    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, state.controls[0].overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, panelTimes(&state, .left));
     _ = step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = 320, .t_ns = t + 1_000, .level = false } });
-    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t + 1_000 }, state.controls[0].overlay);
-    try testing.expectEqual(overlay_times.Times{}, state.controls[1].overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t + 1_000 }, panelTimes(&state, .left));
+    try testing.expectEqual(overlay_times.Times{}, panelTimes(&state, .right));
 }
 
 test "the overlay's lock: touched on the whole panel it locks; the knob then sets and gives nothing but still shows the panel; unlocked, the knob catches up" {
@@ -1049,14 +1053,14 @@ test "the overlay's lock: touched on the whole panel it locks; the knob then set
     try testing.expect(state.controls[0].vinyl.locked);
     try expectNothing(tap(&state, touchOn(.left, .lock, whole + 10)));
     try testing.expect(state.controls[0].vinyl.locked);
-    try testing.expectEqual(whole + 10, state.controls[0].overlay.adjusted_ns);
+    try testing.expectEqual(whole + 10, panelTimes(&state, .left).adjusted_ns);
     _ = step(&state, lifted(whole + 20));
     const held = state.controls[0].vinyl.times;
     try expectNothing(tap(&state, touchOn(.left, .power, whole + 25)));
     _ = step(&state, lifted(whole + 25));
     try expectNothing(step(&state, .{ .control = .{ .control = .{ .vinyl_speed = .left }, .value = config.control.vinyl_top, .t_ns = whole + 30, .level = false } }));
     try testing.expectEqual(held, state.controls[0].vinyl.times);
-    try testing.expectEqual(whole + 30, state.controls[0].overlay.adjusted_ns);
+    try testing.expectEqual(whole + 30, panelTimes(&state, .left).adjusted_ns);
     // unlocked: the knob stands at the top and the brake low, so it catches up first
     _ = tap(&state, touchOn(.left, .lock, whole + 40));
     _ = step(&state, lifted(whole + 50));
@@ -1093,14 +1097,14 @@ test "BEAT and the fractions are refused with no beat grid; a touch off the pane
         try expectNothing(tap(&state, touchOn(.right, part, whole)));
         _ = step(&state, lifted(whole));
     }
-    try testing.expectEqual(whole, state.controls[1].overlay.adjusted_ns);
+    try testing.expectEqual(whole, panelTimes(&state, .right).adjusted_ns);
     _ = tap(&state, touchAt(400, 470, whole + 5));
     _ = step(&state, lifted(whole + 5));
-    try testing.expectEqual(whole, state.controls[1].overlay.adjusted_ns);
+    try testing.expectEqual(whole, panelTimes(&state, .right).adjusted_ns);
     _ = tap(&state, touchOn(.left, .lock, whole + 6));
     _ = step(&state, lifted(whole + 6));
     try testing.expect(!state.controls[0].vinyl.locked);
-    try testing.expectEqual(overlay_times.Times{}, state.controls[0].overlay);
+    try testing.expectEqual(overlay_times.Times{}, panelTimes(&state, .left));
     _ = tap(&state, touchOn(.right, .lock, whole + overlay_times.hide_ns + 1));
     try testing.expect(!state.controls[1].vinyl.locked);
 }
@@ -1111,14 +1115,14 @@ test "a touch on a deck's block on its flank opens its overlay at any time, lock
     const t: u64 = 5 * std.time.ns_per_s;
     try expectNothing(tap(&state, touchAt(opener.x + 1, opener.y + 1, t)));
     _ = step(&state, lifted(t));
-    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, state.controls[0].overlay);
-    try testing.expectEqual(overlay_times.Times{}, state.controls[1].overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = t, .adjusted_ns = t }, panelTimes(&state, .left));
+    try testing.expectEqual(overlay_times.Times{}, panelTimes(&state, .right));
     _ = tap(&state, touchOn(.left, .lock, t + overlay_times.pop_ns));
     _ = step(&state, lifted(t + overlay_times.pop_ns));
     try testing.expect(state.controls[0].vinyl.locked);
     const later = t + 60 * std.time.ns_per_s;
     _ = tap(&state, touchAt(opener.x + 1, opener.y + 1, later));
-    try testing.expectEqual(overlay_times.Times{ .shown_ns = later, .adjusted_ns = later }, state.controls[0].overlay);
+    try testing.expectEqual(overlay_times.Times{ .shown_ns = later, .adjusted_ns = later }, panelTimes(&state, .left));
     try testing.expect(state.controls[0].vinyl.locked);
 }
 
@@ -1154,7 +1158,8 @@ test "a hand's change is counted: a knob's turn that sets a value, a preset, the
 }
 
 test "a touch on MIXER's row steps that setting to its next value, round to its first, and is a hand's change kept on a drive; a drive's mixer settings are applied as the rest" {
-    var state: State = .{ .menu = .{ .tab = .mixer } };
+    var state: State = .{};
+    menuOn(&state, .mixer);
     const row = struct {
         fn at(r: menus.MixerRow) targets.Box {
             return targets.rowBox(@backingInt(r));
@@ -1303,33 +1308,38 @@ test "a touch lifted before its press is settled presses at its last report; a l
 test "a menu row is chosen by where the finger settles, not its first report on the row above" {
     var state: State = .{};
     _ = step(&state, changed(.menu, 1));
-    const deck_tab = menus.tabBox(.deck);
-    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
+    const deck_tab = targets.tabBox(@backingInt(menus.Tab.deck));
+    try testing.expectEqual(menus.Tab.info, menuShown(&state).?.tab);
     // the first report lands on the INFO tab it opened on, the next two on DECK
-    const info_tab = menus.tabBox(.info);
+    const info_tab = targets.tabBox(@backingInt(menus.Tab.info));
     _ = step(&state, touchAt(info_tab.x + 5, info_tab.y + 5, 1));
-    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.info, menuShown(&state).?.tab);
     _ = step(&state, touchAt(deck_tab.x + 5, deck_tab.y + 5, 2));
     _ = step(&state, touchAt(deck_tab.x + 6, deck_tab.y + 5, 3));
-    try testing.expectEqual(menus.Tab.deck, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.deck, menuShown(&state).?.tab);
 }
 
 test "a finger held still gives one report: its press is made on the tick once the settling time has passed since it, at that report" {
     var state: State = .{};
-    _ = step(&state, changed(.menu, 1));
-    const deck_tab = menus.tabBox(.deck);
+    menuOn(&state, .deck);
+    const info_tab = targets.tabBox(@backingInt(menus.Tab.info));
     const t0: u64 = 1_000 * std.time.ns_per_ms;
-    try expectNothing(step(&state, touchAt(deck_tab.x + 5, deck_tab.y + 5, t0)));
+    try expectNothing(step(&state, touchAt(info_tab.x + 5, info_tab.y + 5, t0)));
     // a tick before the time: nothing yet
     _ = step(&state, tickAt(1_000 + config.control.touch_settle_ms - 1));
-    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
+    try testing.expectEqual(menus.Tab.deck, menuShown(&state).?.tab);
     // the tick at it: pressed where the finger rests, once
     _ = step(&state, tickAt(1_000 + config.control.touch_settle_ms));
-    try testing.expectEqual(menus.Tab.deck, state.menu.?.tab);
-    state.menu.?.tab = .info;
+    try testing.expectEqual(menus.Menu{ .tab = .info }, menuShown(&state).?);
+    // the tab scrolled under the resting finger: a second press of the tab would put it back
+    // at its top
+    _ = step(&state, level(.browse, 500));
+    _ = step(&state, changed(.browse, 520));
+    const scrolled = menuShown(&state).?;
+    try testing.expect(scrolled.scroll != 0);
     _ = step(&state, tickAt(1_000 + 10 * config.control.touch_settle_ms));
     _ = step(&state, lifted(t0 + 20 * config.control.touch_settle_ms * std.time.ns_per_ms));
-    try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
+    try testing.expectEqual(scrolled, menuShown(&state).?);
 }
 
 /// A key of one deck that is the deck's own to read: what its press sends, and its let-go

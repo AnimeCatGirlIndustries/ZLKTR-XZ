@@ -61,6 +61,7 @@ it today:
 | `model`, `units`, `constants`, `Refusal` | a waveform's column, the `Device` record, colours, a length converted between rates, shared limits, why a load or what is in a socket is refused | `waveform/`, `net/tree.zig`, `display/`, `disk/Loader.zig`, `disk/volume.zig`, `threads/screen_model.zig` |
 | `draw` | a frame as a list of draw commands, text placed against a face, the waveform's arithmetic, a frame's pacing, what a display is | `scene/`, `display/xdj_xz/`, `threads/Draw.zig` |
 | `scene` | the screen as data: a frame's draw list from a model of plain fields, at the deck's layout | `screen.zig`, `threads/Draw.zig`, `threads/screen_model.zig`, `control/` |
+| `ui` | the interface: one model of the menu, the browser, each deck's panel and the pairing box, the step that is its only writer, and what an action or a touch leaves to be done | `control/step.zig` |
 
 The conversion to the arena's rate is still here; [board.md](board.md) says what is to move
 to the core next.

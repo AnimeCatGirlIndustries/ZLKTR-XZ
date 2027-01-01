@@ -34,7 +34,7 @@ is in [net.md](net.md).
 | `src/deck/threads/Draw.zig` | the draw thread |
 | `src/deck/app/info.zig` | INFO's versions and status, and the reads behind them |
 | `src/deck/app/lifecycle.zig` | `gather`: INFO's status made at each beat |
-| `src/deck/control/step.zig` | what a touch or a key does to the menu, the browser, the overlay |
+| `src/deck/control/step.zig` | gives a touch or a key to core's `ui.step`, which holds the menu, the browser and the overlay, and does what it leaves ([controls.md](controls.md), "The controls thread's state") |
 | zlktr-core's `control.vinyl` | a deck's brake, start and lift, the knob's catch, the lock, the presets |
 | `src/deck/disk/browser.zig` | the listing the browser shows, read by the disk thread |
 | `src/deck/config.zig` | `panel`, `screen`, `display`, `control`, `browser`: the numbers below |
@@ -160,7 +160,7 @@ of the program's `draw:` line.
 | 1 | the decks' view (`decks.build`) | always |
 | 2 | the file browser (`browser.build`) | the browser is open |
 | 2 | the settings menu (`menu.build`) | the menu is open and the browser is not |
-| 3 | the pairing box (`pairing.build`) | a code stands, or one ended less than `config.screen.pairing_said_ms` (3000) ago |
+| 3 | the pairing box (`pairing.build`) | a code stands, or one ended less than `config.screen.pairing_said_ms` (3000) ago. An end later than the frame's time counts as just come: the two times are two threads' |
 | 4 | each deck's flank block, and its panel while it is out (`overlay.build`) | the block always |
 
 The list's size is worked when the program is built from each part's `worst` (the decks,
@@ -413,7 +413,7 @@ Between the side columns under the bands: x 120, y 56, 560 by 424 (`targets.menu
 | MENU pressed, menu open | closes it |
 | MENU pressed, browser open | closes the browser and opens the menu on the tab last shown |
 | A touch on a tab | shows that tab from its top |
-| The browse knob turned | scrolls the tab by the knob's steps, held to `menu.scrollMost` (`control/menu.zig`): only INFO scrolls, by 4 rows |
+| The browse knob turned | scrolls the tab by the knob's steps, held to the tab's rows less those shown (`targets.scrollMost`): only INFO scrolls, by 4 rows |
 | A touch on a row | see each tab |
 
 A key found already down at a link's first reply is not a press.
@@ -504,13 +504,16 @@ Core has a line for `no_space` and `read_only` too, which no read of a folder gi
 | `UP` | the folder above; at a source's root, the first page |
 | `PREV`, `NEXT` | the page before or after, when there is one |
 | `REFRESH` | reads the folder again, when a source is entered |
-| `CLOSE` | closes the browser |
+| `CLOSE` | closes the browser; put up from NETWORK's FILES row, it shows the menu again as it was |
 | LOAD, with the browser open | loads the chosen file into that deck; nothing for a folder or on the first page |
 | LOAD, with the browser closed | closes the menu and opens the browser on the source last used (the first page when that source is gone); nothing is loaded |
 | MENU | back to the menu |
 
 A choice belongs to one generation of the page: a page of another generation shows no row
-chosen, and a control acts on nothing until the controller has that page. While a request
+chosen, and a control acts on nothing until the controller has that page. A page that is
+not ready, or whose count of rows differs from the last, is met at its first row with its
+rows at the top, and a stick's row end ejects it only on a page that is ready with nothing
+asked of it (Core's `docs/spec/ui.md`, "The model"). While a request
 waits (`pending`), of the toolbar, the rows, the knob and LOAD only `CLOSE` acts; MENU and
 BROWSE still do.
 
@@ -577,7 +580,7 @@ against these in turn; the first that takes it ends it.
 | The decks' view, the tempo's text, where a deck is heard | core's `src/scene/decks.zig` | pure |
 | The overlay's cells, marks, blink, dark, pop | core's `src/scene/overlay.zig` | pure |
 | Every target's place, hit-testing, the overlay's times | core's `src/scene/targets.zig` | pure |
-| The menu's tabs and rows: the tab a touch is on, what a touch on a row acts on; as it compiles, a name a tab, and the tabs a touch acts on no longer than the screen | `src/deck/control/menu.zig` | pure |
+| The menu's tabs and rows: what a touch on a row acts on; as it compiles, a name a tab | `src/deck/control/menu.zig` | pure |
 | The menu's tabs and rows: a heading, a dim row, a row to touch, the scroll, the largest | core's `src/scene/menu.zig` | pure |
 | What each menu row says of the program | `src/deck/threads/screen_model.zig` | pure |
 | The browser's largest frame, a stale page, the chosen row's mark, a long name short of the row's end | core's `src/scene/browser.zig` | pure |
@@ -585,7 +588,7 @@ against these in turn; the first that takes it ends it.
 | The face: every printable character to U+00FF its own glyph, the box past it, the page as the file draws it | core's `src/scene/face.zig` | pure |
 | The blink, the refresh count, the largest frame fits | core's `src/scene/screen.zig` | pure |
 | INFO's values from their bytes | `src/deck/app/info.zig` | pure |
-| Touches and keys to the menu, browser, overlay | `src/deck/control/step.zig`, `deck_controls.zig` | pure |
+| Touches and keys to the menu, browser, overlay | core's `src/ui/model.zig`; `src/deck/control/step.zig` | pure |
 | The listing: paging, sorting, stale choices | `src/deck/disk/browser.zig` | pure |
 | The painter's quads, runs and ring; the stream; the card's commit and turn of buffers | beside each file of `src/deck/display/xdj_xz/` | pure |
 | A card's events: none yet, and a card that cannot be read | `tests/system/deck/card_test.zig` | system |
@@ -607,9 +610,9 @@ The areas are `deck` (the pure suites), `display`, and `far`.
 | To | Change |
 |---|---|
 | Move or size a part | its entry in `config.screen`, or its place in `targets.zig` when a touch reads it |
-| Add a touch target | its box and hit-test in `targets.zig`, its drawing in the scene, its action in `step.zig` |
+| Add a touch target | in Core: its box and its place in `targets.at` (`scene/targets.zig`), its drawing in the scene, what a press on it does in `ui.step`; here, what that leaves to this program in `step.zig` `carry` |
 | Add a view | in Core: a part of core's `scene` with `build` and `worst`, its place in `screen.build` and in `screen.List`'s sums; then `build.zig.zon` moved to it here |
-| Add a row to a tab | the tab's enum in `control/menu.zig`, its label and value in `threads/screen_model.zig`, what a touch on it does in `menu.menuHit` |
+| Add a row to a tab | the tab's enum in `control/menu.zig`, its label and value in `threads/screen_model.zig`, what a touch on it acts on in `menu.partOf`, and what that does in `step.pressedRow` |
 | Add an INFO value | a field of `info.Status`, its read in `lifecycle.gather`, its row |
 | Add an ink | `palette.zig`: the number and its colour, in step |
 | Add a character | its drawing in `face.zig` `drawn`, its case in `drawing` |

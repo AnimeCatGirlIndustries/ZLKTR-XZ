@@ -6,6 +6,10 @@ inputs, the thread that runs its step, the display that shows its model and the 
 levels it writes. The findings it answers are in Core's `docs/ui-audit.md` and the order
 of work in Core's `docs/ui-plan.md`.
 
+Built of it: the controls thread's step gives the controls' actions and the touch screen's
+reports to Core's `ui.step` on one `ui.Model`, which holds the menu, the browser, each deck's
+panel and the pairing box ([controls.md](controls.md), "The controls thread's state").
+
 Open for the owner, by their numbers in that plan's "Decisions for the owner", where each
 has its recommendation and the other choice:
 
@@ -33,7 +37,7 @@ lands.
 
 | Rule | |
 |---|---|
-| One thread runs the interface | the controls thread is the only caller of `ui.step` and the only writer of what it publishes |
+| One thread runs the interface | the controls thread is the only caller of `ui.step` (built: `control/step.zig`) and the only writer of what it publishes |
 | Every source is an event | a device is read when its node is readable, a frame written when its node is writable, a device found by its uevent. No timer asks whether something changed, but for the mute's opening, which the driver gives no event (Gaps) |
 | A timer is for a deadline | one timer on the controls thread, armed to the nearest thing due (a hold, an overlay's end, the cursor's hiding, a pointer's summed motion), and not armed when nothing is. A save is timed by the settings' keeper, on the disk thread |
 | A frame is written when its content changed | to a controller, an LED or the backlight. The driver repeats the standing frame at every transfer by itself |

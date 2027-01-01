@@ -1,6 +1,6 @@
 //! A deck's controls as the controls thread holds them (spec/controls.md, "The controls
 //! thread's state"): SHIFT and JOG MODE held and their cool-downs, the brake, start and lift
-//! with the knob that sets them, the overlay's times, and the TEMPO slider's reading. A deck
+//! with the knob that sets them, and the TEMPO slider's reading. A deck
 //! is sent each change of it as an event (spec/deck.md, "What a deck is sent"); none of it
 //! is the deck's state. `step` alone changes it; this file says what it is and answers what
 //! it says.
@@ -14,7 +14,6 @@ const std = @import("std");
 const core = @import("zlktr_core");
 const board = @import("board");
 const config = @import("config");
-const overlay_times = @import("../screen.zig").scene.overlay_times;
 
 const control = core.control;
 const MonoNs = core.units.MonoNs;
@@ -50,8 +49,6 @@ pub const Deck = struct {
     jog_mode: Hold = .up,
     /// The brake, start and lift, the lock, and the knob's catch-up.
     vinyl: Vinyl = .{},
-    /// When the deck's overlay last began to show and was last adjusted: the screen's.
-    overlay: overlay_times.Times = .{},
     /// Where the TEMPO slider stood when its deck was last sent it, parts a million of its
     /// travel; null before it was read. Kept to send the deck a reading only when the
     /// slider stands elsewhere.
@@ -76,19 +73,12 @@ pub const Deck = struct {
         self.vinyl.follow(knob_line, self.knob(now));
     }
 
-    /// The knob read at `reading`, at `t_ns`, as a change seen or, when `level`, as where it
-    /// stands. Whether a value moved: a hand's change, for the drive and for the deck. A
-    /// change past the knob's dead band shows the overlay, locked or not.
-    pub fn turned(self: *Deck, reading: u16, level: bool, t_ns: u64) bool {
-        const t = self.vinyl.turned(knob_line, reading, level, self.knob(.from(t_ns)));
-        if (t.seen) self.shown(t_ns);
-        return t.moved;
-    }
-
-    /// A touch on the deck's block on the flank, or on the panel while it is whole, or a
-    /// turn of the knob: the overlay shown, or kept up.
-    pub fn shown(self: *Deck, t_ns: u64) void {
-        self.overlay = self.overlay.adjust(t_ns);
+    /// The knob read at `reading`, at `now`, as a change seen or, when `level`, as where it
+    /// stands. Whether a value moved, which is a hand's change, for the drive and for the
+    /// deck; and whether a change was seen, past the knob's dead band, which shows the
+    /// deck's panel, locked or not.
+    pub fn turned(self: *Deck, reading: u16, level: bool, now: MonoNs) control.catchup.Turned {
+        return self.vinyl.turned(knob_line, reading, level, self.knob(now));
     }
 
     /// The slider read as asking `ppm`; a level is where it stands. Whether the deck is to

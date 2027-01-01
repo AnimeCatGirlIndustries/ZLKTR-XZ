@@ -18,8 +18,8 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | core's `deck`, named at the deck's numbers in `src/deck/engine/deck.zig` | `next` and a block's `step`, which call the machine ([deck.md](deck.md)) |
 | `src/deck/engine/command.zig` | core's `Command` at the arena's load, and the `Ring` |
 | `src/deck/threads/deck.zig` | the deck's thread: its jog's node read (`Jog`), and the ring taken each turn |
-| `src/deck/control/step.zig` | `step`, the one writer of the controls' state: `State`, `Input`, `Effect` |
-| `src/deck/control/deck_controls.zig` | one deck's controls, `Deck`: SHIFT and JOG MODE, its vinyl, the overlay's times, the slider; the XDJ-XZ's numbers as core's `control` takes them (`knob_line`, `cool_down_ns`) |
+| `src/deck/control/step.zig` | `step`, the one writer of the controls' state: `State`, `Input`, `Effect`. The interface's part of the state is core's `ui.Model`, which core's `ui.step` changes |
+| `src/deck/control/deck_controls.zig` | one deck's controls, `Deck`: SHIFT and JOG MODE, its vinyl, the slider; the XDJ-XZ's numbers as core's `control` takes them (`knob_line`, `cool_down_ns`) |
 | zlktr-core's `control` (its `docs/spec/control.md`) | what the controls mean, with no XDJ-XZ number in it: `catchup` (an absolute control's reading as a value, its dead band and stop zones, its catch-up), `hold` (`Hold`, up, down or cooling), `tempo` (`place`: a slider's reading as where it stands, given its calibration and hold; `over`: the tempo a slider there asks over a range; `ranges_ppm`, a deck's ranges), `vinyl` (`Vinyl`: the brake, start and lift, the lock, the presets, the knob; `Kept`, what the settings table keeps of them) |
 | `src/deck/control/jog_view.zig` | what a jog's display shows of a deck, from its report |
 | `src/deck/threads/Controls.zig` | the controls thread: feeds `step`, carries out its effects, writes the jogs' displays |
@@ -355,6 +355,19 @@ the disk thread's ring took a play asked or had no room for the browser's reques
 the screen, a drive's settings, the file list and the pairing dialog. Its effects are an event
 on a deck's ring and a request to the disk or the network thread.
 
+The interface is core's (`src/ui`, core's `docs/spec/ui.md`): `State.model` is a `ui.Model`,
+the menu's tab and scroll, the browser's choice, each deck's panel in time and the pairing
+box, and `ui.step` is the one function that changes it. The step here gives it what a control
+asks (`menu`, `browser`, `activate`, `next` with the browse knob's steps, `load_first`,
+`load_second`), a touch's press at the place it settled on and every other report of the
+finger as a move, a page's summary (`ui.listed`), a request the disk thread's ring had no
+room for (`ui.refused`), the pairing's standing (`ui.paired`) and a turn of a deck's knob
+(`ui.adjusted`). What `ui.step` leaves is carried out here: a page, a load or an eject asked
+of the disk thread, the pairing code ended, a part of a deck's panel (`pressedPart`) and a
+row of the menu (`pressedRow`, by `control/menu.zig` `partOf`), of which NETWORK's FILES puts
+up the browser over the menu (`ui.browsed`). The screen and the lights read
+the model through `menuShown`, `browserShown` and `panelTimes`.
+
 The thread (`threads/Controls.zig`) waits in one ring: each link it reads, each jog's node
 writable, the touch screen's device, its tick (`control.tick_ms`, 10) and its wake. It takes
 up to `control.records_a_wake` (16) records from a link at a wake, looks for the touch
@@ -363,15 +376,15 @@ takes its polls back, waiting at most `control.let_go_within_ms` (200) for them.
 
 | In `State` | Is | Rule |
 |---|---|---|
-| `controls[deck]` | SHIFT, JOG MODE, the vinyl settings and their overlay's times, the slider's last place | SHIFT held, or let go less than its cool-down ago, turns the brake knob to the start, and JOG MODE the same to the lift; the lock keeps the knob from setting anything. The deck is sent each change of SHIFT, the three times and the slider's place, and holds its own; JOG MODE, the lock and the overlay stay here |
+| `controls[deck]` | SHIFT, JOG MODE, the vinyl settings, the slider's last place | SHIFT held, or let go less than its cool-down ago, turns the brake knob to the start, and JOG MODE the same to the lift; the lock keeps the knob from setting anything. The deck is sent each change of SHIFT, the three times and the slider's place, and holds its own; JOG MODE and the lock stay here |
 | (LOAD) | nothing is kept of it | LOAD pressed with the browser open on a file asks the disk thread to load that row's file; on a folder or the browser's first page (the sources), nothing; with the browser closed it opens it (the menu closes) on the source last used and asks nothing. The deck takes its track from its lane itself ([deck.md](deck.md), "The deck's track") |
 | (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "The start") |
 | `changed` | the changes a hand has made to what is kept on a drive | while it is 0 a drive's settings are applied; after a hand's change, none are |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |
 | `on_air`, `plays` | each channel on air as the mixer last said, and how long each deck's load has been heard | [The play meter](#the-play-meter) |
 
-The rest of `State` is the touch's press, the menu, the browser with its list, the pairing
-dialog, the mixer's settings and whether it answers, and a kept tempo range still owed to a
+The rest of `State` is the touch's press, the interface's model, whether the network thread
+serves, the mixer's settings and whether it answers, and a kept tempo range still owed to a
 deck.
 
 ### The pads and the rest of the cue and loop keys
@@ -601,13 +614,13 @@ Unbuilt, or a stand-in:
 
 To refactor:
 
-- `control/step.zig` is one function over five concerns: a deck's controls, loads, the menu with
-  the browser and pairing, the play meter, and a drive's settings. Split it into a sub-step for
-  each, each with its own part of `State` and its own tests, under the one `step` that stays
-  the only writer. Its input is the XDJ-XZ's map (`control_map.Change`); it should take a
+- `control/step.zig` is one function over four concerns: a deck's controls, what the
+  interface's step leaves to carry out, the play meter, and a drive's settings. Split it into
+  a sub-step for each, each with its own part of `State` and its own tests, under the one
+  `step` that stays the only writer. Its input is the XDJ-XZ's map (`control_map.Change`); it should take a
   controller's vocabulary that the map makes, so that the map alone knows bytes and the rules
-  of a deck's slider, SHIFT, knob and keys can be core's. The touch routing stays here: it is
-  this panel's geometry.
+  of a deck's slider, SHIFT, knob and keys can be core's. What a touch lands on is core's
+  already (`scene.targets.at`, at this panel's layout).
 - `threads/Controls.zig` has two jobs: the controls, and the jogs' displays (`JogDisplay`,
   `viewJogs`, `takeArt`, `writeJog`). The displays can be a module the thread calls, as the
   links line is.

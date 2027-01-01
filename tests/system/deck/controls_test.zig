@@ -82,7 +82,7 @@ test "the navigator publication reaches controls and the chosen row reaches disk
     while (made.requests.push(&filler)) {}
     const refresh = deck.scene.targets.browserButton(.refresh);
     for (0..deck.config.control.touch_settle) |_| made.controls.feed(.{ .touch = .{ .at = .{ .x = refresh.x + 5, .y = refresh.y + 5 }, .t_ns = 1 } });
-    try testing.expect(!made.controls.state.browser.?.pending);
+    try testing.expect(!deck.control.step.browserShown(&made.controls.state).?.pending);
     try testing.expectEqual(@as(u32, 1), made.controls.requests_dropped);
     try testing.expectEqual(@as(u64, 0), os.sys.taken(made.disk_wake));
 }
@@ -100,7 +100,7 @@ test "NETWORK PAIR and the dialog CANCEL reach the network ring and wake it" {
     made.controls.look();
     made.controls.feed(changed(.menu, 1));
     const targets = deck.scene.targets;
-    const tab = deck.control.menu.tabBox(.system);
+    const tab = deck.scene.targets.tabBox(@backingInt(deck.control.menu.Tab.system));
     for (0..deck.config.control.touch_settle) |_| made.controls.feed(.{ .touch = .{ .at = .{ .x = tab.x + 5, .y = tab.y + 5 }, .t_ns = 1 } });
     made.controls.feed(.{ .touch = .{ .at = null, .t_ns = 2 } });
     const pair = targets.rowBox(@backingInt(deck.control.menu.SystemRow.pair));
@@ -134,7 +134,7 @@ test "LOAD pressed is a request on the disk thread's ring and its wake" {
     var request: deck.disk.Request = undefined;
     controls.feed(changed(.{ .load = .left }, 1));
     try testing.expect(!made.requests.pop(&request));
-    try testing.expect(controls.state.browser != null);
+    try testing.expect(deck.control.step.browserShown(&controls.state) != null);
     controls.feed(changed(.{ .load = .left }, 0));
     controls.feed(changed(.{ .load = .left }, 1));
     try testing.expect(made.requests.pop(&request));

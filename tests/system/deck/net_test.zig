@@ -124,10 +124,10 @@ test "startup pairing publication lets fresh controls request and cancel the fir
     // A pointer alone is not readiness. This is the same unpublished state a
     // startup failure leaves, and the first touch must not ask a stopped server.
     controls.look();
-    try testing.expect(controls.state.pairing == null);
+    try testing.expect(!controls.state.serving);
     controls.feed(.{ .control = .{ .control = .menu, .value = 1, .t_ns = 0, .level = false } });
     const targets = deck.scene.targets;
-    const tab = deck.control.menu.tabBox(.system);
+    const tab = deck.scene.targets.tabBox(@backingInt(deck.control.menu.Tab.system));
     for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = tab.x + 5, .y = tab.y + 5 }, .t_ns = 1 } });
     controls.feed(.{ .touch = .{ .at = null, .t_ns = 2 } });
     const pair = targets.rowBox(@backingInt(deck.control.menu.SystemRow.pair));
@@ -141,8 +141,8 @@ test "startup pairing publication lets fresh controls request and cancel the fir
     defer thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
     controls.look();
-    try testing.expect(controls.state.pairing != null);
-    try testing.expect(controls.state.pairing.?.code == null);
+    try testing.expect(controls.state.serving);
+    try testing.expect(!controls.state.model.pairing.standing);
     for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = os.sys.monotonicNs() } });
     _ = try running.awaitPairing(&codeShown);
 
@@ -192,8 +192,11 @@ fn failedStartup() !void {
     try testing.expectEqual(deck.Thread.Placed{ .ended = .body }, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
     try testing.expectEqual(@as(u32, 0), shared.pairing.generation());
     controls.look();
-    try testing.expect(controls.state.pairing == null);
-    controls.state.menu = .{ .tab = .system };
+    try testing.expect(!controls.state.serving);
+    controls.feed(.{ .control = .{ .control = .menu, .value = 1, .t_ns = 0, .level = false } });
+    const tab = deck.scene.targets.tabBox(@backingInt(deck.control.menu.Tab.system));
+    for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = tab.x + 5, .y = tab.y + 5 }, .t_ns = 1 } });
+    controls.feed(.{ .touch = .{ .at = null, .t_ns = 2 } });
     const pair = deck.scene.targets.rowBox(@backingInt(deck.control.menu.SystemRow.pair));
     for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = pair.x + 5, .y = pair.y + 5 }, .t_ns = os.sys.monotonicNs() } });
     var requested: deck.net.Request = undefined;
