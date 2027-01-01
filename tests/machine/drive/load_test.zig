@@ -517,7 +517,7 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
     try expectToneThenSilence(arena, first.loaded, beside_frames, beside_frames);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 
-    far.stickSlow(.usb_1, 0, 0);
+    // put back to be left empty: its limit went with the pull
     far.stickPlug(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.clearRoot("/run/stick/1");
