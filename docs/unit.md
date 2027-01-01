@@ -69,9 +69,9 @@ of the machine and the power-off's wait is counted from a reading asked after th
 was done, so no guard runs out early by more than a reading is behind the machine (a turn of 5 us
 while the guest runs, to its next timer while it idles). A machine whose clock stands (in standby, halted) or whose monitor
 does not answer the clock's question is ended once the host's clock passes 20 times the
-limit. A step's questions of the monitor have the same 5 s, and the runner's others 30 s. The
-monitor says the machine's events whenever they happen, before its greeting too, so an answer
-is known by the `id` its command was given. The line that says a time ran out names the clock
+limit. A step's questions of the monitor have the same 5 s, and the runner's others 30 s, each
+from the connection to the answer. The monitor says the machine's events whenever they happen,
+before its greeting too, so an answer is known by the `id` its command was given. The line that says a time ran out names the clock
 it ran out on. An SSH connection is
 given the limit in the host's seconds at each try and is kept through 2 minutes of unanswered probes. A
 pass's line carries the machine's clock at its last reading and at the first reading asked

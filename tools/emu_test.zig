@@ -38,8 +38,8 @@
 //! its place.
 //!
 //! Each start has a run directory of its own, made in `--runs`: the machine's sockets, its
-//! console's log, and what this program told the machine's monitor with each answer
-//! (`monitor.log`). A pass removes it, and so does a start that got no place of the lease,
+//! console's log, and what this program told the machine's monitor with each answer, and
+//! each question of it that was refused or had no answer that could be read (`monitor.log`). A pass removes it, and so does a start that got no place of the lease,
 //! which had no machine; any other failure keeps it. The machine is given no NAND image: the
 //! emulator then gives it a blank chip in memory, forgotten when the machine stops: what a
 //! start's machine writes there, as the recovery's start does, is that start's alone.
@@ -387,7 +387,8 @@ const no_result = "no result on the console";
 const fell_over_log = "fell-over.log";
 
 /// The run's own record of what it told the machine's monitor and what the monitor answered
-/// (`Qmp.tell`): `monitor.log` in the run's directory, kept with it when a start fails. A
+/// (`Qmp.tell`), and each question that was refused or had no answer that could be read
+/// (`Qmp.ask`): `monitor.log` in the run's directory, kept with it when a start fails. A
 /// stick's plug or pull the machine refuses is read there, command by command. Set when a
 /// start has its directory.
 var monitor_log: ?[]const u8 = null;
@@ -895,10 +896,14 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                         .up => "up",
                     };
                     const command = try std.fmt.allocPrint(arena, "{{\"execute\":\"qom-set\",\"arguments\":{{\"path\":\"/machine/tsc2007\",\"property\":\"touch\",\"value\":\"{s}\"}}}}", .{value});
-                    _ = Qmp.ask(arena, io, monitor, struct {}, command, Qmp.answer_s) catch |e| {
+                    const did = Qmp.tell(arena, io, monitor, command) catch |e| {
                         try say.print("test-deck: the machine's monitor did not take the touch a test asked for ({t})\n", .{e});
                         break :watch .no_monitor;
                     };
+                    if (did) |why| {
+                        try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
+                        break :watch .no_monitor;
+                    }
                 },
                 .step => |asked_of| step = .{
                     .number = asked_of.number,
@@ -2309,44 +2314,41 @@ fn missingOf(console: []const u8, says: []const []const u8, also: []const []cons
 
 /// The machine's monitor: QEMU's own protocol on the run directory's `qmp` socket, the
 /// emulator project's interface for what the machine says of itself. It takes one client at
-/// a time, so each question is a connection of its own: the greeting, the capabilities, the
-/// command, its answer.
+/// a time, so each question is a connection of its own: the capabilities, the command, its
+/// answer.
 const Qmp = struct {
     /// `query-status`: `shutdown` once the power controller has taken the supply. Nothing
     /// else on this machine raises a shutdown.
     const Status = struct { status: []const u8 };
 
-    /// Seconds of the host's time the monitor has for the connection, each write and each of
-    /// its lines, where a command not answered ends the start. The clock's question, asked
-    /// again and again, has its own (`Clock.answer_s`).
+    /// Seconds of the host's time a question has from its connection to its answer, where one
+    /// not answered ends the start. The clock's question, asked again and again, has its own
+    /// (`Clock.answer_s`).
     const answer_s: u31 = 30;
 
-    /// What a command answers. One the machine refuses is `error.Refused`; its answer, and one
-    /// that is not an `Answer`, is kept whole in the run's record.
+    /// What a command answers. One the machine refuses is `error.Refused`.
     fn ask(arena: std.mem.Allocator, io: Io, socket: []const u8, comptime Answer: type, command: []const u8, seconds: u31) !Answer {
-        const line = try exchange(arena, socket, command, seconds);
-        errdefer told(arena, io, command, line);
-        const answered = try std.json.parseFromSliceLeaky(struct { @"return": ?Answer = null, @"error": ?Why = null }, arena, line, .{ .ignore_unknown_fields = true });
-        if (answered.@"error" != null) return error.Refused;
-        return answered.@"return" orelse error.MissingField;
+        const said = try exchange(arena, io, socket, command, seconds);
+        const answered = if (said.@"return") |is| std.json.parseFromValueLeaky(Answer, arena, is, .{ .ignore_unknown_fields = true }) else error.Refused;
+        return answered catch |e| {
+            told(arena, io, command, e, said.line);
+            return e;
+        };
     }
 
     /// A command that answers nothing: null when the machine did it, or the machine's own
     /// words for why it did not. Each is kept in the run's record with its answer.
     fn tell(arena: std.mem.Allocator, io: Io, socket: []const u8, command: []const u8) !?[]const u8 {
-        const line = try exchange(arena, socket, command, answer_s);
-        told(arena, io, command, line);
-        const answered = try std.json.parseFromSliceLeaky(struct { @"error": ?Why = null }, arena, line, .{ .ignore_unknown_fields = true });
-        return if (answered.@"error") |why| why.desc else null;
+        const said = try exchange(arena, io, socket, command, answer_s);
+        told(arena, io, command, null, said.line);
+        return if (said.@"error") |why| why.desc else null;
     }
 
-    const Why = struct { desc: []const u8 };
-
-    /// One command and the line that answers it. The machine says events whenever they
-    /// happen, before its greeting too, so each line is known by what is in it: the greeting
-    /// by its `QMP`, an answer by the `id` its command was given. A line that has not come in
-    /// `seconds` is `error.NoAnswer`.
-    fn exchange(arena: std.mem.Allocator, socket: []const u8, command: []const u8, seconds: u31) ![]const u8 {
+    /// One command and what answers it. The machine says its greeting and events of its own
+    /// whenever they happen, so an answer is known by the `id` its command was given. All of
+    /// it has `seconds` from here, whatever else is said meanwhile: then `error.NoAnswer`. A
+    /// question with no answer that can be read is kept in the run's record with what came.
+    fn exchange(arena: std.mem.Allocator, io: Io, socket: []const u8, command: []const u8, seconds: u31) !Said {
         const posix = std.posix;
         var address: posix.sockaddr.un = .{ .family = posix.AF.UNIX, .path = @splat(0) };
         if (socket.len >= address.path.len) return error.NameTooLong;
@@ -2358,59 +2360,67 @@ const Qmp = struct {
         if (posix.errno(made) != .SUCCESS) return error.NoSocket;
         const fd: posix.fd_t = @intCast(made);
         defer _ = sys.close(fd);
-        // the connection and each write have the same limit as a line: a monitor whose queue
-        // of connections is full holds a connect as one that says nothing holds a read
-        const within: posix.timeval = .{ .sec = seconds, .usec = 0 };
-        try posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.SNDTIMEO, std.mem.asBytes(&within));
+        var lines: Lines = .{ .fd = fd, .io = io, .began = .now(io, .awake), .within_ms = @as(i64, seconds) * std.time.ms_per_s };
+        // a monitor whose queue of connections is full holds a connect as one that says
+        // nothing holds a read
+        try lines.limitWrites();
         if (posix.errno(sys.connect(fd, @ptrCast(&address), @sizeOf(posix.sockaddr.un))) != .SUCCESS) return error.NoConnection;
-        var lines: Lines = .{ .fd = fd, .wait_ms = @as(i32, seconds) * std.time.ms_per_s };
-        while (!(try said(arena, try lines.next())).greets()) {}
-        _ = try lines.answer(arena, "ready", "{\"execute\":\"qmp_capabilities\"}");
-        return lines.answer(arena, "asked", command);
+        return lines.converse(arena, command) catch |e| {
+            told(arena, io, command, e, lines.held[0..lines.len]);
+            return e;
+        };
     }
 
-    /// What tells one of the monitor's lines from another.
+    /// An answer: one of `return` and `error`, and the line it was read from.
     const Said = struct {
-        QMP: ?std.json.Value = null,
-        id: ?[]const u8 = null,
-        @"error": ?std.json.Value = null,
-
-        fn greets(self: Said) bool {
-            return self.QMP != null;
-        }
+        @"return": ?std.json.Value = null,
+        @"error": ?struct { desc: []const u8 } = null,
+        id: ?std.json.Value = null,
+        line: []const u8 = "",
 
         /// Whether it answers the command given `id`. A command that could not be read is
         /// refused with no id.
         fn answers(self: Said, id: []const u8) bool {
-            return if (self.id) |of| std.mem.eql(u8, of, id) else self.@"error" != null;
+            const of = self.id orelse return self.@"error" != null;
+            return of == .string and std.mem.eql(u8, of.string, id);
         }
     };
 
-    fn said(arena: std.mem.Allocator, line: []const u8) !Said {
-        return std.json.parseFromSliceLeaky(Said, arena, line, .{ .ignore_unknown_fields = true });
-    }
-
-    /// The monitor's lines read from its socket, each wait for more of one bounded.
+    /// The monitor's lines read from its socket, all within one limit.
     const Lines = struct {
         fd: std.posix.fd_t,
-        wait_ms: i32,
+        io: Io,
+        began: Io.Timestamp,
+        within_ms: i64,
         held: [4096]u8 = undefined,
         len: usize = 0,
         /// Where the line last given ended: dropped at the next call.
         taken: usize = 0,
+
+        fn leftMs(self: *const Lines) error{NoAnswer}!i32 {
+            const left = self.within_ms - self.began.untilNow(self.io, .awake).toMilliseconds();
+            return if (left > 0) @intCast(left) else error.NoAnswer;
+        }
+
+        fn limitWrites(self: *const Lines) !void {
+            const left = try self.leftMs();
+            const within: std.posix.timeval = .{ .sec = @divTrunc(left, std.time.ms_per_s), .usec = @rem(left, std.time.ms_per_s) * std.time.us_per_ms };
+            try std.posix.setsockopt(self.fd, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, std.mem.asBytes(&within));
+        }
 
         fn next(self: *Lines) ![]const u8 {
             std.mem.copyForwards(u8, &self.held, self.held[self.taken..self.len]);
             self.len -= self.taken;
             self.taken = 0;
             while (true) {
+                const left = try self.leftMs();
                 if (std.mem.indexOfScalar(u8, self.held[0..self.len], '\n')) |end| {
                     self.taken = end + 1;
                     return self.held[0..self.taken];
                 }
                 if (self.len == self.held.len) return error.LineTooLong;
                 var fds = [_]std.posix.pollfd{.{ .fd = self.fd, .events = std.posix.POLL.IN, .revents = 0 }};
-                if (try std.posix.poll(&fds, self.wait_ms) == 0) return error.NoAnswer;
+                if (try std.posix.poll(&fds, left) == 0) return error.NoAnswer;
                 const got = try std.posix.read(self.fd, self.held[self.len..]);
                 if (got == 0) return error.EndOfStream;
                 self.len += got;
@@ -2420,27 +2430,48 @@ const Qmp = struct {
         fn say(self: *Lines, text: []const u8) !void {
             var sent: usize = 0;
             while (sent < text.len) {
+                try self.limitWrites();
                 const rc = std.posix.system.write(self.fd, text[sent..].ptr, text.len - sent);
                 if (std.posix.errno(rc) != .SUCCESS) return error.NotSaid;
                 sent += @intCast(rc);
             }
         }
 
-        /// The command, an object, sent with `id` in it, and the line that answers it.
-        fn answer(self: *Lines, arena: std.mem.Allocator, id: []const u8, command: []const u8) ![]const u8 {
+        /// The capabilities, then the command. An earlier question given up while the machine
+        /// carried it out is answered here, and always before these capabilities are: what
+        /// comes after them is this question's own. They may be refused as already taken, by
+        /// such a question, and the command is carried out all the same.
+        fn converse(self: *Lines, arena: std.mem.Allocator, command: []const u8) !Said {
+            _ = try self.answer(arena, "ready", "{\"execute\":\"qmp_capabilities\"}");
+            return self.answer(arena, "asked", command);
+        }
+
+        /// The command, an object, sent with `id` in it, and its answer.
+        fn answer(self: *Lines, arena: std.mem.Allocator, id: []const u8, command: []const u8) !Said {
             try self.say(try std.fmt.allocPrint(arena, "{{\"id\":\"{s}\",{s}\n", .{ id, command[1..] }));
             while (true) {
                 const line = try self.next();
-                if ((try said(arena, line)).answers(id)) return arena.dupe(u8, line);
+                // what is read points into its line, and the line's place is used again
+                var said = try std.json.parseFromSliceLeaky(Said, arena, line, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+                if (!said.answers(id)) continue;
+                if (said.@"return" == null and said.@"error" == null) return error.MissingField;
+                said.line = try arena.dupe(u8, line);
+                return said;
             }
         }
     };
 
-    /// A command and its answer added to the run's record. A record that cannot be written
-    /// changes nothing of the run.
-    fn told(arena: std.mem.Allocator, io: Io, command: []const u8, line: []const u8) void {
+    /// A command and what came of it added to the run's record: the answer's line, or the
+    /// error's name and the bytes at hand. A record that cannot be written changes nothing of
+    /// the run.
+    fn told(arena: std.mem.Allocator, io: Io, command: []const u8, failed: ?anyerror, came: []const u8) void {
         const path = monitor_log orelse return;
-        const text = std.fmt.allocPrint(arena, "{s}\n    {s}", .{ command, line }) catch return;
+        const text = std.fmt.allocPrint(arena, "{s}\n    {s}{s}{s}\n", .{
+            command,
+            if (failed) |e| @errorName(e) else "",
+            if (failed != null) ": " else "",
+            std.mem.trimEnd(u8, came, "\r\n"),
+        }) catch return;
         const file = Io.Dir.cwd().createFile(io, path, .{ .truncate = false }) catch return;
         defer file.close(io);
         file.writePositionalAll(io, text, file.length(io) catch return) catch {};
@@ -3039,13 +3070,17 @@ test "what a first program is to say is found in order, each after the one befor
     try testing.expectEqualStrings("no such line", missingOf(console, &.{"cannot run ip"}, &.{"no such line"}).?);
 }
 
-/// A monitor for the tests of `Qmp`: one client answered as QEMU answers, with an event said
-/// before the greeting and before each answer, and an answer to a command nobody here sent.
+/// A monitor for the tests of `Qmp`: one client a turn, answered as QEMU answers, with an
+/// event said before the greeting and before each answer, and an answer to a command nobody
+/// here sent.
 const SaidMonitor = struct {
     listener: Io.net.Server,
     io: Io,
-    /// Its answer to the command: a whole member, `"return": ...` or `"error": ...`.
-    answers: []const u8,
+    socket: []const u8,
+    /// Its whole answer to the command, `ID` standing for the command's id.
+    answer: []const u8 = "",
+    /// Events said every 100 ms in place of the answer, until the client is gone.
+    only_events: bool = false,
     failed: bool = false,
 
     const event = "{\"timestamp\": {\"seconds\": 1, \"microseconds\": 2}, \"event\": \"RTC_CHANGE\", \"data\": {\"offset\": 0}}\r\n";
@@ -3066,22 +3101,55 @@ const SaidMonitor = struct {
         const w = &writer.interface;
         try w.writeAll(event ++ "{\"QMP\": {\"version\": {\"qemu\": {\"micro\": 0, \"minor\": 1, \"major\": 10}, \"package\": \"\"}, \"capabilities\": [\"oob\"]}}\r\n");
         try w.flush();
-        for ([_][]const u8{ "\"return\": {}", self.answers }) |body| {
+        for ([_][]const u8{ "{\"return\": {}, \"id\": \"ID\"}", self.answer }, 0..) |answer, turn| {
             const line = try reader.interface.takeDelimiterInclusive('\n');
             var held: [1024]u8 = undefined;
             var fixed: std.heap.FixedBufferAllocator = .init(&held);
-            const asked = try std.json.parseFromSliceLeaky(struct { execute: []const u8, id: ?[]const u8 = null }, fixed.allocator(), line, .{ .ignore_unknown_fields = true });
-            try w.writeAll(event);
-            if (asked.id) |id| {
-                try w.writeAll("{\"return\": 99, \"id\": \"another's\"}\r\n");
-                try w.print("{{{s}, \"id\": \"{s}\"}}\r\n", .{ body, id });
-            } else try w.print("{{{s}}}\r\n", .{body});
+            const asked = try std.json.parseFromSliceLeaky(struct { execute: []const u8, id: []const u8 }, fixed.allocator(), line, .{ .ignore_unknown_fields = true });
+            if (turn == 1 and self.only_events) while (true) {
+                w.writeAll(event) catch return;
+                w.flush() catch return;
+                try self.io.sleep(.fromMilliseconds(100), .awake);
+            };
+            try w.writeAll(event ++ "{\"return\": 99, \"id\": \"another's\"}\r\n");
+            // in two writes: a line is whole at its end and not at a read's
+            var at = std.mem.indexOf(u8, answer, "ID") orelse answer.len;
+            try w.writeAll(answer[0..at]);
+            try w.flush();
+            if (at < answer.len) {
+                try w.writeAll(asked.id);
+                at += 2;
+            }
+            try w.print("{s}\r\n", .{answer[at..]});
             try w.flush();
         }
     }
+
+    /// One question put to it, and the run's record of that question.
+    fn asks(self: *SaidMonitor, arena: std.mem.Allocator, answer: []const u8, comptime question: anytype) !struct { @TypeOf(question(arena, self.io, self.socket)), []const u8 } {
+        const record = try std.fmt.allocPrint(arena, "{s}.log", .{self.socket});
+        monitor_log = record;
+        defer monitor_log = null;
+        defer Io.Dir.cwd().deleteFile(self.io, record) catch {};
+        self.answer = answer;
+        const thread = try std.Thread.spawn(.{}, SaidMonitor.run, .{self});
+        const came = question(arena, self.io, self.socket);
+        thread.join();
+        return .{ came, Io.Dir.cwd().readFileAlloc(self.io, record, arena, .limited(1 << 16)) catch "" };
+    }
+
+    const status_command = "{\"execute\":\"query-status\"}";
+
+    fn status(arena: std.mem.Allocator, io: Io, socket: []const u8) anyerror!Qmp.Status {
+        return Qmp.ask(arena, io, socket, Qmp.Status, status_command, 1);
+    }
+
+    fn told(arena: std.mem.Allocator, io: Io, socket: []const u8) anyerror!?[]const u8 {
+        return Qmp.tell(arena, io, socket, status_command);
+    }
 };
 
-test "the monitor's answer is the command's own, whatever event is said before the greeting or between" {
+test "the monitor's answer is the command's own, whatever is said before it; what was refused or could not be read is in the run's record" {
     var area: std.heap.ArenaAllocator = .init(testing.allocator);
     defer area.deinit();
     const arena = area.allocator();
@@ -3091,31 +3159,53 @@ test "the monitor's answer is the command's own, whatever event is said before t
     Io.Dir.cwd().deleteFile(io, socket) catch {};
     defer Io.Dir.cwd().deleteFile(io, socket) catch {};
     const address = try Io.net.UnixAddress.init(socket);
-    var monitor: SaidMonitor = .{ .listener = try address.listen(io, .{}), .io = io, .answers = undefined };
+    var monitor: SaidMonitor = .{ .listener = try address.listen(io, .{}), .io = io, .socket = socket };
     defer monitor.listener.deinit(io);
+    const command = SaidMonitor.status_command ++ "\n    ";
 
-    monitor.answers = "\"return\": {\"status\": \"shutdown\", \"running\": false}";
     {
-        const thread = try std.Thread.spawn(.{}, SaidMonitor.run, .{&monitor});
-        defer thread.join();
-        const status = try Qmp.ask(arena, io, socket, Qmp.Status, "{\"execute\":\"query-status\"}", 5);
-        try testing.expectEqualStrings("shutdown", status.status);
+        const answer = "{\"return\": {\"status\": \"shutdown\", \"running\": false}, \"id\": \"ID\"}";
+        const status, const unsaid = try monitor.asks(arena, answer, SaidMonitor.status);
+        try testing.expectEqualStrings("shutdown", (try status).status);
+        try testing.expectEqualStrings("", unsaid);
+        const why, const record = try monitor.asks(arena, answer, SaidMonitor.told);
+        try testing.expectEqual(null, try why);
+        try testing.expectEqualStrings(command ++ "{\"return\": {\"status\": \"shutdown\", \"running\": false}, \"id\": \"asked\"}\n", record);
     }
-    // a command refused is said with the machine's words, by a command that answers something
-    // and by one that answers nothing
-    monitor.answers = "\"error\": {\"class\": \"GenericError\", \"desc\": \"no such device\"}";
+    // refused, with its id and, as a command that could not be read is, with none
+    for ([_][]const u8{
+        "{\"error\": {\"class\": \"GenericError\", \"desc\": \"no such device\"}, \"id\": \"ID\"}",
+        "{\"error\": {\"class\": \"GenericError\", \"desc\": \"no such device\"}}",
+    }) |answer| {
+        const status, const asked = try monitor.asks(arena, answer, SaidMonitor.status);
+        try testing.expectError(error.Refused, status);
+        try testing.expect(std.mem.startsWith(u8, asked, command ++ "Refused: {\"error\""));
+        const why, const record = try monitor.asks(arena, answer, SaidMonitor.told);
+        try testing.expectEqualStrings("no such device", (try why) orelse return error.TakenAsDone);
+        try testing.expect(std.mem.startsWith(u8, record, command ++ "{\"error\""));
+    }
+    // not of the form asked for, which only the one that wants an answer can tell
     {
-        const thread = try std.Thread.spawn(.{}, SaidMonitor.run, .{&monitor});
-        defer thread.join();
-        const why = try Qmp.tell(arena, io, socket, "{\"execute\":\"device_del\",\"arguments\":{\"id\":\"stick1-device\"}}");
-        try testing.expectEqualStrings("no such device", why orelse return error.TakenAsDone);
+        const status, const record = try monitor.asks(arena, "{\"return\": 7, \"id\": \"ID\"}", SaidMonitor.status);
+        try testing.expect(std.meta.isError(status));
+        try testing.expect(std.mem.endsWith(u8, record, ": {\"return\": 7, \"id\": \"asked\"}\n"));
     }
-    {
-        const thread = try std.Thread.spawn(.{}, SaidMonitor.run, .{&monitor});
-        defer thread.join();
-        try testing.expectError(error.Refused, Qmp.ask(arena, io, socket, u32, "{\"execute\":\"qom-get\"}", 5));
+    // no answer at all in it, no JSON, and a line longer than any answer
+    for ([_][]const u8{ "{\"id\": \"ID\"}", "{\"return\": 12x, \"id\": \"ID\"}", "{\"return\": \"" ++ @as([5000]u8, @splat('x')) }, [_][]const u8{ "MissingField: ", "SyntaxError: ", "LineTooLong: " }) |answer, name| {
+        const status, const asked = try monitor.asks(arena, answer, SaidMonitor.status);
+        try testing.expect(std.meta.isError(status));
+        try testing.expect(std.mem.startsWith(u8, asked, try std.mem.concat(arena, u8, &.{ command, name, "{" })));
+        const why, const record = try monitor.asks(arena, answer, SaidMonitor.told);
+        try testing.expect(std.meta.isError(why));
+        try testing.expectEqualStrings(asked, record);
     }
-    try testing.expect(!monitor.failed);
+    // events without end do not make the question's time any longer
+    monitor.only_events = true;
+    const began = Io.Timestamp.now(io, .awake);
+    const status, const record = try monitor.asks(arena, "", SaidMonitor.status);
+    try testing.expectError(error.NoAnswer, status);
+    try testing.expect(began.untilNow(io, .awake).toMilliseconds() < 5 * std.time.ms_per_s);
+    try testing.expect(std.mem.startsWith(u8, record, command ++ "NoAnswer: "));
 }
 
 test "a monitor that takes the connection and never answers costs the clock's question its answer time, and leaves no reading" {
