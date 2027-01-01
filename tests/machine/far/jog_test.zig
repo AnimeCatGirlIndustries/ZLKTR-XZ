@@ -32,7 +32,7 @@ const track_frames = pages * page_frames;
 
 var memory: [Small.memory_bytes]u8 = undefined;
 
-const patience_ns = far.seat.patience_ns;
+const patience_ms = far.seat.patience_ns / std.time.ns_per_ms;
 
 /// The left deck's thread, its track loaded from frame 0 and stopped.
 const Running = struct {
@@ -161,13 +161,12 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     // after a move; the band holds only a rest's jitter ("keep its position and not drift";
     // spec/controls.md, "Still, and the band")
     const want = anchor + framesOf(1600);
-    const limit = os.sys.monotonicNs() + patience_ns;
+    const wait: far.Wait = .within(patience_ms);
     while (@abs(placeNow(d) - want) > count_frames or !held(d)) {
-        if (os.sys.monotonicNs() > limit) {
+        wait.again(2) catch |e| {
             std.debug.print("the held platter's place: the deck at {d}, the counts at {d}; its report {any}\n", .{ d.report.view.at.frame, want, d.report });
-            return error.TestUnexpectedResult;
-        }
-        far.sleepMs(2);
+            return e;
+        };
     }
 
     // a gap in the replies, the hand still on it: the place stands
@@ -288,7 +287,7 @@ test "the jog's link lost while CUE is held is CUE let go: the deck is back on i
     try testing.expectEqual(@as(u32, 0), d.counts.starts);
 }
 
-/// The power controller's far end stood at a reply with nothing held, its switch on and its
+/// The erp controller's far end stood at a reply with nothing held, its switch on and its
 /// `01 00` at 28 and 29 (the kernel's power-controller.md), and read back through the link
 /// until it stands: no other opener holds the node while it is read.
 fn erpAtRest() !void {
@@ -297,7 +296,7 @@ fn erpAtRest() !void {
     var link = deck.links.Link.init(.erp, .read_write);
     try testing.expect(link.open());
     defer link.close();
-    const limit = os.sys.monotonicNs() + patience_ns;
+    const wait: far.Wait = .within(patience_ms);
     while (true) {
         switch (link.next()) {
             .record => |r| switch (r) {
@@ -308,8 +307,8 @@ fn erpAtRest() !void {
             .nothing => far.sleepMs(2),
             .gone => return error.TestUnexpectedResult,
         }
-        if (os.sys.monotonicNs() > limit) {
-            std.debug.print("the power controller's reply never stood at rest\n", .{});
+        if (wait.over()) {
+            std.debug.print("the erp controller's reply never stood at rest\n", .{});
             return error.TestUnexpectedResult;
         }
     }
@@ -338,7 +337,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     defer shared.deinit();
     // the draw thread's state as the machine reads it: never published, there being no screen here
     var screen: rt.Published(deck.threads.Draw.Said) = .{};
-    // the power controller's far end at rest, nothing held, before the controls thread reads
+    // the erp controller's far end at rest, nothing held, before the controls thread reads
     // it: a key an earlier binary left down (SHIFT makes a touch a scrub) is not this case's
     try erpAtRest();
     var controls: Controls = undefined;
@@ -367,16 +366,15 @@ test "the deck reads its jog while the controls thread writes the jog's display 
         far.sleepMs(20);
     }
     try d.until(held, .{}, "the platter held, read by the deck beside the display's writes");
-    const limit = os.sys.monotonicNs() + patience_ns;
+    const wait: far.Wait = .within(patience_ms);
     while (true) {
         d.look();
         const now = if (shared.said.read(&said) != null) said.written[@backingInt(board.links.Id.jog_l)] else written_before;
         if (d.counts.jog_replies > replies_before and now > written_before) break;
-        if (os.sys.monotonicNs() > limit) {
+        wait.again(5) catch |e| {
             std.debug.print("the deck read {d} replies (were {d}); the display was written {d} frames (were {d})\n", .{ d.counts.jog_replies, replies_before, now, written_before });
-            return error.TestUnexpectedResult;
-        }
-        far.sleepMs(5);
+            return e;
+        };
     }
     // the controls read no jog
     try testing.expectEqual(@as(u32, 0), said.replies[@backingInt(board.links.Id.jog_l)]);

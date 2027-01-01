@@ -27,7 +27,7 @@ pub const Control = union(enum) {
     load: board.Deck,
     /// The browse encoder: a counter around 0x8000.
     browse,
-    /// A deck's SHIFT key: 1 while it is down, on the power controller's link, as are the
+    /// A deck's SHIFT key: 1 while it is down, on the erp controller's link, as are the
     /// three below.
     shift: board.Deck,
     /// A deck's JOG MODE key: 1 while it is down.
@@ -67,7 +67,7 @@ pub const Control = union(enum) {
     menu,
     /// The key labelled BROWSE, distinct from the rotary selector.
     browse_open,
-    /// The standby key, labelled REC: 1 while pressed, on the power controller's link.
+    /// The standby key, labelled REC: 1 while pressed, on the erp controller's link.
     standby,
     /// The QUANTIZE key, one for both decks: 1 while pressed, on the mixer's link.
     quantize,
@@ -85,7 +85,7 @@ pub const Pad = struct {
 };
 
 /// A deck's pad mode key, by what is printed on it.
-pub const PadKey = struct {
+const PadKey = struct {
     deck: board.Deck,
     key: Key,
 
@@ -430,7 +430,7 @@ fn reply(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id)
     return frame;
 }
 
-/// One reply of the unit's power controller, kept as the witness that the map reads the
+/// One reply of the unit's erp controller, kept as the witness that the map reads the
 /// real thing: that a reply off the unit passes our check, and that the two TEMPO sliders
 /// are at bytes 2 and 14, 16 bits each, high byte first, once the reply is in the wire's
 /// order. Every other reply in these tests is made in the test.
@@ -451,7 +451,7 @@ fn onTheWire(comptime spelled: []const u8) [spelled.len / 2]u8 {
     return bytes;
 }
 
-/// The power controller's reply with the left TEMPO slider at `left` and the right at
+/// The erp controller's reply with the left TEMPO slider at `left` and the right at
 /// `right`, and nothing else in it.
 fn sliders(left: u16, right: u16) [links.of(.erp).read]u8 {
     return reply(.erp, &.{

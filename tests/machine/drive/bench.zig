@@ -326,9 +326,7 @@ pub fn failedCommands(partition: []const u8) !u32 {
 
 /// Have the kernel forget what it holds of every file: the next read of one is the stick's.
 pub fn forgetFiles() !void {
-    const fd = os.sys.open("/proc/sys/vm/drop_caches", .{ .ACCMODE = .WRONLY }, 0) orelse return error.TestUnexpectedResult;
-    defer os.sys.close(fd);
-    try testing.expectEqual(@as(usize, 1), os.sys.write(fd, "3").wrote);
+    try testing.expectEqual(os.sys.WriteFile{ .wrote = 1 }, os.sys.writeFile("/proc/sys/vm/drop_caches", "3"));
 }
 
 // ---- the browser, and LOAD as a hand asks it

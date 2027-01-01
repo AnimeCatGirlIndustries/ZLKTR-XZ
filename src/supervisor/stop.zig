@@ -1,5 +1,5 @@
 //! The end of a run, as plain state: what the supervisor does between an end being asked
-//! (the power switch off, SIGUSR2, SIGTERM) and the kernel being asked for it. The power
+//! (the power switch off, SIGUSR2, SIGTERM) and the kernel being asked for it. The erp
 //! controller waits for the last frame, which the kernel sends when it is asked to power
 //! off; so the order here is the whole of what happens between the switch and the supply
 //! going. The spec: docs/components/supervisor/spec/README.md, "How a run ends".
@@ -100,7 +100,7 @@ test "an end asked: the program is told once, and its exit is the end asked" {
         try testing.expectEqual(Stop.Action.tell, st.step(asked, true, 5 * units.s));
         try testing.expectEqual(Stop.Action.none, st.step(asked, true, 6 * units.s));
         // nothing asked any more changes nothing: the stop completes. (The switch back on is
-        // the power controller's: it restarts the machine itself within 0.3 s)
+        // the erp controller's: it restarts the machine itself within 0.3 s)
         try testing.expectEqual(Stop.Action.none, st.step(null, true, 7 * units.s));
         try testing.expectEqual(Stop.Action{ .finish = asked }, st.step(null, false, 8 * units.s));
         try testing.expect(st == .off);

@@ -32,10 +32,8 @@ pub const Backlight = @import("Backlight.zig");
 pub const Lines = @import("Lines.zig");
 pub const Erp = @import("Erp.zig");
 
-pub const Jog = jog.Jog;
-
 /// A deck's rule: Core's, over the deck's view.
-pub const Rule = core.deck.lights.Of(engine.deck.View);
+const Rule = core.deck.lights.Of(engine.deck.View);
 
 /// The blinks' times, as the configuration has them: the one place they are written. Each
 /// of Core's times is the configuration's of the same name.
@@ -54,7 +52,7 @@ pub const Levels = struct {
 
 /// What the interface shows that a key's light says: the model's, handed in by the controls
 /// thread as it stands at a tick.
-pub const Surface = struct {
+const Surface = struct {
     /// QUANTIZE is on.
     quantize: bool = false,
     /// The browser is open.
@@ -84,11 +82,11 @@ pub const Lights = struct {
     }
 
     /// What the deck's jog is sent at `now_ms`.
-    pub fn jogAt(self: *const Lights, deck: board.Deck, now_ms: u64) Jog {
+    pub fn jogAt(self: *const Lights, deck: board.Deck, now_ms: u64) jog.Jog {
         return self.jogWith(deck, times, now_ms);
     }
 
-    fn jogWith(self: *const Lights, deck: board.Deck, blinks: core.deck.lights.Times, now_ms: u64) Jog {
+    fn jogWith(self: *const Lights, deck: board.Deck, blinks: core.deck.lights.Times, now_ms: u64) jog.Jog {
         if (self.dark) return .dark(self.levels.jog);
         const lit = self.rules[@backingInt(deck)].at(blinks, now_ms);
         return .lit(.{ .play = lit.play, .cue = lit.cue, .loop_in = lit.loop_in, .loop_out = lit.loop_out }, self.levels.jog);
@@ -237,12 +235,12 @@ test "each jog is sent its own deck's lights, with the levels" {
     var lights: Lights = .{ .levels = .{ .jog = .{ .buttons = 3, .display = 4, .ring = 1 } } };
     const playing: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1000, .transport = .playing };
     lights.seen(.left, &playing, no_hot, false, 1_000);
-    try testing.expectEqual(Jog.lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, lights.levels.jog), lights.jogWith(.left, odd, 1_500));
-    try testing.expectEqual(Jog.lit(.{ .loop_in = true, .loop_out = true }, lights.levels.jog), lights.jogWith(.right, odd, 1_500));
+    try testing.expectEqual(jog.Jog.lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, lights.levels.jog), lights.jogWith(.left, odd, 1_500));
+    try testing.expectEqual(jog.Jog.lit(.{ .loop_in = true, .loop_out = true }, lights.levels.jog), lights.jogWith(.right, odd, 1_500));
     // a load on the right deck's lane is the right jog's alone
     lights.seen(.right, &.{}, no_hot, true, 3_000);
-    try testing.expectEqual(Jog.lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, lights.levels.jog), lights.jogWith(.left, odd, 3_000));
-    try testing.expectEqual(Jog.lit(.{ .play = true, .loop_in = true, .loop_out = true }, lights.levels.jog), lights.jogWith(.right, odd, 3_000));
+    try testing.expectEqual(jog.Jog.lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, lights.levels.jog), lights.jogWith(.left, odd, 3_000));
+    try testing.expectEqual(jog.Jog.lit(.{ .play = true, .loop_in = true, .loop_out = true }, lights.levels.jog), lights.jogWith(.right, odd, 3_000));
 }
 
 test "dark: every jog's key lights off and its header's byte 7 clear, whatever its deck does; the levels sent as they are" {
@@ -258,7 +256,7 @@ test "dark: every jog's key lights off and its header's byte 7 clear, whatever i
         try testing.expectEqual(levels, sent.levels);
     }
     lights.seen(.left, &playing, no_hot, false, 10);
-    try testing.expectEqual(Jog.dark(levels), lights.jogAt(.left, 20));
+    try testing.expectEqual(jog.Jog.dark(levels), lights.jogAt(.left, 20));
 }
 
 test "the levels sent are the configuration's" {

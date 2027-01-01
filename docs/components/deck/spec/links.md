@@ -1,9 +1,9 @@
 # The links
 
-The control surface's microcontrollers this program talks to (the power controller, the
-mixer and the two jogs), each behind a node of the kernel's link driver, and the touch
-controller behind an input device: what this program reads and writes on each, byte by byte,
-and who opens what. The panel's microcontroller has a port from the SoC for its firmware's
+The control surface's microcontrollers this program talks to (the erp controller, the mixer
+and the two jogs), each behind a node of the kernel's link driver, and the touch controller
+behind an input device: what this program reads and writes on each, byte by byte, and who
+opens what. The panel's microcontroller has a port from the SoC for its firmware's
 update only (the service manual's schematic: "PNL_xCS1: For Update from i.MX / PNL_xCS2: For
 Normal operation from MIXER UCOM"; its block diagram: "SPI/CS For only update"). Its keys,
 knobs and lights travel on the mixer's link, its firmware only echoes what that port is sent,
@@ -22,13 +22,13 @@ is [controls.md](controls.md), "The jog's reply".
 | `src/deck/links/Link.zig` | a node owned: `open` by its `Use`, `next`, `write`, `close`, the erp controller's state call and what the driver holds of the mute |
 | `src/deck/links/mixer_frame.zig` | the mixer's frame made from its fields (`of`) |
 | `src/deck/links/hex.zig` | a recorded frame or reply written as hexadecimal, as its bytes |
-| `src/deck/links/control_map.zig` | which bytes of the power controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
+| `src/deck/links/control_map.zig` | which bytes of the erp controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
 | `src/deck/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
 | `src/deck/lights/` | the lights' value and what each carrier of a light is sent ("The lights module") |
 | `src/board/lights.zig` | the twelve lights on the SoC's own lines: each one's LED device and its file |
 | `src/deck/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel |
 | `src/deck/links/TouchDevice.zig` | the touch controller's input device, found by its name, read, closed |
-| `src/deck/threads/Controls.zig` | the thread that opens the power controller's and the mixer's links to read and write, each jog's to write, and the touch device |
+| `src/deck/threads/Controls.zig` | the thread that opens the erp controller's and the mixer's links to read and write, each jog's to write, and the touch device |
 | `src/deck/threads/deck.zig` | each deck's thread, which opens its own jog's node to read ([controls.md](controls.md)) |
 | `src/deck/config.zig` | `touch` (the device's name, the line to the panel's pixels, the greatest pressure), `control.records_a_wake` |
 | `src/probes/links-chart/` | a probe, not part of the program: every link opened and each changed byte said as a line, for charting at the unit |
@@ -105,7 +105,12 @@ skipped record against its own bound on what it reads in a turn (the deck's
 `deck.jog.records_a_turn`, the controls thread's `control.records_a_wake`) and reads on, so
 no stream of bad records holds a turn.
 
-## The power controller
+## The erp controller
+
+The decks' and power controller. Based on analysis of its firmware it scans both decks'
+keys, pads and sliders and lights both decks, and it switches the supply, holds the resets,
+times the mute and takes the standby request. Its node, its calls and every identifier are
+`erp`, the schematic's name for its nets.
 
 ### Read (36 bytes)
 
@@ -147,7 +152,7 @@ the controller's state.
 
 ### Written
 
-Nothing by the program: the power controller's frame is the driver's, and its fields, their
+Nothing by the program: the erp controller's frame is the driver's, and its fields, their
 states and timers are the kernel's spec (xz-linux, `xz/docs/mculink/spec/power-controller.md`):
 the two decks' light blocks (bytes 0–51, 52–103), the standby light (104 bit 0), a level for
 the lights (105), the request to release the analogue mute (109 bit 0), the power-down
@@ -358,7 +363,7 @@ numbers and says when one is the first or follows a gap (`Reader.fresh`):
 | Any other | each control whose own bytes changed told as a change, with the reply's time, in the map's order (SHIFT before VINYL SPEED ADJUST, so one reply with both tells SHIFT first) |
 | A changed bit no row reads | counted once a reply in `uncharted` |
 
-At most `max_changes` changes come of one reply. The controls thread feeds the power
+At most `max_changes` changes come of one reply. The controls thread feeds the erp
 controller's and the mixer's replies, up to `config.control.records_a_wake` a wake, and
 gives each change to its step ([controls.md](controls.md)).
 
@@ -383,7 +388,7 @@ What is counted is the reader's and the link's: replies read, lost, malformed an
 frames written, and for the erp controller, whose frame is the driver's, the states its
 driver took; the decoder's `uncharted`. The controls
 thread publishes the replies and frames written per link in its `Said`, and for the two
-links it reads, the power controller's and the mixer's, the reader's lost, malformed and
+links it reads, the erp controller's and the mixer's, the reader's lost, malformed and
 unknown (`Said.trouble`). When one of those moves the program says, at its next beat, the
 line of its drops and then the line of the link it moved at and no other link's: `controls:
 mixer: replies lost 3, reads that were no record 0, records of a kind not known 1`. Every
@@ -449,7 +454,7 @@ mixer's level in every frame the mixer is written.
 | The mixer's frame | `mixerButtons`: the buttons' level | `links/mixer_frame.zig`, `of`, byte 7 bits 4 and 5, in every frame the mixer is written |
 | The erp controller's state | `erpAt`: each deck's block, made by `lights/deck_block.zig` (`of`) from Core's rule: the four pad mode keys and eight pads in colour, and RELOOP, SLIP and REV; the other five key lights and the USB STOP light dark. Dark, both blocks the dark block | `lights/Erp.zig`, held by the controls thread: the driver's state call when the state differs from the one it last took, with the mute's release as the machine's owner last had it taken. A state refused is said once and given again at the next tick; a node opened anew is given the state afresh |
 | The panel's backlight | dark, by the word the controls thread publishes (`Controls.Said.dark`) | `lights/Backlight.zig`, held and written by the draw thread, which orders the light with the frames it gives |
-| The SoC's twelve lines | `linesAt`: the lights lit, from what the interface shows (`lights.Surface`, handed in at each tick) | `lights/Lines.zig`, held by the controls thread: a light's LED file, every one at the first showing and then one that changed |
+| The SoC's twelve lines | `linesAt`: the lights lit, from what the interface shows (`Lights.surface`, handed in at each tick) | `lights/Lines.zig`, held by the controls thread: a light's LED file, every one at the first showing and then one that changed |
 
 What each light shows. A deck's are Core's rule (`core.deck.lights`; Core's
 `docs/spec/deck.md`, "A deck's lights"); the lines' are this program's.

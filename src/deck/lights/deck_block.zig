@@ -79,7 +79,7 @@ pub const Key = enum(u3) { reloop, slip, reverse, vinyl, master, sync, master_te
 /// The key lights' byte.
 pub const keys_at = 49;
 /// The byte whose bit 0 is a USB STOP light.
-pub const usb_stop_at = 51;
+const usb_stop_at = 51;
 
 pub fn set(block: *[len]u8, light: Light, colour: Colour) void {
     block[light.at()..][0..Light.bytes].* = .{ colour.red, colour.green, colour.blue, @intFromBool(colour.dim) };
@@ -105,10 +105,10 @@ pub const dark: [len]u8 = made: {
 pub const white: Colour = .{ .red = 21, .green = 30, .blue = 33 };
 
 /// What a dim pad mode key's three counts are divided by, beside the flag.
-pub const dim_mode_over = 5;
+const dim_mode_over = 5;
 /// What a dim pad's blue count is divided by: the flag takes the full current from a pad's
 /// red and green and, by the drawings, not from its blue.
-pub const dim_pad_blue_over = 20;
+const dim_pad_blue_over = 20;
 
 /// A colour of 255 as red's or green's count, 0 to 30.
 fn count30(of_255: u8) u8 {

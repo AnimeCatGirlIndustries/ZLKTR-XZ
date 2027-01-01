@@ -114,13 +114,12 @@ fn present() ?board.usb.Socket {
 /// The kernel forgets the files' pages it holds, so the reading is the drive's. False, with
 /// why, when it could not be told to.
 fn forget() bool {
-    const fd = os.sys.open("/proc/sys/vm/drop_caches", .{ .ACCMODE = .WRONLY }, 0) orelse {
-        log.err("the kernel's page cache could not be dropped (/proc/sys/vm/drop_caches not opened): a load timed from memory is not a reading of the drive", .{});
-        return false;
-    };
-    defer os.sys.close(fd);
-    switch (os.sys.write(fd, "3")) {
+    switch (os.sys.writeFile("/proc/sys/vm/drop_caches", "3")) {
         .wrote => |n| if (n == 1) return true,
+        .not_opened => {
+            log.err("the kernel's page cache could not be dropped (/proc/sys/vm/drop_caches not opened): a load timed from memory is not a reading of the drive", .{});
+            return false;
+        },
         .err => {},
     }
     log.err("the kernel's page cache could not be dropped: a load timed from memory is not a reading of the drive", .{});

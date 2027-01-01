@@ -132,7 +132,7 @@ test "a link's first reply is said whole, with its number and when" {
 test "a later reply names each byte that changed: its place, what it was, what it is; and nothing else" {
     var chart: Chart = .{ .origin_ns = 0 };
     var buf: [line_max]u8 = undefined;
-    // the power controller's reply with its left TEMPO slider's two bytes at 0x1f 0xdc,
+    // the erp controller's reply with its left TEMPO slider's two bytes at 0x1f 0xdc,
     // then at 0x20 0x00: both bytes change, and the byte at 27 does not
     const before = replyOf(.erp, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ 27, 1 } });
     const after = replyOf(.erp, &.{ .{ 2, 0x20 }, .{ 3, 0x00 }, .{ 27, 1 } });

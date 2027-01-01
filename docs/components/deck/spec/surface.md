@@ -186,7 +186,6 @@ first and queues the next good reply.
 
 | Now | Proposed | Why |
 |---|---|---|
-| "the power controller", in comments and documents | the erp controller, described as the decks' and power controller | by the firmware's analysis it scans both decks' keys, pads and sliders and lights both decks, and it switches the supply, holds the resets, times the mute and takes the standby request. The node, the calls and every identifier are `erp`, the schematic's name for its nets |
 | `outputs`, `Outputs`, `Said.outputs` | mute release | the call sets the one bit that asks it |
 | `os/power.zig` | `os/reboot.zig` | the kernel's reboot call; unrelated to the controller |
 | `board.links.erp_second_key_byte` | `standby_key_byte` | the key it is |

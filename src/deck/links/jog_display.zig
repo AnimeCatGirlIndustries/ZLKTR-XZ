@@ -19,7 +19,7 @@ const board = @import("board");
 
 const links = board.links;
 /// A jog's lights, as the lights' value says them (`lights/jog.zig`).
-const Lights = @import("../lights/jog.zig").Jog;
+const Jog = @import("../lights/jog.zig").Jog;
 
 /// Bytes in a frame written to a jog.
 pub const frame_len = 148;
@@ -300,7 +300,7 @@ const header_1: u8 = 0;
 // (bit 0), the Vinyl light (bit 1), the deck's SLIP on (bit 2) and the "RT display" flag
 // (bit 7), which the jog takes for its backlight's gate; the whole byte clear when the
 // lights say the jog is not on.
-fn header7(lights: Lights, slip: bool) u8 {
+fn header7(lights: Jog, slip: bool) u8 {
     if (!lights.on) return 0;
     return 0x01 | 0x02 | 0x80 | @as(u8, @intFromBool(slip)) << 2;
 }
@@ -507,7 +507,7 @@ fn writeOneFragment(r: *[frame_len]u8) void {
 
 /// The frame for `record`, to deck `deck`'s jog, in `mode`, with its lights as `lights` has
 /// them and the deck's SLIP as `slip` says; its counter and check left zero, for the driver.
-pub fn frame(record: Record, deck: board.Deck, mode: Mode, lights: Lights, slip: bool, out: *[frame_len]u8) void {
+pub fn frame(record: Record, deck: board.Deck, mode: Mode, lights: Jog, slip: bool, out: *[frame_len]u8) void {
     out.* = @splat(0);
     out[0] = header_0;
     out[1] = header_1;
@@ -775,7 +775,7 @@ test "a time in the clock form: minutes, seconds, then milliseconds little endia
 }
 
 /// The lights a deck holding a track at rest shows: CUE, LOOP IN and LOOP OUT.
-const held_lights: Lights = .lit(.{ .cue = true, .loop_in = true, .loop_out = true }, .{});
+const held_lights: Jog = .lit(.{ .cue = true, .loop_in = true, .loop_out = true }, .{});
 
 /// The counter and the check, the driver's to stamp, left zero.
 fn expectUnstamped(out: *const [frame_len]u8) !void {
@@ -785,7 +785,7 @@ fn expectUnstamped(out: *const [frame_len]u8) !void {
 
 fn statusOf(view: View, deck: board.Deck) [frame_len]u8 {
     var out: [frame_len]u8 = undefined;
-    const lights: Lights = if (view.track == .loaded) held_lights else .lit(.{ .loop_in = true, .loop_out = true }, .{});
+    const lights: Jog = if (view.track == .loaded) held_lights else .lit(.{ .loop_in = true, .loop_out = true }, .{});
     frame(.{ .number = 7, .body = .{ .status = view } }, deck, .info, lights, false, &out);
     return out;
 }
@@ -1156,7 +1156,7 @@ test "the header by name: brightness and mode in byte 4, the display's and ring'
     try testing.expectEqual(@as(u8, 0x00), out[0]);
     try testing.expectEqual(@as(u8, 0x22), out[4]);
     try testing.expectEqual(@as(u8, 0x22), out[5]);
-    const keys: @FieldType(Lights, "keys") = @bitCast(out[6]);
+    const keys: @FieldType(Jog, "keys") = @bitCast(out[6]);
     try testing.expect(!keys.play and !keys.cue and keys.loop_in and keys.loop_out);
     try testing.expectEqual(@as(u8, 0x83), out[7]);
     try testing.expectEqual(@as(u8, 0x5e), out[21]);

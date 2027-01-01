@@ -14,7 +14,7 @@ const board = @import("board");
 const Lines = @This();
 const log = std.log.scoped(.controls);
 
-pub const Line = board.lights.Line;
+const Line = board.lights.Line;
 /// The lights lit.
 pub const Set = std.EnumSet(Line);
 
@@ -44,12 +44,7 @@ fn showWith(self: *Lines, want: Set, write: *const fn (Line, bool) bool) void {
 
 /// The light's level written to its file: 1 lit, 0 dark.
 fn put(line: Line, lit: bool) bool {
-    const fd = os.sys.open(line.path(), .{ .ACCMODE = .WRONLY }, 0) orelse return false;
-    defer os.sys.close(fd);
-    return switch (os.sys.write(fd, if (lit) "1\n" else "0\n")) {
-        .wrote => true,
-        .err => false,
-    };
+    return os.sys.writeFile(line.path(), if (lit) "1\n" else "0\n") == .wrote;
 }
 
 const testing = std.testing;

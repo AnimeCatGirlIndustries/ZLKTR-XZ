@@ -24,7 +24,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | `src/deck/control/jog_view.zig` | what a jog's display shows of a deck, from its report |
 | `src/deck/threads/Controls.zig` | the controls thread: feeds `step`, carries out its effects, writes the jogs' displays |
 | `src/deck/links/Link.zig`, `Reader.zig`, `record.zig` | a link's node opened by its use; its records |
-| `src/deck/links/control_map.zig` | the power controller's and the mixer's bytes as controls; no row for a jog |
+| `src/deck/links/control_map.zig` | the erp controller's and the mixer's bytes as controls; no row for a jog |
 | core's `src/scene/targets.zig`, core's `src/scene/overlay.zig` | the overlay's boxes and its `Times`; how it is drawn |
 | `src/deck/disk/preferences.zig` | `deck.conf`: read, and written by the disk thread |
 | `src/deck/config.zig` | every number: `deck.jog`, `control` |
@@ -54,7 +54,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 The kernel's link driver allows a node one reader and counts no writer. The deck's thread
 opens its jog's node read-only (`threads/deck.zig`, `Jog.open`: `os.sys.open` and a
 `links.Reader`); the controls thread opens the same node write-only (`Link.Use.write`) for
-the display. The controls thread opens the power controller's and the mixer's links
+the display. The controls thread opens the erp controller's and the mixer's links
 read-write. A node that is not there, or goes, is tried again: the jog's by its deck
 every `deck.jog.reopen_ms` (1,000), the others by the controls on its tick.
 
@@ -342,7 +342,7 @@ SEARCH, SLIP and REV are core's `docs/spec/deck.md`.
 
 A key found down is a level and not a press: PLAY and CUE at a jog's first reply after an
 open or after not answering; LOAD and TEMPO RESET at the first reply of the mixer's or the
-power controller's link, and at the first after lost replies. A touch found down at a jog's
+erp controller's link, and at the first after lost replies. A touch found down at a jog's
 first reply holds the platter at once.
 
 ## The controls thread's state
@@ -392,7 +392,7 @@ deck.
 What a deck does with each event is core's `docs/spec/deck.md`; this is the controls' half:
 the bytes (`links/control_map.zig`), and what is sent (`control/step.zig`). The bits are
 stated from the firmware analysis, and [links.md](links.md) says of each how far the unit has
-confirmed it. On the power controller's link the right deck's are the left's byte plus 12. The
+confirmed it. On the erp controller's link the right deck's are the left's byte plus 12. The
 pads' and the mode keys' lights are [links.md](links.md)'s.
 
 | Control | Where | The controls do |
@@ -473,7 +473,7 @@ deck and gives it the thread's tick.
 
 ## Standby and wake
 
-Standby is the power controller's own: the main supply off, every light, display, the
+Standby is the erp controller's own: the main supply off, every light, display, the
 mixer and the sound without power, and only the controller awake on its standby rails. The
 program does not imitate it. It asks the supervisor for the machine's power-off, and the
 kernel's power-off with the power switch on is what leaves the controller in standby
@@ -482,16 +482,16 @@ kernel's power-off with the power switch on is what leaves the controller in sta
 
 | | What | Where |
 |---|---|---|
-| The keys | SHIFT of either deck held, and the standby key pressed. The standby key is the one labelled REC: the power controller's reply byte 24 bit 0 (told down a quarter of a millisecond after the press and up 20 ms after the release, by its firmware); a press is its 0 to 1 edge, never a level. SHIFT is each deck's reply bit (11 and 23, bit 0), a level. The standby key alone does nothing | `links/control_map.zig` `.standby`, `.shift`; `threads/Controls.zig` `takenByMachine` |
+| The keys | SHIFT of either deck held, and the standby key pressed. The standby key is the one labelled REC: the erp controller's reply byte 24 bit 0 (told down a quarter of a millisecond after the press and up 20 ms after the release, by its firmware); a press is its 0 to 1 edge, never a level. SHIFT is each deck's reply bit (11 and 23, bit 0), a level. The standby key alone does nothing | `links/control_map.zig` `.standby`, `.shift`; `threads/Controls.zig` `takenByMachine` |
 | Refused | while a deck plays: `standby refused: a deck is playing` | `machine/root.zig` `toStandby` |
 | Without the supervisor as parent | a program delivered by `xs deck` runs beside the supervisor, not under it, and has nobody to ask: `standby: no supervisor to ask for the power-off; nothing is done`. A delivered program cannot enter standby; the unit does when the program is the system volume's, started by the supervisor | `Controls.zig` `askPowerOff` |
 | What the person sees | nothing, in both cases above: no light and no screen line says the keys were read and standby was not entered. The lines go to the log only. A sign on the screen is not built ([board](../../../board.md), Machine) | |
 | Asked | once: the supervisor is sent the signal of a power-off (SIGUSR2, `os.power.askPowerOff`), where the program is its child. The machine's state does not change by it: the program runs on until the supervisor's stop, which is the stop of any end ([machine.md](machine.md), "The stop"): the decks fade, the settings go to the stick, the screen and the jogs' displays go dark, the drives are let go | `machine/root.zig` `Effect.power_off`; `threads/Controls.zig` `askPowerOff`; `app/lifecycle.zig` |
-| In standby | nothing of the program runs: the SoC has no supply. The power controller lights the standby light itself | |
-| Woken | by the standby key alone, which the power controller watches (it reads no SHIFT in standby), or by the power switch off and on. The machine starts from cold: the loader, the kernel, the supervisor, the program's start ([machine.md](machine.md), "The start"). The sound is back when the controller opens its mute, by its own rule no sooner than 12.44 s after it released the resets | the power controller's firmware |
+| In standby | nothing of the program runs: the SoC has no supply. The erp controller lights the standby light itself | |
+| Woken | by the standby key alone, which the erp controller watches (it reads no SHIFT in standby), or by the power switch off and on. The machine starts from cold: the loader, the kernel, the supervisor, the program's start ([machine.md](machine.md), "The start"). The sound is back when the controller opens its mute, by its own rule no sooner than 12.44 s after it released the resets | the erp controller's firmware |
 
 Lines, after `machine: `: `standby: the supervisor asked for the power-off, which ends in
-the power controller's standby`, `standby refused: a deck is playing`.
+the erp controller's standby`, `standby refused: a deck is playing`.
 
 Seen on the unit (2026-12-20, a power-off asked with the switch on): the kernel's log has
 both jogs and the mixer prepared for standby and the last frame going; the unit then answers
@@ -502,7 +502,7 @@ the same cold start on the key.
 
 On the emulator, the `restart` area's third start runs the whole of it with the program
 itself (`zbuild/emulator.zig`, "the standby"): the keys at the far end, the lines above, the
-power controller taking the supply with its switch on, and the key alone starting the
+erp controller taking the supply with its switch on, and the key alone starting the
 machine again. The keys alone, without the power-off, are `tests/machine/far/controls_test.zig`'s.
 
 What is not built: an idle time (the mixer's reply byte 0 bit 3, its "idle" permission, is

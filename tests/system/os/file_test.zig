@@ -20,3 +20,12 @@ test "a file that is not there is the kernel's error" {
     var buf: [8]u8 = undefined;
     try testing.expectEqual(sys.ReadFile{ .err = .NOENT }, sys.readFile("/nonexistent/zlktr-xz", &buf));
 }
+
+test "a file that is there is written in one call: the count taken, the kernel's refusal, or that it could not be opened" {
+    try testing.expectEqual(sys.WriteFile{ .wrote = 2 }, sys.writeFile("/dev/null", "1\n"));
+    // a device that takes nothing
+    try testing.expectEqual(sys.WriteFile{ .err = .NOSPC }, sys.writeFile("/dev/full", "1\n"));
+    // and a file that is not there is not made
+    try testing.expectEqual(sys.WriteFile.not_opened, sys.writeFile("/nonexistent/zlktr-xz", "1\n"));
+    try testing.expect(!sys.exists("/nonexistent/zlktr-xz"));
+}

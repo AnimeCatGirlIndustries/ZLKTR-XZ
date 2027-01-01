@@ -1,5 +1,5 @@
 //! The controls thread on the machine, started as the program will start it: a slider moved
-//! at the power controller's far end is the tempo its deck is sent; the
+//! at the erp controller's far end is the tempo its deck is sent; the
 //! outputs are brought up once the decks' streams are running and silent and the kernel has
 //! been up long enough for them to come up clean; a
 //! stop takes them down; LOAD is a load asked of the disk thread; each jog is written its
@@ -22,7 +22,7 @@ const Controls = deck.threads.Controls;
 
 /// A deck's report as its thread publishes it once a block, at `phase`.
 /// A playing deck's lights, which stand still: PLAY, CUE, LOOP IN and LOOP OUT lit.
-const playing_lights: deck.lights.Jog = .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{});
+const playing_lights: deck.lights.jog.Jog = .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{});
 
 fn reportAt(phase: engine.report.Phase) engine.Report {
     return .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .step = 0, .phase = phase };
@@ -154,14 +154,15 @@ const Running = struct {
     /// A deck's levels as `is` says, waited for. What is waited for is the level, not a
     /// time: the limit is only how long a machine that has stalled under a busy host is given.
     fn awaitLevels(self: *Running, of: board.Deck, comptime is: fn (Levels, i32) bool, want: i32) !void {
-        const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-        while (os.sys.monotonicNs() < until) {
+        const wait: far.Wait = .within(15_000);
+        while (true) {
             self.take();
             if (is(self.levels[@backingInt(of)], want)) return;
-            far.sleepMs(1);
+            wait.again(1) catch |e| {
+                std.debug.print("deck {t} was not sent the level waited for ({d}); the last: {any}\n", .{ of, want, self.levels[@backingInt(of)] });
+                return e;
+            };
         }
-        std.debug.print("deck {t} was not sent the level waited for ({d}); the last: {any}\n", .{ of, want, self.levels[@backingInt(of)] });
-        return error.TestUnexpectedResult;
     }
 
     /// Whether no event but a level's is held for either deck.
@@ -171,35 +172,31 @@ const Running = struct {
         return true;
     }
 
-    /// What the thread last said of itself. A read is one attempt and gives nothing when it
-    /// meets the thread publishing, which on a machine that stalls can be for a while: it
-    /// is read until it is whole.
     /// Until the thread has written `id` `frames` frames: a link takes a frame only once the
     /// one written before it has gone out, and a jog's transfers come at the link's own pace
     /// (the firmware's ready line and the driver's hold), not at a far end's word. What the
     /// thread wrote is judged at the run's end, so it must all be written before the case
     /// stops the thread.
     fn written(self: *Running, id: links.Id, frames: u32) !void {
-        const until = os.sys.monotonicNs() + 30 * std.time.ns_per_s;
+        const wait: far.Wait = .within(30_000);
         while (true) {
             const now = (try self.said()).written[@backingInt(id)];
             if (now >= frames) return;
-            if (os.sys.monotonicNs() >= until) {
+            wait.again(10) catch |e| {
                 std.debug.print("{s}: the thread wrote {d} frames of {d}\n", .{ links.of(id).label, now, frames });
-                return error.TestUnexpectedResult;
-            }
-            far.sleepMs(10);
+                return e;
+            };
         }
     }
 
+    /// What the thread last said of itself. A read is one attempt and gives nothing when it
+    /// meets the thread publishing, which on a machine that stalls can be for a while: it
+    /// is read until it is whole.
     fn said(self: *Running) !Controls.Said {
-        const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-        while (os.sys.monotonicNs() < until) {
-            var value: Controls.Said = undefined;
-            if (self.shared.said.read(&value) != null) return value;
-            far.sleepMs(1);
-        }
-        return error.TestUnexpectedResult;
+        const wait: far.Wait = .within(15_000);
+        var value: Controls.Said = undefined;
+        while (self.shared.said.read(&value) == null) try wait.again(1);
+        return value;
     }
 
     /// The thread stopped as the program's stop does it: the owner tells each deck to fade,
@@ -210,25 +207,17 @@ const Running = struct {
     }
 
     fn awaitMachine(self: *Running, want: deck.machine.State, within_ms: u64) !void {
-        const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
-        while (os.sys.monotonicNs() < until) {
-            if ((try self.said()).machine == want) return;
-            far.sleepMs(5);
-        }
-        return error.TestUnexpectedResult;
+        const wait: far.Wait = .within(within_ms);
+        while ((try self.said()).machine != want) try wait.again(5);
     }
 
     fn awaitOutputs(self: *Running, want: deck.threads.Controls.Outputs, within_ms: u64) !void {
-        const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
-        while (os.sys.monotonicNs() < until) {
-            if ((try self.said()).outputs == want) return;
-            far.sleepMs(5);
-        }
-        return error.TestUnexpectedResult;
+        const wait: far.Wait = .within(within_ms);
+        while ((try self.said()).outputs != want) try wait.again(5);
     }
 };
 
-test "the controls thread: a slider moved at the power controller's far end is where it stands, sent its deck and no other; the outputs come up as soon as the decks are running and silent, and go down at the stop" {
+test "the controls thread: a slider moved at the erp controller's far end is where it stands, sent its deck and no other; the outputs come up as soon as the decks are running and silent, and go down at the stop" {
     var running: Running = .{};
     try running.begin();
     // a failure below must not leave the thread running on this case's stack
@@ -308,13 +297,12 @@ test "the controls thread: a slider moved at the power controller's far end is w
     try testing.expect(!erp.outputsState().?.up);
 }
 
-/// A reply of a link with one row's bits set, or none: the power controller's with its
-/// switch on, as every reply of it is in these cases.
+/// A reply of a link with one row's bits set, or none, over what stands in every reply of
+/// it (`far.replyOf`).
 fn replyWith(link: links.Id, row: ?deck.links.control_map.Row) [links.max_read]u8 {
     var frame: [links.max_read]u8 = @splat(0);
-    if (link == .erp) {
-        frame[links.power_switch_byte] = 1;
-        frame[28] = 0x01;
+    switch (link) {
+        inline else => |id| @memcpy(frame[0..links.of(id).read], &far.replyOf(id, &.{})),
     }
     if (row) |r| switch (r.field) {
         .bits => |mask| frame[r.offset] |= mask,
@@ -343,11 +331,11 @@ fn press(running: *Running, row: deck.links.control_map.Row, seen: *const fn (*R
         far.reply(row.link, replyWith(row.link, null)[0..len]);
         // the reply at rest read; a polled link that already stood at it gives nothing new,
         // so the wait has a limit and is not a failure
-        const rest_until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
-        while (os.sys.monotonicNs() < rest_until and try repliesOf(running, row.link) == before) far.sleepMs(2);
+        const rest: far.Wait = .within(2_000);
+        while (!rest.over() and try repliesOf(running, row.link) == before) far.sleepMs(2);
         far.reply(row.link, replyWith(row.link, row)[0..len]);
-        const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-        while (os.sys.monotonicNs() < until) {
+        const wait: far.Wait = .within(5_000);
+        while (!wait.over()) {
             if (seen(running, of)) return;
             far.sleepMs(2);
         }
@@ -395,7 +383,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
     }
 }
 
-/// A reply of the power controller sent and read by the thread. The frame must differ from
+/// A reply of the erp controller sent and read by the thread. The frame must differ from
 /// the one standing at the far end, which an earlier case may have left there: the driver
 /// hands over a polled link's reply when it changes, and once after an open, so a frame
 /// the same as the one standing is read or not by whether the thread's open came after
@@ -403,15 +391,11 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
 fn erpRead(running: *Running, frame: []const u8) !void {
     const before = try repliesOf(running, .erp);
     far.reply(.erp, frame);
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
-        if (try repliesOf(running, .erp) != before) return;
-        far.sleepMs(2);
-    }
-    return error.TestUnexpectedResult;
+    const wait: far.Wait = .within(15_000);
+    while (try repliesOf(running, .erp) == before) try wait.again(2);
 }
 
-test "the standby key (REC) at the power controller's far end: alone it does nothing; with a deck's SHIFT held, standby is asked of the supervisor, and the machine runs on until its stop" {
+test "the standby key (REC) at the erp controller's far end: alone it does nothing; with a deck's SHIFT held, standby is asked of the supervisor, and the machine runs on until its stop" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -435,11 +419,8 @@ test "the standby key (REC) at the power controller's far end: alone it does not
     held[key.offset] |= key.field.bits;
     links.stamp(held[0..len]);
     try erpRead(&running, held[0..len]);
-    const until = os.sys.monotonicNs() + 2_000 * std.time.ns_per_ms;
-    while (!(try running.said()).standby_asked) {
-        if (os.sys.monotonicNs() > until) return error.TestUnexpectedResult;
-        far.sleepMs(2);
-    }
+    const wait: far.Wait = .within(2_000);
+    while (!(try running.said()).standby_asked) try wait.again(2);
     // the test has no supervisor: the machine runs on, its outputs up
     try testing.expectEqual(deck.machine.State.running, (try running.said()).machine);
     // SHIFT is not left held at the far end for the cases after
@@ -709,16 +690,10 @@ test "the right jog's device removed while its display's frame waits to go out, 
     reads.close();
 }
 
-/// The power controller's reply with the left deck's VINYL SPEED ADJUST at `reading`, its
-/// switch on, the rest at 0.
+/// The erp controller's reply with the left deck's VINYL SPEED ADJUST at `reading` and
+/// nothing else held.
 fn knobReply(reading: u16) [links.of(.erp).read]u8 {
-    var frame: [links.of(.erp).read]u8 = @splat(0);
-    std.mem.writeInt(u16, frame[0..2], reading, .big);
-    frame[links.power_switch_byte] = 1;
-    // the controller's 01 00 at bytes 28 and 29, as every reply of its carries
-    frame[28] = 0x01;
-    links.stamp(&frame);
-    return frame;
+    return far.replyOf(.erp, &.{ .{ 0, @intCast(reading >> 8) }, .{ 1, @truncate(reading) } });
 }
 
 /// The touch controller's raw X and Y for a pixel of the panel: the measured line run
@@ -751,14 +726,13 @@ fn selectedLoadAsked(running: *Running, of: board.Deck) bool {
 }
 
 fn awaitSelection(running: *Running, row: u8) !void {
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(5_000);
+    while (true) {
         if ((try running.said()).browser) |browser| {
             if (browser.generation == 17 and browser.selected == row) return;
         }
-        far.sleepMs(2);
+        try wait.again(2);
     }
-    return error.TestUnexpectedResult;
 }
 
 test "MENU and BROWSE at the mixer open their screens; selector and pressure-bearing touch select the file that LOAD asks for" {
@@ -781,9 +755,7 @@ test "MENU and BROWSE at the mixer open their screens; selector and pressure-bea
     }
     try awaitSelection(&running, 0);
     // The rotary selector's count, big endian, increases by one clockwise.
-    var mixer: [links.of(.mixer).read]u8 = @splat(0);
-    std.mem.writeInt(u16, mixer[20..22], 1, .big);
-    links.stamp(&mixer);
+    var mixer = far.replyOf(.mixer, &.{.{ 21, 1 }});
     far.reply(.mixer, &mixer);
     try awaitSelection(&running, 1);
     try testing.expect((try running.said()).touch);
@@ -797,11 +769,8 @@ test "MENU and BROWSE at the mixer open their screens; selector and pressure-bea
     mixer[17] = 0x10;
     links.stamp(&mixer);
     far.reply(.mixer, &mixer);
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (!selectedLoadAsked(&running, .left)) {
-        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
-        far.sleepMs(2);
-    }
+    const wait: far.Wait = .within(5_000);
+    while (!selectedLoadAsked(&running, .left)) try wait.again(2);
 }
 
 /// The lights on the SoC's lines that the kernel says are lit.
@@ -820,14 +789,13 @@ fn linesLit() !deck.lights.Lines.Set {
 
 /// The lines lit are `want` and no other, waited for: the limit is the test's patience.
 fn awaitLines(want: deck.lights.Lines.Set) !void {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    const wait: far.Wait = .within(15_000);
     var lit = try linesLit();
     while (!lit.eql(want)) : (lit = try linesLit()) {
-        if (os.sys.monotonicNs() >= until) {
+        wait.again(2) catch |e| {
             std.debug.print("the lines lit are not those waited for: lit {any}, waited for {any}\n", .{ lit, want });
-            return error.TestUnexpectedResult;
-        }
-        far.sleepMs(2);
+            return e;
+        };
     }
 }
 
@@ -910,13 +878,12 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     // driver, which holds no state of a program's now, the same state once
     try far.unbind(.erp);
     try far.bind(.erp);
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    const wait: far.Wait = .within(15_000);
     while ((try running.said()).written[@backingInt(links.Id.erp)] == given) {
-        if (os.sys.monotonicNs() >= until) {
+        wait.again(2) catch |e| {
             std.debug.print("the erp controller's node came back and was given no state\n", .{});
-            return error.TestUnexpectedResult;
-        }
-        far.sleepMs(2);
+            return e;
+        };
     }
     try testing.expectEqual(given + 1, try erpGiven(&running));
 
@@ -949,7 +916,7 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     os.sys.close(running.disk_wake);
 }
 
-test "the left deck's knob turned at the power controller's far end shows its overlay; a touch on its lock at the touch controller locks it" {
+test "the left deck's knob turned at the erp controller's far end shows its overlay; a touch on its lock at the touch controller locks it" {
     const targets = deck.scene.targets;
     var running: Running = .{};
     try running.begin();
@@ -962,11 +929,8 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     // may leave standing (`erpRead`)
     try erpRead(&running, &knobReply(1));
     try erpRead(&running, &knobReply(512));
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while ((try running.said()).overlays[0].overlay.adjusted_ns == 0) {
-        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
-        far.sleepMs(2);
-    }
+    const wait: far.Wait = .within(15_000);
+    while ((try running.said()).overlays[0].overlay.adjusted_ns == 0) try wait.again(2);
     try testing.expectEqual(deck.core.control.vinyl.Knob.brake, (try running.said()).overlays[0].knob);
     // the emulator's machine has the touch controller: the thread says its device is open
     try testing.expect((try running.said()).touch);
@@ -987,8 +951,8 @@ test "the left deck's knob turned at the power controller's far end shows its ov
     }
     while (os.sys.monotonicNs() < times.adjusted_ns + deck.scene.overlay_times.pop_ns) far.sleepMs(2);
     far.touch(raw[0], raw[1], 300);
-    const press_until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < press_until and !(try running.said()).overlays[0].vinyl.locked) far.sleepMs(5);
+    const locking: far.Wait = .within(5_000);
+    while (!locking.over() and !(try running.said()).overlays[0].vinyl.locked) far.sleepMs(5);
     far.touchUp();
     if (!(try running.said()).overlays[0].vinyl.locked) {
         std.debug.print("a touch at the left deck's lock did not lock it\n", .{});
@@ -1005,7 +969,7 @@ fn rowOf(control: deck.links.control_map.Control) !deck.links.control_map.Row {
     return error.TestUnexpectedResult;
 }
 
-/// The power controller's reply with one control's key down and nothing else, sent and read
+/// The erp controller's reply with one control's key down and nothing else, sent and read
 /// by the thread; with none, the reply at rest.
 fn erpKey(running: *Running, control: ?deck.links.control_map.Control) !void {
     const row = if (control) |c| try rowOf(c) else null;
@@ -1020,17 +984,18 @@ fn eventSent(running: *Running, of: board.Deck) bool {
 
 /// The next event a deck was sent that is no level's, waited for.
 fn nextEvent(running: *Running, of: board.Deck) !engine.Command {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(15_000);
+    while (true) {
         running.take();
         if (running.events[@backingInt(of)].first()) |command| return command;
-        far.sleepMs(2);
+        wait.again(2) catch |e| {
+            std.debug.print("no event came on the {t} deck's ring\n", .{of});
+            return e;
+        };
     }
-    std.debug.print("no event came on the {t} deck's ring\n", .{of});
-    return error.TestUnexpectedResult;
 }
 
-test "at the power controller's far end: a pad going down and coming up are each its deck's event by its number, and a pad mode key its mode's; the right deck's pad is the right deck's" {
+test "at the erp controller's far end: a pad going down and coming up are each its deck's event by its number, and a pad mode key its mode's; the right deck's pad is the right deck's" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -1072,7 +1037,7 @@ test "at the power controller's far end: a pad going down and coming up are each
     try testing.expectEqual(@as(u32, 0), running.events[@backingInt(board.Deck.left)].len);
 }
 
-test "at the power controller's far end: TEMPO RANGE is its deck's event alone; once the deck reports its next range it is kept on a drive, and its jog is written it, and SLIP as the report has it" {
+test "at the erp controller's far end: TEMPO RANGE is its deck's event alone; once the deck reports its next range it is kept on a drive, and its jog is written it, and SLIP as the report has it" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -1096,12 +1061,11 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
     try testing.expect(running.quiet());
     // a hand's change, published for the disk thread as the deck reports it: the right
     // deck's range the next, the left's as it began
-    const kept_until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    const kept_wait: far.Wait = .within(15_000);
     while (true) {
         var kept: deck.disk.preferences.Preferences = undefined;
         if (running.shared.preferences.read(&kept) != null and std.mem.eql(u8, &kept.tempo_range, &.{ tempo.range_default, report.view.range })) break;
-        if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
-        far.sleepMs(2);
+        try kept_wait.again(2);
     }
     // the right jog's display is written 16 and SLIP on. The report is of no track, so each
     // frame is the status of no track, its record's number the count of frames written before

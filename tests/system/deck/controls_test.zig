@@ -561,7 +561,7 @@ test "what went wrong at the links the controls read is published, a link each, 
     try testing.expectEqual(@as([2]Said.Trouble, @splat(.{})), first.trouble);
 
     // the mixer's reader has lost three replies and met a record of a kind not known; the
-    // power controller's has read what was no record. A jog's reader is not this thread's
+    // erp controller's has read what was no record. A jog's reader is not this thread's
     controls.links[@backingInt(board.links.Id.mixer)].reader.lost = 3;
     controls.links[@backingInt(board.links.Id.mixer)].reader.unknown = 1;
     controls.links[@backingInt(board.links.Id.erp)].reader.malformed = 2;

@@ -109,7 +109,7 @@ pub fn signal(pids: []const u32, signals: []const services.Signal) void {
 
 /// The end: everything written out, the sticks and then the NAND's writable volumes let go,
 /// and the kernel asked for the end:
-/// a power-off, whose handlers send the power controller the last frame, or a restart. It
+/// a power-off, whose handlers send the erp controller the last frame, or a restart. It
 /// comes back only when the machine is still running, and says why. Each wait in it is the
 /// kernel's and has no bound of its own: the watchdog, not kicked from here, ends one that
 /// does not end. So each step is said as it is done, and the line that does not come says

@@ -50,16 +50,16 @@ fn reported(loaded: ?Loaded, transport: deck.core.deck.model.Transport, tempo: i
 /// third only once the second was shown, which its flip's event says. So at the third
 /// the change is shown, and `far.picture` waits until the panel has it.
 fn awaitFrames(from: u32, more: u32) !void {
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(5_000);
+    while (true) {
         var said: Draw.Said = undefined;
         if (shared.said.read(&said) != null and said.frames >= from + more) return;
-        far.sleepMs(5);
+        wait.again(5) catch return error.TooFewFrames;
     }
-    return error.TooFewFrames;
 }
 
-/// A level of the kernel's backlight, from its file at `path`.
+/// A level of the kernel's backlight, from its file at `path`: read here, not by the
+/// program's reader, which is what the case judges.
 fn level(path: [*:0]const u8) !u32 {
     var text: [16]u8 = undefined;
     return switch (os.sys.readFile(path, &text)) {
@@ -70,22 +70,20 @@ fn level(path: [*:0]const u8) !u32 {
 
 /// The backlight put out, as a stop of the program before leaves it.
 fn putOut() !void {
-    const fd = os.sys.open(deck.config.lights.panel.path, .{ .ACCMODE = .WRONLY }, 0) orelse return error.NoBacklight;
-    defer os.sys.close(fd);
-    try testing.expectEqual(os.sys.Write{ .wrote = 2 }, os.sys.write(fd, "0\n"));
+    var light: deck.lights.Backlight = .{};
+    light.off();
     try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
 }
 
 /// The draw thread's word that the panel is dark, waited for: given once the frame of the
 /// ground alone is shown, and no frame is given after it.
 fn awaitDark() !void {
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(5_000);
+    while (true) {
         var said: Draw.Said = undefined;
         if (shared.said.read(&said) != null and said.dark) return;
-        far.sleepMs(5);
+        wait.again(5) catch return error.NotDark;
     }
-    return error.NotDark;
 }
 
 fn frames() u32 {
@@ -119,13 +117,13 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     reports[0].publish(&reported(first, .stopped, 0));
     lanes[left].publish(&.{ .held = .{ .ready = .{ .loaded = first, .frames = 44_100, .name = .cut("TONE.WAV") } } });
     // and its overview, every column made and loud: a full bar the strip's whole height
-    var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.core.constants.waveform.overview_columns };
-    for (&overview.columns) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
+    const loud: deck.core.model.waveform.Column = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
+    var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.core.constants.waveform.overview_columns, .columns = @splat(loud) };
     overviews[left].publish(&overview);
     // and its rows about the playhead: a window from the track's start, the first 300 rows
     // made and loud, the rest not made
     var rows: deck.waveform.Detail = .{ .of = first, .first = 0 };
-    for (rows.columns[0..300]) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
+    @memset(rows.columns[0..300], loud);
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
@@ -134,10 +132,11 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
-    // the light found out is lit: the default's share, 89 of 248, of the greatest level this
-    // kernel's tree gives, to the nearest
+    // the light found out is lit: the default's share of the greatest level this kernel's
+    // tree gives, to the nearest
+    const share = deck.config.lights.panel.default;
     const max: u64 = try level(deck.config.lights.panel.max_path);
-    try testing.expectEqual((max * 89 + 124) / 248, try level(deck.config.lights.panel.path));
+    try testing.expectEqual((max * share.level + share.of / 2) / share.of, try level(deck.config.lights.panel.path));
 
     // frames go on, each after the last was shown
     try awaitFrames(frames(), 4);

@@ -12,14 +12,6 @@ const testing = std.testing;
 const links = board.links;
 const lights = @import("links_chart").lights;
 
-/// A reply of `id`: zeros but what `set` writes, with its check.
-fn replyOf(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id).read]u8 {
-    var frame: [links.of(id).read]u8 = @splat(0);
-    for (set) |s| frame[s[0]] = s[1];
-    links.stamp(&frame);
-    return frame;
-}
-
 /// A pipe: what is written to the second end is read from the first, neither end waiting:
 /// the probe's lines are read as they come, never filling it.
 fn pipe() ![2]i32 {
@@ -50,7 +42,7 @@ const Said = struct {
     /// Until a line of the probe's after byte `from` is a reply of `label` that `says`: where
     /// it starts. Each step waits so for what it did to be said, never for a time.
     fn awaitReply(self: *Said, from: usize, label: []const u8, comptime says: fn ([]const u8) bool) !usize {
-        const limit = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+        const wait: far.Wait = .within(15_000);
         var head: [24]u8 = undefined;
         const name = try std.fmt.bufPrint(&head, " {s} reply ", .{label});
         while (true) {
@@ -61,27 +53,25 @@ const Said = struct {
                 if (says(self.sofar()[found..end])) return found;
                 at = end;
             }
-            if (os.sys.monotonicNs() > limit) {
+            wait.again(5) catch |e| {
                 std.debug.print("the probe never said the {s} reply awaited after byte {d}:\n{s}\n", .{ label, from, self.sofar() });
-                return error.TestUnexpectedResult;
-            }
-            far.sleepMs(5);
+                return e;
+            };
         }
     }
 
     /// Until `needle` is said after byte `from`: where it is.
     fn await(self: *Said, from: usize, needle: []const u8) !usize {
-        const limit = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+        const wait: far.Wait = .within(15_000);
         while (true) {
             self.take();
             if (std.mem.indexOfPos(u8, self.sofar(), from, needle)) |at| return at;
-            if (os.sys.monotonicNs() > limit) return after(self.sofar(), from, needle);
-            far.sleepMs(5);
+            wait.again(5) catch return after(self.sofar(), from, needle);
         }
     }
 };
 
-/// The power controller's reply with the left slider at 0x1f 0xdc taken: whole as the link's
+/// The erp controller's reply with the left slider at 0x1f 0xdc taken: whole as the link's
 /// first, or those two bytes changed to it.
 fn sliderAt1fdc(line: []const u8) bool {
     return std.mem.indexOf(u8, line, "00001fdc") != null or (std.mem.indexOf(u8, line, " 2:") != null and std.mem.indexOf(u8, line, ">1f") != null and std.mem.indexOf(u8, line, ">dc") != null);
@@ -105,18 +95,18 @@ fn after(text: []const u8, from: usize, needle: []const u8) !usize {
     };
 }
 
-test "the charting probe: a slider moved at the power controller's far end and a reply of the left jog's are each a line naming the bytes that changed, after the mark typed before it" {
+test "the charting probe: a slider moved at the erp controller's far end and a reply of the left jog's are each a line naming the bytes that changed, after the mark typed before it" {
     const input = try pipe();
     const output = try pipe();
     const run = try std.Thread.spawn(.{}, probe.run, .{ input[0], output[1] });
     var probe_said: Said = .{ .fd = output[0] };
 
-    // the probe opens the links. The power controller is made to stand at a reply with its
+    // the probe opens the links. The erp controller is made to stand at a reply with its
     // left TEMPO slider's two bytes at 0x1f 0xdc, the switch on; the left jog is sent a reply
     // with its byte 10 at 0x01; each taken before anything is moved
     const opened = @max(try probe_said.await(0, " erp open\n"), try probe_said.await(0, " jog-l open\n"));
-    far.reply(.erp, &replyOf(.erp, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
-    far.reply(.jog_l, &replyOf(.jog_l, &.{.{ 10, 0x01 }}));
+    far.reply(.erp, &far.replyOf(.erp, &.{ .{ 2, 0x1f }, .{ 3, 0xdc } }));
+    far.reply(.jog_l, &far.replyOf(.jog_l, &.{.{ 10, 0x01 }}));
     _ = try probe_said.awaitReply(opened, "erp", sliderAt1fdc);
     _ = try probe_said.awaitReply(opened, "jog-l", jogAt01);
 
@@ -124,12 +114,12 @@ test "the charting probe: a slider moved at the power controller's far end and a
     // slider to 0x20 0x00
     _ = os.sys.write(input[1], "the left TEMPO slider, up\n");
     const slider_marked = try probe_said.await(0, " mark the left TEMPO slider, up\n");
-    far.reply(.erp, &replyOf(.erp, &.{ .{ 2, 0x20 }, .{ 3, 0x00 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } }));
+    far.reply(.erp, &far.replyOf(.erp, &.{ .{ 2, 0x20 }, .{ 3, 0x00 } }));
     const slider_moved = try probe_said.await(slider_marked, " 2:1f>20 3:dc>00\n");
     // then the left jog: its byte 10 to 0x40
     _ = os.sys.write(input[1], "the left jog, turned\n");
     const jog_marked = try probe_said.await(slider_moved, " mark the left jog, turned\n");
-    far.reply(.jog_l, &replyOf(.jog_l, &.{.{ 10, 0x40 }}));
+    far.reply(.jog_l, &far.replyOf(.jog_l, &.{.{ 10, 0x40 }}));
     _ = try probe_said.await(jog_marked, " 10:01>40\n");
 
     // the input ends: the probe says what it counted and returns
@@ -144,7 +134,7 @@ test "the charting probe: a slider moved at the power controller's far end and a
     // every link was opened, the two asked of among them
     _ = try after(said, 0, " erp open\n");
     _ = try after(said, 0, " jog-l open\n");
-    // the slider's mark, then the power controller's reply with exactly its two bytes changed
+    // the slider's mark, then the erp controller's reply with exactly its two bytes changed
     const slider = try after(said, 0, " mark the left TEMPO slider, up\n");
     const moved = try after(said, slider, " 2:1f>20 3:dc>00\n");
     try testing.expect(std.mem.lastIndexOf(u8, said[0..moved], " erp reply ").? > slider);
@@ -172,12 +162,6 @@ fn transfers(id: links.Id) !u64 {
     return std.fmt.parseInt(u64, words.next() orelse "", 10);
 }
 
-/// A reply of `id` with this in its byte 2: the power controller's with its switch on.
-fn heldReply(comptime id: links.Id, value: u8) [links.of(id).read]u8 {
-    if (id != .erp) return replyOf(id, &.{.{ 2, value }});
-    return replyOf(id, &.{ .{ 2, value }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
-}
-
 test "the charting probe's confirmation: each step is what the link is sent, the erp controller's lights, a jog's and the mixer's" {
     const input = try pipe();
     const output = try pipe();
@@ -188,7 +172,7 @@ test "the charting probe's confirmation: each step is what the link is sent, the
     // each link has given a reply, and so been sent the frame it is written at the open
     var at = opened;
     inline for (.{ links.Id.erp, .jog_l, .mixer }) |id| {
-        far.reply(id, &heldReply(id, 0x70));
+        far.reply(id, &far.replyOf(id, &.{.{ 2, 0x70 }}));
         var name: [24]u8 = undefined;
         _ = try said.await(opened, try std.fmt.bufPrint(&name, " {s} reply ", .{links.of(id).label}));
     }
@@ -213,12 +197,9 @@ test "the charting probe's confirmation: each step is what the link is sent, the
                 // the step is set by the time it is said: of two more transfers the second
                 // began after that, and carried it. A gated link's are made by its replies
                 const before = try transfers(id);
-                for (0..2) |_| far.reply(id, &heldReply(id, 0x70));
-                const limit = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-                while (try transfers(id) < before + 2) {
-                    if (os.sys.monotonicNs() > limit) return error.NoTransfer;
-                    far.sleepMs(1);
-                }
+                for (0..2) |_| far.reply(id, &far.replyOf(id, &.{.{ 2, 0x70 }}));
+                const wait: far.Wait = .within(15_000);
+                while (try transfers(id) < before + 2) wait.again(1) catch return error.NoTransfer;
                 switch (id) {
                     .erp => far.sent(id, &far.erpFrame(&held.erp.lights, held.erp.standby_light, false)),
                     .jog_l => far.sent(id, &held.jogs[0].frame(.left)),

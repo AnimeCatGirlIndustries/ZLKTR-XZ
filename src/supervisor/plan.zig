@@ -527,7 +527,7 @@ test "recovery starts the network, SSH and the shell, and has no program, no aud
             .mount => |m| try testing.expect(!std.mem.eql(u8, m.target, "/mnt/cache")),
             else => {},
         };
-        // the one node it waits for is the power controller's
+        // the one node it waits for is the erp controller's
         try testing.expectEqual(first(plan, .expect).?, last(plan, .expect).?);
         try testing.expectEqualStrings("/dev/mcu-erp", plan.steps[first(plan, .expect).?].expect);
     }

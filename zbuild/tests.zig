@@ -165,7 +165,7 @@ pub const specs = [_]Spec{
     // outputs come up: run alone, soon after the start, that is up to seven seconds of
     // waiting; in the whole set the tenth second has passed before this binary begins. 5.9 to
     // 6.1 s at the host's load 6 to 8, its jog cases in far-jog-machine.
-    // far-machine's budget: 13.5 s on one of origin's runners with the emulator's power
+    // far-machine's budget: 13.5 s on one of origin's runners with the emulator's erp
     // controller as its firmware is read, each controls case's start waiting on a part or
     // two; about three times that
     .{ .name = "far-machine", .kind = .machine, .on_deck = .{ .area = .far, .budget_s = 40 }, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },

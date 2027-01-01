@@ -47,7 +47,7 @@
 //! Every start has this program at the far end of each of the deck's microcontroller links
 //! (the run directory's sockets `erp`, `mixer`, `jog-l`, `jog-r`), standing in for the
 //! microcontrollers. The panel's update port has a socket too, which nothing here speaks on:
-//! the deck has no link to it. The power controller's reply says the power switch is on from
+//! the deck has no link to it. The erp controller's reply says the power switch is on from
 //! the start, and off once what the start is for has been said. The machine's first program
 //! then turns the machine off, and the machine itself is asked whether its power is off (over
 //! its monitor, the run directory's `qmp` socket).
@@ -107,7 +107,7 @@
 //! SIGTERM), every TEXT is a `--says` TEXT said before it, and there is no `--off-says`. A
 //! With `--ends standby` the power switch is never moved either: once every `--says` TEXT is
 //! said, the far end holds a deck's SHIFT and presses the second key, the console is to hold
-//! every `--off-says` TEXT, and the power controller is to take the supply with its switch
+//! every `--off-says` TEXT, and the erp controller is to take the supply with its switch
 //! on (the monitor's `shutdown`): the machine's standby. Every key is then let go and the
 //! second key pressed alone, and the start ends with the machine starting again. A
 //! second start of the machine that was not declared, or that comes before what was to be
@@ -130,7 +130,7 @@
 //! With `--restarted-says`, the last of those commands asks the machine for a restart (a
 //! tool of the image's that has the kernel restart it), and the start is to see it through:
 //! the machine starts again, once, and the console is to hold every `--restarted-says` TEXT
-//! after the `--says` ones, in order; only then does the switch go off. The power
+//! after the `--says` ones, in order; only then does the switch go off. The erp
 //! controller's reply is given again at the second start, the switch on. A second start
 //! before the questions were asked, or a third, is a machine that reset.
 //!
@@ -543,7 +543,7 @@ pub fn main(init: std.process.Init) !u8 {
             else if (args.ends == .standby)
                 try std.fmt.bufPrint(&what, "{d} expected lines were said, SHIFT with the second key put the machine in standby with its switch on, and the second key alone started it again", .{args.says.len + args.off_says.len + args.also.len})
             else if (args.ends == .restart)
-                try std.fmt.bufPrint(&what, "{d} expected lines were said, the switch came back on during the stop, and the power controller started the machine again", .{args.says.len + args.off_says.len + args.also.len})
+                try std.fmt.bufPrint(&what, "{d} expected lines were said, the switch came back on during the stop, and the erp controller started the machine again", .{args.says.len + args.off_says.len + args.also.len})
             else if (args.restarted_says.len != 0)
                 try std.fmt.bufPrint(&what, "the machine's first program said all {d} expected lines, the machine answered all {d} questions over SSH, restarted when the last asked it to and came back, and it was turned off at its switch", .{ args.says.len + args.restarted_says.len + args.off_says.len + args.also.len, args.ssh.len })
             else if (args.ssh.len != 0)
@@ -797,7 +797,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     };
     try say.print("emulator build {s}\n", .{facts.emulator});
 
-    // the far end of each link; the power controller's with the switch on from the start
+    // the far end of each link; the erp controller's with the switch on from the start
     var far: [links.count]FarEnd = undefined;
     var connected: usize = 0;
     defer for (far[0..connected]) |*f| f.close();
@@ -1010,7 +1010,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             const to_go_off = args.restarted_says.len == 0 or missingOf(console, before_off, &.{}) == null;
             // The switch goes off, and stays off: the kernel sends the controller its last
             // frame until the supply goes, and the controller lets it go only while its
-            // reply has the switch off. Then the machine is asked whether its power
+            // reply has the switch off. Then the machine is asked whether its erp
             // controller has taken the supply, which is the one thing its `shutdown` means.
             if (to_go_off and done_at == null and !args.switch_stays_on and args.ends != .standby) try erp.reply(&erpReply(.{ .on = false }));
             // or, for the standby, the switch on throughout: a deck's SHIFT held, then the
@@ -1099,7 +1099,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .restart, .standby => outcome == .restarted,
     };
     switch (outcome) {
-        .off => if (!passed) try say.print("test-deck: the machine powered off where it was to restart: its power controller took the supply\n", .{}),
+        .off => if (!passed) try say.print("test-deck: the machine powered off where it was to restart: its erp controller took the supply\n", .{}),
         .restarted => {},
         .no_end => if (args.ends == .standby)
             try say.print("test-deck: the standby stopped with the far end's keys at \"{t}\": {d} s{s} without its next step\n", .{ keys, off_seconds, out_by.words() })
@@ -1365,7 +1365,7 @@ const FarEnd = struct {
 
     /// A reply of the microcontroller's, whole, in one write.
     ///
-    /// A polled model (the power controller) takes a whole reply written here as
+    /// A polled model (the erp controller) takes a whole reply written here as
     /// what it answers from now on.
     ///
     /// A gated model (the mixer, the jogs) is a byte pipe: what is written here is queued,
@@ -1416,7 +1416,7 @@ const FarEnd = struct {
     }
 };
 
-/// The power controller's reply: its switch on or off, and the keys down, a deck's SHIFT (the
+/// The erp controller's reply: its switch on or off, and the keys down, a deck's SHIFT (the
 /// left's) and the second key, labelled REC; all else zeros, with its check. The kernel's
 /// driver drops a reply whose check fails, which is why a machine with nobody at this far end
 /// reads its switch as unknown.
@@ -2300,7 +2300,7 @@ fn missingOf(console: []const u8, says: []const []const u8, also: []const []cons
 /// a time, so each question is a connection of its own: the capabilities, the command, its
 /// answer.
 const Qmp = struct {
-    /// `query-status`: `shutdown` once the power controller has taken the supply. Nothing
+    /// `query-status`: `shutdown` once the erp controller has taken the supply. Nothing
     /// else on this machine raises a shutdown.
     const Status = struct { status: []const u8 };
 
@@ -3050,12 +3050,12 @@ test "the command that runs a failure again: its area, each once, and the case t
 
     const output =
         \\1/3 link_test.test.the first case...OK
-        \\2/3 link_test.test.the power controller's first open: the state...expected 1, found 2
+        \\2/3 link_test.test.the erp controller's first open: the state...expected 1, found 2
         \\FAIL (TestExpectedEqual)
         \\3/3 link_test.test.another...FAIL (TestUnexpectedResult)
         \\1 passed; 0 skipped; 2 failed.
     ;
-    try testing.expectEqualStrings("the power controller's first open: the state", failedCase(output).?);
+    try testing.expectEqualStrings("the erp controller's first open: the state", failedCase(output).?);
     // nothing that says a case failed, and a name that cannot go between double quotes as it is
     try testing.expect(failedCase("All 3 tests passed.\n") == null);
     try testing.expect(failedCase("some output 1/2 of the way\n") == null);
@@ -3265,7 +3265,7 @@ test "a monitor that takes the connection and never answers costs the clock's qu
     try testing.expectEqual(null, clock.reading());
 }
 
-test "the power controller's two replies: the switch in its byte and the check, as the emulator's project has them" {
+test "the erp controller's two replies: the switch in its byte and the check, as the emulator's project has them" {
     // as the emulator's and the kernel's projects each worked them out from the link's spec
     var on: [36]u8 = undefined;
     var off: [36]u8 = undefined;
@@ -3792,7 +3792,7 @@ test "on a link with the driver's counter, a frame was sent whatever the counter
     // a byte of the program's own differs: not sent
     sent[7] = 0x12;
     try testing.expect(!wasSent(mixer, &sent, &written));
-    // on the power controller, which has no counter, every byte is compared
+    // on the erp controller, which has no counter, every byte is compared
     var whole: [116]u8 = @splat(0);
     var other = whole;
     other[8] = 1;

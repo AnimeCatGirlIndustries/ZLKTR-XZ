@@ -9,7 +9,7 @@ lights, the screen and the jogs' displays. One owner decides all of it.
 kernel in it. The controls thread runs it on its tick (`runMachine`) and carries out what
 it says, since that thread holds the links, which carry the outputs and the mixer, and the
 decks' command rings. The thread hands in what it reads of each part as it is (`Seen`: the
-power controller's node and `MUTE_STATE`, the mixer's node, each deck's report, the
+erp controller's node and `MUTE_STATE`, the mixer's node, each deck's report, the
 draw thread's frames) and decides nothing. `app/lifecycle.zig` only creates the threads
 and joins them.
 
@@ -25,7 +25,7 @@ never a gate.
 | `stopping` | told to stop: the decks fading, then the lights |
 | `off` | the stop done: the controls thread lets its links go and ends |
 
-Standby is not a state of the program: it is the power controller's, with the main supply
+Standby is not a state of the program: it is the erp controller's, with the main supply
 off. The owner's part is to refuse it while a deck plays and else to ask the supervisor for
 the power-off, once ([controls.md](controls.md), "Standby and wake"); the stop that follows
 is the one below. The published state has no value 2.
@@ -48,7 +48,7 @@ asked again at each tick until the call is made (a refused call is said once,
 stops the asking until it is ready again. Two moments are said: the release asked
 (`outputs: the release asked: …`) and the mute open (`running: the mute open, by the
 driver's word`), on `MUTE_STATE` bit 2, waited for with no limit. When the mute opens is
-the power controller's rule, which the driver follows (the kernel's project,
+the erp controller's rule, which the driver follows (the kernel's project,
 `xz/docs/mculink/spec/power-controller.md`, "The release"). At a warm start whose last run
 left the mute open the driver says so from its binding (bit 3 warm, bit 2 open), and
 `running` follows the release at once. The mute is read at the tick, not by the blocking
@@ -104,7 +104,7 @@ processor (`xz/docs/mculink/spec/mixer.md`). The mixer's standby is the kernel's
 power-off alone: the program never asks it.
 
 The kernel's driver holds what must be true with no program: muted from its binding (a
-frame the power controller accepts, made by named field), its unheld frame when nobody
+frame the erp controller accepts, made by named field), its unheld frame when nobody
 holds the node (lights dark, the release not asked), and the mixer's and jogs' standby at a
 power-off.
 
@@ -120,7 +120,7 @@ power-off.
 
 | | |
 |---|---|
-| No mute on a warm path | by the power controller's firmware its mute, once released, closes only at its power-down; by the mixer's firmware no field mutes its converters and its standby request holds the DSP in reset. So a restart of the program, a reboot, a kexec or a program that died have no mute to close. Read in the firmware; untested at the unit |
-| A flick of the power switch | the power controller powers the machine down and starts it again by itself; nothing of the program's stop runs past that ([supervisor](../../supervisor/spec/README.md), "A flick of the switch") |
+| No mute on a warm path | by the erp controller's firmware its mute, once released, closes only at its power-down; by the mixer's firmware no field mutes its converters and its standby request holds the DSP in reset. So a restart of the program, a reboot, a kexec or a program that died have no mute to close. Read in the firmware; untested at the unit |
+| A flick of the power switch | the erp controller powers the machine down and starts it again by itself; nothing of the program's stop runs past that ([supervisor](../../supervisor/spec/README.md), "A flick of the switch") |
 | The lights in each state | each is sent its rule from the controls thread's first tick to the stop's dark step, whatever the machine's state ([links.md](links.md), "The lights module"); the erp controller takes no light in its first 7 s. None of the erp controller's lights has been looked at on the unit |
 | The off frame of the mixer and the jogs | not known: what the microcontrollers do with no traffic |

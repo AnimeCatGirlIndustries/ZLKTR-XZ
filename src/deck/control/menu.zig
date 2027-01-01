@@ -75,7 +75,7 @@ pub fn rows(t: Tab) u8 {
 
 /// What a press on a row of the menu acts on: DECK's JOG DISPLAY row, SYSTEM's PAIR row,
 /// NETWORK's FILES row, and each of MIXER's rows.
-pub const MenuPart = union(enum) { pair, jog_display, files, mixer: MixerRow };
+const MenuPart = union(enum) { pair, jog_display, files, mixer: MixerRow };
 
 /// What a press on row `n` of the tab `t` acts on: none on a row that does nothing.
 pub fn partOf(t: Tab, n: u8) ?MenuPart {

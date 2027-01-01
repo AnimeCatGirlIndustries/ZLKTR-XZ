@@ -53,10 +53,9 @@ fn read(path: [*:0]const u8) ?u32 {
 fn set(self: *Backlight, level: u32) void {
     var text: [16]u8 = undefined;
     const bytes = std.fmt.bufPrint(&text, "{d}\n", .{level}) catch unreachable;
-    const fd = os.sys.open(config.lights.panel.path, .{ .ACCMODE = .WRONLY }, 0) orelse return self.fault(config.lights.panel.path, "cannot be opened");
-    defer os.sys.close(fd);
-    switch (os.sys.write(fd, bytes)) {
+    switch (os.sys.writeFile(config.lights.panel.path, bytes)) {
         .wrote => self.fault_said = false,
+        .not_opened => self.fault(config.lights.panel.path, "cannot be opened"),
         .err => self.fault(config.lights.panel.path, "refused the level"),
     }
 }

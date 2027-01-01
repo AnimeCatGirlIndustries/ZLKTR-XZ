@@ -9,7 +9,6 @@
 //! drops. The circuit predicts it and the emulator's model gives it; the unit's events
 //! around a release have not been recorded, so this is not yet seen on the unit.
 const std = @import("std");
-const os = @import("os");
 const deck = @import("deck");
 const far = @import("far");
 
@@ -30,8 +29,8 @@ const Device = struct {
 
     /// The decoder's next report from the device, waited for.
     fn next(self: *Device) !touch.Report {
-        const until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
-        while (os.sys.monotonicNs() < until) {
+        const wait: far.Wait = .within(2_000);
+        while (!wait.over()) {
             if (self.pending.len != 0) {
                 defer self.pending = self.pending[1..];
                 return self.pending[0];

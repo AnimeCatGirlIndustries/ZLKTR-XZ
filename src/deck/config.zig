@@ -189,7 +189,7 @@ pub const deck = struct {
 
     /// A choice: the commands a deck's ring holds (src/deck/engine/command.zig). A power of
     /// two. What sends a deck
-    /// its commands sends a few a block at the most: the power controller answers every
+    /// its commands sends a few a block at the most: the erp controller answers every
     /// 2 ms, so a slider gives two tempos a block.
     pub const command_ring = 64;
 

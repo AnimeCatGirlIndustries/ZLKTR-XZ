@@ -1,7 +1,7 @@
 //! The probe image: what the unit boots into, from RAM, to run the charting probe
 //! (src/probes/links-chart/) with no deck program running, which would hold the links. It is
 //! every root's parts (zbuild/root.zig) and the probe, on the kernel's `utility` variant: the
-//! `recovery` variant's tree has the power controller's link alone. The utility plan starts
+//! `recovery` variant's tree has the erp controller's link alone. The utility plan starts
 //! /usr/bin/deck, which here is a script that has the supervisor hold it
 //! (image/probe/deck). None of the recovery image's writers is in it.
 //!

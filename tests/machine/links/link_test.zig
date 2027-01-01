@@ -1,5 +1,5 @@
 //! A link over its real node: the kernel's link driver on the emulator's machine, whose
-//! microcontrollers are models. The power controller's has a far end, the test runner,
+//! microcontrollers are models. The erp controller's has a far end, the test runner,
 //! which holds one good reply on it; the mixer and the jogs answer only once a frame is
 //! written them.
 //!
@@ -14,12 +14,10 @@
 //! binds the link's device again first (`far.rebound`), and holds whatever ran before it.
 //! The last case also unbinds a device under its reader and binds it again.
 const std = @import("std");
-const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 
-const linux = std.os.linux;
 const testing = std.testing;
 const Link = deck.links.Link;
 const Reader = deck.links.Reader;
@@ -28,20 +26,15 @@ const State = deck.links.record.State;
 /// Long enough to see that a polled link is silent: ten of its exchanges (2 ms each).
 const quiet_ms = 20;
 
-fn sleepMs(ms: u64) void {
-    const t: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
-    _ = linux.nanosleep(&t, null);
-}
-
 /// The link's next record or its end, waited for; `.nothing` when none came in `ms`.
 fn await(link: *Link, ms: u64) Reader.Next {
-    const until = os.sys.monotonicNs() + ms * std.time.ns_per_ms;
+    const wait: far.Wait = .within(ms);
     while (true) {
         // a record passed over is read on from, as a wait for the next
         const got = link.next();
         if (got != .nothing and got != .skipped) return got;
-        if (os.sys.monotonicNs() >= until) return .nothing;
-        if (got == .nothing) sleepMs(1);
+        if (wait.over()) return .nothing;
+        if (got == .nothing) far.sleepMs(1);
     }
 }
 
@@ -51,12 +44,12 @@ fn expectAnswering(link: *Link) !void {
     try testing.expectEqual(State.answering, link.reader.state.?);
 }
 
-test "the power controller's node: an open is told the state, then the present reply alone, whatever an earlier open left unread, then nothing" {
+test "the erp controller's node: an open is told the state, then the present reply alone, whatever an earlier open left unread, then nothing" {
     {
         // an earlier open, closed with its replies unread
         var earlier = Link.init(.erp, .read_write);
         try testing.expect(earlier.open());
-        sleepMs(quiet_ms);
+        far.sleepMs(quiet_ms);
         earlier.close();
     }
     var link = Link.init(.erp, .read_write);
@@ -86,13 +79,12 @@ test "the power controller's node: an open is told the state, then the present r
 /// The outputs' state once a transfer has carried what was asked, waited for: the link is
 /// polled every 2 ms, so within a few polls.
 fn awaitCarried(link: *const Link) !Link.OutputsState {
-    const until = os.sys.monotonicNs() + 500 * std.time.ns_per_ms;
-    while (os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(500);
+    while (true) {
         const state = link.outputsState().?;
         if (state.carried) return state;
-        os.sys.sleepNs(2 * std.time.ns_per_ms);
+        try wait.again(2);
     }
-    return error.TestUnexpectedResult;
 }
 
 test "the state call: the release not asked since the driver bound, then asked and carried, then taken back and carried" {
@@ -206,14 +198,14 @@ test "the right jog's first open, its device unbound under its reader: the link 
     while (link.open()) : (tries += 1) {
         link.close();
         try testing.expect(tries < 1000);
-        sleepMs(1);
+        far.sleepMs(1);
     }
 
     try far.bind(.jog_r);
     tries = 0;
     while (!link.open()) : (tries += 1) {
         try testing.expect(tries < 2000);
-        sleepMs(1);
+        far.sleepMs(1);
     }
     try expectAnswering(&link);
     // a driver newly bound has been written nothing: the frame is taken

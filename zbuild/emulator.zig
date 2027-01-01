@@ -40,7 +40,7 @@
 //!               switch never moved
 //!               and a third, the standby: a root with the deck program, a deck's
 //!               SHIFT held and the second key pressed at the far end, the program asking
-//!               the supervisor for the power-off, the power controller taking the supply
+//!               the supervisor for the power-off, the erp controller taking the supply
 //!               with its switch on, and the second key alone starting the machine again
 //!
 //!   the root    the utility root image (zbuild/root.zig) as the machine's initramfs, as the
@@ -111,7 +111,7 @@ const boot_off_says = [_][]const u8{
 };
 
 /// What the restart's start says once the power switch has gone off: the program told to
-/// stop. The far end then turns the switch on again, and the power controller itself powers
+/// stop. The far end then turns the switch on again, and the erp controller itself powers
 /// the machine down and starts it again, 0.3 s after the switch, whatever the host is doing
 /// (its firmware, as the kernel's project reads and has run it): the stop is not finished and
 /// nothing more of it is said. The start ends with the machine starting again.
@@ -166,7 +166,7 @@ const standby_says = boot_says ++ [_][]const u8{
 
 /// And once a deck's SHIFT is held and the second key pressed, the power switch on
 /// throughout: the deck program asks the supervisor, which stops it and asks the kernel's
-/// power-off, whose last frame the power controller obeys with its switch on. The start ends
+/// power-off, whose last frame the erp controller obeys with its switch on. The start ends
 /// with the machine in standby and then started again by the second key alone.
 const standby_off_says = [_][]const u8{
     "supervisor: USR2: the program is told to stop, then the machine powers off",

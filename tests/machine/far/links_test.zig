@@ -8,7 +8,6 @@
 //! by the deck program the supervisor's cases start): the left jog's case binds its device
 //! again first (`far.rebound`), so that its open is the first since the driver bound.
 const std = @import("std");
-const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
@@ -18,30 +17,6 @@ const links = board.links;
 const Link = deck.links.Link;
 const record = deck.links.record;
 const control_map = deck.links.control_map;
-
-/// A reply of `id` as its microcontroller makes it: zeros but its firmware's constant bytes
-/// (`firmwareOf`) and what `set` writes, with its check. The emulator's models set those
-/// bytes whatever a far end stands; a far end's reply carries them too, so that the reply
-/// read is the one sent, byte for byte, on a model that sets them and on one that passes a
-/// far end's bytes through.
-fn replyOf(comptime id: links.Id, set: []const struct { usize, u8 }) [links.of(id).read]u8 {
-    var frame: [links.of(id).read]u8 = @splat(0);
-    for (firmwareOf(id)) |s| frame[s[0]] = s[1];
-    for (set) |s| frame[s[0]] = s[1];
-    links.stamp(&frame);
-    return frame;
-}
-
-/// The bytes of `id`'s reply its firmware sets itself, as constants (xz-linux's mixer.md and
-/// jog.md, "The reply"): the mixer's own version at 48 and 49; a jog's calibration pair at 2,
-/// 4 and 4 when its flash holds none in range, and its version at 16 and 17.
-fn firmwareOf(comptime id: links.Id) []const struct { usize, u8 } {
-    return switch (id) {
-        .mixer => &.{ .{ 48, 0x01 }, .{ 49, 0x16 } },
-        .jog_l, .jog_r => &.{ .{ 2, 0x44 }, .{ 16, 0x04 }, .{ 17, 0x08 } },
-        .erp => &.{},
-    };
-}
 
 /// How long a reply is waited for: the far end acts when the test runner has read the
 /// console, which is tens of milliseconds.
@@ -55,8 +30,8 @@ const jog_start_ms = 6000;
 /// The link's next reply, waited for up to `within_ms`; what the driver says of the
 /// device's state meanwhile is passed over.
 fn awaitFrame(link: *Link, within_ms: u64) !record.Frame {
-    const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
-    while (os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(within_ms);
+    while (!wait.over()) {
         switch (link.next()) {
             .record => |r| switch (r) {
                 .frame => |frame| return frame,
@@ -93,8 +68,8 @@ fn mixerSaid(got: []const u8, sent: []const u8) bool {
 /// The mixer's replies read until one is `sent` (as `mixerSaid` has it): one made
 /// before it was sent, or the mixer's own, is passed over.
 fn awaitMixer(link: *Link, sent: []const u8) !record.Frame {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(15_000);
+    while (!wait.over()) {
         switch (link.next()) {
             .record => |r| switch (r) {
                 .frame => |frame| if (mixerSaid(frame.bytes, sent)) return frame,
@@ -122,14 +97,14 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     }
     try drain(&link);
 
-    const first = replyOf(.mixer, &.{.{ 3, 1 }});
+    const first = far.replyOf(.mixer, &.{.{ 3, 1 }});
     far.reply(.mixer, &first);
     const told = try awaitMixer(&link, &first);
 
     // the same reply stood again changes nothing; the next one told with these inputs is the
     // changed one, numbered after
     far.reply(.mixer, &first);
-    const second = replyOf(.mixer, &.{.{ 3, 2 }});
+    const second = far.replyOf(.mixer, &.{.{ 3, 2 }});
     far.reply(.mixer, &second);
     const next = try awaitMixer(&link, &second);
     try testing.expect(next.seq > told.seq);
@@ -139,7 +114,7 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     far.sent(.mixer, &deck.links.mixer_frame.of(.{}, deck.config.lights.levels.mixer_buttons_less_one));
 }
 
-test "the power controller: a slider moved at its far end is a change of that deck's tempo control" {
+test "the erp controller: a slider moved at its far end is a change of that deck's tempo control" {
     var link = Link.init(.erp, .read_write);
     try testing.expect(link.open());
     defer link.close();
@@ -151,9 +126,9 @@ test "the power controller: a slider moved at its far end is a change of that de
     try testing.expectEqual(@as(usize, control_map.max_changes), levels.len);
     for (levels) |level| try testing.expect(level.level and level.value == 0);
 
-    // the right deck's slider, bytes 14 and 15, with the switch still on, and
-    // with the controller's 01 00 at bytes 28 and 29, as every reply of its carries
-    const moved = replyOf(.erp, &.{ .{ 14, 0x12 }, .{ 15, 0x34 }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
+    // the right deck's slider, bytes 14 and 15, with the switch still on and the
+    // controller's 01 00 at bytes 28 and 29, as every reply of its carries (`far.replyOf`)
+    const moved = far.replyOf(.erp, &.{ .{ 14, 0x12 }, .{ 15, 0x34 } });
     far.reply(.erp, &moved);
     const frame = try awaitFrame(&link, reply_ms);
     try testing.expectEqualSlices(u8, &moved, frame.bytes);
@@ -186,21 +161,21 @@ test "the left jog's first open, read as its deck reads it and written as its di
     // each reply the jog would build from that frame: its byte 0 the frame's bits 7, 6, 2
     // and 0, all clear in it (no standby, no saver), and byte 1 its test, none
     try testing.expectEqual(@as(u8, 0), shown[0] & (0x80 | 0x40 | 0x04 | 0x01));
-    const standing = replyOf(.jog_l, &.{.{ 11, 33 }});
-    const a = replyOf(.jog_l, &.{ .{ 10, 0x01 }, .{ 11, 0x21 } });
-    const b = replyOf(.jog_l, &.{.{ 11, 150 }});
-    const c = replyOf(.jog_l, &.{.{ 11, 77 }});
+    const standing = far.replyOf(.jog_l, &.{.{ 11, 33 }});
+    const a = far.replyOf(.jog_l, &.{ .{ 10, 0x01 }, .{ 11, 0x21 } });
+    const b = far.replyOf(.jog_l, &.{.{ 11, 150 }});
+    const c = far.replyOf(.jog_l, &.{.{ 11, 77 }});
     // first a reply that stands, read once it is: the reply the jog held at the open, from
     // whatever stood before, is told before it (one always is, after an open)
     far.reply(.jog_l, &standing);
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    const wait: far.Wait = .within(15_000);
     var seq = while (true) {
         const frame = awaitFrame(&link, jog_start_ms + reply_ms) catch |e| {
             std.debug.print("jog-l: the reply standing was never told\n", .{});
             return e;
         };
         if (std.mem.eql(u8, frame.bytes, &standing)) break frame.seq;
-        if (os.sys.monotonicNs() > until) {
+        if (wait.over()) {
             std.debug.print("jog-l: the reply standing was never told; the last told {x}\n", .{frame.bytes});
             return error.TestUnexpectedResult;
         }

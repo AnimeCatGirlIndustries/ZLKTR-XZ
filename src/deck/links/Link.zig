@@ -128,7 +128,7 @@ pub fn goneOut(self: *const Link) bool {
 }
 
 /// What the driver holds of the mute's release (`MCULINK_IOC_MUTE_STATE`): what was asked,
-/// whether a transfer has carried it to the power controller, and the controller's mute as
+/// whether a transfer has carried it to the erp controller, and the controller's mute as
 /// the driver knows it. When the mute opens is the controller's and the driver's; a release
 /// taken back closes nothing.
 pub const OutputsState = struct {
@@ -152,7 +152,7 @@ pub fn outputsState(self: *const Link) ?OutputsState {
     return .{ .up = value & 1 != 0, .carried = value & 2 != 0, .mute_open = value & 4 != 0 };
 }
 
-/// Every field of the power controller's frame the driver lets its holder set
+/// Every field of the erp controller's frame the driver lets its holder set
 /// (`struct mculink_erp_state`, the argument of `MCULINK_IOC_ERP_SET`): the
 /// driver composes the frame from them, with its check.
 pub const ErpState = extern struct {
@@ -183,7 +183,7 @@ pub fn erpSet(self: *Link, state: *const ErpState) std.os.linux.E {
     return e;
 }
 
-test "the power controller's calls are the link driver's request numbers" {
+test "the erp controller's calls are the link driver's request numbers" {
     try std.testing.expectEqual(@as(u32, 0x8004d802), ioc_mute_state);
     try std.testing.expectEqual(@as(u32, 0x406cd803), ioc_erp_set);
 }

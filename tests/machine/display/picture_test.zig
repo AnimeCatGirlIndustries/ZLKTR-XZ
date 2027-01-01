@@ -19,13 +19,12 @@
 //! the run unless it refused nothing: a refused draw is not done, and might leave these
 //! pixels as they were.
 const std = @import("std");
-const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const draw = @import("zlktr_core").draw;
 const far = @import("far");
+const flip = @import("flip.zig");
 
-const linux = std.os.linux;
 const Display = deck.display.xdj_xz.Display;
 const Colour = deck.core.units.Colour;
 
@@ -67,21 +66,10 @@ const screen: draw.Rect = .{ .x = 0, .y = 0, .w = board.panel.width, .h = board.
 /// A whole waveform with nothing in it: the first source of a list that draws only a window.
 const no_whole: draw.wave.Source = .{ .whole = .{ .filled = 0, .columns = &.{} } };
 
-/// The display's next frame shown, waited for.
-fn awaitShown(display: *Display) !void {
-    var fds = [1]linux.pollfd{.{ .fd = display.fd(), .events = linux.POLL.IN, .revents = 0 }};
-    const until = os.sys.monotonicNs() + 2 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
-        if (os.sys.failed(linux.poll(&fds, 1, 100))) continue;
-        if (fds[0].revents & linux.POLL.IN != 0 and try display.shown() != null) return;
-    }
-    return error.FrameNotShown;
-}
-
 /// Draw `list`, wait until the panel has taken it, and have its picture taken.
 fn pictureOf(display: *Display, list: *const List, waves: []const draw.wave.Source) !void {
     try display.draw(list, waves);
-    try awaitShown(display);
+    _ = try flip.shown(display, 2000) orelse return error.FrameNotShown;
     far.picture();
 }
 

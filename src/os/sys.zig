@@ -1,7 +1,7 @@
 //! The system calls a file is handled with, each once: open, close, ioctl, read, write, a
-//! whole file read, whether a path is there, a file removed, a wait for a descriptor, what
-//! was written put on its device, a shared mapping, random bytes, a sleep and the monotonic
-//! clock. A result is read one way, `failed`.
+//! whole file read, a file that is there written, whether a path is there, a file removed, a
+//! wait for a descriptor, what was written put on its device, a shared mapping, random bytes,
+//! a sleep and the monotonic clock. A result is read one way, `failed`.
 const std = @import("std");
 
 const linux = std.os.linux;
@@ -91,6 +91,27 @@ pub const Write = union(enum) { wrote: usize, err: linux.E };
 pub fn write(fd: i32, bytes: []const u8) Write {
     const rc = linux.write(fd, bytes.ptr, bytes.len);
     return if (failed(rc)) .{ .err = linux.errno(rc) } else .{ .wrote = rc };
+}
+
+/// What `writeFile` came to.
+pub const WriteFile = union(enum) {
+    /// The count the one write took.
+    wrote: usize,
+    /// It could not be opened.
+    not_opened,
+    /// The write's error: the kernel's.
+    err: linux.E,
+};
+
+/// Write `bytes` to the file that is at `path`, in one call: a setting of the kernel's, which
+/// takes a value whole.
+pub fn writeFile(path: [*:0]const u8, bytes: []const u8) WriteFile {
+    const fd = open(path, .{ .ACCMODE = .WRONLY }, 0) orelse return .not_opened;
+    defer close(fd);
+    return switch (write(fd, bytes)) {
+        .wrote => |n| .{ .wrote = n },
+        .err => |e| .{ .err = e },
+    };
 }
 
 /// Whether the file is ready for `events` (`linux.POLL.IN`, `OUT`) within `limit_ms`, 0 not

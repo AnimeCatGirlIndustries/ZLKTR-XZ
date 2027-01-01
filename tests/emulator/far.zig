@@ -1,8 +1,9 @@
 //! What a machine test asks of the machine around it: of the far ends, one line on the
 //! console, which the test runner reads and acts on (tools/emu_test.zig, `Mark`); the line
 //! is one write, and begins a line of its own whatever the console held before it. And of
-//! the kernel's link driver, a link's device unbound and bound again. A module of its own
-//! (`far`), so that every machine test has the one wording of each.
+//! the kernel's link driver, a link's device unbound and bound again. And what the cases
+//! make the same way: a microcontroller's reply (`replyOf`) and the end of a wait (`Wait`).
+//! A module of its own (`far`), so that every machine test has the one wording of each.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -69,20 +70,39 @@ fn port(socket: board.usb.Socket) u8 {
     return name[name.len - 1] - '0';
 }
 
-/// The power controller's reply with the left TEMPO slider at `left` and the right at
-/// `right`, the power switch on, and nothing else in it.
-pub fn sliders(left: u16, right: u16) [board.links.of(.erp).read]u8 {
-    var frame: [board.links.of(.erp).read]u8 = @splat(0);
-    std.mem.writeInt(u16, frame[2..4], left, .big);
-    std.mem.writeInt(u16, frame[14..16], right, .big);
-    frame[board.links.power_switch_byte] = 1;
-    // the controller's 01 00 at bytes 28 and 29, as every reply of its carries
-    frame[28] = 0x01;
+/// A reply of `id` as its microcontroller makes it with nothing held: zeros but the bytes
+/// it carries whatever is held (`standingOf`) and what `set` writes, with its check. The
+/// emulator's models set a firmware's own bytes whatever a far end stands; a far end's reply
+/// carries them too, so that the reply read is the one sent, byte for byte, on a model that
+/// sets them and on one that passes a far end's bytes through.
+pub fn replyOf(comptime id: board.links.Id, set: []const struct { usize, u8 }) [board.links.of(id).read]u8 {
+    var frame: [board.links.of(id).read]u8 = @splat(0);
+    for (standingOf(id)) |s| frame[s[0]] = s[1];
+    for (set) |s| frame[s[0]] = s[1];
     board.links.stamp(&frame);
     return frame;
 }
 
-/// The power controller's frame as the driver makes it of these light blocks, one a deck: its
+/// The bytes of `id`'s reply that stand whatever is held. Its firmware's constants
+/// (xz-linux's mixer.md and jog.md, "The reply"): the mixer's own version at 48 and 49; a
+/// jog's calibration pair at 2, 4 and 4 when its flash holds none in range, and its version
+/// at 16 and 17; the erp controller's 01 00 at 28 and 29 (xz-linux's power-controller.md).
+/// And the erp controller's power switch on, as it is while the machine runs.
+fn standingOf(comptime id: board.links.Id) []const struct { usize, u8 } {
+    return switch (id) {
+        .mixer => &.{ .{ 48, 0x01 }, .{ 49, 0x16 } },
+        .jog_l, .jog_r => &.{ .{ 2, 0x44 }, .{ 16, 0x04 }, .{ 17, 0x08 } },
+        .erp => &.{ .{ board.links.power_switch_byte, 1 }, .{ 28, 0x01 } },
+    };
+}
+
+/// The erp controller's reply with the left TEMPO slider at `left` and the right at
+/// `right`, and nothing else held.
+pub fn sliders(left: u16, right: u16) [board.links.of(.erp).read]u8 {
+    return replyOf(.erp, &.{ .{ 2, @intCast(left >> 8) }, .{ 3, @truncate(left) }, .{ 14, @intCast(right >> 8) }, .{ 15, @truncate(right) } });
+}
+
+/// The erp controller's frame as the driver makes it of these light blocks, one a deck: its
 /// own level for the lights, the standby light and the mute's release as given, its check.
 pub fn erpFrame(blocks: *const [2][52]u8, standby_light: u8, release: bool) [board.links.of(.erp).write]u8 {
     var frame: [board.links.of(.erp).write]u8 = @splat(0);
@@ -218,9 +238,30 @@ pub fn pixel(x: u16, y: u16, colour: u24) void {
 }
 
 pub fn sleepMs(ms: u64) void {
-    const t: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
-    _ = linux.nanosleep(&t, null);
+    os.sys.sleepNs(ms * std.time.ns_per_ms);
 }
+
+/// The end of a wait. A case loops on what it waits for and sleeps between its looks with
+/// `again`: the end is only how long a machine stalled under a busy host is given, never
+/// what is waited for.
+pub const Wait = struct {
+    until_ns: u64,
+
+    pub fn within(ms: u64) Wait {
+        return .{ .until_ns = os.sys.monotonicNs() + ms * std.time.ns_per_ms };
+    }
+
+    /// Whether the end has passed.
+    pub fn over(self: Wait) bool {
+        return os.sys.monotonicNs() >= self.until_ns;
+    }
+
+    /// `ms` slept before the next look; the case's failure once the end has passed.
+    pub fn again(self: Wait, ms: u64) error{TestUnexpectedResult}!void {
+        if (self.over()) return error.TestUnexpectedResult;
+        sleepMs(ms);
+    }
+};
 
 /// The name the SPI bus gives a link's device, which the driver is bound and unbound by:
 /// the device whose node in the device tree carries the link's label.
@@ -246,10 +287,9 @@ fn tellDriver(comptime what: []const u8, link: board.links.Id) error{ NoDevice, 
     var name_buf: [16]u8 = undefined;
     const name = try busName(link, &name_buf);
     const path = "/sys/bus/spi/drivers/mculink/" ++ what;
-    const fd = os.sys.open(path, .{ .ACCMODE = .WRONLY }, 0) orelse return error.Refused;
-    defer os.sys.close(fd);
-    switch (os.sys.write(fd, name)) {
+    switch (os.sys.writeFile(path, name)) {
         .wrote => |n| if (n != name.len) return error.Refused,
+        .not_opened => return error.Refused,
         .err => |e| {
             std.debug.print("{s} refused {s}: {t}\n", .{ path, name, e });
             return error.Refused;

@@ -14,7 +14,7 @@
 //! reads the decks' reports, and of each deck's lane whether it is loading, for its jog's
 //! lights, and opens again a link whose node went.
 //!
-//! It opens the four links (board/links.zig), each once: the power controller's and the
+//! It opens the four links (board/links.zig), each once: the erp controller's and the
 //! mixer's to read and write, and each jog's write-only.
 //! A jog is read by its deck, the node's one reader, which the driver allows beside a
 //! writer (spec/controls.md, "The node's two opens"). This thread writes each jog its
@@ -139,7 +139,7 @@ pub const Said = struct {
     /// when one of its counts moves.
     trouble: [read_links.len]Trouble = @splat(.{}),
 
-    /// The links this thread reads: the power controller's and the mixer's. A jog's replies
+    /// The links this thread reads: the erp controller's and the mixer's. A jog's replies
     /// are its deck's thread's to read and to count.
     pub const read_links = [_]board.links.Id{ .erp, .mixer };
 
@@ -303,7 +303,7 @@ lights: Lights = .{},
 erp: deck_lights.Erp = .{},
 /// The twelve key lights on the SoC's lines, as they were last written.
 lines: deck_lights.Lines = .{},
-/// Each deck's SHIFT held, as the power controller's reply last had it: what makes the
+/// Each deck's SHIFT held, as the erp controller's reply last had it: what makes the
 /// standby key standby.
 shift: [board.decks]bool = @splat(false),
 /// Standby was asked: published.
@@ -779,7 +779,7 @@ fn takeArt(self: *Controls, jog_of: *JogDisplay, deck: board.Deck) void {
     jog_of.art_taken +%= 1;
 }
 
-/// What this thread does with each link: it reads and writes the power controller's and the
+/// What this thread does with each link: it reads and writes the erp controller's and the
 /// mixer's; a jog's it only writes, the display's frames, since the jog is
 /// read by its deck (spec/controls.md, "The node's two opens").
 fn useOf(id: board.links.Id) Link.Use {

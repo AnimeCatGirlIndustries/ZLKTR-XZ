@@ -5,7 +5,7 @@ const std = @import("std");
 const sys = @import("sys.zig");
 
 /// The devices looked through, `event0` on: more than the machine has.
-pub const looked_through = 32;
+const looked_through = 32;
 
 /// The longest name read.
 const name_max = 96;

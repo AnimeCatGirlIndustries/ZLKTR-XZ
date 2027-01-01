@@ -161,7 +161,7 @@ pub fn run(in: i32, out_fd: i32) void {
     }
 }
 
-/// The lights and levels set as `held` has them: the power controller's, and the jog's and
+/// The lights and levels set as `held` has them: the erp controller's, and the jog's and
 /// the mixer's that are not as `before`.
 fn light(out: Out, all: *[links.count]Link, before: *const lights.Held, held: *const lights.Held) void {
     const e = all[@backingInt(links.Id.erp)].erpSet(&held.erp);

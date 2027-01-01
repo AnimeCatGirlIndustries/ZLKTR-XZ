@@ -1,10 +1,11 @@
 //! The microcontrollers of the control surface the deck talks to, and the links to them: the
-//! power controller, the mixer and the two jogs. Each is a node of the kernel's link driver;
-//! a read gives one reply of the microcontroller's, a write is one frame to it. The panel's
-//! microcontroller has a port from the SoC too, but for its firmware's update only (the
-//! service manual's schematic, "PNL_xCS1: For Update from i.MX"): its keys, knobs and lights
-//! travel on the mixer's link, so the deck has no link to it, and the kernel transfers on
-//! that port only when an update tool writes (its node `/dev/mcu-panel-update`).
+//! erp controller (the decks' and power controller), the mixer and the two jogs. Each is a
+//! node of the kernel's link driver; a read gives one reply of the microcontroller's, a write
+//! is one frame to it. The panel's microcontroller has a port from the SoC too, but for its
+//! firmware's update only (the service manual's schematic, "PNL_xCS1: For Update from
+//! i.MX"): its keys, knobs and lights travel on the mixer's link, so the deck has no link to
+//! it, and the kernel transfers on that port only when an update tool writes (its node
+//! `/dev/mcu-panel-update`).
 //!
 //! The authority for every number here is the driver's own table: xz-linux,
 //! xz/docs/mculink/spec/README.md, "The table of kinds" and "Device tree". The driver is
@@ -80,7 +81,7 @@ pub fn of(id: Id) Link {
     return table[@backingInt(id)];
 }
 
-/// Where the power controller's reply says the machine's power switch: 1 on, 0 off (the
+/// Where the erp controller's reply says the machine's power switch: 1 on, 0 off (the
 /// spec, "The power switch").
 pub const power_switch_byte = 27;
 

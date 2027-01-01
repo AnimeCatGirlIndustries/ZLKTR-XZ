@@ -52,7 +52,7 @@ test "a node that is there is found at once; one that is not is waited for to th
     start.expect("/dev/no-such-node", 200 * std.time.ns_per_ms);
     const took = os.sys.monotonicNs() - waited;
     try testing.expect(took >= 200 * std.time.ns_per_ms and took < 2 * std.time.ns_per_s);
-    // the power controller's link, which every plan waits for, is on this machine
+    // the erp controller's link, which every plan waits for, is on this machine
     start.expect("/dev/mcu-erp", 3 * std.time.ns_per_s);
     try testing.expect(os.sys.exists("/dev/mcu-erp"));
 }

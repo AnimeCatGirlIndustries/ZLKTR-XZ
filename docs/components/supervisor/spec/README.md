@@ -232,7 +232,7 @@ with the watchdog fed no more, said once (`the kernel did not end the run: the w
 fed no more, and resets the machine`), so the hardware watchdog resets the machine.
 
 A restart is the kernel's: the loader starts again and boots the image selected. A
-power-off is the kernel's too: its link driver sends the power controller its power-down
+power-off is the kernel's too: its link driver sends the erp controller its power-down
 frame. By the controller's firmware, as the kernel's project reads it, the controller obeys
 a power-down whatever the switch says, takes the main supply and stays in its own standby
 (the standby light lit) until the switch is cycled or its wake key pressed. So SIGUSR2's
@@ -253,7 +253,7 @@ When ends cross:
 |---|---|---|
 | restart | the switch off, or SIGUSR2 | the stop ends in a power-off: `the stop ends in a power-off, not a restart` |
 | restart or power-off | SIGTERM | nothing: a power-off is never turned into a restart |
-| power-off asked by the switch | the switch back on | the power controller restarts the machine itself within 0.3 s ("A flick of the switch"): the stop goes no further |
+| power-off asked by the switch | the switch back on | the erp controller restarts the machine itself within 0.3 s ("A flick of the switch"): the stop goes no further |
 | none | the switch off and a signal in one turn | the switch's: a power-off |
 
 A signal sent before the wakes are open is dropped by the kernel, as any signal to PID 1
@@ -261,7 +261,7 @@ with no way to take it is.
 
 ## Standby
 
-Standby is the power-off of "How a run ends", asked with the power switch on: the power
+Standby is the power-off of "How a run ends", asked with the power switch on: the erp
 controller takes the main supply and stays in its own standby, the standby light lit, until
 its key is pressed or the switch cycled; the machine then starts from cold. Seen on the
 unit (2026-12-20).
@@ -406,7 +406,7 @@ Nothing beyond what runs: the kernel project finds all of it in the release kern
 | Machine (`supervisor`) | `tests/machine/supervisor/turn_test.zig` | a program started in its group and reaped; the path file; the beat's time; what a due process finds; the switch's level; the unmount under the sticks' directory; the NAND's volumes let go (one unmounted, one held by a reader made read-only, one held by a writer left mounted, a place with nothing mounted passed over, tmpfs standing in for UBIFS); the loop's sleep |
 | Machine (`os`) | `tests/machine/os/` | the watchdog opened and kicked; mounts and unmounts; an interface's address and bringing it up |
 | The emulator, `boot` | `tests/emulator/standin_hung.zig`, `zbuild/emulator.zig` | the supervisor as `/init` with a stand-in for the program: one whose beat stalls is ended and started again in 500 ms; one deaf to being told to stop is ended at the stop's deadline once the switch goes off, and the power-off asked |
-| The emulator, `restart` | `tests/emulator/standin_deck.zig`, `standin_restart.zig` | two starts with a stand-in for the program: the switch off, the program told to stop, and the switch on again, at which the power controller itself starts the machine again with the stop unfinished; and SIGTERM to PID 1, the stand-in's mount under `/run/stick/` unmounted, the restart, the switch never moved; and a third with the deck program itself, the standby: a deck's SHIFT held and the second key pressed at the far end, the program's SIGUSR2, the stop, the kernel's power-off obeyed by the power controller with its switch on, and the second key alone starting the machine again |
+| The emulator, `restart` | `tests/emulator/standin_deck.zig`, `standin_restart.zig` | two starts with a stand-in for the program: the switch off, the program told to stop, and the switch on again, at which the erp controller itself starts the machine again with the stop unfinished; and SIGTERM to PID 1, the stand-in's mount under `/run/stick/` unmounted, the restart, the switch never moved; and a third with the deck program itself, the standby: a deck's SHIFT held and the second key pressed at the far end, the program's SIGUSR2, the stop, the kernel's power-off obeyed by the erp controller with its switch on, and the second key alone starting the machine again |
 | The emulator, `root` | `zbuild/root.zig`, `zbuild/emulator.zig` | the utility root image: everything the plan starts running, each in its group, an address by DHCP, the watchdog held open, the beat fresh; the file systems in RAM mounted in the plan's order, `/run` and `/var/log` taking no device and no program with its owner's rights; and the program started again by the supervisor after a stop it was told (TERM) and after a kill (KILL), each time another process in its group within the delay, still there four seconds on and beating |
 | The emulator, `recovery` | `zbuild/recovery.zig`, `zbuild/emulator.zig` | the recovery root image on the kernel's recovery variant: the recovery plan carried out (its three services and the console's shell running, no deck program, the watchdog held open, an address by DHCP, exactly its mounts and nothing of the flash); and, after a restart the image's own tool asks the kernel for, the plan carried out again, the switch off, and with no program to stop the power-off asked at once. What else that start asks is the recovery image's ([recovery](../../recovery/spec/README.md), "Tests") |
 | The build's own (run by `zig build test`) | `zbuild/flash.zig`, `tools/ubifs.zig`, `tools/sorted_dirs.zig` | the flash layout's numbers and what the `system` volume's file system is told from them; a UBIFS superblock's sizes, compressor, areas and UUID read, and what is not a whole one refused; two makings of one tree at two moments with two UUIDs made one image, every node sound after, another tree another UUID, and a damaged node, stray bytes, a node longer than its block, a signed image and a short one refused, the image left as it was; a directory's records handed out in their names' order |

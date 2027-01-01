@@ -170,7 +170,7 @@ pub const Effect = union(enum) {
 };
 
 comptime {
-    // the pads the power controller's reply has are the deck's
+    // the pads the erp controller's reply has are the deck's
     std.debug.assert(control_map.pads == core.deck.sent.pads);
 }
 

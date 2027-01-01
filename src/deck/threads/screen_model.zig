@@ -476,7 +476,7 @@ test "what each row says of the hardware and the network, and dim where nothing 
     s.drives[0] = .{ .present = volume.Name.of("sda1").? };
     s.network = .{ .name = .cut("eth0"), .state = .up, .speed_mbps = 100, .address = .{ 10, 0, 0, 7 } };
     try testing.expectEqualStrings("500/S", value(.link_mixer, &versions, &s, null, &buf).text.?);
-    // the power controller's link with the outputs as last confirmed
+    // the erp controller's link with the outputs as last confirmed
     s.replies[@backingInt(board.links.Id.erp)] = 500;
     try testing.expectEqualStrings("500/S OUTPUTS NOT OPEN", value(.link_erp, &versions, &s, null, &buf).text.?);
     s.outputs_open = true;

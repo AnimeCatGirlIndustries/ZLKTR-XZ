@@ -33,9 +33,7 @@ const Log = struct {
 
     /// The kernel takes every line a program writes to its log, as the supervisor sets it.
     fn open() !Log {
-        const limit = os.sys.open("/proc/sys/kernel/printk_devkmsg", .{ .ACCMODE = .WRONLY }, 0) orelse return error.NoLog;
-        defer os.sys.close(limit);
-        try testing.expectEqual(@as(usize, 3), os.sys.write(limit, "on\n").wrote);
+        try testing.expectEqual(os.sys.WriteFile{ .wrote = 3 }, os.sys.writeFile("/proc/sys/kernel/printk_devkmsg", "on\n"));
         const fd = os.sys.open("/dev/kmsg", .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) orelse return error.NoLog;
         errdefer os.sys.close(fd);
         // `llseek`: a 32-bit machine has no other

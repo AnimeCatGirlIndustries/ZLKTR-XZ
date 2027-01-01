@@ -31,7 +31,7 @@ const Phase = @import("../engine/report.zig").Phase;
 pub const State = enum(u8) { starting = 0, running = 1, stopping = 3, off = 4 };
 
 /// The steps of the stop, in their order.
-pub const StopStep = enum(u8) {
+const StopStep = enum(u8) {
     /// every deck told to fade, and waited for until each says it is done
     fade,
     /// every light the program sets dark, and the screen and the jogs' displays, which
@@ -160,7 +160,7 @@ pub const Line = struct {
             .dark_waiting => "stopping: the screen or a jog's display not yet dark; waiting",
             .decks_waiting => "stopping: a deck has not said its fade is done; waiting",
             .off => "off: no release of the mute is asked; the mute is not closed by that",
-            .standby_asked => "standby: the supervisor asked for the power-off, which ends in the power controller's standby",
+            .standby_asked => "standby: the supervisor asked for the power-off, which ends in the erp controller's standby",
             .standby_refused => "standby refused: a deck is playing",
         };
     }
@@ -182,7 +182,7 @@ pub const Effect = union(enum) {
     /// never undone.
     dark,
     /// Ask the supervisor for the machine's power-off. Its stop tells this program to stop
-    /// as at any end, and the kernel's power-off leaves the power controller in its standby:
+    /// as at any end, and the kernel's power-off leaves the erp controller in its standby:
     /// the main supply off, until its key is pressed or the switch cycled.
     power_off,
     say: Line,
@@ -277,7 +277,7 @@ pub const Machine = struct {
         return effects;
     }
 
-    /// Standby is the power controller's, reached by the machine's power-off: refused while
+    /// Standby is the erp controller's, reached by the machine's power-off: refused while
     /// a deck plays; else the supervisor is asked, once. The state does not change here: the
     /// supervisor's stop arrives as `stop_asked`, as at any end.
     fn toStandby(self: *Machine, now_ms: u64, effects: *Effects) void {
@@ -566,7 +566,7 @@ test "the stop: every deck told to fade; once each says it is done, the screen a
     try testing.expectEqual(State.off, m.state);
 }
 
-test "a stop with the outputs never opened, or no power controller's node, is off once the decks are done; a deck that never ran is not waited for" {
+test "a stop with the outputs never opened, or no erp controller's node, is off once the decks are done; a deck that never ran is not waited for" {
     var never: Machine = .{};
     _ = never.next(.{ .stop_asked = 0 });
     const off = never.next(.{ .seen = .{ .now_ms = 10, .erp_open = true, .jogs_dark = true } });
