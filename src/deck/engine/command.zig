@@ -13,8 +13,9 @@ const sent = @import("zlktr_core").deck.sent;
 const config = @import("config");
 const Loaded = @import("../arena/arena.zig").Loaded;
 
-/// The ring's events: each happened once (spec/deck.md, "What a deck is sent"). A load is a
-/// track the disk thread has made ready: the load of its lane, which the deck reads the arena
+/// The ring's events: each happened once (spec/deck.md, "What a deck is sent"). A load and an
+/// unload are not on the ring: the deck's thread makes each when its lane holds another track
+/// (`threads/deck.zig`, `Track.follow`), the load of the lane, which the deck reads the arena
 /// by, and the track's length in the arena's frames. PLAY is the deck's own, from its jog's
 /// reply; the slider, the brake, start and lift, SHIFT, SLIP and QUANTIZE are events. What
 /// begins and ends the deck's thread's stream is no event: the thread is told it apart

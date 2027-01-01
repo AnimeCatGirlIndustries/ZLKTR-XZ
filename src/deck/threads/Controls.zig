@@ -528,7 +528,7 @@ pub fn feed(self: *Controls, input: step.Input) void {
     const ns = switch (input) {
         .control => |change| change.t_ns,
         .touch => |t| t.t_ns,
-        .lane, .decks, .preferences, .listing, .pairing, .browse_refused => os.sys.monotonicNs(),
+        .decks, .preferences, .listing, .pairing, .browse_refused => os.sys.monotonicNs(),
     };
     self.apply(step.step(&self.state, input), ns);
     if (self.state.changed != self.published_changed and self.kept_due == 0) self.publishPreferences();
@@ -629,10 +629,7 @@ pub fn look(self: *Controls) void {
     for (std.enums.values(board.Deck)) |deck| {
         var said: loader.lane.Said = undefined;
         // a state that cannot be read whole this time is no news until the next
-        if (self.disk.lanes[loader.lane.of(deck)].read(&said) != null) {
-            self.jogs[@backingInt(deck)].loading = said.asked == .loading;
-            self.feed(.{ .lane = .{ .deck = deck, .said = said } });
-        }
+        if (self.disk.lanes[loader.lane.of(deck)].read(&said) != null) self.jogs[@backingInt(deck)].loading = said.asked == .loading;
     }
     // the settings a drive held, once each time the disk thread reads a drive's
     var kept: loader.preferences.Preferences = undefined;
@@ -878,8 +875,7 @@ fn writeMixer(self: *Controls) bool {
 /// An event onto its deck's ring. A ring with no room is a deck whose thread has not turned
 /// for at least four of its turns' worth of events (`deck.command_ring` over
 /// `deck.commands_a_turn`): the event is dropped and counted, said once, and every event
-/// after it until the deck has been told (`recover`). A load or an unload dropped is sent
-/// again at its lane's next word (`step.unsent`).
+/// after it until the deck has been told (`recover`).
 fn send(self: *Controls, deck: board.Deck, event: engine.command.Sent) void {
     const d = @backingInt(deck);
     self.recover(deck);

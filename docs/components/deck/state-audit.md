@@ -65,7 +65,7 @@ level.
 | Tracker and PLAY/CUE key levels | The deck thread's `Jog`, passed beside the deck | Passed into `next` | The report (touch only) |
 | Lights and their blink start times | Controls (`threads/Controls.zig`, `control/jog_view.zig`) | n/a | Recomputed from tick samples |
 | Stream fade and start | The thread. Were carried as `fade` and `start` in Core's `Command`, which the model ignored; told outside the ring since step 10 | n/a | n/a |
-| Load and unload timing | Controls (`asked`, `holds`) | Commands | n/a |
+| Which track the deck has | Was the controls' too (`asked`, `holds`), beside the lane's and the deck's. The deck's alone, taken from its lane | Was `load` and `unload` events from the controls. The lane's published word since | The deck's report (`View.of`) |
 
 Defects that follow:
 
@@ -145,7 +145,7 @@ Built: step 2. One rule for a full ring ([deck.md](spec/deck.md), "A full
 ring"): the event is dropped and counted with every one after it, and once
 the ring has room the deck is sent `released` and every level as it stands.
 The controls keep no list beside the ring; `Owed` and `owed_events` are
-gone. A `load` or an `unload` dropped is sent again at its lane's next word.
+gone.
 A key's press dropped did nothing: the lost-press case is closed as a rule,
 since no held key outlives it and no level stays wrong. `fade` and `start`
 were dropped as any event was, until step 10 took them off the ring.

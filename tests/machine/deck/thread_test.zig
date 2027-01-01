@@ -54,6 +54,8 @@ const patience_ns = 20 * std.time.ns_per_s;
 const Running = struct {
     cache: Small = undefined,
     shared: deck.threads.deck.Shared = .{},
+    /// What the disk thread would say of the deck's lane: nothing held until `load`.
+    lane: deck.core.rt.Published(deck.disk.lane.Said) = .{},
     /// The track's marks as the loader would publish them: none is, so the deck's are empty.
     marks: deck.core.rt.Published(deck.disk.lane.Marks) = .{},
     thread: DeckThread = undefined,
@@ -76,7 +78,7 @@ const Running = struct {
         jog.play(which, false);
         try far.replied(jog.linkOf(which));
         self.cache.init(&memory[@backingInt(which)]);
-        self.thread.init(which, &self.shared, &self.cache, &self.marks);
+        self.thread.init(which, &self.shared, &self.cache, &self.lane, &self.marks);
         try self.thread.start();
         self.going = true;
         self.started = true;
@@ -85,9 +87,9 @@ const Running = struct {
         self.shared.told.start();
     }
 
-    /// What the disk thread does for a track: every page of a 1 kHz tone placed in lane 0.
-    /// The load to send the deck with it.
-    fn place(self: *Running) @FieldType(engine.Command, "load") {
+    /// What the disk thread does for a track: every page of a 1 kHz tone placed in lane 0,
+    /// and the lane said to hold it, which the deck then does.
+    fn load(self: *Running) void {
         var cycle: [tone_period][2]i32 = undefined;
         for (&cycle, 0..) |*f, n| {
             const value: i32 = @intFromFloat(@round(far.tone.level * @sin(2 * std.math.pi * tone_hertz * @as(f64, @floatFromInt(n)) / rate)));
@@ -102,7 +104,7 @@ const Running = struct {
             arena.sample.store(self.cache.bytes(ticket).?, &frames);
             std.debug.assert(self.cache.publish(ticket) == .done);
         }
-        return .{ .of = self.cache.loaded(0), .frames = track_frames };
+        self.lane.publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = self.cache.loaded(0), .frames = track_frames, .name = .cut("a tone") } } });
     }
 
     /// The jog's display opened and written its first frame with nothing loaded, as the
@@ -266,7 +268,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     var run: Running = .{};
     defer run.stop();
     try run.begin(.left);
-    try run.send(.{ .load = run.place() });
+    run.load();
     try run.play();
     try run.until(playing, "that it was playing");
     try testing.expectEqual(@as(?arena.Loaded, run.cache.loaded(0)), run.report.view.of);
@@ -312,7 +314,7 @@ test "a link whose clock is held: the deck says it is suspended and holds its pl
     var run: Running = .{};
     defer run.stop();
     try run.begin(.left);
-    try run.send(.{ .load = run.place() });
+    run.load();
     try run.play();
     try run.until(playing, "that it was playing");
     far.soundClock(.left, .stop);
@@ -341,7 +343,7 @@ test "both decks' threads at once, each on its own link: deck 2 plays while deck
     defer right.stop();
     try left.begin(.left);
     try right.begin(.right);
-    try right.send(.{ .load = right.place() });
+    right.load();
     right.tempo(80_000);
     try right.play();
     try right.until(playing, "that it was playing");

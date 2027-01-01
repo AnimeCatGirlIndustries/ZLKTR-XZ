@@ -118,7 +118,7 @@ test "NETWORK PAIR and the dialog CANCEL reach the network ring and wake it" {
     try testing.expectEqual(@as(u64, 1), os.sys.taken(wake));
 }
 
-test "LOAD pressed is a request on the disk thread's ring and its wake; its lane ready is a load on that deck's ring, once" {
+test "LOAD pressed is a request on the disk thread's ring and its wake" {
     var made: Made = .{};
     try made.begin();
     defer made.end();
@@ -140,28 +140,6 @@ test "LOAD pressed is a request on the disk thread's ring and its wake; its lane
     try testing.expectEqual(deck.disk.Request{ .load = .{ .deck = .left, .request = 1, .choice = .{ .generation = 4, .row = 0 } } }, request);
     try testing.expect(!made.requests.pop(&request));
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
-
-    // the disk thread says the lane is loading: nothing reaches the deck
-    made.lanes[lane.of(.left)].publish(&.{ .asked = .{ .loading = .{ .request = 1, .name = .cut("tone.wav") } } });
-    controls.look();
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
-
-    // ready, with that number: the left deck is sent the load, with the lane's handle and
-    // the track's length, and the right deck nothing
-    const loaded: deck.arena.Loaded = .{ .lane = lane.of(.left), .load = 3 };
-    made.lanes[lane.of(.left)].publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = loaded, .frames = 441_000, .name = .cut("tone.wav") } } });
-    controls.look();
-    try testing.expectEqual(@as(?engine.Command, .{ .load = .{ .of = loaded, .frames = 441_000 } }), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
-    // looked at again, tick after tick, the same state sends nothing more
-    controls.look();
-    controls.look();
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
-
-    // the lane lets the track go: the deck is told to
-    made.lanes[lane.of(.left)].publish(&.{});
-    controls.look();
-    try testing.expectEqual(@as(?engine.Command, .unload), made.sent(.left));
 }
 
 test "a request the disk thread's ring has no room for is counted and wakes nobody" {
@@ -192,7 +170,7 @@ test "an event a deck's ring has no room for is dropped and counted, and every o
     defer made.end();
     const controls = &made.controls;
     // the left deck's ring is full: its thread has not run
-    const filler: engine.command.Sent = .at(0, .unload);
+    const filler: engine.command.Sent = .at(0, .reloop);
     while (made.rings[0].push(&filler)) {}
 
     // the left slider to its top stop, a tenth slower; then TEMPO RESET, SHIFT down and
@@ -242,7 +220,7 @@ test "a level's event dropped does not stay wrong: SHIFT let go and the slider m
     // SHIFT down and the slider read reach the deck; then its ring fills
     controls.feed(changed(.{ .shift = .left }, 1));
     controls.feed(changed(.{ .tempo = .left }, 16354));
-    const filler: engine.command.Sent = .at(0, .unload);
+    const filler: engine.command.Sent = .at(0, .reloop);
     while (made.rings[0].push(&filler)) {}
     // SHIFT let go and the slider moved: no room for either, each dropped
     controls.feed(changed(.{ .shift = .left }, 0));
@@ -325,7 +303,7 @@ test "TEMPO RANGE's press that took its ring's last place is not undone by what 
     defer made.end();
     const controls = &made.controls;
     // the left ring full but for one place; TEMPO RANGE takes it, and the key after it is dropped
-    const filler: engine.command.Sent = .at(0, .unload);
+    const filler: engine.command.Sent = .at(0, .reloop);
     for (0..engine.command.Ring.capacity - 1) |_| try testing.expect(made.rings[0].push(&filler));
     controls.feed(changed(.{ .tempo_range = .left }, 1));
     controls.feed(changed(.{ .tempo_reset = .left }, 1));
@@ -345,7 +323,7 @@ test "a drive's kept tempo range dropped by a full ring is owed the deck: sent w
     try made.begin();
     defer made.end();
     const controls = &made.controls;
-    const filler: engine.command.Sent = .at(0, .unload);
+    const filler: engine.command.Sent = .at(0, .reloop);
     while (made.rings[1].push(&filler)) {}
     // a drive's file: the right deck's range the widest. The left deck is sent its own; the
     // right deck's ring has no room for its events
@@ -442,7 +420,7 @@ test "QUANTIZE's change is kept as the left deck reports it, and is what an over
     try testing.expect(made.shared.preferences.read(&held) != null);
     try testing.expectEqual(!began, held.quantize);
     // the right ring full, and a key dropped: what it is told once it has room says the same
-    const filler: engine.command.Sent = .at(0, .unload);
+    const filler: engine.command.Sent = .at(0, .reloop);
     while (made.rings[1].push(&filler)) {}
     controls.feed(changed(.{ .tempo_range = .right }, 1));
     while (made.sent(.right) != null) {}

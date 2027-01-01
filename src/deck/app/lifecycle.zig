@@ -309,7 +309,7 @@ pub fn run() Exit {
 
     // the decks' threads: each on the audio core, each with its own device
     for (std.enums.values(board.Deck), &decks, &decks_shared) |which, *d, *of_deck| {
-        d.init(which, of_deck, &tracks, &shared.marks[@backingInt(which)]);
+        d.init(which, of_deck, &tracks, &shared.lane[@backingInt(which)], &shared.marks[@backingInt(which)]);
         d.start() catch |e| {
             log.err("{s}'s thread cannot be started ({t})", .{ deck_thread.name(which), e });
             return .audio;

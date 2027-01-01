@@ -110,10 +110,11 @@ meets a write gives nothing, so the reader tries again at its next turn. A **rin
 | From | To | What | Mechanism |
 |---|---|---|---|
 | a jog's link | its deck | each reply the driver hands over, with its time and number | the deck's own non-blocking read, up to 16 records a turn |
-| controls | a deck | events, applied in the order sent: `load`, `unload`, the keys' and the pads', and each change of SHIFT, the brake, start and lift times, where the slider stands, the tempo's range, SLIP and QUANTIZE | the deck's ring of 64; up to 16 taken a turn. An event a full ring refuses is dropped and counted, and each after it until the ring has room for the deck to be told: `released`, then its levels as they stand. A dropped load is sent again |
+| controls | a deck | events, applied in the order sent: the keys' and the pads', and each change of SHIFT, the brake, start and lift times, where the slider stands, the tempo's range, SLIP and QUANTIZE | the deck's ring of 64; up to 16 taken a turn. An event a full ring refuses is dropped and counted, and each after it until the ring has room for the deck to be told: `released`, then its levels as they stand |
 | a deck | any thread | its report: transport, tempo, playhead, platter, device clock, phase | published once a turn |
 | a deck | main | its counts; platter episodes; the trace | published; a ring of 16; a ring of 2,048. Read and drained at the beat |
 | controls | disk | `load`, `browse` | a ring of 8, then the disk thread's eventfd |
+| disk | a deck | what its lane holds (`lane.Said`) and the track's marks as its file had them (`lane.Marks`) | two published values a lane; the deck's thread looks at each one's generation once a turn. The deck's track is the one its lane holds |
 | controls | disk | the settings to keep in `deck.conf` | published, then the disk thread's eventfd |
 | disk | controls, draw, main | each lane's state, overview, detail rows and picture; each drive's state; the settings read; the navigator's page; the peer's connection | published |
 | a deck | disk | the playhead | the deck's report, read by the disk thread |
@@ -154,8 +155,8 @@ time (zlktr-core's `audio` and its `zlktr_mp3`, the vendored minimp3). A file at
 stored as it is. A file at another rate is converted once, through the same resampler the
 decks play with. Each page is published in the arena and taken into the overview and the
 detail rows. The work has a budget of 5,000 us a turn of the thread. After 22 pages the
-lane says `ready`, the controls thread sends the deck its `load` command, and the rest of
-the pages go on being made.
+lane says `ready`, the deck takes the track at its next turn, and the rest of the pages go
+on being made.
 
 The reader and writer contract lets a deck read without waiting. The writer closes a page,
 writes it, opens it, and only then sets the lane's table entry to name it. To take a page

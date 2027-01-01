@@ -57,6 +57,8 @@ const Running = struct {
     going: bool = false,
     /// The jog's display, written once as the controls thread first writes it.
     display: deck.links.Link = deck.links.Link.init(.jog_l, .write),
+    /// What the disk thread would say of the deck's lane.
+    lane: deck.core.rt.Published(deck.disk.lane.Said) = .{},
     /// The track's marks as the loader would publish them: none is, so the deck's are empty.
     marks: deck.core.rt.Published(deck.disk.lane.Marks) = .{},
 
@@ -65,7 +67,7 @@ const Running = struct {
     /// case left there is not this case's, and the case's first reply moves nothing.
     fn begin(self: *Running, brake_ms: u16, count: u16) !void {
         self.cache.init(&memory);
-        self.thread.init(.left, &self.shared, &self.cache, &self.marks);
+        self.thread.init(.left, &self.shared, &self.cache, &self.lane, &self.marks);
         std.debug.assert(self.shared.commands.push(&.at(os.sys.monotonicNs(), .{ .brake_ms = brake_ms })));
         try self.show();
         (jog_far.Platter{ .count = count }).send(.jog_l);
@@ -83,7 +85,7 @@ const Running = struct {
             std.debug.assert(self.cache.publish(ticket) == .done);
         }
         try self.readAt(count);
-        try testing.expect(self.shared.commands.push(&.at(os.sys.monotonicNs(), .{ .load = .{ .of = self.cache.loaded(0), .frames = track_frames } })));
+        self.lane.publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = self.cache.loaded(0), .frames = track_frames, .name = .cut("silence") } } });
         try self.until(loaded, "its track loaded");
     }
 

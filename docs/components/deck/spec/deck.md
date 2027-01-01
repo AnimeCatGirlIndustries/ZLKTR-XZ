@@ -35,8 +35,6 @@ events"). A command holds no pointer. The program's stop is not a command: it is
 
 | Command | Carries | Sent |
 |---|---|---|
-| `load` | the lane's load (`arena.Loaded`) and the track's length in the arena's frames | when the disk thread has published the lane `ready` |
-| `unload` | | when the lane holds nothing to play |
 | `tempo_reset` | | TEMPO RESET pressed. What it does goes by SHIFT as the deck holds it |
 | `loop_in`, `loop_out`, `reloop` | | LOOP IN, LOOP OUT, RELOOP/EXIT pressed ("Cues and loops") |
 | `pad`, `pad_up` | the pad's number from 0 | a pad going down and coming up; a pad found up is its let-go too ([controls.md](controls.md), "The pads and the rest of the cue and loop keys"). What the pad does is the deck's pad mode's |
@@ -65,7 +63,6 @@ report says QUANTIZE, the slider's place where it has been read, and a drive's k
 tempo range whose `tempo_range_kept` was dropped (`step.levels`). A deck is never sent its
 own range back: the range is the deck's, so a TEMPO RANGE press that reached it stands and
 one that was dropped did nothing. A
-`load` or an `unload` dropped is sent again at its lane's next word (`step.unsent`). A
 key's press dropped is a press that did nothing, a `slip` or a `quantize` among them; a
 deck that lost a `quantize` agrees with the left deck again at the `quantize_kept`. A ring
 of 64 emptied 16 a turn is full only when the deck's thread has not turned for four turns'
@@ -93,6 +90,24 @@ took either: a line at each change of its phase ([deck-thread.md](deck-thread.md
 jog tracker as its sample, and the tracker's edges (the touch, the counts moved) with the
 keys' (PLAY and CUE, `jog/reply.zig`'s `Keys`) into `next`.
 
+**The deck's track.** The deck's track is the one its lane holds. The disk thread says what
+a lane holds (`lane.Said`, [files.md](files.md)); the deck's thread looks at that value's
+generation once a turn, copies it when it has moved, and compares the track it names with the
+one the deck has (`threads/deck.zig`, `Track.follow`). One comparison decides, and nothing else
+in the program keeps which track a deck has: another reader takes it from the deck's report
+(`View.of`).
+
+| The lane holds | The deck has | The thread applies |
+|---|---|---|
+| a track, `ready` or `gone` | that load | nothing |
+| a track, `ready` or `gone` | none, or another load | `load`: the lane's load (`arena.Loaded`) and the track's length in the arena's frames |
+| none | a track | `unload` |
+| none | none | nothing |
+
+Both are applied before the turn's jog records and ring events, and both are traced, so a
+replay makes them again. A load asked, under way or refused moves no deck: it plays on what
+its lane holds.
+
 **The track's marks.** The track's marks are the deck's own, kept beside the deck for
 their size (`threads/deck.zig`, `Track.marks`): core's `model.marks.Marks`, the track's
 stored points (the cue, eight hot cues, eight loops) and its beat grid, in the arena's
@@ -102,7 +117,7 @@ thread hands them to every event and writes nothing in them itself.
 | When | The marks |
 |---|---|
 | a `load` or an `unload` is taken | emptied by the deck: no point, no grid |
-| the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | the thread sends the deck the file's marks as an event (`Event.marks`), and the deck takes them, leaving each point it has set or cleared since the load as it left it (core's `TrackMarks.fill`): the file's other points, and the grid. Once a load. They may come before the `load` command or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
+| the loader has published the lane's marks, read from the file's tags ([files.md](files.md), "A track's marks at a load"), and they are of the load the deck holds | the thread sends the deck the file's marks as an event (`Event.marks`), and the deck takes them, leaving each point it has set or cleared since the load as it left it (core's `TrackMarks.fill`): the file's other points, and the grid. Once a load. They may come before the deck has taken the track or long after it (a WAV's and an AIFF's tag lies after its audio): the thread looks at the published value's generation once a turn and copies it only when it has moved |
 | an event sets or clears a point, or keeps a loop | changed by the deck as it takes the event: nothing is written back to the file, and a point set on a deck lasts until its track is unloaded |
 
 ## A deck's state

@@ -60,6 +60,8 @@ var memory: [Cache.memory_bytes]u8 align(4096) = undefined;
 var cache: Cache = undefined;
 var shared: [board.decks]deck.threads.deck.Shared = undefined;
 var threads: [board.decks]DeckThread = undefined;
+/// What the disk thread would say of each deck's lane.
+var lanes: [board.decks]deck.core.rt.Published(deck.disk.lane.Said) = @splat(.{});
 /// The tracks' marks, as the loader would publish them: none is.
 var marks: [board.decks]deck.core.rt.Published(deck.disk.lane.Marks) = @splat(.{});
 
@@ -135,9 +137,9 @@ pub fn run(asked: u32) bool {
 fn reading(blocks: u32, frames: u32, ranges: u8, slider: i32, what: []const u8) bool {
     var started: usize = 0;
     defer for (threads[0..started]) |*t| t.stop();
-    for (std.enums.values(board.Deck), &threads, &shared, &marks) |which, *t, *s, *m| {
+    for (std.enums.values(board.Deck), &threads, &shared, &lanes, &marks) |which, *t, *s, *said, *m| {
         s.* = .{};
-        t.init(which, s, &cache, m);
+        t.init(which, s, &cache, said, m);
         t.start() catch |e| {
             log.err("turn: {s}'s thread could not be started: {t}", .{ deck.threads.deck.name(which), e });
             return false;
@@ -148,8 +150,7 @@ fn reading(blocks: u32, frames: u32, ranges: u8, slider: i32, what: []const u8) 
             return false;
         }
         const lane: u8 = @backingInt(which);
-        const load: engine.Command = .{ .load = .{ .of = cache.loaded(lane), .frames = frames } };
-        std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), load)));
+        said.publish(&.{ .held = .{ .ready = .{ .request = 1, .loaded = cache.loaded(lane), .frames = frames, .name = .cut("measured") } } });
         // its stream begun: the program's owner of the machine's state does it there
         s.told.start();
         for (0..ranges) |_| std.debug.assert(s.commands.push(&.at(os.sys.monotonicNs(), .tempo_range)));

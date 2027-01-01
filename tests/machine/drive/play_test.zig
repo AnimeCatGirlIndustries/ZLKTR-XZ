@@ -233,7 +233,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     defer display.close();
     jog.play(.left, false);
     try far.replied(.jog_l);
-    left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
+    left.init(.left, &decks[0], running.arena(), &running.shared.lane[0], &running.shared.marks[0]);
     try left.start();
     var deck_going = true;
     defer if (deck_going) left.stop();
@@ -251,7 +251,7 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     // faster than the host's, so the deck plays while its pages go on arriving
     try bench.slowStick(.usb_1, "/run/stick/1/a tone to play.wav", 400_000);
 
-    // LOAD, as the controls thread asks it; the deck sent its load once its lane is ready
+    // LOAD, as the controls thread asks it; the deck takes its track once its lane is ready
     try bench.loadNamed(shared, .left, 31, .{ .drive = .usb_1 }, "a tone to play.wav");
     const ready = try awaitReady(shared, 31);
     try testing.expectEqual(@as(u32, track_frames), ready.frames);
@@ -259,7 +259,6 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     try testing.expect(deck.arena.read.run(Arena, running.arena(), ready.loaded, 150 * 4096, &frame_of) != 0);
 
     var d: Deck = .{};
-    try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
     try d.play();
     try d.until(playing, "that it was playing");
     // past the pages it was ready on: heard at the tone's own pitch
@@ -328,7 +327,7 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     defer display.close();
     jog.play(.left, false);
     try far.replied(.jog_l);
-    left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
+    left.init(.left, &decks[0], running.arena(), &running.shared.lane[0], &running.shared.marks[0]);
     try left.start();
     var deck_going = true;
     defer if (deck_going) left.stop();
@@ -341,9 +340,8 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a tone to play.wav", makeTone());
     try bench.loadNamed(shared, .left, 51, .{ .drive = .usb_1 }, "a tone to play.wav");
-    const ready = try awaitReady(shared, 51);
+    _ = try awaitReady(shared, 51);
     var d: Deck = .{};
-    try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
 
     try d.play();
     try d.until(playing, "that it was playing");
@@ -493,7 +491,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     defer display.close();
     jog.play(.left, false);
     try far.replied(.jog_l);
-    left.init(.left, &decks[0], running.arena(), &running.shared.marks[0]);
+    left.init(.left, &decks[0], running.arena(), &running.shared.lane[0], &running.shared.marks[0]);
     try left.start();
     var deck_going = true;
     defer if (deck_going) left.stop();
@@ -506,7 +504,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a marked tone.wav", makeMarkedTone());
 
-    // LOAD, and the deck sent its load once its lane is ready: on its first pages, the tag
+    // LOAD, and the deck takes its track once its lane is ready: on its first pages, the tag
     // after the audio not yet read. The deck says the file's hot cue when the loader has read
     // the tag and the deck's thread has taken its marks: by then every page is in the arena
     try bench.loadNamed(shared, .left, 41, .{ .drive = .usb_1 }, "a marked tone.wav");
@@ -516,7 +514,6 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // QUANTIZE off, where a deck begins with it on: a point is set where the deck is and a
     // loop begins there, not on the grid's nearest beat
     try d.send(.{ .quantize_kept = false });
-    try d.send(.{ .load = .{ .of = ready.loaded, .frames = ready.frames } });
     var points = try awaitPoints(ready.loaded, fileCue, "the file's hot cue alone");
     // and the file's stored loop, from 20 s to 22 s, in its place, the first
     try testing.expectEqual(file_loop, points.loops[0]);

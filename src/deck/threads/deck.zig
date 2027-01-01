@@ -14,8 +14,9 @@
 //!   1  one wait, in the ring: the device ready for a block; or, with the stream
 //!      suspended, `config.audio.retry_ms`
 //!   2  the clock; whether a stop is asked; the turn the phase names
-//!   3  what the deck learns (spec/deck.md, "The deck's thread's turn"): its track's marks
-//!      as its file had them, one copy when the loader has published them anew; up to
+//!   3  what the deck learns (spec/deck.md, "The deck's thread's turn"): the track its lane
+//!      holds, and the track's marks as its file had them, each one copy when the loader has
+//!      published it anew; up to
 //!      `config.deck.jog.records_a_turn` records read from its own jog's node, never
 //!      waiting, each into its tracker and its edges applied; up to
 //!      `config.deck.commands_a_turn` events taken from its ring; each in its own order
@@ -108,9 +109,11 @@ pub fn Of(comptime A: type) type {
 
         which: board.Deck,
         shared: *Shared,
-        /// The arena the deck's audio is in: read through the deck's block, by the load a
-        /// `load` command carries, and by no other call.
+        /// The arena the deck's audio is in: read through the deck's block, by the load of
+        /// the track the deck holds, and by no other call.
         arena: *A,
+        /// What the disk thread says of the deck's lane: the track it holds is the deck's.
+        lane_said: *rt.Published(lane.Said),
         /// The marks of the deck's lane's track as its file had them, published by the
         /// loader once a load (`disk/lane.zig`, `Marks`).
         file_marks: *rt.Published(lane.Marks),
@@ -119,11 +122,12 @@ pub fn Of(comptime A: type) type {
         track: Track = .{},
         thread: Thread,
 
-        pub fn init(self: *Self, which: board.Deck, shared: *Shared, arena: *A, file_marks: *rt.Published(lane.Marks)) void {
+        pub fn init(self: *Self, which: board.Deck, shared: *Shared, arena: *A, lane_said: *rt.Published(lane.Said), file_marks: *rt.Published(lane.Marks)) void {
             self.* = .{
                 .which = which,
                 .shared = shared,
                 .arena = arena,
+                .lane_said = lane_said,
                 .file_marks = file_marks,
                 .thread = .init(.{ .name = name(which), .cpu = board.cores.audio, .class = .{ .fifo = board.fifo.deck_thread }, .stack_bytes = config.audio.stack_bytes }),
             };
@@ -220,8 +224,14 @@ pub fn Of(comptime A: type) type {
                 state = now;
                 phaseTraced(self.shared, &counts, &said_phase, woke, state);
 
-                // 3: what the deck learns: its track's marks, its jog's replies, its ring
+                // 3: what the deck learns: its track, the track's marks, its jog's replies,
+                // its ring
                 const marks = &self.track.marks;
+                if (self.track.follow(self.lane_said, &deck)) |command| {
+                    trace(self.shared, &counts, .{ .command = .of(woke, command) });
+                    applied(&deck, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = command }, woke));
+                    self.track.begin();
+                }
                 self.track.read(self.file_marks);
                 self.track.fill(&deck, &counts, &jog.tracker, limits, woke);
                 // the jog's records and the ring's events, each in its own order and the two
@@ -250,12 +260,6 @@ pub fn Of(comptime A: type) type {
                     event = null;
                     trace(self.shared, &counts, .{ .command = .of(woke, sent.command) });
                     applied(&deck, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = sent.command }, woke));
-                    // another track's marks are not this one's: the deck's own begin empty, and
-                    // its file's are taken when the loader has said them
-                    if (sent.command == .load or sent.command == .unload) {
-                        self.track.begin();
-                        self.track.fill(&deck, &counts, &jog.tracker, limits, woke);
-                    }
                 }
                 // a key the deck holds for its time: the wake alone, and what it made of it
                 if (phase.holdTold(deck.holds.waiting(), self.shared.commands.len())) {
@@ -379,18 +383,42 @@ fn jogLink(which: board.Deck) board.links.Id {
     };
 }
 
-/// The marks of the track a deck holds (spec/deck.md, "The track's marks"). They begin empty
+/// The track a deck holds, which is the track its lane holds, and its marks (spec/deck.md,
+/// "The deck's track" and "The track's marks"). The marks begin empty
 /// at a load; the file's, which the loader publishes once it has read the file's tags, are
 /// taken once and leave what the deck has set or cleared by then (core's `TrackMarks.fill`).
 /// They go with the track: nothing keeps a point set here past its unloading.
 const Track = struct {
     marks: engine.deck.TrackMarks = .{},
+    /// The generation of the lane's word last read.
+    lane_seen: ?u32 = null,
     /// The lane's marks as last read, and the generation they were read at.
     file: lane.Marks = .{},
     seen: ?u32 = null,
     /// The points last published, and the loop whose beats were last looked for.
     said: engine.report.Points = .{},
     beats: engine.report.Points.Beats = .{},
+
+    /// The load or unload that makes the deck's track the one its lane holds, when the lane
+    /// has said anew and its track is another than the deck's; null when they are one. The
+    /// deck itself says which it has, so no other word of it is kept: one look at the
+    /// generation a turn, one copy when it has moved. A read that meets the write is made
+    /// again at the next turn.
+    fn follow(self: *Track, published: *rt.Published(lane.Said), deck: *const engine.Deck) ?engine.Command {
+        if (self.lane_seen == published.generation()) return null;
+        var said: lane.Said = undefined;
+        self.lane_seen = published.read(&said) orelse return null;
+        const has: ?Loaded = switch (deck.track) {
+            .empty => null,
+            .loaded => |playing| playing.of,
+        };
+        // a track nothing more is read of is still the lane's: what is resident plays
+        const track = switch (said.held) {
+            .ready, .gone => |track| track,
+            .none => return if (has == null) null else .unload,
+        };
+        return if (has == track.loaded) null else .{ .load = .{ .of = track.loaded, .frames = track.frames } };
+    }
 
     /// The lane's marks read when they have been published anew: one look at the generation
     /// a turn, one copy when it has moved. A read that meets the write is made again at the
@@ -601,6 +629,45 @@ fn write(out: *Output, block: *const [words.block_frames]words.Frame, counts: *e
         .done, .underrun, .failed => {},
     }
     return said;
+}
+
+test "a deck's track is the one its lane holds: taken once when the lane is ready, kept through a load asked, refused or a drive that left, let go when the lane holds none, and taken from a lane first seen gone" {
+    const testing = std.testing;
+    const S = struct {
+        var said: rt.Published(lane.Said) = .{};
+    };
+    const idle: Tracker = .{};
+    var track: Track = .{};
+    var deck: engine.Deck = .{};
+    const first: lane.Track = .{ .request = 1, .loaded = .{ .lane = 0, .load = 7 }, .frames = 441_000, .name = .cut("first.wav") };
+    const next: lane.Track = .{ .request = 2, .loaded = .{ .lane = 0, .load = 8 }, .frames = 6_000, .name = .cut("next.wav") };
+    const loading: lane.Asked = .{ .loading = .{ .request = 2, .name = .cut("next.wav") } };
+    // before the lane has said anything, nothing
+    try testing.expectEqual(@as(?engine.Command, null), track.follow(&S.said, &deck));
+    const turns = [_]struct { lane.Said, ?engine.Command }{
+        .{ .{ .asked = loading }, null },
+        .{ .{ .held = .{ .ready = first } }, .{ .load = .{ .of = first.loaded, .frames = first.frames } } },
+        .{ .{ .held = .{ .ready = first } }, null },
+        .{ .{ .held = .{ .ready = first }, .asked = loading }, null },
+        .{ .{ .held = .{ .ready = first }, .asked = .{ .refused = .{ .request = 2, .why = .unknown_format } } }, null },
+        .{ .{ .held = .{ .gone = first } }, null },
+        .{ .{ .asked = loading }, .unload },
+        .{ .{}, null },
+        .{ .{ .held = .{ .ready = first } }, .{ .load = .{ .of = first.loaded, .frames = first.frames } } },
+        // the lane let go and ready with the next between two looks: the one load
+        .{ .{ .held = .{ .ready = next } }, .{ .load = .{ .of = next.loaded, .frames = next.frames } } },
+        .{ .{}, .unload },
+        .{ .{ .held = .{ .gone = first } }, .{ .load = .{ .of = first.loaded, .frames = first.frames } } },
+    };
+    for (turns, 0..) |turn, i| {
+        errdefer std.debug.print("turn {d}\n", .{i});
+        S.said.publish(&turn[0]);
+        const command = track.follow(&S.said, &deck);
+        try testing.expectEqual(turn[1], command);
+        if (command) |c| deck = engine.deck.next(deck, &track.marks, &idle, limits, .{ .command = c }, 0).deck;
+        // the same word looked at again is nothing
+        try testing.expectEqual(@as(?engine.Command, null), track.follow(&S.said, &deck));
+    }
 }
 
 test "a deck's track's marks: a point the deck set before its file's marks came stays, the file's others are taken, once, and counted as nothing; marks of another load are not taken, and a load empties them" {
