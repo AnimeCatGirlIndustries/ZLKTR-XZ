@@ -155,7 +155,7 @@ The form and the statuses are published: the controller runs
 | Pure | `src/recovery/block.zig` | the two forms of the arguments and what is neither; a writable NAND's block accepted at an erase block's start, with its pages and raw length; the unit's geometry giving 135,168 bytes; each refusal of a place, a device and a length, the geometry judged before the length; a page as its data and spare bytes at its place, and a page that is all `0xff` not programmed |
 | Pure | `src/recovery/restart.zig` | the two words and what is neither; RAM-only mounts told from a volume of the flash, a stick and a line that is no mount; each condition of a restart |
 | Pure | `src/os/cmdline.zig` | a word counted only whole, on the command line and in `reboot_modes` alike |
-| Pure | `src/os/mtd.zig` | the three structures' sizes and offsets, and the four request numbers, as the kernel has them |
+| As it compiles | `src/os/mtd.zig` | the three structures' sizes and offsets, and the four request numbers, as the kernel has them |
 | System | `tests/system/os/mtd_test.zig` | a descriptor that is no MTD device answers none of the four calls |
 | The build's own (run by `zig build test`) | `tools/root_image.zig`, `tools/newc.zig`, `tools/emu_test.zig` | what an image was made of read from the manifest step's arguments, and what is not whole refused; two archivers' archives of one tree made one archive, inode numbers given in order with a hard link's kept, and what is not a whole newc archive refused; a gzip stream with no time or name, the same at every making, reading back whole; a start's variant, and a restart on its way, read from the runner's arguments |
 | The emulator, `recovery` (binary) | `zbuild/tests.zig` | the pure tests above, built for the deck |

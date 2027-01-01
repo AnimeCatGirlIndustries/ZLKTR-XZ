@@ -58,6 +58,21 @@ const get_bad_block = ioctl.number(.write, 'M', 11, @sizeOf(i64));
 const erase_64 = ioctl.number(.write, 'M', 20, @sizeOf(Erase));
 const write_request = ioctl.number(.read_write, 'M', 24, @sizeOf(Write));
 
+comptime {
+    // as the header's macros give them for these sizes: _IOR('M', 1, 32 bytes),
+    // _IOW('M', 11, 8 bytes), _IOW('M', 20, 16 bytes), _IOWR('M', 24, 48 bytes)
+    std.debug.assert(get_info == 0x80204d01);
+    std.debug.assert(get_bad_block == 0x40084d0b);
+    std.debug.assert(erase_64 == 0x40104d14);
+    std.debug.assert(write_request == 0xc0304d18);
+    // each field where the kernel has it, the 64-bit ones on an 8-byte boundary
+    std.debug.assert(@offsetOf(Info, "flags") == 4);
+    std.debug.assert(@offsetOf(Info, "spare_bytes") == 20);
+    std.debug.assert(@offsetOf(Info, "padding") == 24);
+    std.debug.assert(@offsetOf(Write, "spare") == 32);
+    std.debug.assert(@offsetOf(Write, "mode") == 40);
+}
+
 /// What the device open at `fd` says of itself. Null when it does not answer: it is no MTD
 /// device.
 pub fn info(fd: i32) ?Info {
@@ -91,26 +106,4 @@ pub fn programRaw(fd: i32, offset: u64, data: []const u8, spare: []const u8) lin
         .mode = raw_mode,
     };
     return sys.ioctl(fd, write_request, @intFromPtr(&request));
-}
-
-const testing = std.testing;
-
-test "the structures are laid out as the kernel's: 32, 16 and 48 bytes, each 64-bit field on an 8-byte boundary" {
-    try testing.expectEqual(@as(usize, 32), @sizeOf(Info));
-    try testing.expectEqual(@as(usize, 4), @offsetOf(Info, "flags"));
-    try testing.expectEqual(@as(usize, 20), @offsetOf(Info, "spare_bytes"));
-    try testing.expectEqual(@as(usize, 24), @offsetOf(Info, "padding"));
-    try testing.expectEqual(@as(usize, 16), @sizeOf(Erase));
-    try testing.expectEqual(@as(usize, 48), @sizeOf(Write));
-    try testing.expectEqual(@as(usize, 32), @offsetOf(Write, "spare"));
-    try testing.expectEqual(@as(usize, 40), @offsetOf(Write, "mode"));
-}
-
-test "the request numbers are the kernel's: MEMGETINFO, MEMGETBADBLOCK, MEMERASE64, MEMWRITE" {
-    // as the header's macros give them for these sizes: _IOR('M', 1, 32 bytes),
-    // _IOW('M', 11, 8 bytes), _IOW('M', 20, 16 bytes), _IOWR('M', 24, 48 bytes)
-    try testing.expectEqual(@as(u32, 0x80204d01), get_info);
-    try testing.expectEqual(@as(u32, 0x40084d0b), get_bad_block);
-    try testing.expectEqual(@as(u32, 0x40104d14), erase_64);
-    try testing.expectEqual(@as(u32, 0xc0304d18), write_request);
 }

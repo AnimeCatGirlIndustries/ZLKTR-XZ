@@ -54,18 +54,15 @@ pub const submit_bo_write: u32 = 0x0002;
 /// ETNA_SUBMIT_FENCE_FD_OUT: the submit returns a descriptor that signals when it has run.
 pub const submit_fence_fd_out: u32 = 0x0004;
 
-const testing = std.testing;
-
-test "the structures and the request numbers are the kernel's" {
-    // sizes with the 64-bit members 8-aligned, on 32-bit ARM as on a 64-bit host
-    try testing.expectEqual(@as(usize, 16), @sizeOf(Param));
-    try testing.expectEqual(@as(usize, 16), @sizeOf(GemNew));
-    try testing.expectEqual(@as(usize, 24), @sizeOf(SubmitReloc));
-    try testing.expectEqual(@as(usize, 16), @sizeOf(SubmitBo));
-    try testing.expectEqual(@as(usize, 72), @sizeOf(Submit));
-    // read and write, type 'd', the driver's base 0x40 and the request's number
-    try testing.expectEqual(@as(u32, 0xC0106440), ioctl.get_param);
-    try testing.expectEqual(@as(u32, 0xC0106442), ioctl.gem_new);
-    try testing.expectEqual(@as(u32, 0xC0106443), ioctl.gem_info);
-    try testing.expectEqual(@as(u32, 0xC0486446), ioctl.gem_submit);
+comptime {
+    // the kernel's request numbers: read and write, type 'd', the driver's base 0x40 and the
+    // request's number, with the argument's size, its 64-bit members 8-aligned on 32-bit ARM
+    // as on a 64-bit host
+    std.debug.assert(ioctl.get_param == 0xC0106440);
+    std.debug.assert(ioctl.gem_new == 0xC0106442);
+    std.debug.assert(ioctl.gem_info == 0xC0106443);
+    std.debug.assert(ioctl.gem_submit == 0xC0486446);
+    // the structures a submit points to
+    std.debug.assert(@sizeOf(SubmitReloc) == 24);
+    std.debug.assert(@sizeOf(SubmitBo) == 16);
 }

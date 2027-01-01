@@ -168,27 +168,21 @@ pub const FlipEvent = extern struct {
 };
 pub const event_flip_complete: u32 = 0x02;
 
-const testing = std.testing;
-
-test "the request numbers are the kernel's: read and write, type 'd', each its number and its structure's size" {
-    try testing.expectEqual(@as(u32, 0xC04064A0), ioctl.mode_getresources);
-    try testing.expectEqual(@as(u32, 0xC05064A7), ioctl.mode_getconnector);
-    try testing.expectEqual(@as(u32, 0xC01464A6), ioctl.mode_getencoder);
-    try testing.expectEqual(@as(u32, 0xC02064B2), ioctl.mode_create_dumb);
-    try testing.expectEqual(@as(u32, 0xC01C64AE), ioctl.mode_addfb);
-    try testing.expectEqual(@as(u32, 0xC04064AA), ioctl.mode_getproperty);
-    try testing.expectEqual(@as(u32, 0xC01064B5), ioctl.mode_getplaneresources);
-    try testing.expectEqual(@as(u32, 0xC02064B6), ioctl.mode_getplane);
-    try testing.expectEqual(@as(u32, 0xC02064B9), ioctl.mode_obj_getproperties);
-    try testing.expectEqual(@as(u32, 0xC03864BC), ioctl.mode_atomic);
-    try testing.expectEqual(@as(u32, 0xC01064BD), ioctl.mode_createpropblob);
-    try testing.expectEqual(@as(u32, 0x4010640D), ioctl.set_client_cap);
-}
-
-test "the structures are the sizes the kernel reads" {
-    try testing.expectEqual(@as(usize, 64), @sizeOf(CardRes));
-    try testing.expectEqual(@as(usize, 68), @sizeOf(ModeInfo));
-    try testing.expectEqual(@as(usize, 80), @sizeOf(GetConnector));
-    try testing.expectEqual(@as(usize, 32), @sizeOf(FlipEvent));
-    try testing.expectEqual(@as(usize, 56), @sizeOf(Atomic));
+comptime {
+    // the request numbers are the kernel's: read and write, type 'd', each its number and its structure's size
+    std.debug.assert(ioctl.mode_getresources == 0xC04064A0);
+    std.debug.assert(ioctl.mode_getconnector == 0xC05064A7);
+    std.debug.assert(ioctl.mode_getencoder == 0xC01464A6);
+    std.debug.assert(ioctl.mode_create_dumb == 0xC02064B2);
+    std.debug.assert(ioctl.mode_addfb == 0xC01C64AE);
+    std.debug.assert(ioctl.mode_getproperty == 0xC04064AA);
+    std.debug.assert(ioctl.mode_getplaneresources == 0xC01064B5);
+    std.debug.assert(ioctl.mode_getplane == 0xC02064B6);
+    std.debug.assert(ioctl.mode_obj_getproperties == 0xC02064B9);
+    std.debug.assert(ioctl.mode_atomic == 0xC03864BC);
+    std.debug.assert(ioctl.mode_createpropblob == 0xC01064BD);
+    std.debug.assert(ioctl.set_client_cap == 0x4010640D);
+    // and two structures the numbers above do not size
+    std.debug.assert(@sizeOf(ModeInfo) == 68);
+    std.debug.assert(@sizeOf(FlipEvent) == 32);
 }

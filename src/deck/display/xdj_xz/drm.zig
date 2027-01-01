@@ -29,6 +29,13 @@ const request = struct {
     const prime_fd_to_handle = os.ioctl.number(.read_write, 'd', 0x2e, @sizeOf(PrimeHandle));
 };
 
+comptime {
+    // the kernel's numbers: the version's argument is sized for the machine's pointers
+    std.debug.assert(request.version == if (@sizeOf(usize) == 4) 0xC0246400 else 0xC0406400);
+    std.debug.assert(request.prime_handle_to_fd == 0xC00C642D);
+    std.debug.assert(request.prime_fd_to_handle == 0xC00C642E);
+}
+
 /// The longest driver's name looked for.
 const name_bytes = 32;
 
@@ -62,15 +69,6 @@ pub fn importBuffer(fd: i32, buffer: i32) ?u32 {
     var p: PrimeHandle = .{ .handle = 0, .flags = 0, .fd = buffer };
     if (os.sys.ioctl(fd, request.prime_fd_to_handle, @intFromPtr(&p)) != .SUCCESS) return null;
     return p.handle;
-}
-
-const testing = std.testing;
-
-test "the requests are the kernel's: the version's sized for the machine's pointers, the buffer's twelve bytes" {
-    const version: u32 = if (@sizeOf(usize) == 4) 0xC0246400 else 0xC0406400;
-    try testing.expectEqual(version, request.version);
-    try testing.expectEqual(@as(u32, 0xC00C642D), request.prime_handle_to_fd);
-    try testing.expectEqual(@as(u32, 0xC00C642E), request.prime_fd_to_handle);
 }
 
 /// An ioctl of a card that takes one argument by its address: refused unless it succeeds.
