@@ -12,7 +12,7 @@
 # is read here. The summary is asked for whole and plain, and zig for its usual statuses, whatever
 # the environment asks (CLICOLOR_FORCE, ZIG_BUILD_ERROR_STYLE). The build's two streams are read as
 # one, so they are passed on as one.
-# tools/land and the umbrella's `tools/test machine` run an area through this.
+# The umbrella's `tools/test machine` runs an area through this.
 set -eu
 kept=$(mktemp -d "${TMPDIR:-/tmp}/test-deck.XXXXXX")     # named: on macOS a bare mktemp -d does not look at TMPDIR
 trap 'rm -rf "$kept"' EXIT

@@ -1,5 +1,4 @@
-# The checks every change gets (AGENTS.md, "The checks"), on every pushed branch, and on main
-# once a day. Two jobs:
+# The checks every change gets (AGENTS.md, "The checks"), on every pushed branch. Two jobs:
 #
 #   check     the format, everything compiled for the host and for the deck, and the pure
 #             and system tests in their container; the deck's programs kept as its artifact
@@ -20,8 +19,6 @@ name: ci
 
 on:
   push:
-  schedule:
-    - cron: "17 9 * * *"
   workflow_dispatch:
 
 permissions:
@@ -92,9 +89,8 @@ jobs:
           done < "$RUNNER_TEMP/images"
       - name: Format
         run: zig build fmt
-      # tools/land against generated repositories and stand-ins: nothing is built or published
-      - name: The landing's cases, and the health reading's
-        run: python3 tools/test-land-lock && python3 tools/test-land-as-is && python3 tools/test-land-checks && python3 tools/test-health
+      - name: The health reading's cases
+        run: python3 tools/test-health
       - name: Build
         run: zig build
       - name: The jog's native tests
