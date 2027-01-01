@@ -366,9 +366,9 @@ waits `control.stop_within_ms` (500) for the decks before the outputs go down wi
 
 What a deck does with each event is zlktr-core's `docs/spec/deck.md`,
 felt, for physical verification; this is the controls' half: the bytes
-(`links/control_map.zig`), and what is sent (`control/step.zig`). The bits are
-candidates, each pressed twice on each deck at the charting sitting of 2026-11-23 in the stock
-host's order ([links.md](links.md), "The power controller"), the right deck's each the left's
+(`links/control_map.zig`), and what is sent (`control/step.zig`). The bits are stated from
+the firmware analysis and were each pressed twice on each deck at the sitting of 2026-11-23
+([links.md](links.md), "The power controller"), the right deck's each the left's
 byte plus 12; the pads' and the mode
 keys' lights are [links.md](links.md)'s.
 
@@ -441,10 +441,10 @@ deck and gives it the thread's tick.
 | Which load | the `arena.Loaded` the deck's own report names, and by which the disk thread knows its lane's. A load asked for, or ready in its lane and not yet taken by the deck, is heard for nothing |
 | Being played | the deck's thread `running`, its transport playing and its step not 0 (`Controls.seeDecks`). A paused track turned by a hand is no play, nor is a playing one held still; one scratched while it plays is |
 | On air | `Control.on_air`, a deck each: the mixer's own judgment that the channel is heard, by its trim, the master level, its fader, the isolator and the crossfader (xz-linux `xz/docs/mculink/spec/mixer.md`, "A channel's on-air flag"). Before the mixer's first reply, and while its link's driver says that it does not answer or its node is gone, a deck being played is heard. A mixer whose ready line stays away is not told of, as its driver cannot tell it from one at rest: its last word stands |
-| The right deck | counts whatever its channel's byte says (`on_air_sure`), as byte 25 has not been seen moving alone at the unit ([links.md](links.md), its sitting steps). Until it has, a track cued on the right deck's headphones for 30 s is a play |
+| The right deck | counts whatever its channel's byte says (`on_air_sure`), as byte 25 has not been seen moving alone at the unit ([links.md](links.md), "What a look at the unit confirms"). Until it has, a track cued on the right deck's headphones for 30 s is a play |
 | Counted | `played { deck, loaded }` is asked at each tick until the disk thread's ring takes it, then never again for that load. A full ring so delays a play and makes no second |
 | Another load before that | nothing is asked; it begins at nothing. Another load the lane has taken but the deck not yet, at the very tick the old one counts, loses that play |
-| Which channel is which deck | channel 1 the left and channel 2 the right, which holds while each channel's input selector is on its deck. The program neither reads nor sets the selector: a deck routed to the other channel is heard by the wrong flag |
+| Which channel is which deck | channel 1 the left and channel 2 the right. The mixer's reply has input selectors for CH3, CH4 and AUX alone (byte 8) and none for channels 1 and 2, so nothing the program reads says that a deck is heard on another channel |
 
 ## Standby and wake
 
@@ -457,7 +457,7 @@ kernel's power-off with the power switch on is what leaves the controller in sta
 
 | | What | Where |
 |---|---|---|
-| The keys | SHIFT of either deck held, and the standby key pressed. The standby key is the one labelled REC: the power controller's reply byte 24 bit 0 (debounced 20 ms by its firmware); a press is its 0 to 1 edge, never a level. SHIFT is each deck's reply bit (11 and 23, bit 0), a level. The standby key alone does nothing | `links/control_map.zig` `.standby`, `.shift`; `threads/Controls.zig` `takenByMachine` |
+| The keys | SHIFT of either deck held, and the standby key pressed. The standby key is the one labelled REC: the power controller's reply byte 24 bit 0 (told down a quarter of a millisecond after the press and up 20 ms after the release, by its firmware); a press is its 0 to 1 edge, never a level. SHIFT is each deck's reply bit (11 and 23, bit 0), a level. The standby key alone does nothing | `links/control_map.zig` `.standby`, `.shift`; `threads/Controls.zig` `takenByMachine` |
 | Refused | while a deck plays: `standby refused: a deck is playing` | `machine/root.zig` `toStandby` |
 | Without the supervisor as parent | a program delivered by `xs deck` runs beside the supervisor, not under it, and has nobody to ask: `standby: no supervisor to ask for the power-off; nothing is done`. A delivered program cannot enter standby; the unit does when the program is the system volume's, started by the supervisor | `Controls.zig` `askPowerOff` |
 | What the person sees | nothing, in both cases above: no light and no screen line says the keys were read and standby was not entered. The lines go to the log only. A sign on the screen is not built ([board](../../../board.md), Machine) | |

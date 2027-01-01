@@ -89,7 +89,8 @@ pub const levels_at = 7;
 pub const counter_at = 8;
 
 /// copied: as recorded, its counter and check zeroed for the driver. What else it holds:
-///   2 bits 6, 7 a key's state; 5 bits 0, 1 a utility setting whose meaning is not known
+///   2 bit 6 SHIFT held on deck 1, bit 7 on deck 2; 5 bits 0, 1 a utility setting of the
+///               stock host's whose name is not read
 ///   10, 11      the link's and the beats' flags (11 = 0x30: players 1 and 2 valid)
 ///   12 to 59    four players: play state, BPM times 100, slider tempo (2^20 its own speed),
 ///               each a big-endian word; an empty player's BPM 0x7fffffff

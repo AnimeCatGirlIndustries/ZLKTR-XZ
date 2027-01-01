@@ -1,11 +1,13 @@
 //! A deck's light block in the erp controller's frame, 52 bytes (the frame's bytes 0 to 51
 //! for deck 1 and 52 to 103 for deck 2): which byte is which light, and the block with every
 //! light dark. Based on the firmware analysis, the controller's own code and the stock
-//! host's builder of this frame agreeing (docs/components/deck/spec/links.md, "The erp
-//! controller's lights"):
+//! host's builder of this frame (docs/components/deck/spec/links.md, "The erp controller's
+//! lights"):
 //!
 //!   0 to 47   twelve colour lights of four bytes: red, green, blue, and a flag that dims
-//!             the light. The four pad mode keys, then pads 1 to 8
+//!             the light. The four pad mode keys, then pads 1 to 8. Which of a light's three
+//!             lines is which colour is traced on the drawings for one group of lights and
+//!             inferred for the rest
 //!   48, 50    not read
 //!   49        eight key lights, a bit each, in the order of the keys in reply byte 9
 //!   51        bit 0 a USB STOP light: USB1's in deck 1's block, USB2's in deck 2's
@@ -39,9 +41,10 @@ pub const Light = enum(u8) {
         return @as(u8, @backingInt(light)) * bytes;
     }
 
-    /// Pad `n`, from 0.
-    pub fn pad(n: u3) Light {
-        return @fromBackingInt(@intCast(@as(u8, @backingInt(Light.pad_1)) + n));
+    /// Pad `n`, 1 to 8.
+    pub fn pad(n: u4) Light {
+        std.debug.assert(n >= 1 and n <= 8);
+        return @fromBackingInt(@as(u8, @backingInt(Light.pad_1)) + n - 1);
     }
 
     /// The bytes of one light.
@@ -111,7 +114,7 @@ test "the twelve colour lights at the controller's bytes: the pad mode keys, the
     };
     try testing.expectEqual(want.len, Light.count);
     for (want) |row| try testing.expectEqual(row[1], row[0].at());
-    for (0..8) |n| try testing.expectEqual(@as(u8, @intCast(16 + 4 * n)), Light.pad(@intCast(n)).at());
+    for ([_]u8{ 16, 20, 24, 28, 32, 36, 40, 44 }, 1..) |at, n| try testing.expectEqual(at, Light.pad(@intCast(n)).at());
 }
 
 test "a colour light's four bytes are red, green, blue and the dim flag, and no other byte moves" {
@@ -144,7 +147,9 @@ test "the key lights' bits in byte 49, and the USB STOP light in byte 51" {
     var block = dark;
     setUsbStop(&block, true);
     try testing.expectEqual(1, block[51]);
+    block[51] = 0xff;
+    setUsbStop(&block, false);
+    try testing.expectEqual(0, block[51]);
     block[49] = 0;
-    block[51] = 0;
     try testing.expectEqual(dark, block);
 }

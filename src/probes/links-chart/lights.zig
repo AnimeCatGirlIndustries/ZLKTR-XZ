@@ -63,10 +63,10 @@ pub const mixer_rest: u2 = (deck.lights.Levels{}).mixer_buttons;
 const Step = struct {
     expect: []const u8,
     set: union(enum) {
-        /// A deck's twelve colour lights, each a colour of `shown`.
-        colours: u1,
-        /// Both decks' key lights' byte.
-        keys: u8,
+        /// A deck's twelve colour lights, all in one way.
+        colours: struct { deck: u1, show: Show },
+        /// Both decks' key lights, these lit.
+        keys: []const layout.Key,
         usb_stop: u1,
         rec,
         jog: struct { deck: u1, keys: Keys, buttons: ?u4 = null, ring: ?u4 = null },
@@ -74,51 +74,63 @@ const Step = struct {
     },
 };
 
+/// How a deck's twelve colour lights are shown: one colour at its full on every light,
+/// which is the colours' order in each light's bytes; then white, half of them dim.
+const Show = enum { red, green, blue, white_half_dim };
+
+/// The lights the white step dims: two of the pad mode keys and the lower row of pads.
+const dimmed = [_]layout.Light{ .slip_loop, .beat_jump, .pad(5), .pad(6), .pad(7), .pad(8) };
+
+/// A light's colour at a step. A pad mode key's blue is full at red's value, a pad's at its
+/// own.
+fn colourOf(light: layout.Light, show: Show) Colour {
+    const full = Colour.full;
+    const blue = if (@backingInt(light) < @backingInt(layout.Light.pad(1))) full.red else full.blue;
+    return switch (show) {
+        .red => .{ .red = full.red },
+        .green => .{ .green = full.green },
+        .blue => .{ .blue = blue },
+        .white_half_dim => .{ .red = full.red, .green = full.green, .blue = blue, .dim = std.mem.indexOfScalar(layout.Light, &dimmed, light) != null },
+    };
+}
+
 const all_keys: Keys = .{ .play = true, .cue = true, .loop_in = true, .loop_out = true };
 
-/// The colours a deck's lights are shown in: each colour alone at its full, then the three.
-/// The pad mode keys, whose blue is full at red's value; pads 1 to 4; pads 5 to 8 dim.
-const shown = made: {
-    const full = Colour.full;
-    const key_blue = full.red;
-    var out: [layout.Light.count]Colour = undefined;
-    out[0..4].* = .{ .{ .red = full.red }, .{ .green = full.green }, .{ .blue = key_blue }, .{ .red = full.red, .green = full.green, .blue = key_blue } };
-    out[4..8].* = .{ .{ .red = full.red }, .{ .green = full.green }, .{ .blue = full.blue }, full };
-    for (out[4..8], out[8..12]) |bright, *dimmed| {
-        dimmed.* = bright;
-        dimmed.dim = true;
-    }
-    break :made out;
-};
+/// A deck's four colour steps.
+fn coloursOf(comptime deck_at: u1, comptime name: []const u8) [4]Step {
+    return .{
+        .{ .expect = name ++ " deck: the four pad mode keys and the eight pads red", .set = .{ .colours = .{ .deck = deck_at, .show = .red } } },
+        .{ .expect = name ++ " deck: the four pad mode keys and the eight pads green", .set = .{ .colours = .{ .deck = deck_at, .show = .green } } },
+        .{ .expect = name ++ " deck: the four pad mode keys and the eight pads blue", .set = .{ .colours = .{ .deck = deck_at, .show = .blue } } },
+        .{ .expect = name ++ " deck: HOT CUE, BEAT LOOP and pads 1 to 4 white; SLIP LOOP and BEAT JUMP a dim white; pads 5 to 8 blue, their red and green dimmed and their blue not", .set = .{ .colours = .{ .deck = deck_at, .show = .white_half_dim } } },
+    };
+}
 
-const colours_expect = "the mode keys red, green, blue, white from the left; pads 1 to 4 red, green, blue, white; pads 5 to 8 the same, dimmer";
+/// A jog's six steps.
+fn jogOf(comptime deck_at: u1, comptime name: []const u8) [6]Step {
+    return .{
+        .{ .expect = name ++ " jog: PLAY lit, alone", .set = .{ .jog = .{ .deck = deck_at, .keys = .{ .play = true } } } },
+        .{ .expect = name ++ " jog: CUE lit, alone", .set = .{ .jog = .{ .deck = deck_at, .keys = .{ .cue = true } } } },
+        .{ .expect = name ++ " jog: LOOP IN lit, alone", .set = .{ .jog = .{ .deck = deck_at, .keys = .{ .loop_in = true } } } },
+        .{ .expect = name ++ " jog: LOOP OUT lit, alone", .set = .{ .jog = .{ .deck = deck_at, .keys = .{ .loop_out = true } } } },
+        .{ .expect = name ++ " jog: its four lights at half, its ring dim", .set = .{ .jog = .{ .deck = deck_at, .keys = all_keys, .buttons = 0, .ring = 1 } } },
+        .{ .expect = name ++ " jog: its four lights full, its ring bright", .set = .{ .jog = .{ .deck = deck_at, .keys = all_keys, .buttons = 2, .ring = 2 } } },
+    };
+}
 
 /// The confirmation, in the order it is walked.
-pub const confirm = [_]Step{
-    .{ .expect = "left deck: " ++ colours_expect, .set = .{ .colours = 0 } },
-    .{ .expect = "right deck: " ++ colours_expect, .set = .{ .colours = 1 } },
-    .{ .expect = "both decks: RELOOP, REV, MASTER and MASTER TEMPO lit; SLIP, VINYL, SYNC and TEMPO RESET dark or a glimmer", .set = .{ .keys = 0x55 } },
-    .{ .expect = "both decks: SLIP, VINYL, SYNC and TEMPO RESET lit; RELOOP, REV, MASTER and MASTER TEMPO dark or a glimmer", .set = .{ .keys = 0xaa } },
+pub const confirm = coloursOf(0, "left") ++ coloursOf(1, "right") ++ [_]Step{
+    .{ .expect = "both decks: RELOOP, REV, MASTER and MASTER TEMPO lit; SLIP, VINYL, SYNC and TEMPO RESET dark or a glimmer", .set = .{ .keys = &.{ .reloop, .reverse, .master, .master_tempo } } },
+    .{ .expect = "both decks: SLIP, VINYL, SYNC and TEMPO RESET lit; RELOOP, REV, MASTER and MASTER TEMPO dark or a glimmer", .set = .{ .keys = &.{ .slip, .vinyl, .sync, .tempo_reset } } },
     .{ .expect = "USB1 STOP lit, alone", .set = .{ .usb_stop = 0 } },
     .{ .expect = "USB2 STOP lit, alone", .set = .{ .usb_stop = 1 } },
     .{ .expect = "REC lit, alone", .set = .rec },
-    .{ .expect = "left jog: PLAY lit, alone", .set = .{ .jog = .{ .deck = 0, .keys = .{ .play = true } } } },
-    .{ .expect = "left jog: CUE lit, alone", .set = .{ .jog = .{ .deck = 0, .keys = .{ .cue = true } } } },
-    .{ .expect = "left jog: LOOP IN lit, alone", .set = .{ .jog = .{ .deck = 0, .keys = .{ .loop_in = true } } } },
-    .{ .expect = "left jog: LOOP OUT lit, alone", .set = .{ .jog = .{ .deck = 0, .keys = .{ .loop_out = true } } } },
-    .{ .expect = "left jog: its four lights at half, its ring dim", .set = .{ .jog = .{ .deck = 0, .keys = all_keys, .buttons = 0, .ring = 1 } } },
-    .{ .expect = "left jog: its four lights full, its ring bright", .set = .{ .jog = .{ .deck = 0, .keys = all_keys, .buttons = 2, .ring = 2 } } },
-    .{ .expect = "right jog: PLAY lit, alone", .set = .{ .jog = .{ .deck = 1, .keys = .{ .play = true } } } },
-    .{ .expect = "right jog: CUE lit, alone", .set = .{ .jog = .{ .deck = 1, .keys = .{ .cue = true } } } },
-    .{ .expect = "right jog: LOOP IN lit, alone", .set = .{ .jog = .{ .deck = 1, .keys = .{ .loop_in = true } } } },
-    .{ .expect = "right jog: LOOP OUT lit, alone", .set = .{ .jog = .{ .deck = 1, .keys = .{ .loop_out = true } } } },
-    .{ .expect = "right jog: its four lights at half, its ring dim", .set = .{ .jog = .{ .deck = 1, .keys = all_keys, .buttons = 0, .ring = 1 } } },
-    .{ .expect = "right jog: its four lights full, its ring bright", .set = .{ .jog = .{ .deck = 1, .keys = all_keys, .buttons = 2, .ring = 2 } } },
+} ++ jogOf(0, "left") ++ jogOf(1, "right") ++ [_]Step{
     .{ .expect = "the mixer's lights and meters at about half (a channel's CUE pressed shows one); MIC ON as it was", .set = .{ .mixer = 0 } },
 };
 
 /// The longest line a step says.
-pub const say_max = 192;
+pub const say_max = 224;
 
 /// The confirmation, as far as it has come.
 pub const Walk = struct {
@@ -151,9 +163,9 @@ pub const Held = struct {
         const walk = held.walk.?;
         held.* = .{ .walk = walk };
         switch (confirm[walk.step].set) {
-            .colours => |of| for (shown, 0..) |colour, light| layout.set(&held.erp.lights[of], @fromBackingInt(@intCast(light)), colour),
-            .keys => |bits| for (&held.erp.lights) |*block| {
-                block[layout.keys_at] = bits;
+            .colours => |of| for (std.enums.values(layout.Light)) |light| layout.set(&held.erp.lights[of.deck], light, colourOf(light, of.show)),
+            .keys => |lit| for (&held.erp.lights) |*block| {
+                for (lit) |key| layout.setKey(block, key, true);
             },
             .usb_stop => |of| layout.setUsbStop(&held.erp.lights[of], true),
             .rec => held.erp.standby_light = 1,
@@ -261,7 +273,7 @@ test "a line that begins with a colon sets the state; another is a mark; a comma
     try testing.expectEqual(Result.set, held.apply(":standby 1"));
     try testing.expectEqual(1, held.erp.standby_light);
     const before = held;
-    for ([_][]const u8{ ":light 3 0 1", ":light 0 0 1", ":light 1 52 1", ":light 1 0 256", ":light 1 0", ":light 1 0 1 lit", ":standby 2", ":confirm 1", ":back", ":step 1", ":dark", ":groups 1", ":" }) |bad| {
+    for ([_][]const u8{ ":light 3 0 1", ":light 0 0 1", ":light 1 52 1", ":light 1 0 256", ":light 1 0", ":light 1 0 1 lit", ":standby 2", ":confirm 1", ":back", ":step 1", ":dark", ":walk", ":" }) |bad| {
         try testing.expectEqual(Result.bad, held.apply(bad));
         try testing.expectEqual(before, held);
     }
@@ -288,33 +300,54 @@ fn jogLights(jog: Jog, side: board.Deck) [3]u8 {
 test "the confirmation sets, step by step, the bytes the analysis states, each alone, and ends at rest" {
     var held: Held = .{};
     try testing.expectEqual(Result.set, held.apply(":confirm"));
-    // a deck's colours: red, green, blue and the dim flag of each light. A mode key's blue
-    // is full at 30, a pad's at 90; pads 5 to 8 have the flag
-    const colours = [48]u8{
-        30, 0, 0, 0, 0, 30, 0, 0, 0, 0, 30, 0, 30, 30, 30, 0,
-        30, 0, 0, 0, 0, 30, 0, 0, 0, 0, 90, 0, 30, 30, 90, 0,
-        30, 0, 0, 1, 0, 30, 0, 1, 0, 0, 90, 1, 30, 30, 90, 1,
+    // a deck's four colour steps: each light's red, green, blue and dim flag. A mode key's
+    // blue is full at 30, a pad's at 90; at the white step SLIP LOOP, BEAT JUMP and pads 5
+    // to 8 have the flag
+    const colours = [4][48]u8{
+        .{
+            30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0,
+            30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0,
+            30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0,
+        },
+        .{
+            0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0,
+            0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0,
+            0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0,
+        },
+        .{
+            0, 0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0, 0, 0, 30, 0,
+            0, 0, 90, 0, 0, 0, 90, 0, 0, 0, 90, 0, 0, 0, 90, 0,
+            0, 0, 90, 0, 0, 0, 90, 0, 0, 0, 90, 0, 0, 0, 90, 0,
+        },
+        .{
+            30, 30, 30, 0, 30, 30, 30, 0, 30, 30, 30, 1, 30, 30, 30, 1,
+            30, 30, 90, 0, 30, 30, 90, 0, 30, 30, 90, 0, 30, 30, 90, 0,
+            30, 30, 90, 1, 30, 30, 90, 1, 30, 30, 90, 1, 30, 30, 90, 1,
+        },
     };
     const rest_jog = jogLights(.{}, .left);
     try testing.expectEqual(0, rest_jog[2]);
     const Want = struct { erp: State = rest, jogs: [2][3]u8, mixer: u2 = mixer_rest };
     const still: Want = .{ .jogs = @splat(rest_jog) };
     var want: [confirm.len]Want = @splat(still);
-    want[0].erp.lights[0][0..48].* = colours;
-    want[1].erp.lights[1][0..48].* = colours;
-    for (&want[2].erp.lights, &want[3].erp.lights) |*odd, *even| {
+    for (colours, 0..) |shown, n| {
+        want[n].erp.lights[0][0..48].* = shown;
+        want[4 + n].erp.lights[1][0..48].* = shown;
+    }
+    for (&want[8].erp.lights, &want[9].erp.lights) |*odd, *even| {
         odd[49] = 0x55;
         even[49] = 0xaa;
     }
-    want[4].erp.lights[0][51] = 1;
-    want[5].erp.lights[1][51] = 1;
-    want[6].erp.standby_light = 1;
+    want[10].erp.lights[0][51] = 1;
+    want[11].erp.lights[1][51] = 1;
+    want[12].erp.standby_light = 1;
     for (0..2) |side| {
-        for ([_]u8{ 0x01, 0x02, 0x04, 0x08 }, 0..) |bit, n| want[7 + 6 * side + n].jogs[side][2] = bit;
-        want[11 + 6 * side].jogs[side] = .{ 0, 1, 0x0f };
-        want[12 + 6 * side].jogs[side] = .{ 2, 2, 0x0f };
+        for ([_]u8{ 0x01, 0x02, 0x04, 0x08 }, 0..) |bit, n| want[13 + 6 * side + n].jogs[side][2] = bit;
+        want[17 + 6 * side].jogs[side] = .{ 0, 1, 0x0f };
+        want[18 + 6 * side].jogs[side] = .{ 2, 2, 0x0f };
     }
-    want[19].mixer = 0;
+    want[25].mixer = 0;
+    try testing.expectEqual(26, confirm.len);
     for (want, 0..) |step, n| {
         try testing.expectEqual(n, held.walk.?.step);
         try testing.expectEqual(step.erp, held.erp);
@@ -330,39 +363,49 @@ test "the confirmation sets, step by step, the bytes the analysis states, each a
     try testing.expectEqual(Result.mark, held.apply("as stated"));
 }
 
-test "the mixer's step is its frame's two bits, and nothing else of the frame" {
+test "the mixer's step is byte 7's bits 4 and 5 of its frame, and nothing else of the frame" {
     var held: Held = .{};
     _ = held.apply(":confirm");
-    _ = held.apply(":step 20");
+    _ = held.apply(":step 26");
     var want = mixer_frame.of(.{}, mixer_rest);
-    want[mixer_frame.levels_at] &= ~@as(u8, 0x30);
+    try testing.expect(want[7] & 0x30 != 0);
+    want[7] &= ~@as(u8, 0x30);
     try testing.expectEqual(want, mixerFrame(held.mixer));
-    try testing.expect(mixer_frame.of(.{}, mixer_rest)[mixer_frame.levels_at] & 0x30 != 0);
 }
 
 test "the confirmation goes back a step or to one, says what to expect, and is ended by a stop or by a light set by hand" {
     var held: Held = .{};
     var buf: [say_max]u8 = undefined;
     _ = held.apply(":confirm");
-    _ = held.apply("seen");
-    _ = held.apply("seen");
-    _ = held.apply("seen");
-    _ = held.apply("seen");
-    try testing.expectEqualStrings("links-chart: step 5 of 20: expect USB1 STOP lit, alone\n", held.walk.?.say(&buf));
+    try testing.expectEqualStrings("links-chart: step 1 of 26: expect left deck: the four pad mode keys and the eight pads red\n", held.walk.?.say(&buf));
+    for (0..10) |_| _ = held.apply("seen");
+    try testing.expectEqualStrings("links-chart: step 11 of 26: expect USB1 STOP lit, alone\n", held.walk.?.say(&buf));
     _ = held.apply(":back");
-    try testing.expectEqual(3, held.walk.?.step);
+    try testing.expectEqual(9, held.walk.?.step);
     try testing.expectEqual(0xaa, held.erp.lights[0][49]);
-    _ = held.apply(":step 7");
-    try testing.expectEqualStrings("links-chart: step 7 of 20: expect REC lit, alone\n", held.walk.?.say(&buf));
-    try testing.expectEqual(Result.bad, held.apply(":step 21"));
-    try testing.expectEqual(6, held.walk.?.step);
+    _ = held.apply(":step 13");
+    try testing.expectEqualStrings("links-chart: step 13 of 26: expect REC lit, alone\n", held.walk.?.say(&buf));
+    try testing.expectEqual(Result.bad, held.apply(":step 27"));
+    try testing.expectEqual(12, held.walk.?.step);
     _ = held.apply(":stop");
     try testing.expectEqual(Held{}, held);
-    // a light set by hand ends it and leaves no level of it behind
-    _ = held.apply(":confirm");
-    _ = held.apply(":step 12");
-    try testing.expectEqual(0, held.jogs[0].levels.buttons);
-    try testing.expectEqual(Result.set, held.apply(":light 2 3 1"));
-    try testing.expectEqual(null, held.walk);
-    try testing.expectEqual(@as([2]Jog, @splat(.{})), held.jogs);
+    // a light set by hand ends it and leaves no level of it behind; `light` and `add` leave
+    // the REC light as it is, and `standby` sets it with every other dark
+    for ([_]struct { line: []const u8, rec: u8, byte: u8 }{
+        .{ .line = ":light 2 0 7", .rec = 1, .byte = 7 },
+        .{ .line = ":add 2 0 7", .rec = 1, .byte = 7 },
+        .{ .line = ":standby 0", .rec = 0, .byte = 0 },
+    }) |by_hand| {
+        _ = held.apply(":confirm");
+        _ = held.apply(":step 18");
+        try testing.expectEqual(0, held.jogs[0].levels.buttons);
+        _ = held.apply(":step 13");
+        try testing.expectEqual(Result.set, held.apply(by_hand.line));
+        try testing.expectEqual(null, held.walk);
+        try testing.expectEqual(@as([2]Jog, @splat(.{})), held.jogs);
+        try testing.expectEqual(mixer_rest, held.mixer);
+        try testing.expectEqual(by_hand.rec, held.erp.standby_light);
+        try testing.expectEqual(by_hand.byte, held.erp.lights[1][0]);
+        _ = held.apply(":stop");
+    }
 }

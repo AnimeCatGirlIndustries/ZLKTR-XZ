@@ -4,7 +4,7 @@
 //! with its time, so that a log says of itself which lines are which control.
 //! A line that begins with a colon (lights.zig) also sets the erp controller's lights or
 //! the jogs' and the mixer's, as the firmware analysis states them, so that one sitting
-//! confirms each light and the key under it. While it walks through them the replies are
+//! confirms each light and the key under it. While the confirmation is on the replies are
 //! taken and not said, so that the step's line stays in sight. The lights and levels are at
 //! rest again when it ends.
 //!

@@ -8,8 +8,8 @@
 //!   zig build probe-root           the image and its manifest: root/probe/ under the prefix
 //!   zig build probe-root-publish   the same, copied to the root store under its SHA-256
 //!
-//! `links-chart` is on root's path. Nothing boots the image on the emulator; the probe's walks
-//! run there on their own (tests/machine/far/chart_test.zig).
+//! `links-chart` is on root's path. Nothing boots the image on the emulator; the probe's
+//! confirmation runs there on its own (tests/machine/far/chart_test.zig).
 const std = @import("std");
 const root = @import("root.zig");
 

@@ -173,8 +173,9 @@ pub fn outputsState(self: *const Link) ?OutputsState {
 /// (`struct mculink_erp_state`, the argument of `MCULINK_IOC_ERP_SET`): the
 /// driver composes the frame from them, with its check.
 pub const ErpState = extern struct {
-    /// Each deck's lights, the frame's bytes 0 to 51 and 52 to 103: 48 levels, a byte not
-    /// read, eight on/off flags, a byte not read, one more flag in bit 0.
+    /// Each deck's lights, the frame's bytes 0 to 51 and 52 to 103: twelve colour lights of
+    /// four bytes, a byte not read, eight key lights' bits, a byte not read, a USB STOP
+    /// light in bit 0 (`lights/deck_block.zig`).
     lights: [board.decks][lights_len]u8,
     /// 1: the mute's release asked (byte 109 bit 0), as the outputs call's "up".
     mute_off: u8,

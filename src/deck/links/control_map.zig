@@ -4,10 +4,10 @@
 //! last good one and says what changed, and after a gap it says every control as it stands
 //! instead of trusting an edge.
 //!
-//! The rows are stated from the firmware analysis: each controller's own code, which says
-//! where a reply's bit comes from, and the stock host's reading of the reply, which says
-//! what it is, agree on every row. A row says when it has also been seen on the unit. Their
-//! record is in docs/components/deck/spec/links.md.
+//! The rows are stated from the firmware analysis: each controller's own code says where a
+//! reply's bit comes from, and for every key and control the stock host's reading of the
+//! reply names it and agrees. A row says when it has also been seen on the unit. Their
+//! record, with what is inferred, is in docs/components/deck/spec/links.md.
 //! Offsets are in the order the kernel's link driver hands a reply over in.
 //!
 //! Pure: no I/O, no allocation.

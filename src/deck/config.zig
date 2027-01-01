@@ -440,7 +440,7 @@ pub const lights = struct {
     /// The jog's PLAY, CUE and LOOP IN lights' blinks, each the time a light stays on and
     /// then off: the stock program's, read from a jog's byte 6 against its display's
     /// transport in two captures (docs/components/deck/spec/links.md, "The patterns";
-    /// candidate, each state seen once or twice, the lights themselves never looked at).
+    /// each state seen once or twice, the lights themselves never looked at).
     pub const blinks = struct {
         /// PLAY on a deck stopped at its cue: 0.5 s on, 0.5 s off.
         pub const play_at_cue_ms = 500;

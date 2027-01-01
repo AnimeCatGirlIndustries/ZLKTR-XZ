@@ -159,12 +159,13 @@ test "the charting probe: a slider moved at the power controller's far end and a
     }
 }
 
-/// The power controller's frame as the driver makes it of these lights: with its own level
-/// for them, the mute's release not asked, and its check.
+/// The power controller's frame as the driver makes it of these lights and the REC light:
+/// with its own level for them, the mute's release not asked, and its check.
 fn erpFrame(state: *const lights.State) [links.of(.erp).write]u8 {
     var frame: [links.of(.erp).write]u8 = @splat(0);
     frame[0..52].* = state.lights[0];
     frame[52..104].* = state.lights[1];
+    frame[104] = state.standby_light;
     frame[105] = 0x80;
     links.stamp(&frame);
     return frame;
@@ -184,7 +185,7 @@ fn transfers(id: links.Id) !u64 {
 }
 
 /// A reply of `id` with this in its byte 2: the power controller's with its switch on.
-fn walkReply(comptime id: links.Id, value: u8) [links.of(id).read]u8 {
+fn heldReply(comptime id: links.Id, value: u8) [links.of(id).read]u8 {
     if (id != .erp) return replyOf(id, &.{.{ 2, value }});
     return replyOf(id, &.{ .{ 2, value }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
 }
@@ -199,18 +200,19 @@ test "the charting probe's confirmation: each step is what the link is sent, the
     // each link has given a reply, and so been sent the frame it is written at the open
     var at = opened;
     inline for (.{ links.Id.erp, .jog_l, .mixer }) |id| {
-        far.reply(id, &walkReply(id, 0x70));
+        far.reply(id, &heldReply(id, 0x70));
         var name: [24]u8 = undefined;
         _ = try said.await(opened, try std.fmt.bufPrint(&name, " {s} reply ", .{links.of(id).label}));
     }
 
     // the same lines through the same confirmation here say what each link is to be sent:
-    // a deck's colours and the step after it, a jog's key light and the next, the mixer's
+    // a deck's colours and the step after it, the REC light, a jog's key light and the
+    // next, the mixer's
     var held: lights.Held = .{};
     const typed = [_]struct { line: []const u8, link: links.Id }{
-        .{ .line = ":confirm", .link = .erp },   .{ .line = "as stated", .link = .erp },
-        .{ .line = ":step 8", .link = .jog_l },  .{ .line = "as stated", .link = .jog_l },
-        .{ .line = ":step 20", .link = .mixer },
+        .{ .line = ":confirm", .link = .erp },    .{ .line = "as stated", .link = .erp },
+        .{ .line = ":step 13", .link = .erp },    .{ .line = ":step 14", .link = .jog_l },
+        .{ .line = "as stated", .link = .jog_l }, .{ .line = ":step 26", .link = .mixer },
     };
     for (typed) |one| {
         _ = os.sys.write(input[1], one.line);
@@ -223,7 +225,7 @@ test "the charting probe's confirmation: each step is what the link is sent, the
                 // the step is set by the time it is said: of two more transfers the second
                 // began after that, and carried it. A gated link's are made by its replies
                 const before = try transfers(id);
-                for (0..2) |_| far.reply(id, &walkReply(id, 0x70));
+                for (0..2) |_| far.reply(id, &heldReply(id, 0x70));
                 const limit = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
                 while (try transfers(id) < before + 2) {
                     if (os.sys.monotonicNs() > limit) return error.NoTransfer;

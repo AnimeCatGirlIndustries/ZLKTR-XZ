@@ -40,7 +40,7 @@ Every byte below has one of these.
 |---|---|
 | validated | stated from the firmware analysis, or a setting seen to move alone, and confirmed on the unit in repeated, isolated runs |
 | seen | stated from the firmware analysis and seen on the unit in one run |
-| read | stated from the firmware analysis: the controller's own code says where the bit or byte comes from or what it does with it, and the stock host's code says what it is. Not yet seen on the unit. The kernel's mculink spec states the controllers' side (xz-linux, `xz/docs/mculink/spec/`) |
+| read | stated from the firmware analysis: the controller's own code says where the bit or byte comes from or what it does with it, and where the stock host reads or sends it, its code names it. A part that is inferred is said so in its row. Not yet seen on the unit. The kernel's mculink spec states the controllers' side (xz-linux, `xz/docs/mculink/spec/`) |
 | copied | written as the stock program writes it; its meaning is not understood; a named constant or a recorded frame labelled so |
 | ours | a number this program counts |
 | the driver's | a number the link driver writes over what the program sends: the frame counter and the check |
@@ -112,7 +112,7 @@ no stream of bad records holds a turn.
 |---:|---|---|---|
 | 0–1 | `vinyl_speed` left | VINYL SPEED ADJUST: 10 bits, high byte first, 0 to 1,023, the last ten steps at each end held to the end, a change of 4 or less not told. The controller does not invert it: 0 at the end of its track that meets ground, which the drawing puts anticlockwise | seen: turned to each stop and back; which stop read 0 was not recorded |
 | 2–3 | `tempo` left | the TEMPO slider: sixteen samples summed, 0 to 16,368, high byte first, a change of 24 or less not told; larger towards the top | validated |
-| 4–5 | known, bound to nothing | the slider's centre trimmer, set at the factory, in the slider's scale: not a control | read |
+| 4–5 | known, bound to nothing | a trimmer beside the slider, in the slider's scale and near its middle: not a control. That it is there to null the slider's centre is inferred from the drawing's mark | read |
 | 6, `0x01` to `0x08` | `pad_mode` left | the pad mode keys, HOT CUE, BEAT LOOP, SLIP LOOP and BEAT JUMP, a bit each in that order, 1 while down. One resistor ladder: one key is told at a time, HOT CUE before the others, a new key after about 3 ms and none after about 13 ms | seen: pressed twice on each deck at the sitting of 2026-11-23, its bit rising exactly twice |
 | 7 | `pad` left | the eight pads, a bit each from pad 1, 1 while down: down above 838 of 1,023 of the pad's sensor and up below 155, after 1.5 ms and 21 ms. There is no measure of how hard | as 6 |
 | 8, `0x01`, `0x02` | `loop_in`, `loop_out` left | LOOP IN and LOOP OUT, 1 while down | as 6 |
@@ -131,7 +131,7 @@ no stream of bad records holds a turn.
 | 10, `0x10` | known, bound to nothing | USB1 STOP, 1 while down: a key of the right deck's board, told in the left deck's byte | read |
 | 11, `0x01` | `shift` left | SHIFT, 1 while down | as 6 |
 | 12–23 | the right deck's | each the left's byte plus 12; byte 22 `0x10` is USB2 STOP | as the left's |
-| 24, `0x01` | `standby` | the standby key, printed REC/WAKE: 1 from a quarter of a millisecond after it goes down until 20 ms after it comes up; a press is its 0 to 1 edge ([controls.md](controls.md), "Standby and wake") | read |
+| 24, `0x01` | `standby` | the standby key, printed REC/WAKE: 1 from a quarter of a millisecond after it goes down until 20 ms after it comes up; a press is its 0 to 1 edge ([controls.md](controls.md), "Standby and wake") | seen: pressed with SHIFT under this program; its times read |
 | 25, `0x01` | known, bound to nothing | TRACK MARK, a key of the right deck's board, 1 while down | read |
 | 27, `0x01` | the power switch | 1 on, 0 off; read by the driver, which keeps the machine on and turns it off (`board.links.power_switch_byte`) | validated |
 | 28–29 | | `01 00` | read |
@@ -170,7 +170,8 @@ on and off every quarter second for some 5 s, then on.
 
 Based on the firmware analysis: the controller's own code, which says what each byte of
 the frame drives, and the stock host's builder of the frame, which names each light, agree.
-`src/deck/lights/deck_block.zig` holds the layout and its tests hold these bytes.
+`src/deck/lights/deck_block.zig` holds the layout and its tests hold these bytes. Every row
+is read and none has been looked at on the unit.
 
 A deck's block is 52 bytes, deck 1's at the frame's 0 to 51 and deck 2's at 52 to 103.
 
@@ -187,21 +188,33 @@ a level it scales: red and green are full at 30, a pad's blue at 90, a pad mode 
 at 30, and a greater value is the same as full. Full white is 30, 30, 90. The flag, any
 value but 0, dims the light by taking its full current away; a light not lit is sent as
 colours 0 with the flag 1, which is the dark block. A colour changes at the controller's
-next cycle; a key light within a millisecond.
+next cycle; a key light within a millisecond. Which of a light's three lines is red, green
+or blue is traced on the drawings to the light's pins for one of the eight groups of lines
+(BEAT JUMP's with pads 4 and 8); for the others it is inferred from the same parts' values,
+and the host's colour table is in the same order. The flag leaves a lesser current through
+a resistor for each colour; for a pad's blue the drawing marks those parts not fitted, so
+the flag is inferred not to dim a pad's blue, and the stock host divides a dim pad's blue
+by 20 itself.
 
 The rest of the frame's lights: byte 104 bit 0 is the REC/WAKE light, 1 lit. Byte 105 bits
 7 and 6 are a level for the eight key lights of byte 49 and nothing else: 0 and 1 light
 them in 11 scans of 21, about half, and 2 and 3 in every scan; the pads, the USB STOP
 lights and REC do not change with it. The stock host sends its pad and button brightness
 setting, 1 to 4, less one; the driver sends 2. Byte 108 is the controller's own: 1 puts
-every light out and 2 lights every one, whatever else the frame says; the driver sends 0.
+every light out and 2 lights every one, whatever else the frame says; the driver sends 0
+and has no field for it. Bytes 49, 104 and 105 are applied when they differ from the value
+the controller last applied; the colours are copied from every frame.
 
 What the controller does by itself, which a look at the lights will show:
 
-- For its first 7 s it lights everything and takes no light from a frame.
+- For its first 7 s it lights everything, in colours of its own, and takes no light from
+  a frame. It then dims the pads and the mode keys and leaves VINYL alone lit until the
+  next frame it takes, which sets every light: a byte 49 of 0 is a change from what it
+  holds then, so VINYL goes out.
 - Running, REV, VINYL, SYNC and MASTER glimmer one scan in 21 whatever is sent.
-- The REC light's bit is applied when it changes: a first 1 after those 7 s is not applied
-  until a 0 has been sent.
+- After those 7 s, and after byte 108's 1 or 2, it holds the REC light's bit as 1 with the
+  light out: a first 1 is then not applied until a 0 has been sent. The driver sends 0
+  while no program sets the light, so under it a 1 is always a change.
 - With the power switch off and the machine not yet down, every light is out but the USB
   STOP lights, which the frame still sets.
 
@@ -248,8 +261,9 @@ scans and none after 39. The ladders: LOAD 1, MENU, INFO, TAG LIST, BROWSE; LOAD
 selector's push, SHORTCUT, TRACK FILTER, BACK, TAG TRACK; DECK QUANTIZE, TIME MODE/AUTO CUE,
 USB2, USB1, LINK, rekordbox. Bits the mixer's reply builder does not write show the bits of
 the cycle before, mirrored: byte 0 bits 0 to 2, 1 bits 5 to 7, 8 bits 6 and 7, 10 bits 4 to
-7, and 19 bit 7, which moves for a moment at a push of the selector. Bytes 2 to 7, 18, 22,
-23, 42, 43, 50 and 51 are never written. No key of the mixer section proper (a channel's
+7, and 19 bit 7, which moves for a moment at a push of the selector. Bytes 2, 3, 18, 22,
+23, 42, 43, 50 and 51 are never written; bytes 4 to 7 are copied from two words of the
+mixer's for which no writer was found. No key of the mixer section proper (a channel's
 CUE, the effects' keys, the microphones') reaches the program: the mixer's controller acts
 on them itself.
 
@@ -282,7 +296,7 @@ the machine's state at the start, and by the controls thread again whenever a se
 | 7, bits 6–7 | `levels_at` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
 | 8–9 | `counter_at` | zero | the driver's; the mixer reads bytes 10–91 only from a frame whose counter moved | the driver's |
 | 92–95 | | zero | the check, two zeros | the driver's |
-| 2 bits 6–7 | | 0 | SHIFT held on deck 2, on deck 1: with byte 1's bit for that channel under a computer's control, the mixer locks the channel CUE keys and holds their lights lit | read |
+| 2 bits 7, 6 | | 0 | SHIFT held on deck 2 (bit 7), on deck 1 (bit 6): with byte 1's bit for that channel under a computer's control, the mixer locks the channel CUE keys and holds their lights lit | read |
 | 4 bits 6–7, 5 bits 0–1, 7 bits 2–3 | | as recorded | the stock host's utility settings 141, 142, 143 and 140. The mixer stores the first two and reads them nowhere; 143 is a mode three of its tasks read; 140 is a word of the sound processor's. Their names in the utility menu are not read yet | copied |
 | 10–91 | | as recorded | byte 10 bits 0 to 3 the players' link flags; byte 11 which players' records (bits 4 to 7) and beat records (bits 0 to 3) this frame carries; 12–59 four players' records (play state, BPM × 100, the slider's tempo at 2^20 its own speed); 60–91 four beat records. The mixer takes a record only when its bit in byte 11 is set and the counter moved, and uses them for its beat effects' quantize and tempo alone: [The mixer's settings](#the-mixers-settings) | read; sent as recorded |
 
@@ -367,7 +381,7 @@ sixty entries; the ones it sends are the ones below.
 
 | Route | Lights | How |
 |---|---|---|
-| The SoC's GPIO lines | twelve key lights: QUANTIZE 158, USB2 159, USB1 160, MIDI 161, rekordbox 162, BROWSE 163, TAG LIST 164, INFO 165, MENU 112, the rotary selector's light 114, LOAD 1 115, LOAD 2 116 | Under this program's kernel each is an LED device, `/sys/class/leds/xz:<name>/brightness` (0 off; `gpio-leds` in xz-linux's tree, active high, off at boot): `quantize`, `usb2`, `usb1`, `midi`, `rekordbox`, `browse`, `taglist`, `info`, `menu`, `enc-illumi`, `load1`, `load2`. The stock host writes 1 for lit on every one, all twelve every 20 ms, with no inversion; the twelve are one circuit on the schematic (`LED_L1` to `LED_L12`). DECK QUANTIZE is validated (1 lit); the other eleven are read. USB1 and USB2 here are the source keys' lights: lit for the source chosen, blinking at a quarter second while a drive is found |
+| The SoC's GPIO lines | twelve key lights: QUANTIZE 158, USB2 159, USB1 160, MIDI 161, rekordbox 162, BROWSE 163, TAG LIST 164, INFO 165, MENU 112, the rotary selector's light 114, LOAD 1 115, LOAD 2 116 | Under this program's kernel each is an LED device, `/sys/class/leds/xz:<name>/brightness` (0 off; `gpio-leds` in xz-linux's tree, active high, off at boot): `quantize`, `usb2`, `usb1`, `midi`, `rekordbox`, `browse`, `taglist`, `info`, `menu`, `enc-illumi`, `load1`, `load2`. The stock host writes 1 for lit on every one, all twelve every 20 ms, with no inversion; the twelve are one circuit on the schematic (`LED_L1` to `LED_L12`). DECK QUANTIZE is validated (1 lit); the other eleven lines are read, and of their names USB1, USB2, MIDI, rekordbox, BROWSE, TAG LIST, INFO and MENU are inferred from the host's states that drive them and the selector's light (114) from the circuit's order and the kernel tree's name. USB1 and USB2 here are the source keys' lights: lit for the source chosen, blinking at a quarter second while a drive is found |
 | A jog's frame | PLAY, CUE, LOOP IN, LOOP OUT and the ring light of that deck; its display's backlight | header byte 6 bits 0 to 3 the PLAY, CUE, LOOP IN and LOOP OUT lights; byte 4 low nibble their level: 2 or 3 full, any other value half; byte 5 high nibble plus one the backlight's level, of five; byte 5 low nibble the ring: 0 off, 1 dim, 2 or more bright; byte 7 bit 0 lights the ring, bit 7 gates the backlight (xz-linux, `xz/docs/mculink/spec/jog.md`). Bytes 6 and 7 clear put out the four lights, the ring and the backlight, and the next frame brings them back: nothing of it latches, as the jog's standby (byte 0 bit 7) does |
 | The erp controller's frame | each deck's four pad mode keys and eight pads, in colour; RELOOP, SLIP, REV, VINYL, MASTER, SYNC, MASTER TEMPO and TEMPO RESET; the two USB STOP lights; REC/WAKE | "The erp controller's lights" above. The driver composes this frame from fields; the lights are asked of it, never written to the node (the kernel's spec, power-controller.md) |
 | The mixer's frame | the brightness of the mixer section's lights, and nothing else | byte 7 bits 4–5: two levels, 0 and 1 about half and 2 and 3 full, on every light and meter of the mixer section but MIC ON and the microphones' CLIP and input lights |
@@ -380,8 +394,9 @@ and clip lights, the master clip light, and the six meters of eleven segments, w
 makes from the sound processor's levels with a peak held 2 s. It sends them to the panel's
 controller, which lights them, over a link the SoC does not see. Nothing the program sends
 sets one: beyond the brightness it reaches them only through the mixer's standby, its test
-mode, and the lock of the channel CUE keys under a computer's control (byte 2 bits 6 and 7
-with byte 1's). Their blinks are the mixer's own timers.
+mode, the lock of the channel CUE keys under a computer's control (byte 2 bits 6 and 7
+with byte 1's), and, for the effects' QUANTIZE light, the quantize setting and the
+players' and beat records that the effects follow. Their blinks are the mixer's own timers.
 
 The USB lights: the USB1 and USB2 source keys' lights are the SoC's lines 160 and 159; the
 USB1 STOP and USB2 STOP lights are bit 0 of byte 51 of deck 1's and deck 2's block of the
@@ -485,9 +500,9 @@ and DELETE have no light. So, in order:
 Until then the pads are dark under this program, and the screen says the pad mode and which
 points are set ([screen.md](screen.md), "Marks").
 
-QUANTIZE's light is not in that frame: it is a line of the SoC's, an LED device of the
-kernel's. The controls thread writes it from the level `quantize`, through `os`, with the
-plan's quantize step.
+DECK QUANTIZE's light is not in that frame: it is a line of the SoC's, an LED device of
+the kernel's. Proposed with the plan's quantize step: the controls thread writes it from
+the level `quantize`, through `os`.
 
 ### The mixer's settings
 
@@ -509,7 +524,8 @@ What the mixer's frame carries, besides its counter and check.
 | 7, bits 4–5 | the buttons' brightness less one | 2 at rest | read |
 | 7, bits 6–7 | FX quantize | an enumeration, labels not known | read |
 | 0, bits 7, 5, 4; 1 | standby, startup, test mode; the test pattern, port state, a computer's controller | as [Written](#written-96-bytes-at-each-open) | read |
-| 2 bits 6–7, 4 bits 6–7, 5 bits 0–1, 7 bits 2–3 | a key's state and four utility settings, not known | | read |
+| 2 bits 7, 6 | SHIFT held on deck 2, on deck 1 | 0 | read |
+| 4 bits 6–7, 5 bits 0–1, 7 bits 2–3 | the stock host's utility settings 141, 142, 143 and 140, their names not read | as recorded | copied |
 | 11, bits 4–7 and 0–3 | which players' records are valid; a new beat of each | `30` at rest: players 1 and 2 | read |
 | 12–59 | four players' records, 12 bytes each: play state, BPM × 100, the slider's tempo (1,048,576 its own speed), each a big-endian word | a loaded 83 BPM track read `8000206c`, the top bit a flag not known; an empty player's BPM `7fffffff` | read; seen filling at a load |
 | 60–91 | four beat records, 8 bytes each: BPM and a time whose unit is not known; zero but at a new beat | | read |
@@ -604,11 +620,12 @@ and says what is seen if the analysis is right.
 
 | Steps | Set | Seen if the analysis is right |
 |---|---|---|
-| 1, 2 | a deck's twelve colour lights: each mode key and pads 1 to 4 red, green, blue, white in turn; pads 5 to 8 the same with the dim flag | the mode keys red, green, blue, white from the left; pads 1 to 4 the same; pads 5 to 8 the same, dimmer |
-| 3, 4 | byte 49 of both decks `55`, then `aa` | RELOOP, REV, MASTER and MASTER TEMPO lit, then SLIP, VINYL, SYNC and TEMPO RESET; the others dark, or the glimmer |
-| 5, 6, 7 | byte 51 bit 0 of deck 1's block, of deck 2's, then the REC light | USB1 STOP, then USB2 STOP, then REC, each alone |
-| 8 to 13, 14 to 19 | a jog's byte 6 bits 0 to 3 one at a time; then all four with the level 0 and the ring 1; then the level 2 and the ring 2 | PLAY, CUE, LOOP IN, LOOP OUT each alone; the four at half with the ring dim; the four full with the ring bright |
-| 20 | the mixer's brightness 0 | the mixer section's lights and meters at about half, MIC ON as it was |
+| 1 to 3, 5 to 7 | a deck's twelve colour lights all red (30, 0, 0), all green (0, 30, 0), all blue (a mode key's 30, a pad's 90) | the four pad mode keys and the eight pads red, then green, then blue: the colours' order on every light |
+| 4, 8 | the twelve white, SLIP LOOP, BEAT JUMP and pads 5 to 8 with the flag | HOT CUE, BEAT LOOP and pads 1 to 4 white; SLIP LOOP and BEAT JUMP a dim white; pads 5 to 8 blue, their red and green dimmed and their blue not |
+| 9, 10 | byte 49 of both decks `55`, then `aa` | RELOOP, REV, MASTER and MASTER TEMPO lit, then SLIP, VINYL, SYNC and TEMPO RESET; the others dark, or the glimmer |
+| 11, 12, 13 | byte 51 bit 0 of deck 1's block, of deck 2's, then the REC light | USB1 STOP, then USB2 STOP, then REC, each alone |
+| 14 to 19, 20 to 25 | a jog's byte 6 bits 0 to 3 one at a time; then all four with the level 0 and the ring 1; then the level 2 and the ring 2 | PLAY, CUE, LOOP IN, LOOP OUT each alone; the four at half with the ring dim; the four full with the ring bright |
+| 26 | the mixer's brightness 0 | the mixer section's lights and meters at about half, MIC ON as it was |
 
 Beside it, with no step of the probe:
 
@@ -616,9 +633,17 @@ Beside it, with no step of the probe:
   which light": each named light lit in turn.
 - The keys not yet seen in a reply, each pressed once with the probe saying the byte that
   moved: REV on each deck (9 and 21 `0x04`), USB1 STOP (10 `0x10`), USB2 STOP (22 `0x10`),
-  TRACK MARK (25 `0x01`), REC (24 `0x01`); on the mixer's link INFO, TAG LIST, rekordbox,
-  LINK, USB1, USB2 (16 `0x04`, `0x02`, `0x10`, `0x20`, `0x40`, `0x80`), BACK, TAG TRACK,
-  TRACK FILTER, SHORTCUT, TIME MODE (17 `0x01`, `0x02`, `0x04`, `0x08`, `0x40`).
+  TRACK MARK (25 `0x01`); on the mixer's link INFO, TAG LIST, rekordbox, LINK, USB1, USB2
+  (16 `0x04`, `0x02`, `0x10`, `0x20`, `0x40`, `0x80`), BACK, TAG TRACK, TRACK FILTER,
+  SHORTCUT, TIME MODE (17 `0x01`, `0x02`, `0x04`, `0x08`, `0x40`).
+- The mixer's switches and the effects' controls, each moved once with the probe saying the
+  bytes that moved: the CH3, CH4 and AUX input selectors (8), each channel's crossfader
+  assign (9), MIC1 and MIC2 on (10), the feedback eliminator (11 `0x01`), a touch on the
+  strip (12 to 15), CH2's, CH3's and CH4's fader alone (25, 26, 27), the beat effects'
+  ON/OFF, selector, channel, beats and TAP (28 to 33).
+- The trimmer of bytes 4 and 5 and its right deck's is not moved: a reply read with the
+  slider at each end shows it steady near the middle, as a reply recorded on the unit has
+  it.
 - One stop and start of the deck program: the jogs' lights, rings and backlights dark at
   the stop and back at the start.
 
@@ -626,7 +651,10 @@ What the analysis leaves, and why:
 
 | | Why | Settled by |
 |---|---|---|
-| Whether the dim flag dims a pad's blue | the schematic marks the parts of that line not mounted; the controller dims blue itself in its own idle routine | steps 1 and 2: pads 7 and 8 |
+| Whether the dim flag dims a pad's blue | inferred that it does not: the drawing marks the parts of that line not fitted, and the controller dims a pad's blue itself in its own idle routine | steps 4 and 8: pads 5 to 8 |
+| The colours' order on the lights whose lines were not traced | traced to the light's pins for one group of eight; the rest follow by the parts' values | steps 1 to 3 and 5 to 7 |
+| Byte 108's two modes, and the level of byte 105 | read in the controller's code; the driver has no field for either | a field of the driver's, when one is wanted (the kernel's link spec has the level proposed) |
+| The REC light's first 1 not applied | read in the controller's code; the driver's frames carry a 0 first, so it does not show | nothing under this driver |
 | Which stop of VINYL SPEED ADJUST reads 0 | the controller does not invert it and the drawing puts ground at the left; which side of the drawing is the knob's is not said | one turn with the probe |
 | The names behind the BEAT FX selector's fourteen positions and the channel selector's eleven; which contact of an input selector is PC, LINE or PHONO | the firmware's tables give codes; the switches' drawings were not traced | more reading |
 | The utility settings 140 to 143 by name | the mixer stores them; the stock host's utility table is not read yet | more reading |
@@ -654,7 +682,8 @@ What the analysis leaves, and why:
 - `Reader.next` loops without a count on malformed records.
 - Physically verify the seven configurable mixer fields in the MIXER tab.
 - The rows marked read have not been seen on the unit; "What a look at the unit confirms"
-  lists the look.
+  lists the look for each that a control or a light of the unit can show. The versions
+  (40 to 49), the mixer's own flags (0, 1) and the bits it does not write have none.
 - The touch decoder's reading of a release at the greatest pressure has not been seen on the
   unit.
 - The jog's PLAY and CUE patterns are the stock program's as captured, never looked at on
@@ -665,8 +694,7 @@ What the analysis leaves, and why:
 - The mixer's standby, startup and test bits, and the reply's standby prepared, are read from
   the stock host's code and not tried on the unit. The program never asks standby; when it
   does, only before a power-down.
-- The jogs' fields are not yet restated from the kernel's spec, whose
-  files for them are being written.
-- The mixer's frame is still the recorded one with its settings written over it; by the
-  analysis every byte of it is named, so it is to be made from its fields, the players'
-  and beat records left out until the beat effects follow the decks.
+- The mixer's frame is still the recorded one with its settings written over it. By the
+  analysis every byte of it has its reader in the mixer named, four utility settings but
+  for their names in the menu, so it is to be made from its fields, the players' and beat
+  records left out until the beat effects follow the decks.

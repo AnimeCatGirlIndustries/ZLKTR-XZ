@@ -208,22 +208,24 @@ neither. The probe asks nothing of the analogue mute, never the jogs' or the mix
 and puts the lights and levels back when it ends.
 
 In a shell on the unit, `links-chart | busybox tee /tmp/lights.log`, then `:confirm`. Each
-of its twenty steps sets one stated thing and says what is seen if the analysis is right;
+of its twenty-six steps sets one stated thing and says what is seen if the analysis is right;
 the line typed for it, `as stated` or what is seen instead, is kept in the log and sets the
-next. `:back` goes a step back, `:step 8` to that step, `:stop` ends it. The replies' lines
-stop while it is on. About three minutes at 8 s a step.
+next. `:back` goes a step back, `:step 14` to that step, `:stop` ends it. The replies' lines
+stop while it is on. About three and a half minutes at 8 s a step.
 
 | Steps | Says to expect |
 |---|---|
-| 1, 2 | deck 1's, then deck 2's colour lights: the mode keys red, green, blue, white from the left; pads 1 to 4 the same; pads 5 to 8 the same, dimmer |
-| 3, 4 | on both decks RELOOP, REV, MASTER and MASTER TEMPO lit; then SLIP, VINYL, SYNC and TEMPO RESET |
-| 5, 6, 7 | USB1 STOP, USB2 STOP, REC, each lit alone |
-| 8 to 13 | the left jog's PLAY, CUE, LOOP IN and LOOP OUT, each alone; the four at half with the ring dim; the four full with the ring bright |
-| 14 to 19 | the right jog as the left |
-| 20 | the mixer section's lights and meters at about half |
+| 1 to 3 | the left deck's four pad mode keys and eight pads all red, then all green, then all blue |
+| 4 | HOT CUE, BEAT LOOP and pads 1 to 4 white; SLIP LOOP and BEAT JUMP a dim white; pads 5 to 8 blue |
+| 5 to 8 | the right deck as the left |
+| 9, 10 | on both decks RELOOP, REV, MASTER and MASTER TEMPO lit; then SLIP, VINYL, SYNC and TEMPO RESET |
+| 11, 12, 13 | USB1 STOP, USB2 STOP, REC, each lit alone |
+| 14 to 19 | the left jog's PLAY, CUE, LOOP IN and LOOP OUT, each alone; the four at half with the ring dim; the four full with the ring bright |
+| 20 to 25 | the right jog as the left |
+| 26 | the mixer section's lights and meters at about half |
 
-After `:stop` the probe says each reply's moved bytes again: the keys of links.md's list
-are pressed once each, the key's name typed first. The twelve lights on the SoC's lines
+After `:stop` the probe says each reply's moved bytes again: the keys, switches and
+controls of links.md's list are moved once each, the name typed first. The twelve lights on the SoC's lines
 take no probe:
 
 ```sh
