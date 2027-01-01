@@ -154,15 +154,6 @@ comptime {
 /// Pages of a streamed track a refill makes: from `first`, up to and not including `end`.
 const Run = struct { first: u32, end: u32 };
 
-/// Whether a file at `file_rate` is one the arena takes (`config.arena.file_rates`). Any
-/// other is refused at its load.
-fn takes(file_rate: u32) bool {
-    for (config.arena.file_rates) |r| {
-        if (r == file_rate) return true;
-    }
-    return false;
-}
-
 comptime {
     // every rate taken is one the conversion makes without folding
     for (config.arena.file_rates) |r| std.debug.assert(Convert.fits(r, 0));
@@ -223,8 +214,11 @@ const Load = struct {
     /// Let go of: its lane is no longer its. It keeps its place and its file until its ops
     /// in flight come back, as they borrow them (files/op.zig).
     over: bool = false,
-    /// Its header, once parsed: the lane is committed from then.
+    /// Its header, once it is whole: the lane is committed from then.
     info: ?core.audio.Header = null,
+    /// An MP3 whose start does not say its length: its frames counted as the file arrives,
+    /// those counted let go. The file is then read again from its start, when any was.
+    counting: ?core.audio.mp3.Counting = null,
     /// Its mark, when its file is in the arena's page form already: its pages are its bytes.
     mark: ?form.Mark = null,
     /// No page can be made until more of the file arrives.
@@ -611,11 +605,8 @@ pub fn done(self: *Loader, at: u8, what: io.Who.What, result: files.Done) void {
                     const had = load.reads.arrived;
                     // fewer than asked only at the file's end: `Files` asks on after a short read
                     load.reads.landed(place, n);
-                    const ended = load.reads.ended();
-                    // all of it read, or nothing more asked of a source that left
-                    if (ended) self.readEnded(load);
                     // a read behind one still to come: nothing more to use yet
-                    if (load.reads.arrived != had or ended) self.grown(w);
+                    if (load.reads.ended()) self.cameToEnd(w) else if (load.reads.arrived != had) self.grown(w);
                 },
                 .failed => |fault| self.readFailed(w, place, fault),
                 .opened, .listed, .wrote, .ok => self.readFailed(w, place, .refused),
@@ -642,6 +633,13 @@ fn grown(self: *Loader, w: *Work) void {
     self.readMarks(w);
 }
 
+/// Nothing more of the file will arrive: what has is used, and the file let go of, unless its
+/// frames were being counted and it is now to be read again.
+fn cameToEnd(self: *Loader, w: *Work) void {
+    self.grown(w);
+    if (w.load) |*load| if (!load.over and load.reads.ended()) self.readEnded(load);
+}
+
 /// The file did not open: a load is refused, and a refill leaves the track what it holds. The
 /// drive's condition or the far end's, not the program's: a warning.
 fn notOpened(self: *Loader, w: *Work, why: files.op.Fault) void {
@@ -663,7 +661,8 @@ fn readFailed(self: *Loader, w: *Work, place: u8, why: files.op.Fault) void {
     // load is decided there: no try of these bytes
     load.reads.failed(place, !(load.source == .peer and why == .gone));
     // its source left while the read was in flight: nothing more was to be read
-    if (load.reads.ended()) return self.readEnded(load);
+    // or it was past where the file ended
+    if (load.reads.ended()) return self.cameToEnd(w);
     log.warn("lane {d}: a read of its file failed ({t}), {d} of its bytes there", .{ load.lane, why, load.reads.arrived });
 }
 
@@ -745,29 +744,6 @@ fn window(w: *const Work) core.audio.decoding.Window {
     return .{ .bytes = w.region[0..@intCast(load.reads.arrived - load.base)], .base = load.base, .file_bytes = load.file_bytes, .read_end = load.reads.ended() };
 }
 
-/// The mark of the load's file when it is in the arena's page form and as long as the mark
-/// says; null for any other file. `later` when the bytes that say have not arrived. What the
-/// mark says of the audio is held to the header's word (`audioOf`).
-fn formOf(w: *const Work) union(enum) { is: ?form.Mark, later, refused: core.Refusal } {
-    comptime {
-        // the words of the form are the arena's
-        std.debug.assert(core.constants.audio_form.rate_hz == config.arena.rate);
-        std.debug.assert(form.frame_bytes == arena_module.sample.frame_bytes);
-        // what lies before its audio is in the window whole
-        std.debug.assert(form.head_bytes + core.constants.audio_form.tags_bytes_max + 32 <= config.load.window_bytes);
-    }
-    const load = &w.load.?;
-    const arrived = window(w).bytes;
-    if (arrived.len < form.head_bytes) return if (load.reads.ended()) .{ .is = null } else .later;
-    const form_mark = (form.markOf(arrived[0..form.head_bytes]) catch |e| return .{ .refused = switch (e) {
-        error.UnknownLayout => .unsupported_encoding,
-        error.BadMark => .incomplete,
-    } }) orelse return .{ .is = null };
-    // a file cut short, or still being written, is not what its mark says
-    if (form_mark.fileBytes() != load.file_bytes) return .{ .refused = .incomplete };
-    return .{ .is = form_mark };
-}
-
 /// The audio a page-form file's header is to give: the mark's, as the arena's own words. The
 /// chunks after the mark can say otherwise, another `fmt ` among them.
 fn audioOf(form_mark: form.Mark) core.audio.Header {
@@ -781,43 +757,66 @@ fn audioOf(form_mark: form.Mark) core.audio.Header {
     } };
 }
 
-/// Run the header's parser over what has arrived of the file.
+/// Read the header in what has arrived of the file, and count the frames of an MP3 whose
+/// start does not say how many it has.
 fn parse(self: *Loader, w: *Work) void {
     const load = &w.load.?;
     const l = load.lane;
-    const lane = &self.lane[l];
-    // the window still starts at the file's start: nothing is moved before the header is
-    // known
-    std.debug.assert(load.base == 0);
-    const form_mark = switch (formOf(w)) {
-        .is => |is| is,
-        .later => return,
-        .refused => |why| return self.refuse(l, why),
-    };
-    const info = core.audio.parse(window(w)) catch |e| {
-        // the parser wanted bytes that have not arrived: it is run again when more have,
-        // unless the window is full: of what is before the audio, or of an MP3 that
-        // does not say its length, whose frames are counted to its end
-        if (e == error.ReadFailed) {
-            if (load.reads.arrived < w.region.len) return;
-            log.warn("lane {d}: {s}'s header is not read within the load window's {d} bytes: not loaded", .{ l, w.path[0..w.path_len], w.region.len });
-            return self.refuse(l, .incomplete);
+    if (load.counting == null) {
+        // the window still starts at the file's start: nothing is let go before the header or
+        // what there is to count is known
+        std.debug.assert(load.base == 0);
+        const started = core.audio.start(window(w), load.file_bytes) catch |e| return self.unread(w, e);
+        switch (started) {
+            .said => |info| return self.commit(w, info),
+            .count => |counting| load.counting = counting,
         }
-        return self.refuse(l, core.audio.refusal(e));
+    }
+    const info = load.counting.?.run(window(w)) catch |e| switch (e) {
+        // on to where what has arrived ends: the next bytes, once what is counted is let go
+        error.ReadFailed => return,
+        error.Empty => return self.refuse(l, .empty),
     };
-    // the lane's length, the picture and the marks go by the header, the pages' bytes by the
-    // mark: a file whose two differ in anything of the audio is refused
-    if (form_mark) |m| if (!std.meta.eql(info, audioOf(m))) return self.refuse(l, .incomplete);
-    if (!takes(info.rate())) return self.refuse(l, .unsupported_rate);
-    // a file longer than the conversion counts is refused by name
-    if (!Convert.fits(info.rate(), info.frames())) return self.refuse(l, .too_long);
-    // where its audio begins, which need not have arrived: a parser passes over the last
-    // block before the audio by its length, unread
-    const audio_offset = info.audioOffset();
-    if (audio_offset > load.file_bytes) return self.refuse(l, .incomplete);
+    if (load.base != 0) {
+        // the whole file has been read and its start let go: read again, its tags with it,
+        // once no read past where a short file ended is still in flight into the window
+        if (load.flying() != 0) return;
+        load.base = 0;
+        load.reads = .begin(0, load.file_bytes);
+    }
+    load.counting = null;
+    self.commit(w, .{ .mp3 = info });
+}
+
+/// The header not had of what has arrived: looked for again when more has, unless the window
+/// is full of what is before the audio; or the file is refused.
+fn unread(self: *Loader, w: *Work, e: core.audio.header.Error) void {
+    const l = w.load.?.lane;
+    if (e != error.ReadFailed) return self.refuse(l, core.audio.refusal(e));
+    if (w.load.?.reads.arrived < w.region.len) return;
+    log.warn("lane {d}: {s} has more than the load window's {d} bytes before its audio: not loaded", .{ l, w.path[0..w.path_len], w.region.len });
+    self.refuse(l, .incomplete);
+}
+
+/// The load's header is whole: the lane is the file's, or the file is refused and the lane
+/// keeps what it held.
+fn commit(self: *Loader, w: *Work, info: core.audio.Header) void {
+    const load = &w.load.?;
+    const l = load.lane;
+    const lane = &self.lane[l];
+    comptime {
+        // the words of the page form are the arena's
+        std.debug.assert(core.constants.audio_form.rate_hz == config.arena.rate);
+        std.debug.assert(form.frame_bytes == arena_module.sample.frame_bytes);
+    }
+    // the file's mark, when it is true of it: its length, where its data is and the audio the
+    // header gives. With any other the file is the plain WAV it also is. What the mark is
+    // held to lies before the audio, which the header was read past
+    const said = if (info == .pcm) core.audio.form_file.markOf(window(w), load.file_bytes) catch |e| return self.unread(w, e) else null;
+    const form_mark = if (said) |m| if (std.meta.eql(info, audioOf(m))) m else null else null;
+    if (core.audio.form_file.refusalOf(info, load.file_bytes)) |why| return self.refuse(l, why);
     // its length in the arena's frames, by the one conversion every program shares
-    const converted = core.units.framesAt(info.frames(), info.rate(), config.arena.rate);
-    if (converted == 0) return self.refuse(l, .empty);
+    const converted = core.audio.converting.framesOf(info).?;
     if (converted > config.arena.max_track_frames) return self.refuse(l, .too_long);
     const frames: u32 = @intCast(converted);
     const pages = std.math.divCeil(u32, frames, page_frames) catch unreachable;
@@ -1426,8 +1425,9 @@ fn request(self: *Loader, w: *Work) !bool {
 
 /// Room in the window for the next read, once what no page needs any more is let go: the
 /// bytes from the next page's first are moved to the window's start when a read would not
-/// fit after them, and none is in flight into them. Before the header is known nothing is let
-/// go. `step` is what a read asks at most.
+/// fit after them, and none is in flight into them. Of an MP3 being counted, the frames
+/// counted are let go; before any other header is known, nothing is. `step` is what a read
+/// asks at most.
 fn room(_: *const Loader, w: *Work, step: u32) usize {
     const load = &w.load.?;
     comptime {
@@ -1441,12 +1441,12 @@ fn room(_: *const Loader, w: *Work, step: u32) usize {
         std.debug.assert(Arena.page_bytes <= config.load.window_move_most);
     }
     const free = w.region.len - @as(usize, @intCast(load.reads.asked - load.base));
-    if (free >= step or load.info == null or !load.reads.settled()) return free;
+    if (free >= step or (load.info == null and load.counting == null) or !load.reads.settled()) return free;
     // the first byte any page from the next on needs: the next's first source frame, or a
     // compressed file's next frame to decode
     // with every page made, what is still read is for the picture and the marks: a WAV's or
     // an AIFF's tag after its audio, which their finds walk to from the audio's end
-    const keep_from = if (load.next_page >= load.end_page) switch (load.info.?) {
+    const keep_from = if (load.counting) |counting| @min(load.reads.arrived, counting.walk.at) else if (load.next_page >= load.end_page) switch (load.info.?) {
         .pcm => |info| @min(load.reads.arrived, info.audio_offset + info.audio_bytes),
         .flac, .mp3 => load.reads.arrived,
     } else if (load.mark) |form_mark| @min(load.reads.arrived, storedAt(form_mark, load.next_page)) else @min(load.reads.arrived, w.decoding.keepFrom(load.info.?, Convert.needs(load.next_page, load.info.?.rate(), load.info.?.frames())));

@@ -273,9 +273,9 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 
 | Stage | Does |
 |---|---|
-| Commit (`parse`) | in order, each failure a refusal: the container's header; the rate is one of `config.arena.file_rates` (`unsupported_rate`); the audio begins inside the file (`incomplete`); the length at 44,100 Hz (zlktr-core's `units.framesAt`) is not 0 (`empty`) and at most `config.arena.max_track_frames`, an hour (`too_long`); its pages are reserved, or the lane's share of the arena (10,922 pages, about 17 minutes) for a longer track, which is streamed (below) (`arena.reserve`, else `out_of_memory`). A header with more before its audio than the window holds is `incomplete`. From here the lane has its `arena.Loaded`, its overview and its rows |
+| Commit (`parse`, `commit`) | in order, each failure a refusal: the container's header; the rate is one of `config.arena.file_rates` (`unsupported_rate`); the audio begins inside the file (`incomplete`); the length at 44,100 Hz (zlktr-core's `units.framesAt`) is not 0 (`empty`) and at most `config.arena.max_track_frames`, an hour (`too_long`); its pages are reserved, or the lane's share of the arena (10,922 pages, about 17 minutes) for a longer track, which is streamed (below) (`arena.reserve`, else `out_of_memory`). A header with more before its audio than the window holds is `incomplete`. From here the lane has its `arena.Loaded`, its overview and its rows |
 | Reading | front to back, a drive's file in reads of `config.load.read_bytes` (256 KiB) with one in flight, a peer's as "Several reads in flight from a peer" says, into the window after the bytes it holds; every op has `config.load.read_within_ms` (10,000). The audio may begin past what has arrived (a parser passes over the last block before it unread): the bytes to it are read through |
-| The window | when a read no longer fits, the bytes still to be used (from the next page's first source frame, or a compressed file's next frame) move to the window's start once they are `config.load.window_move_most` (512 KiB) or fewer. Nothing moves before the header is known |
+| The window | when a read no longer fits, the bytes still to be used (from the next page's first source frame, or a compressed file's next frame) move to the window's start once they are `config.load.window_move_most` (512 KiB) or fewer. Before the header is known nothing moves, but for an MP3 whose frames are being counted: those counted are let go |
 | A page's frames | the arena's conversion (`disk.Convert`, core's `audio.convert` at 44,100 Hz and pages of 4,096 frames) names the file's frames the page needs (`needs`); `disk.Decoding.frames` (core's `audio.decoding`, at `config.load.source_frames`) has them from the window. A WAV's or an AIFF's are unpacked (`pcm.unpack`); a FLAC's or an MP3's are decoded in order, a frame at a time, each from the byte the last ended at. Frames the file does not hold, having ended short of its header's word, are silence |
 | A page made | `arena.take(lane, page, .guaranteed)` gives its memory; `Convert.make` makes its frames a block at a time, which go to the page's 24 bits (`sample.putFloats`, a sample beyond full scale held and counted); it is read back (`sample.load`), published (`arena.publish`), and then taken into the overview and the detail rows, so a reader of a finished column finds its page. Pages are made in the file's order whatever the playhead |
 | A turn | pages and rows together have `config.load.turn_budget_us` (5,000), looked at between a converted page's blocks, a compressed file's frames and the rows' pages; a page goes on at the next turn. The thread turns again at once while there is work |
@@ -326,17 +326,16 @@ file, a plain 44,100 Hz 24-bit WAV among them, takes the way above.
 
 | Stage | Differs in |
 |---|---|
-| Commit | before the header's parser, `form.markOf` on the first 84 bytes, which are waited for (`Loader.formOf`). A mark of a layout not known is refused `unsupported_encoding`; one that can be of no file, `incomplete`. So is a file whose length is not the mark's `fileBytes`, or whose header gives any other audio than the mark's (`Loader.audioOf`: its place, bytes, frames, rate, depth and order; a second `fmt ` chunk can): cut short, still being written, or not what it says. Then the parser and every check after it, as for any file; the track held stays through them all |
+| Commit | the header is read as any file's; then core's `form_file.markOf` gives the mark when it is true of the file: of a layout known, as long as the mark's `fileBytes`, its `data` where the mark says. The header must give the audio the mark does (`Loader.audioOf`: its place, bytes, frames, rate, depth and order; a second `fmt ` chunk can say otherwise). With any other mark the file is the plain WAV it also is, and takes the way above. Every check of any file follows, and the track held stays through them all |
 | A page's bytes | `data`'s, at the audio's offset and the page's number times a page's bytes (`Loader.storedPage`), copied into the arena's page in one step once they have all arrived; the track's last page is silence after its last frame. When no more will come and the page is not whole, the lane is `gone` there, or its load refused before it was ready: what arrived of it is not made. The arena's answers, the overview, the rows, the budget between pages and the pages past a streamed lane's share are as for any page |
 | The window | the bytes still to be used begin at the next page's own |
 | A refill | read from its first page's own bytes; no resume point is noted or used |
 | Its marks | read at its source's rate and frames, which the mark gives, and then made the arena's: its tags are the source's, so each point is at the frame the source itself gives |
 | Its log line | the whole track's says `stored as it came`; any other's says `converted` |
 
-A page-form file on a drive that another program has since edited, a tag editor for one, has
-no longer its mark's length and is refused `incomplete`, though it is still a WAV other
-programs play. Whether such an edit left the audio whole cannot be told from the mark, so it
-is not taken as a plain WAV. The desktop makes the file again from its source.
+A page-form file on a drive that another program has since edited, a tag editor for one, no
+longer has its mark's length. It is loaded as the plain WAV it also is: its 44,100 Hz 24-bit
+samples are the same, its pages are made by the conversion and its tags are read as a WAV's.
 
 The waveform the file carries after its audio is not read: the deck makes its own from the
 pages. Its pictures lie after the audio too, so the jog has its picture once the file has been
@@ -418,14 +417,14 @@ counted. The thread takes at most one message a turn from the socket.
 
 ### Formats and conversion
 
-zlktr-core's `audio.parse` reads the header, through the load window as a source; it chooses by a file's first four bytes, and anything else is `unknown_format`. Its refusals are core's (`audio.refusal`), an MP3 that is no MP3 `not_mp3`. What each container takes is core's audio.md; in short:
+zlktr-core's `audio.start` reads the header, through the load window as a source; it chooses by a file's first four bytes, and anything else is `unknown_format`. Its refusals are core's (`audio.refusal`), an MP3 that is no MP3 `not_mp3`. What each container takes is core's audio.md; in short:
 
 | Container | Told by | Taken |
 |---|---|---|
 | WAV | `RIFF`, `WAVE` | integer PCM, plain or extensible, stereo, 16 or 24 bits, little endian; `fmt ` and `data` among the first 64 chunks (`core.constants.audio.max_chunks`) |
 | AIFF, AIFF-C | `FORM`, `AIFF` or `AIFC` | stereo, 16 or 24 bits, big endian; AIFF-C `NONE`, `twos` and `sowt` (little endian); `COMM` and `SSND` among the first 64 chunks, in any order; a rate that is a whole number; the frames no more than `SSND` holds |
 | FLAC | `fLaC`, at the file's start or behind an ID3v2 tag | stereo, 16 or 24 bits, frames of at most 16,384 samples (`core.constants.audio.flac_max_block`), a length said in its header; its frames decoded by core's `audio.flac.decode`. A frame out of place is refused whatever is held (`out_of_place`): a file whose first frame is not numbered 0 commits and then loses its lane by that name, where before the decoding moved to core it played from that frame |
-| MP3 | `ID3`, or a frame's sync | MPEG Layer III, one or two channels (one is both). Its length is its Xing or Info tag's frame count, or with none its frames counted to the file's end, which the loader has to do within its window: one longer than `config.load.window_bytes` is refused `incomplete` once the window is full (not built: core's `audio.start`, which goes on counting as the file arrives). The LAME tag's delay and padding and the decoder's 529 samples are taken off, so the length is exact; its frames decoded by minimp3 (core's `zlktr_mp3`), given whole frames by core's `audio.mp3.frameHeader` |
+| MP3 | `ID3`, or a frame's sync | MPEG Layer III, one or two channels (one is both). A Xing or Info tag in its first frame after an ID3v2 tag says how many frames it has; the LAME tag's delay and padding and the decoder's 529 samples are taken off, so the length is exact. A file with no such count has its frames counted ("An MP3 that does not say its length"); its frames decoded by minimp3 (core's `zlktr_mp3`), given whole frames by core's `audio.mp3.frameHeader` |
 
 | | |
 |---|---|
@@ -434,6 +433,19 @@ zlktr-core's `audio.parse` reads the header, through the load window as a source
 | At 44,100 Hz | the file's frames stored as they are |
 | At another rate (core's `audio.convert`) | converted once: 32 blocks of 128 frames through the sinc engine's `resample`, each block from its own exact place in the file, worked by whole-number division from its frame number, so pages made in any order meet exactly at their edges |
 | A sample beyond full scale | held to it and counted; the count is logged with the load |
+
+### An MP3 that does not say its length
+
+Core's `audio.start` gives either the whole header or, for an MP3 whose start does not say how
+many frames it has, a count to run (`audio.mp3.Counting`). The loader runs it over what has
+arrived (`Loader.parse`), decoding nothing: each frame's header gives where the next begins.
+Until the count is done the lane is not committed: `asked` is `loading`, the track held stays,
+and a file that gives no more is refused as any before its commit.
+
+| The file | Is then |
+|---|---|
+| Whole in the window | committed: nothing was let go |
+| Longer than the window | read again from its first byte, its tags with it, and committed. A read still in flight past where a short file ended is waited for first |
 
 ### Artwork
 
@@ -611,10 +623,11 @@ machine tests, one binary each; `-Dtest-area=deck` the system tests at 32 bits.
 | Which load goes first, and where a load stands | `disk/order.zig` |
 | Several reads in flight: their results in every order, what has arrived never past a gap and the end said only once reached; tries a place, one that is gone no try, and a place out of them no end to asking for those before it; a file that ends short; no more asked than there is room for | `disk/Reads.zig` |
 | From a desktop: a file's four reads answered last first, and a folder listed meanwhile; a second deck's file then asked for first, the first's at most four more times until it is ready; a load let go of with its four replies already sent, none of them taken for the next load's; the desktop gone with four in flight before a header is whole, `no_stick`, the track held staying; gone with four in flight after the header, the track not yet ready, `no_stick` and the lane holding none | `tests/machine/drive/peer_reads_test.zig` |
+| An MP3 that does not say its length: one longer than the window, whole and ending short with reads in flight past its end, read twice, its length and its tag's hot cue had; one the window holds, read once | `tests/machine/drive/peer_reads_test.zig` |
 | Two decks' loads side by side from one stick, one file compressed and the navigator used meanwhile; files asked one on another; a refusal beside a track still being made; the stick pulled with one load committed and one asked | `tests/machine/drive/load_test.zig` |
 | The program itself, by its keys: two decks' loads at once from one stick, the second ready before the first is whole, each heard at its pitch while both still load with no block starved, and a third file loaded into one while the other plays on | `tests/machine/drive/program_test.zig` |
 | The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads (one asked again; the same one failing every time after the track is ready, and before), a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
-| A desktop's file in the page form, made by zlktr-core's own writer from an MP3, a FLAC, an AIFF and a 48,000 Hz WAV: every frame its `data`'s and what the deck makes of the source itself, silence after the last, the overviews equal; each way a mark is not true of its file refused by why, the track held staying; one whose bytes end inside a page, that page not made and the lane `gone`, or the load refused `incomplete` and the lane holding none when that is before it is ready; the marks of a 22,050 Hz source at the source's frames | `tests/machine/drive/form_test.zig` |
+| A desktop's file in the page form, made by zlktr-core's own writer from an MP3, a FLAC, an AIFF and a 48,000 Hz WAV: every frame its `data`'s and what the deck makes of the source itself, silence after the last, the overviews equal; each way a mark is not true of its file, the file loaded as the plain WAV it also is, its samples its `data`'s; a track too long refused, the one held staying; one whose bytes end inside a page, that page not made and the lane `gone`, or the load refused `incomplete` and the lane holding none when that is before it is ready; the marks of a 22,050 Hz source at the source's frames | `tests/machine/drive/form_test.zig` |
 | One longer than the share, from a desktop: its first pass, a refill from the file's middle that reads no more than its pages and what the window holds, and the file grown since, the lane `gone` | `tests/machine/drive/stream_desktop_test.zig` |
 | A track loaded and heard through a deck's thread; a track with marks in its tag loaded under one, its hot cue's pad heard, a point set and cleared, a loop of four beats, that loop kept and deleted | `tests/machine/drive/play_test.zig` |
 | A track longer than the share streamed: the first pass keeps the share and makes the whole overview; the playhead moved near the end and back, the window refilled from the resume points, the pages outside it given up; the cue marked at page 700 and its pages kept with the playhead near the end; a hot cue and a stored loop said past the window, each one's fifteen seconds made and kept, a cleared one's given up, another load's none of the track's, resident at CUE; each page its own; its file then replaced by another, and the lane `gone` at the next refill, with nothing of the other made and what is held still the track's | `tests/machine/drive/stream_test.zig` |
@@ -687,7 +700,8 @@ Unbuilt, or a stand-in:
 - The peer's default rule takes only the first library; one peer at a time, a desktop.
 - The navigator shows nothing of a folder until its listing ends. A listing buffer's merge is on the disk thread, one buffer a turn, and nothing holds it to a time: a load, a refill of a streamed track and the waveform after a jump wait while it runs. The audio does not: it is another thread's, from pages in memory. How long the merge takes on the unit is not measured. What settles it: a folder of about 4,000 files listed cold and again warm, the share of that in `statx`, and the longest turn of the disk thread while the other deck loads; the loader keeps one op in flight, so a read of `config.load.read_bytes` is several messages one after another.
 - Waveform bands are 0; one stem.
-- An MP3 longer than the load window whose tag does not say its length, and a header with more than the window before its audio, are refused `incomplete`, after the window has filled.
+- A header with more than the window before its audio is refused `incomplete`.
+- An MP3 longer than the window that does not say its length is read twice, and is not ready until the whole of it has been read once. How long that takes on the unit is not measured.
 - A converted track's waveform is made on the deck though its file carries one, and its jog's picture is late: reading either early takes a read out of the file's order, which the loader does not have.
 - On the emulator an MP3 and a FLAC are loaded only as a test's own frames, not an encoder's: the reference encoders' files go through the loader's decoding on the host (`tests/encoded/`), not on the emulator's stick.
 - Not run by a test: a pull at each step of the settings' write; a stick pulled with a listing's or a settings' read in flight; a file asked from one source while a track from another is still being made; a list asked again after it found no room.

@@ -148,7 +148,7 @@ fn otherRate(buf: []u8) []const u8 {
     return buf[0..len];
 }
 
-test "a page-form file whose mark is not true of it is refused before anything is let go: its size, its data's length, a mark of no file, a layout not known, a second format's rate; and one true to its mark whose track is too long" {
+test "a file whose mark is not true of it is loaded as the plain WAV it also is: its size, its data's length, a mark of no file, a layout not known, a second format's rate; one true to its mark whose track is too long is refused, and the track held stays" {
     const whole = try converted(tracks.makeWav(&source_bytes[0], 44_100, 44_100), &form_bytes[0]);
     const mark = (try form.markOf(whole[0..form.head_bytes])).?;
     // where the mark's body is: after RIFF's bytes, `fmt ` and the mark's own head
@@ -159,8 +159,7 @@ test "a page-form file whose mark is not true of it is refused before anything i
     std.mem.writeInt(u32, form_bytes[1][@intCast(mark.dataHeadAt() + 4)..][0..4], @intCast(mark.audioBytes() - form.frame_bytes), .little);
     std.mem.writeInt(u32, form_bytes[2][body + 12 ..][0..4], 0, .little);
     form_bytes[3][body] = 2;
-    var files = [_]desktop.File{
-        .{ .name = "whole.wav", .bytes = .{ .held = whole } },
+    const files = [_]desktop.File{
         .{ .name = "longer.wav", .bytes = .{ .held = whole }, .grown = .init(1) },
         .{ .name = "head.wav", .bytes = .{ .held = form_bytes[1][0..whole.len] } },
         .{ .name = "rate.wav", .bytes = .{ .held = form_bytes[2][0..whole.len] } },
@@ -168,25 +167,33 @@ test "a page-form file whose mark is not true of it is refused before anything i
         .{ .name = "fmt.wav", .bytes = .{ .held = otherRate(&source_bytes[1]) } },
         .{ .name = "long.wav", .bytes = .{ .made = .{ .len = too_long.size(), .at = tooLongBytes } } },
     };
-    const why = [_]deck.core.Refusal{ .incomplete, .incomplete, .incomplete, .unsupported_encoding, .incomplete, .too_long };
+    // the second format's 22,050 Hz makes two of the arena's frames of each of its own
+    const frames = [_]u32{ 44_100, 44_099, 44_100, 44_100, 88_200 };
     try session.begin(&files);
     defer session.finish();
     const shared = &session.running.shared;
     const left = lane.of(.left);
 
-    var page = try desktop.enterAudio(shared);
-    try desktop.load(shared, .left, 1, &page, try rowOf(&page, "whole.wav"));
-    const held = (try lanes.awaitLane(shared, left, .ready, 1)).held.ready;
-    _ = try lanes.awaitOverview(shared, left, held.loaded);
-    for (files[1..], why, 2..) |*file, want, request| {
+    const page = try desktop.enterAudio(shared);
+    var held: deck.arena.Loaded = undefined;
+    for (files[0..frames.len], frames, 1..) |*file, want, request| {
+        errdefer std.debug.print("{s}\n", .{file.name});
         try desktop.load(shared, .left, @intCast(request), &page, try rowOf(&page, file.name));
-        const said = try lanes.awaitLane(shared, left, .refused, @intCast(request));
-        errdefer std.debug.print("{s}: {t}\n", .{ file.name, said.asked.refused.why });
-        try testing.expectEqual(want, said.asked.refused.why);
-        // the track held is as it was
-        try testing.expectEqual(held.loaded, said.held.ready.loaded);
-        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, session.running.arena(), held.loaded, 0, &heard));
+        const ready = (try lanes.awaitLane(shared, left, .ready, @intCast(request))).held.ready;
+        try testing.expectEqual(want, ready.frames);
+        held = ready.loaded;
+        if (file == &files[4]) continue;
+        // its samples are its data's
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, session.running.arena(), held, 0, &heard));
+        for (&heard, 0..) |frame, f| for (frame, 0..) |sample, channel| {
+            const word = std.mem.readInt(i24, whole[@intCast(mark.audio_offset + f * form.frame_bytes + channel * 3)..][0..3], .little);
+            try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.arena.sample.scale, sample);
+        };
     }
+    try desktop.load(shared, .left, frames.len + 1, &page, try rowOf(&page, "long.wav"));
+    const said = try lanes.awaitLane(shared, left, .refused, frames.len + 1);
+    try testing.expectEqual(deck.core.Refusal.too_long, said.asked.refused.why);
+    try testing.expectEqual(held, said.held.ready.loaded);
 }
 
 test "a page-form file's marks are placed at its source's rate, as they are in the source itself: a cue between two frames of a 22,050 Hz file is at the frame that file has" {
