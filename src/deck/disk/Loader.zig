@@ -1542,3 +1542,32 @@ fn tell(self: *Loader, l: u8) void {
     };
     self.said[l].publish(&said);
 }
+
+const testing = std.testing;
+
+/// Too large for a stack; the places' loads alone are set and looked at.
+var loader_seen: Loader = undefined;
+
+test "a socket's drive is being read from when a load of it is begun, its file not yet open, until its reading stops or its last op is back, with pages still to make or not" {
+    const loader = &loader_seen;
+    for (&loader.work) |*w| w.load = null;
+    try testing.expect(!loader.reading(.usb_1));
+    loader.work[0].load = .{ .lane = 0, .asked_ns = 0, .source = .{ .drive = .usb_1 } };
+    const load = &loader.work[0].load.?;
+    try testing.expect(loader.reading(.usb_1) and !loader.reading(.usb_2));
+    load.opening = true;
+    try testing.expect(loader.reading(.usb_1));
+    // let go of as it opens: its op is still the drive's
+    load.over = true;
+    try testing.expect(loader.reading(.usb_1));
+    load.opening = false;
+    try testing.expect(!loader.reading(.usb_1));
+    // open, and read to its end: the file is let go of then, before its pages are made
+    load.over = false;
+    load.file = .{ .slot = 0, .generation = 0 };
+    load.reads = .begin(0, 1000);
+    try testing.expect(loader.reading(.usb_1));
+    load.reads.stop();
+    load.file = null;
+    try testing.expect(!loader.reading(.usb_1));
+}
