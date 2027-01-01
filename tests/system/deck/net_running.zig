@@ -1,6 +1,6 @@
 //! The deck's network thread started as the program starts it, and asked for a code as the
-//! controls thread asks: what net_test.zig's cases and the program a desktop is run against
-//! (net_server.zig) share.
+//! controls thread asks, for net_test.zig's cases; and what those share with the program a
+//! desktop is run against (net_deck.zig).
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");

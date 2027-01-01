@@ -1,6 +1,5 @@
 //! Another device's session over a connected socket, through the deck's `Files` on a ring of
-//! its own: an op asked and its result waited for. What peer_test.zig's cases and the program
-//! a desktop is run against (net_server.zig) share.
+//! its own: an op asked and its result waited for. For peer_test.zig's cases.
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
