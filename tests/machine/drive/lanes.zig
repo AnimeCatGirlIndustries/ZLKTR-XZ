@@ -39,7 +39,8 @@ pub fn saidOf(shared: *Disk.Shared, l: u8) ?lane.Said {
 var before: [std.enums.values(board.Deck).len]?u32 = @splat(null);
 
 /// LOAD of a row of the browser's page into a deck, asked as the controls thread asks it.
-/// `awaitLane` then waits for what the lane says after it.
+/// `awaitLane` then waits for what the lane says after it: a case that asks over a load still
+/// under way holds that one's reads, so that it cannot end before this one is taken.
 pub fn load(shared: *Disk.Shared, of: board.Deck, choice: deck.disk.browser.Selection) !void {
     before[lane.of(of)] = shared.lane[lane.of(of)].generation();
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = of, .choice = choice } }));

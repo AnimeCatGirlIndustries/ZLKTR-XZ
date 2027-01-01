@@ -27,7 +27,9 @@
 //!     desktop none|reaching|present UID
 //!     folder NAME, file NAME    each row, as the screen has it: cut to its 64 bytes; then
 //!     listed COUNT PATH
-//!     asked DECK REQUEST        a load asked, by this program's count, which the lines below give it
+//!     asked DECK REQUEST        a load asked, by this program's count, which the lines below give
+//!                               it. Asked while the deck's last is still loading, a line of
+//!                               that one may be given the new count
 //!     loading DECK REQUEST
 //!     refused DECK REQUEST WHY
 //!     ready DECK REQUEST FRAMES
@@ -192,6 +194,8 @@ fn load(which: Which, path: []const u8) Error!void {
     try enter(path[0 .. slash orelse 0]);
     const row = try rowOf(path[if (slash) |at| at + 1 else 0..], .file);
     requests += 1;
+    // what is published by now is of the loads before it
+    observe();
     lanes[deck.disk.lane.of(which)].ask(requests);
     say("asked {t} {d}\n", .{ which, requests });
     ask(.{ .load = .{ .deck = which, .choice = .{ .generation = view.generation, .row = row } } });

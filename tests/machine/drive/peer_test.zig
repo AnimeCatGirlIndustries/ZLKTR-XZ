@@ -32,7 +32,6 @@ const loopbackDown = desktop.loopbackDown;
 const bindPeer = desktop.bindPort;
 const awaitPeer = desktop.awaitPeer;
 const awaitLane = lanes.awaitLane;
-const saidOf = lanes.saidOf;
 const browse = bench.browse;
 const enterDesktop = desktop.enter;
 
