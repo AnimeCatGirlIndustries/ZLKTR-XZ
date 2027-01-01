@@ -29,7 +29,7 @@ const patience_ns = 30 * std.time.ns_per_s;
 /// stood when the program was started.
 const Log = struct {
     fd: i32,
-    text: [64 * 1024]u8 = undefined,
+    text: [256 * 1024]u8 = undefined,
     len: usize = 0,
 
     /// The kernel takes every line a program writes to its log, as the supervisor sets it.
@@ -161,9 +161,13 @@ var file_bytes: [tone.fileBytes(track_frames)]u8 = undefined;
 
 const first_hertz = 1000;
 const second_hertz = 700;
-/// What the stick gives a second of the host's time: about three times what two decks
-/// play, so that the tracks are still being read while they are played.
-const stick_bytes_a_second = 1_000_000;
+/// What the stick gives a second of the host's time while both tracks are asked for. The
+/// machine's second may be up to eight of the host's (`bench.slowStick`), so a track of 5.3 MB
+/// takes it six seconds or more to read whole, and the two seconds a deck needs to be ready
+/// a few.
+const loading_bytes_a_second = 100_000;
+/// And while they are played: about three times what two decks play, at the least.
+const playing_bytes_a_second = 1_000_000;
 
 /// A tenth of a second of what a deck is heard as, out of half a second listened to: an
 /// emulated machine that stands still underruns, which breaks a take and is no fault.
@@ -180,7 +184,10 @@ fn hear(left_hertz: u32, right_hertz: u32) !void {
 
 var log: Log = undefined;
 
-test "a stick browsed and LOAD pressed on both decks, PLAY on both: each heard at its own pitch; then the left loaded again while the right plays on: nothing either played was missing, and told to stop the program ends with status 0" {
+/// What the line of a deck's counts begins with, the left's and the right's.
+const said_by = [_][]const u8{ "deck-1: cuts:", "deck-2: cuts:" };
+
+test "a stick browsed and LOAD pressed on both decks, PLAY on both: each heard at its own pitch; the second ready before the first is whole; then the left loaded again while the right plays on: nothing either played was missing, and told to stop the program ends with status 0" {
     log = try .open();
     defer log.close();
     errdefer std.debug.print("the program said:\n{s}", .{log.text[0..log.len]});
@@ -199,7 +206,7 @@ test "a stick browsed and LOAD pressed on both decks, PLAY on both: each heard a
     }
     try bench.putFile("/run/stick/1/a first.wav", tone.wav(&file_bytes, first_hertz, track_frames));
     try bench.putFile("/run/stick/1/b second.wav", tone.wav(&file_bytes, second_hertz, track_frames));
-    try bench.slowStick(.usb_1, "/run/stick/1/a first.wav", stick_bytes_a_second);
+    try bench.slowStick(.usb_1, "/run/stick/1/a first.wav", loading_bytes_a_second);
 
     // the browser opened on its sources, the stick entered, and its first file loaded into
     // the left deck, its second into the right
@@ -212,14 +219,20 @@ test "a stick browsed and LOAD pressed on both decks, PLAY on both: each heard a
     _ = try log.await("lane 0: a first.wav", 1);
     _ = try log.await("lane 0: ready", 1);
     _ = try log.await("lane 1: b second.wav", 1);
-    const second_ready = try log.await("lane 1: ready", 1);
-    // the second deck does not wait for the whole of the first's
-    const first_whole = log.find("lane 0: the whole track", 1);
-    try testing.expect(first_whole == null or first_whole.? > second_ready);
+    _ = try log.await("lane 1: ready", 1);
+    // the second deck did not wait for the whole of the first's
+    try testing.expectEqual(@as(?usize, null), log.find("lane 0: the whole track", 1));
+    far.stickSlow(.usb_1, playing_bytes_a_second, 0);
 
     try jog.pressPlay(.left);
     try jog.pressPlay(.right);
     try hear(first_hertz, second_hertz);
+
+    // what a deck has counted is said at the beat after it. Nothing was missing on either: read
+    // before the left's track is replaced, for that one is silence from when the next is taken
+    far.sleepMs(2 * deck.config.heartbeat.period_ms);
+    try log.look();
+    for (said_by) |line| try testing.expectEqual(@as(?u32, 0), try log.last(line, "blocks starved "));
 
     // the right's file loaded into the left, which plays; the right plays on meanwhile
     try press(.{ .load = .left });
@@ -227,14 +240,14 @@ test "a stick browsed and LOAD pressed on both decks, PLAY on both: each heard a
     _ = try log.await("lane 0: ready", 2);
 
     far.stickSlow(.usb_1, 0, 0);
-    // what a deck has counted is said at the beat after it
     far.sleepMs(2 * deck.config.heartbeat.period_ms);
     try testing.expectEqual(linux.E.SUCCESS, os.process.signal(pid, .TERM));
     try testing.expectEqual(os.process.Ended.How{ .exited = 0 }, try ended(pid));
     try log.look();
-    for ([_][]const u8{ "deck-1: cuts:", "deck-2: cuts:" }) |line| {
-        try testing.expectEqual(@as(?u32, 0), try log.last(line, "blocks starved "));
+    try testing.expectEqual(@as(?u32, 0), try log.last(said_by[1], "blocks starved "));
+    for (said_by, [_]u32{ 1, 0 }) |line, replaced| {
         try testing.expectEqual(@as(?u32, 1), try log.last(line, "cuts: starts "));
+        try testing.expectEqual(@as(?u32, replaced), try log.last(line, "tracks replaced "));
     }
     far.stickPull(.usb_1);
     far.stickClean(.usb_1);
