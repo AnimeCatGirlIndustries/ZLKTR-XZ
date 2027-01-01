@@ -3,6 +3,7 @@ const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
 const far = @import("far");
+const sampleOf = @import("tracks.zig").sampleOf;
 
 const testing = std.testing;
 const Disk = deck.threads.Disk;
@@ -98,4 +99,16 @@ pub fn awaitMarks(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded) !*const de
         if (shared.marks[l].read(&marks_seen) != null and std.meta.eql(marks_seen.of, @as(?deck.arena.Loaded, of))) return &marks_seen.marks;
     }
     return error.TestUnexpectedResult;
+}
+
+/// Whether each page of a track before `file_frames` begins with the tone's frame, `from` of
+/// them on, and each page from there to the track's end with silence.
+pub fn expectTone(arena: *deck.arena.Deck, of: deck.arena.Loaded, from: u32, track_frames: u32, file_frames: u32) !void {
+    var first: u32 = 0;
+    while (first < track_frames) : (first += 4096) {
+        var frame: [1][2]f32 = undefined;
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(deck.arena.Deck, arena, of, first, &frame));
+        const want: f32 = if (first < file_frames) @as(f32, @floatFromInt(@as(i32, sampleOf(from + first)) * 256)) * deck.arena.sample.scale else 0;
+        try testing.expectEqual(want, frame[0][0]);
+    }
 }

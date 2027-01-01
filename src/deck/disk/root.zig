@@ -10,6 +10,7 @@
 //!   io      who asks an op of the thread's files, which volume is which, and where a file is read from
 //!   browser the file navigator: the sources, then a source's folders, a page at a time
 //!   Loader  a lane's load: the file chosen, read through its load region, its pages made in the arena, its overview and rows, what it says
+//!   Reads   a load's reads in flight: what has arrived of its file, and what is asked next
 //!   order   which of the loads under way goes first
 //!   decode  a file's frames for a page, from the bytes of it that have arrived: unpacked, or decoded in order
 //!   preferences a DJ's settings kept on a drive's deck.conf: written 5 s after the last change a hand made, at once at an eject
@@ -39,6 +40,7 @@ test {
     _ = request;
     _ = io;
     _ = Loader;
+    _ = @import("Reads.zig");
     _ = @import("order.zig");
     _ = preferences;
     _ = browser;

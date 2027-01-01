@@ -23,8 +23,9 @@ pub const Who = union(enum) {
     /// A file let go of: its result changes nothing.
     closed,
 
-    /// A track's file opened, and read.
-    pub const What = enum { open, read };
+    /// A track's file opened, or read: the read's place among those the load has in flight
+    /// (`Reads.zig`).
+    pub const What = union(enum) { open, read: u8 };
 };
 
 /// Where a track or a folder is read from: a socket's drive, or the peer.

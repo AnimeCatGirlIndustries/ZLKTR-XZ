@@ -62,7 +62,7 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 | `net.prove_within_ms` | 60,000 | how long a connection served may go without proving itself: as long as a code shown stands |
 | `net.stop_within_ms` | 500 | what the server's stop allows for work in flight (see Open) |
 | `net.stack_bytes` | 262,144 | the thread's stack |
-| `files.peer_files`, `files.peer_in_flight` | 4, 4 | files open and requests in flight on the outgoing session |
+| `files.peer_files`, `files.peer_in_flight` | 8, 6 | files open and requests in flight on the outgoing session |
 | `load.read_within_ms` | 10,000 | the deadline of a navigator's op, and of the flush of a request given up |
 | `load.listing_bytes` | 16,384 | the buffer a directory is listed into, as many times as its entries take: the navigator's and plain LOAD's |
 | `browser.entries`, `browser.path_bytes` | 32, 4,096 | rows a page, and the longest path from a volume's root, a peer's beginning `lib`: Core's `constants.files.path_bytes`, not the deck's own number |

@@ -417,28 +417,6 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
-/// How far into the tone the other file of two begins: another sample at every frame.
-const other_from = 5_000;
-
-/// A 16-bit stereo WAV as `makeWav`'s, whose frame i is the tone's `other_from` later.
-fn makeOther(buf: []u8, frames: u32) []const u8 {
-    const made = makeWav(buf, 44_100, frames);
-    for (0..frames) |i| {
-        std.mem.writeInt(i16, buf[44 + i * 4 ..][0..2], sampleOf(i + other_from), .little);
-        std.mem.writeInt(i16, buf[46 + i * 4 ..][0..2], -sampleOf(i + other_from), .little);
-    }
-    return made;
-}
-
-/// Every page of a track of `makeOther`'s, by its first frame.
-fn expectOther(arena: *Arena, of: deck.arena.Loaded, frames: u32) !void {
-    var first: u32 = 0;
-    while (first < frames) : (first += 4096) {
-        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, of, first, heard[0..1]));
-        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(first + other_from)) * 256)) * deck.arena.sample.scale, heard[0][0]);
-    }
-}
-
 /// Twelve seconds, for the case where much is asked beside it: nine reads, so that several are
 /// still to come at each thing the case asks.
 const beside_frames = 12 * 44_100;
@@ -459,7 +437,7 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
     // the first is compressed: its decoding goes on across the other's pages
     const long = "/run/stick/1/a long tone.flac";
     try bench.putFile(long, makeFlac(&long_file, beside_frames, 0));
-    try bench.putFile("/run/stick/1/b other.wav", makeOther(&file_bytes, tone_frames));
+    try bench.putFile("/run/stick/1/b other.wav", tracks.makeOther(&file_bytes, tone_frames));
     try bench.putFile("/run/stick/1/notes.txt", "not a wave file");
     const view = try bench.browseTo(shared, .{ .drive = .usb_1 });
     try testing.expectEqualStrings("a long tone.flac", view.rows[0].name.slice());
@@ -497,8 +475,8 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
     _ = try awaitOverview(shared, left, null);
     _ = try awaitOverview(shared, right, null);
     try testing.expectEqual(first.loaded, saidOf(shared, left).?.held.ready.loaded);
-    try expectToneThenSilence(arena, first.loaded, beside_frames, beside_frames);
-    try expectOther(arena, second.loaded, tone_frames);
+    try lanes.expectTone(arena, first.loaded, 0, beside_frames, beside_frames);
+    try lanes.expectTone(arena, second.loaded, tracks.other_from, tone_frames, tone_frames);
 
     // the stick pulled with the long tone still being made on the right and asked of the left
     try bench.slowStick(.usb_1, long, rate);
@@ -514,7 +492,7 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
         else => return error.TestUnexpectedResult,
     }
     _ = try awaitLane(shared, right, .gone, 24);
-    try expectToneThenSilence(arena, first.loaded, beside_frames, beside_frames);
+    try lanes.expectTone(arena, first.loaded, 0, beside_frames, beside_frames);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 
     // put back to be left empty: its limit went with the pull
@@ -837,18 +815,6 @@ test "an MP3 on the stick is decoded as it is read: its length is what its tags 
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
-/// Whether the first frame of each of a track's pages before `file_frames` is the tone's,
-/// and each page from there to the track's end silence.
-fn expectToneThenSilence(arena: *Arena, of: deck.arena.Loaded, track_frames: u32, file_frames: u32) !void {
-    const pages = (track_frames + 4095) / 4096;
-    for (0..pages) |page| {
-        const first: u32 = @intCast(page * 4096);
-        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, of, first, heard[0..1]));
-        const want: f32 = if (first < file_frames) @as(f32, @floatFromInt(@as(i32, sampleOf(first)) * 256)) * deck.arena.sample.scale else 0;
-        try testing.expectEqual(want, heard[0][0]);
-    }
-}
-
 test "files whose bytes end where the loader did not look for them: an empty file is refused at once and the other deck's load goes on; audio that begins past the first read is read to; a WAV that ends long before its header says is the file's frames, then silence" {
     var running: bench.Running = undefined;
     try running.begin();
@@ -891,7 +857,7 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     const padded = (try awaitLane(shared, left, .ready, 83)).held.ready;
     try testing.expectEqual(@as(u32, tone_frames), padded.frames);
     _ = try awaitOverview(shared, left, null);
-    try expectToneThenSilence(arena, padded.loaded, tone_frames, tone_frames);
+    try lanes.expectTone(arena, padded.loaded, 0, tone_frames, tone_frames);
     try bench.takeFile("/run/stick/1/a padded flac.flac");
 
     // an MP3 after an ID3 tag of nothing but padding, the tag's length putting the encoder's
@@ -910,7 +876,7 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     const tagged = (try awaitLane(shared, left, .ready, 84)).held.ready;
     try testing.expectEqual(@as(u32, count * 1152 - 576 - 1000), tagged.frames);
     _ = try awaitOverview(shared, left, null);
-    try expectToneThenSilence(arena, tagged.loaded, tagged.frames, 0);
+    try lanes.expectTone(arena, tagged.loaded, 0, tagged.frames, 0);
     try bench.takeFile("/run/stick/1/a tagged mp3.mp3");
 
     // the tone's WAV whose data chunk says half a minute: its track is that, the tone's three
@@ -925,7 +891,7 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     const cut = (try awaitLane(shared, left, .ready, 85)).held.ready;
     try testing.expectEqual(@as(u32, said_frames), cut.frames);
     _ = try awaitOverview(shared, left, null);
-    try expectToneThenSilence(arena, cut.loaded, said_frames, tone_frames);
+    try lanes.expectTone(arena, cut.loaded, 0, said_frames, tone_frames);
     try bench.takeFile("/run/stick/1/a cut wav.wav");
 
     far.stickPull(.usb_1);

@@ -237,3 +237,16 @@ fn putBits(bytes: []u8, at: usize, count: u5, value: u32) void {
         bytes[(at + i) / 8] |= bit << @intCast(7 - (at + i) % 8);
     }
 }
+
+/// How far into the tone `makeOther`'s file begins: another sample at every frame.
+pub const other_from = 5_000;
+
+/// A 16-bit stereo WAV as `makeWav`'s, whose frame i is the tone's `other_from` later.
+pub fn makeOther(buf: []u8, frames: u32) []const u8 {
+    const made = makeWav(buf, 44_100, frames);
+    for (0..frames) |i| {
+        std.mem.writeInt(i16, buf[wav_header + i * 4 ..][0..2], sampleOf(i + other_from), .little);
+        std.mem.writeInt(i16, buf[wav_header + 2 + i * 4 ..][0..2], -sampleOf(i + other_from), .little);
+    }
+    return made;
+}

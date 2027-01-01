@@ -200,28 +200,19 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
 
     // a load let go of while a read of its is in flight: the next asked of the same lane is
-    // the file chosen for it, and the first is never ready. (That the held read is given up
-    // at once, its request flushed, is `tests/system/deck/peer_test.zig`'s case: this far end
-    // answers one request at a time, so nothing else of it moves while it holds a read.)
+    // the file chosen for it, and the first is never ready. Its reads are given up at once:
+    // the next is ready while the far end still keeps them.
     const right = lane.of(.right);
     far_end.far.hold.store(true, .release);
-    // a case that fails lets the far end go on, so that it can be joined
-    errdefer far_end.far.hold.store(false, .release);
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 4, .choice = .{ .generation = page.generation, .row = 1 } } }));
     os.sys.signal(shared.wake);
     const held_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (!far_end.far.holding.load(.acquire) and os.sys.monotonicNs() < held_by) far.sleepMs(5);
-    try testing.expect(far_end.far.holding.load(.acquire));
+    while (far_end.far.holding.load(.acquire) == 0 and os.sys.monotonicNs() < held_by) far.sleepMs(5);
+    try testing.expect(far_end.far.holding.load(.acquire) != 0);
     try testing.expect(shared.requests.push(&.{ .load = .{ .deck = .right, .request = 5, .choice = .{ .generation = page.generation, .row = 2 } } }));
     os.sys.signal(shared.wake);
-    const asked_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < asked_by) {
-        if (saidOf(shared, right)) |said| if (said.asked == .loading and said.asked.loading.request == 5) break;
-        far.sleepMs(5);
-    }
-    try testing.expectEqual(@as(?u32, 5), if (saidOf(shared, right)) |said| (if (said.asked == .loading) said.asked.loading.request else null) else null);
+    const second = (try awaitLane(shared, right, .ready, 5)).held.ready;
     far_end.far.hold.store(false, .release);
-    const second = (try awaitLane(shared, right, .ready, null)).held.ready;
     try testing.expectEqual(@as(u32, 5), second.request);
     try testing.expectEqualStrings("b chosen.wav", second.name.slice());
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, second.loaded, 0, &heard));

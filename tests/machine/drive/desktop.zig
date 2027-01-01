@@ -59,11 +59,22 @@ pub const File = struct {
 /// does not list; and in `audio/` the files, in the order they were handed over.
 pub const Far = struct {
     files: []const File,
-    /// The file whose reads past its first bytes are held while `hold` is set.
-    held_file: usize = 0,
+    /// While `hold` is set, the reads of `held_file` from its byte `hold_from` on are kept and
+    /// not answered, everything else going on. Cleared, they are answered: the last asked
+    /// first, so that none comes in the order it was asked. What a case sets beside `hold` it
+    /// sets before it.
     hold: std.atomic.Value(bool) = .init(false),
-    /// Such a read is being held.
-    holding: std.atomic.Value(bool) = .init(false),
+    held_file: usize = 0,
+    hold_from: u64 = 1,
+    /// The reads kept are answered when the deck gives one of them up, just before its flush is
+    /// taken: replies to requests it wants no more.
+    answer_at_flush: bool = false,
+    held: [held_most]Held = undefined,
+    /// How many are kept now.
+    holding: std.atomic.Value(u32) = .init(0),
+    /// The files read, in the order their reads came, by their place among `files`.
+    reads: [4096]u8 = undefined,
+    read_count: std.atomic.Value(u32) = .init(0),
     attached: std.atomic.Value(bool) = .init(false),
     walks: std.atomic.Value(u32) = .init(0),
     /// Bytes of files given to reads.
@@ -73,6 +84,9 @@ pub const Far = struct {
     said: [256]u8 = undefined,
     said_len: usize = 0,
     lines: std.atomic.Value(u32) = .init(0),
+
+    const held_most = deck.config.files.peer_in_flight;
+    const Held = struct { token: server.Token, offset: u64, into: []u8 };
 
     pub const Node = union(enum) {
         place: Place,
@@ -160,7 +174,7 @@ pub const Far = struct {
         return .{ .refused = .read_only };
     }
 
-    pub fn read(self: *Far, node: Node, offset: u64, into: []u8, _: server.Token) server.Answer(u32) {
+    pub fn read(self: *Far, node: Node, offset: u64, into: []u8, token: server.Token) server.Answer(u32) {
         const file = switch (node) {
             .file => |i| &self.files[i],
             .ctl => return .{ .done = 0 },
@@ -173,21 +187,30 @@ pub const Far = struct {
                 },
             },
         };
-        // a read past the file's start held while the test says: one the deck has in flight
-        // for as long as the test likes, within its deadline
-        if (node.file == self.held_file and offset != 0 and self.hold.load(.acquire)) {
-            self.holding.store(true, .release);
-            while (self.hold.load(.acquire)) far.sleepMs(2);
-            self.holding.store(false, .release);
+        const count = self.read_count.load(.monotonic);
+        if (count < self.reads.len) {
+            self.reads[count] = node.file;
+            self.read_count.store(count + 1, .release);
         }
-        if (offset >= file.len()) return .{ .done = 0 };
+        if (self.hold.load(.acquire) and node.file == self.held_file and offset >= self.hold_from) {
+            const kept = self.holding.load(.monotonic);
+            self.held[kept] = .{ .token = token, .offset = offset, .into = into };
+            self.holding.store(kept + 1, .release);
+            return .pending;
+        }
+        return .{ .done = self.give(file, offset, into) };
+    }
+
+    /// A file's bytes at `offset`, as many as it has there.
+    fn give(self: *Far, file: *const File, offset: u64, into: []u8) u32 {
+        if (offset >= file.len()) return 0;
         const n: usize = @intCast(@min(into.len, file.len() - offset));
         switch (file.bytes) {
             .held => |held| @memcpy(into[0..n], held[@intCast(offset)..][0..n]),
             .made => |made| made.at(offset, into[0..n]),
         }
         _ = self.given.fetchAdd(@intCast(n), .release);
-        return .{ .done = @intCast(n) };
+        return @intCast(n);
     }
 
     fn readAudio(self: *const Far, offset: u64, into: []u8) server.Answer(u32) {
@@ -216,7 +239,15 @@ pub const Far = struct {
     }
 
     pub fn clunk(_: *Far, _: Node) void {}
-    pub fn forget(_: *Far, _: server.Token) void {}
+
+    /// A request given up by the deck: one kept is kept no more.
+    pub fn forget(self: *Far, token: server.Token) void {
+        const kept = self.holding.load(.monotonic);
+        for (self.held[0..kept], 0..) |*one, i| if (std.meta.eql(one.token, token)) {
+            std.mem.copyForwards(Held, self.held[i .. kept - 1], self.held[i + 1 .. kept]);
+            return self.holding.store(kept - 1, .release);
+        };
+    }
 
     pub fn pairing(_: *Far, _: core.ids.Uid) server.Pairing {
         return .{ .server = theirs, .shown = null, .session = key, .now = .from(1), .random = @splat(0x5A) };
@@ -251,6 +282,7 @@ pub const FarEnd = struct {
         while (true) {
             // every whole message that has arrived, and each reply as it is ready
             while (true) {
+                if (!self.far.hold.load(.acquire) or (self.far.answer_at_flush and self.flushNext())) self.answerHeld();
                 switch (self.link.step(&self.far)) {
                     .answered => continue,
                     .drop => return,
@@ -261,10 +293,33 @@ pub const FarEnd = struct {
                 self.link.sent(bytes.len);
             }
             const space = self.link.space();
+            // with reads kept, the case may let them go before the deck says anything more
+            if (self.far.holding.load(.monotonic) != 0) {
+                var waits = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
+                if (linux.poll(&waits, 1, 2) == 0) continue;
+            }
             if (space.len == 0) return;
             const got = linux.read(fd, space.ptr, space.len);
             if (linux.errno(got) != .SUCCESS or got == 0) return;
             self.link.arrived(got);
+        }
+    }
+
+    /// Whether the next message the deck sent gives a request up.
+    fn flushNext(self: *FarEnd) bool {
+        const message = self.link.peek() orelse return false;
+        return message.len > 4 and message[4] == @backingInt(p.Type.tflush);
+    }
+
+    /// Every read kept answered, the last asked first.
+    fn answerHeld(self: *FarEnd) void {
+        var kept = self.far.holding.load(.monotonic);
+        while (kept != 0) {
+            kept -= 1;
+            const one = self.far.held[kept];
+            self.far.holding.store(kept, .release);
+            const n = self.far.give(&self.far.files[self.far.held_file], one.offset, one.into);
+            self.link.complete(&self.far, one.token, .{ .read = n });
         }
     }
 

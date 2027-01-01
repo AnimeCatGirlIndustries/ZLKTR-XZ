@@ -64,7 +64,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 ### `Files(Who, shape)`
 
 One a thread, on that thread's `std.os.linux.IoUring`; every call is that thread's. The
-disk thread's shape: `config.files.in_flight` (8) ops in flight, 4 volumes,
+disk thread's shape: `config.files.in_flight` (10) ops in flight, 4 volumes,
 `config.files.open` (12) files, a peer of `config.files.peer_files` (8) files and
 `config.files.peer_in_flight` (4) requests at `config.net.msize` (64 KiB).
 
@@ -259,7 +259,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | The load asked is | Says | Until |
 |---|---|---|
 | `none` | `asked` `none`, or the last `refused` | a load is asked |
-| `waiting` | `loading` | a place of the lane's is free (one let go of keeps its own until its op in flight is back), its file's source still there |
+| `waiting` | `loading` | a place of the lane's is free (one let go of keeps its own until its ops in flight are back), its file's source still there |
 | `opening` | `loading` | the file is open. Not opened: `refused` `open_failed`, the log saying the fault; of no bytes: `refused` `empty` |
 | `reading` | `loading` | the header's parser, run over what has arrived each time more has, gives the file's facts and the lane is committed: the track held is let go, the new one's pages reserved; or `refused` by name, the track held staying |
 
@@ -273,7 +273,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | Stage | Does |
 |---|---|
 | Commit (`parse`) | in order, each failure a refusal: the container's header; the rate is one of `config.arena.file_rates` (`unsupported_rate`); the audio begins inside the file (`incomplete`); the length at 44,100 Hz (zlktr-core's `units.framesAt`) is not 0 (`empty`) and at most `config.arena.max_track_frames`, an hour (`too_long`); its pages are reserved, or the lane's share of the arena (10,922 pages, about 17 minutes) for a longer track, which is streamed (below) (`arena.reserve`, else `out_of_memory`). A header with more before its audio than the window holds is `incomplete`. From here the lane has its `arena.Loaded`, its overview and its rows |
-| Reading | front to back in reads of `config.load.read_bytes` (256 KiB), one in flight, into the window after the bytes it holds; every op has `config.load.read_within_ms` (10,000). The audio may begin past what has arrived (a parser passes over the last block before it unread): the bytes to it are read through |
+| Reading | front to back, a drive's file in reads of `config.load.read_bytes` (256 KiB) with one in flight, a peer's as "Several reads in flight from a peer" says, into the window after the bytes it holds; every op has `config.load.read_within_ms` (10,000). The audio may begin past what has arrived (a parser passes over the last block before it unread): the bytes to it are read through |
 | The window | when a read no longer fits, the bytes still to be used (from the next page's first source frame, or a compressed file's next frame) move to the window's start once they are `config.load.window_move_most` (512 KiB) or fewer. Nothing moves before the header is known |
 | A page's frames | the arena's conversion (`disk.Convert`, core's `audio.convert` at 44,100 Hz and pages of 4,096 frames) names the file's frames the page needs (`needs`); `disk.Decoding.frames` (core's `audio.decoding`, at `config.load.source_frames`) has them from the window. A WAV's or an AIFF's are unpacked (`pcm.unpack`); a FLAC's or an MP3's are decoded in order, a frame at a time, each from the byte the last ended at. Frames the file does not hold, having ended short of its header's word, are silence |
 | A page made | `arena.take(lane, page, .guaranteed)` gives its memory; `Convert.make` makes its frames a block at a time, which go to the page's 24 bits (`sample.putFloats`, a sample beyond full scale held and counted); it is read back (`sample.load`), published (`arena.publish`), and then taken into the overview and the detail rows, so a reader of a finished column finds its page. Pages are made in the file's order whatever the playhead |
@@ -281,7 +281,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 
 | When | The lane |
 |---|---|
-| A read fails | asked again from the same byte. After `config.load.read_tries` (3) in a row: before commit `refused` `read_failed`; after it, what arrived is made into pages and the lane is `gone` at the first page whose bytes are missing |
+| A read fails | its bytes are asked again. After `config.load.read_tries` (3) of the same bytes, with all before them there: before commit `refused` `read_failed`; after it, what arrived is made into pages and the lane is `gone` at the first page whose bytes are missing |
 | Its drive or the peer leaves before commit | `refused` `no_stick`; the track held stays |
 | It leaves after commit, the track not whole | nothing more is read; as a read failed to the end |
 | It leaves once the track is whole | `gone` |
@@ -289,7 +289,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | Every page made, its picture not yet found | the load reads on, the window kept from the audio's end (a WAV's or an AIFF's tag lies after the audio), until the picture is found or no more of the file will come; the window full of what follows the audio ends it without the picture |
 | Another load is asked | the load asked before is let go; the track held stays until the new one is committed, and one that is ready goes on being made meanwhile: a file refused takes nothing from it. One committed and not yet ready is let go at once |
 | A row of a page the browser no longer shows is chosen | `refused` `unknown_item`, the track held staying |
-| Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the place is free |
+| Its load ends with ops in flight | each is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay theirs until the last one's result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the place is free |
 
 ### A track longer than its lane's share
 
@@ -356,7 +356,8 @@ What the loads share is a source's requests and the disk thread's turn. One orde
 
 In one row, the one asked first. A refill keeps the time it was first asked through its runs.
 
-- **Requests.** A source has one request of the loads' in flight, an open or a read. It goes to
+- **Requests.** A drive has one request of the loads' in flight, an open or a read; a peer
+  `config.load.peer_reads`, whichever lanes they are for. Each goes to
   the first load in the order that has one to make: the second asks when the first's window is
   full or its file is read to the end. A request already sent is not called back.
 - **The navigator** goes before the loads, for a hand waits on it: its next op on a source is
@@ -379,37 +380,29 @@ deck ever starves (`blocks starved`) with a load asked of the other deck again a
 
 ### Several reads in flight from a peer
 
-**Proposed.** Not built. It answers the reading in "Measured on the unit": a track is ready
-0.2 s after it is asked and whole after 16 s.
-
-| What costs it | How it comes |
-|---|---|
-| The link idle between requests | one read in flight a source, and within it one `Tread` at a time: each waits for the round trip and the desktop's answer, and the read after it for the disk thread's next turn too (the longest 8.6 ms) |
-| A fifth request in each read | `read_bytes` is 262,144 and a message of 65,536 bytes carries 65,525 of a file, so 44 bytes are asked for alone |
+A link is idle between two requests: each waits for the round trip, the desktop's answer and the
+disk thread's next turn. So a peer's file is asked for several messages at once, and a track is
+whole sooner.
 
 | Rule | |
 |---|---|
-| A read | of a peer's file, what one message of the session carries (`header.maxRead`): one `Tread`, one reply. Of a drive's, `read_bytes`, as now |
-| How many | `config.load.peer_reads` a peer, 4 as a first value, whichever lanes they are for: 262,100 bytes, 22 ms of a 100 Mbit/s wire, which is over the longest turn and a round trip together. A drive's one, as now |
-| Where they land | each at its own place in the window, one after another from `arrived`. Replies come in any order; `arrived` moves over the first places that are whole, so the parser and the pages read what they read today |
+| A read | of a peer's file, what one message of the session carries (`config.load.peer_read_bytes`, 65,525): one `Tread`, one reply; a session agreed at smaller messages takes more. Of a drive's, `read_bytes`, as now |
+| How many | `config.load.peer_reads` a peer, 4, a first value, whichever lanes they are for: 262,100 bytes, 22 ms of a 100 Mbit/s wire, which is over the longest turn and a round trip together. A drive's one, as now |
+| Where they land | each at its own place in the window, one after another from `arrived`. Replies come in any order; `arrived` moves over the first places that are whole, so the parser and the pages read one run of bytes (`disk/Reads.zig`) |
 | The file's end | the length its open gave, or where an earlier reply came short of its place. The last place asked is cut to the length. `read_end` is said when `arrived` has reached the end: until then bytes are still coming, and a page that waits for them is not lost |
 | A failed read | its place is asked again, and tries are counted a place: `read_tries` at one place is the load's failure, said once the places before it have landed. A peer's `gone` is no try: its session's end is told in the same turn, and decides. A drive's counts as any failure, as now: its leaving is told apart from the read, and may come late |
 | A window that is full | counts the bytes asked as well as those arrived. It moves, and a load ends for want of room, only with no read of its own in flight |
 | A load ended | every read in flight is abandoned, and the region stays theirs until each result is back. The region's pages are given back to the furthest place asked, not to `arrived` |
 
-What it needs beside the loader:
-
-| Where | What |
-|---|---|
-| `io.Who` | the read's place, since a result carries a count alone. A load holds a set of them where it holds one, and gives each up |
-| Core's `files.Peer` | says what a read of the session carries, when it is opened. The client machine needs nothing: it takes several requests at once and their replies in any order |
-| `config.files` | `peer_in_flight` 6: the four reads, and two for a listing, an open or a close. `in_flight` 10: those, a stick's one each and two first sectors; the ring of 32 entries has room for 11. `peer_files` and `open` as now |
+A result carries a count alone, so who asked it holds the read's place (`io.Who`).
+`config.files.peer_in_flight` (6) is the four reads, and two for a listing, a report or a close;
+`in_flight` (10) those, a stick's one each and two first sectors.
 
 The desktop holds 8 requests before it answers `busy`. Reads given up hold their places in both
-tables until their flush is answered, so a load asked just then may find them `full` and asks
-again at the next turn, as now.
+tables, and count among the four, until their flush is answered: a load asked just then waits
+for that.
 
-How fast it can be: no faster than the greater of two times. The wire's is about 6.2 s for
+Not measured on the unit since. It can be no faster than the greater of two times. The wire's is about 6.2 s for
 72.6 MB at 100 Mbit/s. The disk thread's was 5.05 s of counted work for that track, which a file
 stored as it came lessens, with the seal's opening and the copies beside it, which are not
 counted. The thread takes at most one message a turn from the socket.
@@ -419,23 +412,7 @@ counted. The thread takes at most one message a turn from the socket.
 | Open | By |
 |---|---|
 | Where a load's time goes | the same two files with the page form stored as it came, and the desktop's times for each request and reply; on the deck, the seal's time counted, and turns, messages received and requests sent for each load |
-| Whether 4 reads are enough, and whether the kernel's receive buffer holds them through a turn | this change on the unit with 2, 4 and 8 |
-
-#### Tests first
-
-| Test | Kind |
-|---|---|
-| Four replies in every order: the same bytes in the window, `arrived` never past a gap, the end said only once it is reached | pure |
-| A short, a failed and a `gone` reply at each place: tries a place, and nothing ended by one cause that failed four reads; a drive that answers `gone` and never leaves ends its load after `read_tries` | pure |
-| A load ended with four replies already sent: none of it reaches the next load's region | the area `drive` |
-| A peer that leaves with four reads in flight before the header is whole: `no_stick`, and the track held stays | the area `drive` |
-| The second lane is ready while the far end goes on answering the first: from the second's open answered to its `ready`, the far end is asked for at most `peer_reads` more reads of the first's, those given places while the second had none to ask; the second needs about nine. Then both are whole. No time is asserted | the area `drive` |
-| A listing asked during two loads, neither replaced, is never refused | the area `drive` |
-
-The far end these cases use holds one reply at a time and stops the connection while it does; it
-is to answer `pending` and complete later, in an order the case gives. For the load ended, it sends
-its four replies when it sees the first flush and before it takes it, since a reply to a flushed
-request is not sent after.
+| Whether 4 reads are enough, and whether the kernel's receive buffer holds them through a turn | the unit, with 2, 4 and 8 |
 
 ### Formats and conversion
 
@@ -627,6 +604,8 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
 | A name kept for the screen, cut at a character's end | zlktr-core's `src/text.zig` |
 | Which load goes first, and where a load stands | `disk/order.zig` |
+| Several reads in flight: their results in every order, what has arrived never past a gap and the end said only once reached; tries a place, one that is gone no try; a file that ends short; no more asked than there is room for | `disk/Reads.zig` |
+| From a desktop: a file's four reads answered last first, and a folder listed meanwhile; a second deck's file then asked for first, the first's at most four more times until it is ready; a load let go of with its four replies already sent, nothing of it in the next; the desktop gone with four in flight before a header is whole, `no_stick`, the track held staying | `tests/machine/drive/peer_reads_test.zig` |
 | Two decks' loads side by side from one stick, one file compressed and the navigator used meanwhile; files asked one on another; a refusal beside a track still being made; the stick pulled with one load committed and one asked | `tests/machine/drive/load_test.zig` |
 | The program itself, by its keys: two decks' loads at once from one stick, the second ready before the first is whole, each heard at its pitch while both still load with no block starved, and a third file loaded into one while the other plays on | `tests/machine/drive/program_test.zig` |
 | The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
@@ -706,5 +685,5 @@ Unbuilt, or a stand-in:
 - An MP3 with no Xing or Info tag, and a header with more than the window before its audio, are refused `incomplete`.
 - A converted track's waveform is made on the deck though its file carries one, and its jog's picture is late: reading either early takes a read out of the file's order, which the loader does not have.
 - On the emulator an MP3 and a FLAC are loaded only as a test's own frames, not an encoder's: the reference encoders' files go through the loader's decoding on the host (`tests/encoded/`), not on the emulator's stick.
-- Not run by a test: a pull at each step of the settings' write; a stick pulled with a listing's or a settings' read in flight; two loads at once from a peer; a file asked from one source while a track from another is still being made; a list asked again after it found no room.
+- Not run by a test: a pull at each step of the settings' write; a stick pulled with a listing's or a settings' read in flight; a file asked from one source while a track from another is still being made; a list asked again after it found no room.
 - Not known: whether a cancel brings back a read a stick holds up before the stick answers.

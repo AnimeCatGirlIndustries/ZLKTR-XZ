@@ -581,16 +581,16 @@ pub const disk = struct {
 /// The files the disk thread has in hand (src/deck/files/, src/deck/threads/Disk.zig).
 pub const files = struct {
     /// A choice: ops in flight at once, of every volume. A first value.
-    pub const in_flight = 8;
+    pub const in_flight = 10;
 
     /// A drive's ops in flight at once. A stick takes one request at a time (measured on
     /// the unit with one stick).
     pub const drive_in_flight = 1;
 
     /// A choice: a peer's requests in flight at once, and its files held open: the loads'
-    /// one, a listing, a play's report and a close. The files are the loads' four, a
+    /// four (`load.peer_reads`), and two for a listing, a play's report or a close. The files are the loads' four, a
     /// directory, a play's and two being closed.
-    pub const peer_in_flight = 4;
+    pub const peer_in_flight = 6;
     pub const peer_files = 8;
 
     /// A choice: files held open at once: a peer's eight, a first sector's node a socket, and
@@ -626,6 +626,15 @@ pub const load = struct {
     /// pages are made from the first read, about 27 ms of a stick read at 9.6 MB a second
     /// (measured on the unit).
     pub const read_bytes = 256 * 1024;
+
+    /// A choice: the loads' requests of a peer in flight at once, whichever lanes they are for:
+    /// 262,100 bytes, 22 ms of a 100 Mbit/s wire, which is over the disk thread's longest
+    /// turn measured (8.6 ms) and a round trip together. A first value.
+    pub const peer_reads = 4;
+
+    /// The bytes of a peer's file asked for in one read: what one message of the session
+    /// carries, so that a read is one request and one reply.
+    pub const peer_read_bytes = @import("zlktr_core").ninep.header.maxRead(net.msize);
 
     /// A choice: the most bytes still to be used that the window moves to its start to make
     /// room for reads. It moves only once what is left to use is this little, so a byte is

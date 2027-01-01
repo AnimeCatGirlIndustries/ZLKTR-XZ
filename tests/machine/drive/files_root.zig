@@ -5,5 +5,6 @@
 test {
     _ = @import("stick_test.zig");
     _ = @import("peer_test.zig");
+    _ = @import("peer_reads_test.zig");
     _ = @import("form_test.zig");
 }
