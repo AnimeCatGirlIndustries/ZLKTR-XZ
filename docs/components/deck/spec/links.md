@@ -285,9 +285,9 @@ whenever a setting changes. This table is the one place the frame's fields are s
 | 0, bit 4 | `test_mode` | 0 | asks for the mixer's test mode | read |
 | 1, bits 0–2, 3–4, 6, 7 | `host_at` | 0 | the test pattern; the host's port state; a computer's controller on channel 1, on channel 2 | read |
 | 2, bits 7, 6 | `shift_at` | 0 | SHIFT held on deck 2 (bit 7), on deck 1 (bit 6): with byte 1's bit for that channel under a computer's control, the mixer locks the channel CUE keys and holds their lights lit | read |
-| 4, bit 0 | `Settings.eq_curve` | `equalizer` by default | EQUALIZER or ISOLATOR | validated |
-| 4, bit 1 | `Settings.master_eq` | `master_out` by default | MASTER OUT, or MASTER OUT and BOOTH | validated |
-| 4, bit 2 | `Settings.peak_limiter` | on by default | the peak limiter | validated |
+| 4, bit 0 | `Settings.eq_curve` | `equalizer` by default | 0 EQUALIZER, 1 ISOLATOR | validated |
+| 4, bit 1 | `Settings.master_eq` | `master_out` by default | 0 MASTER OUT, 1 MASTER OUT and BOOTH | validated |
+| 4, bit 2 | `Settings.peak_limiter` | on by default | the peak limiter, 1 on | validated |
 | 4, bit 3 | `as_recorded.mic_to_booth` | 1 | the microphones to the booth output too | read |
 | 4, bit 4 | `as_recorded.talkover_mode` | 0 | the talkover's mode: ADVANCED, and 1 NORMAL, by the menu at rest | read |
 | 4, bit 5 | `as_recorded.headphones_stereo` | 1 | the headphones in stereo; 0 is MONO SPLIT | read |
@@ -300,11 +300,11 @@ whenever a setting changes. This table is the one place the frame's fields are s
 | 7, bits 4–5 | `levels_at` | 2 | the brightness of the mixer section's lights, which the mixer passes to the panel's controller. Two levels: 0 and 1 light them in 11 counts of 21, about half; 2 and 3 in every count. Every light and meter of the mixer section but MIC ON, the microphones' CLIP and input lights | read |
 | 7, bits 6–7 | `as_recorded.fx_quantize` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
 | 8–9 | `counter_at` | zero | the driver's; the mixer reads bytes 10–91 only from a frame whose counter moved | the driver's |
-| 92–95 | | zero | the check, two zeros | the driver's |
 | 10, bits 0–3 | `linked_at` | `03` | a link flag for each player, from player 1: players 1 and 2 | read |
 | 11 | `carried_at` | `30` | bits 4 to 7 which players' records this frame carries, bits 0 to 3 which players' beat records are new: players 1's and 2's records, no beat | read |
 | 12–59 | `players_at` | players 1 and 2 with no track, the rest zero | four players' records of 12 bytes, three big-endian words each: the play state, the track's BPM × 100 before the slider (`7fffffff` none; the mixer drops the top bit), the tempo as a ratio, 2^20 the track's own speed (seen filling at a load: an 83 BPM track read `8000206c`). The states by the host's names: 0 no track, 2 track search, 3 playing, 4 looping, 5 paused, 6 standing at the cue, 7 and 8 the cue's and the jog's sampler, 9 scan, 10 stopped, 14 an error, 16 a computer's, 17 the end, 18 the emergency loop. The mixer takes 3, 4 and 7 as running, and 5 too in one of its modes, and tests no other | read |
-| 60–91 | `beats_at` | zero | four beat records of 8 bytes: the BPM × 100, and the time from this beat to the next in milliseconds at the track's own speed (`ffffffff` none; the unit is inferred from the host's sum and the mixer's division by the ratio). The mixer takes a record only when its bit in byte 11 is set and the counter moved, and uses the players' and the beats' records for its beat effects' quantize and tempo alone: [The mixer's settings](#the-mixers-settings) | read |
+| 60–91 | `beats_at` | zero | four beat records of 8 bytes, zero but at a new beat: the BPM × 100, and the time from this beat to the next in milliseconds at the track's own speed (`ffffffff` none; the unit is inferred from the host's sum and the mixer's division by the ratio). The mixer takes a record only when its bit in byte 11 is set and the counter moved, and uses the players' and the beats' records for its beat effects' quantize and tempo alone: [The mixer's settings](#the-mixers-settings) | read |
+| 92–95 | | zero | the check, two zeros | the driver's |
 
 No field of the frame mutes the mixer's converters.
 
@@ -516,8 +516,7 @@ The frame's fields, what each is written and its standing are the table of
 [Written](#written-96-bytes-at-each-open).
 
 Each validated setting moved in its bits within 2 ms of the utility menu's encoder being
-turned, and nothing else moved; the mixer echoes nothing. Byte 33, `0x10` early in a stock start,
-is the second player's tempo word: its own speed.
+turned, and nothing else moved; the mixer echoes nothing.
 
 The seven validated settings are configurable. Core's settings table defines them (rows `mixer.*`, one for the
 machine, their options in `mixer_frame`'s enums' order); they are kept in `deck.conf`, shown
@@ -543,7 +542,7 @@ frame. Each is to be stepped and heard on the unit.
 | Setting | Values, the first sent as 0 | At rest |
 |---|---|---|
 | microphone out to booth | off, on | on |
-| talkover mode | ADVANCED, NORMAL | ADVANCED |
+| talkover mode | ADVANCED, NORMAL, by the menu at rest | ADVANCED |
 | headphones | MONO SPLIT, STEREO | STEREO |
 | talkover level | −24, −18, −12, −6 dB | −18 dB |
 | USB output level | −19, −15, −10, −5 dB | −19 dB |
