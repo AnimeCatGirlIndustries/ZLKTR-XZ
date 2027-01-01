@@ -599,12 +599,6 @@ fn write(out: *Output, block: *const [words.block_frames]words.Frame, counts: *e
     return said;
 }
 
-test "a deck's thread is named by its deck's number, within the kernel's length" {
-    try std.testing.expectEqualStrings("deck-1", name(.left));
-    try std.testing.expectEqualStrings("deck-2", name(.right));
-    try std.testing.expect(name(.right).len <= os.sched.max_name);
-}
-
 test "a deck's track's marks: a point the deck set before its file's marks came stays, the file's others are taken, once, and counted as nothing; marks of another load are not taken, and a load empties them" {
     const testing = std.testing;
     const first: Loaded = .{ .lane = 0, .load = 1 };

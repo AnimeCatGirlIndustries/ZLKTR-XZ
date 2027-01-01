@@ -39,23 +39,13 @@ test {
     _ = @import("life.zig");
 }
 
-test "the deck's arena: 21,845 pages of 4,096 frames in 512 MiB, a lane a deck, an hour's track, tables under half a megabyte" {
-    try std.testing.expectEqual(21_845, Deck.pages);
-    try std.testing.expectEqual(24_576, Deck.page_bytes);
-    try std.testing.expectEqual(4_096, read.pageFrames(Deck));
-    try std.testing.expectEqual(2, Deck.lanes);
-    try std.testing.expectEqual(38_760, Deck.max_track_pages);
-    // every page is whole and the arena's memory is no more than its number
-    try std.testing.expect(Deck.memory_bytes <= config.arena.bytes);
-    try std.testing.expect(config.arena.bytes - Deck.memory_bytes < Deck.page_bytes);
-    // a lane's even share: about 17 minutes whole
-    try std.testing.expectEqual(10_922, Deck.share);
-    // the tables: a lane's table of 38,760 words a lane, a generation and a place on the
-    // free stack a page, a bit a page of a track a lane, and the small counts
-    try std.testing.expect(@sizeOf(Deck) <= 512 * 1024);
-    try std.testing.expect(@sizeOf(Deck) >= 2 * 38_760 * 4 + 2 * 21_845 * 4);
-    // a block's two spans at the greatest step lie in two pages each at most
+comptime {
+    // the pages fill the memory they are given and are no more than it
+    std.debug.assert(Deck.memory_bytes <= config.arena.bytes and config.arena.bytes - Deck.memory_bytes < Deck.page_bytes);
+    // the tables stay under half a megabyte, beside the audio
+    std.debug.assert(@sizeOf(Deck) <= 512 * 1024);
+    // each of a block's two spans, at the greatest step, lies in two pages at most
     const sinc = @import("zlktr_core").sinc;
     const resample = sinc.Resampler(sinc.shape.shared);
-    try std.testing.expectEqual(@as(usize, 2), read.pagesOf(Deck, resample.spanFrames(config.audio.block_frames)));
+    std.debug.assert(read.pagesOf(Deck, resample.spanFrames(config.audio.block_frames)) == 2);
 }

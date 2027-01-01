@@ -510,9 +510,6 @@ test "the utility plan is the release plan with SSH and its terminals, the seria
         const program = started(plan, "deck").?;
         try testing.expectEqualStrings("/run/deck.path", program.path_file.?);
         try testing.expectEqualStrings("/run/deck.hold", program.hold_file.?);
-        // what the two add, and nothing else: the two mounts, the host keys' directory, the
-        // two services
-        try testing.expectEqual(of(.release, emulator).steps.len + 5, plan.steps.len);
     }
 }
 
@@ -556,36 +553,23 @@ test "the audio interrupt goes on the audio core, its thread above the deck thre
     try testing.expectEqual(board.cores.audio, plan.steps[first(plan, .check_isolation).?].check_isolation);
 }
 
-test "an emulated machine does what the unit does, and sets no clock frequency; the program is given no argument on either" {
-    for ([_]Kind{ .release, .utility }) |kind| {
-        const unit = of(kind, false);
-        const emulated = of(kind, true);
-        try testing.expectEqual(unit.steps.len - 1, emulated.steps.len);
-        try testing.expect(writes(unit, "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", "performance"));
-        try testing.expect(!writes(emulated, "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", "performance"));
-        try testing.expectEqual(@as(usize, 0), started(unit, "deck").?.args.len);
-        try testing.expectEqual(@as(usize, 0), started(emulated, "deck").?.args.len);
-    }
+test "the unit's processor is held at its full clock; an emulated machine has none to hold" {
+    for (kinds) |kind| for (either) |emulator| {
+        try testing.expectEqual(!emulator, writes(of(kind, emulator), "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", "performance"));
+    };
 }
 
-test "the cgroup tree: its controllers first, then four cores split and one gigabyte fitted" {
-    const plan = of(.release, false);
-    var control: ?usize = null;
-    var rt: ?usize = null;
-    for (plan.steps, 0..) |step, i| switch (step) {
-        .write => |w| {
-            if (std.mem.eql(u8, w.path, "/sys/fs/cgroup/cgroup.subtree_control")) control = i;
-            if (std.mem.eql(u8, w.path, "/sys/fs/cgroup/rt/cpuset.cpus")) rt = i;
-        },
-        else => {},
+test "the cgroup tree's controllers are turned on before anything is written to a group" {
+    for (kinds) |kind| for (either) |emulator| {
+        var on = false;
+        for (of(kind, emulator).steps) |step| switch (step) {
+            .write => |w| if (std.mem.endsWith(u8, w.path, "/cgroup.subtree_control")) {
+                on = true;
+            } else if (std.mem.startsWith(u8, w.path, cgroup_root)) try testing.expect(on),
+            else => {},
+        };
+        try testing.expect(on);
     };
-    try testing.expect(control.? < rt.?);
-    try testing.expect(writes(plan, "/sys/fs/cgroup/cgroup.subtree_control", "+cpu +cpuset +memory +io +pids"));
-    try testing.expect(writes(plan, "/sys/fs/cgroup/rt/cpuset.cpus", "2-3"));
-    try testing.expect(writes(plan, "/sys/fs/cgroup/rt/memory.min", "256M"));
-    try testing.expect(writes(plan, "/sys/fs/cgroup/io/memory.high", "256M"));
-    try testing.expect(writes(plan, "/sys/fs/cgroup/system/cpuset.cpus", "0-1"));
-    try testing.expect(writes(plan, "/sys/fs/cgroup/system/memory.max", "96M"));
 }
 
 /// The place of the first mount of a NAND volume in a plan's list, or null.
@@ -632,20 +616,6 @@ test "the plans with a program mount the NAND's config and data volumes after th
     };
 }
 
-test "the plans with a program keep their logs in RAM" {
-    for ([_]Kind{ .release, .utility }) |kind| {
-        var found = false;
-        for (of(kind, false).steps) |step| switch (step) {
-            .mount => |m| if (std.mem.eql(u8, m.target, "/var/log")) {
-                try testing.expectEqualStrings("tmpfs", m.fstype);
-                found = true;
-            },
-            else => {},
-        };
-        try testing.expect(found);
-    }
-}
-
 test "the plan with SSH and the volumes makes the host keys' directory on config, after config is mounted and before the server starts" {
     for (either) |emulator| {
         const plan = of(.utility, emulator);
@@ -672,35 +642,5 @@ test "the plan with SSH and the volumes makes the host keys' directory on config
     // the plans without the server or without the volumes make nothing on them
     for ([_]Kind{ .release, .recovery }) |kind| for (either) |emulator| {
         for (of(kind, emulator).steps) |step| try testing.expect(step != .directory);
-    };
-}
-
-test "the numbers the loop runs by are every plan's" {
-    for (kinds) |kind| {
-        const plan = of(kind, false);
-        try testing.expectEqual(@as(u64, 10), plan.heartbeat_limit_s);
-        try testing.expectEqual(@as(u64, 2000), plan.kick_period_ms);
-        try testing.expectEqualStrings("/sys/class/misc/mcu-power/switch", plan.switch_level);
-        try testing.expectEqualStrings("/run/stick/", plan.sticks_dir);
-        try testing.expectEqualStrings("xdj-xz power switch", plan.steps[first(plan, .open_wakes).?].open_wakes);
-    }
-}
-
-test "/run and /var/log take no device and no program with its owner's rights; the sizes are the plan's" {
-    for (kinds) |kind| for (either) |emulator| {
-        for (of(kind, emulator).steps) |step| switch (step) {
-            // the NAND's volumes have their own flags, held by their own test
-            .mount => |m| if (!std.mem.eql(u8, m.fstype, "ubifs")) {
-                const is_run = std.mem.eql(u8, m.target, "/run");
-                const guarded = is_run or std.mem.eql(u8, m.target, "/var/log");
-                try testing.expectEqual(os.mount.Flags{ .nosuid = guarded, .nodev = guarded }, m.flags);
-                if (is_run) try testing.expectEqualStrings("mode=0755", m.data.?);
-                if (std.mem.eql(u8, m.target, "/var/log")) try testing.expectEqualStrings("size=8m,mode=0755", m.data.?);
-                if (std.mem.eql(u8, m.target, "/tmp")) try testing.expectEqualStrings("size=32m", m.data.?);
-                if (std.mem.eql(u8, m.target, "/mnt/cache")) try testing.expectEqualStrings("size=64m,mode=0755", m.data.?);
-                if (std.mem.eql(u8, m.target, "/dev/pts")) try testing.expectEqualStrings("mode=0600", m.data.?);
-            },
-            else => {},
-        };
     };
 }

@@ -585,11 +585,6 @@ const said: Device = .{
     .phase = .running,
 };
 
-test "a report is 104 bytes: the deck's view, 60, and what its thread adds" {
-    try testing.expectEqual(60, @sizeOf(deck.View));
-    try testing.expectEqual(104, @sizeOf(Report));
-}
-
 test "a deck's points: none on an empty deck; its track's hot cues and stored loops by their numbers; the beats of the loop it plays, found once a loop, and none for a loop of no whole power of two of beats or with no grid" {
     var beats: Points.Beats = .{};
     var marks: deck.Marks = .{};

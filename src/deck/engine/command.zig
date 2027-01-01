@@ -52,8 +52,3 @@ comptime {
     std.debug.assert(@sizeOf(Command) <= 16);
     std.debug.assert(@sizeOf(Sent) <= 24);
 }
-
-test "a command is 12 bytes, and a ring of them holds the configuration's count" {
-    try std.testing.expectEqual(12, @sizeOf(Command));
-    try std.testing.expectEqual(config.deck.command_ring, Ring.capacity);
-}

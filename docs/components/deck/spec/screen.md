@@ -410,7 +410,7 @@ Between the side columns under the bands: x 120, y 56, 560 by 424 (`targets.menu
 | MENU pressed, menu open | closes it |
 | MENU pressed, browser open | closes the browser and opens the menu on the tab last shown |
 | A touch on a tab | shows that tab from its top |
-| The browse knob turned | scrolls the tab by the knob's steps, held to `menu.scrollMost` (`control/menu.zig`): only INFO scrolls, by 5 rows |
+| The browse knob turned | scrolls the tab by the knob's steps, held to `menu.scrollMost` (`control/menu.zig`): only INFO scrolls, by 4 rows |
 | A touch on a row | see each tab |
 
 A key found already down at a link's first reply is not a press.
@@ -574,7 +574,7 @@ against these in turn; the first that takes it ends it.
 | The decks' view, the tempo's text, where a deck is heard | core's `src/scene/decks.zig` | pure |
 | The overlay's cells, marks, blink, dark, pop | core's `src/scene/overlay.zig` | pure |
 | Every target's place, hit-testing, the overlay's times | core's `src/scene/targets.zig` | pure |
-| The menu's tabs and rows: where a tab is by name, the scroll, what a touch on a row acts on | `src/deck/control/menu.zig` | pure |
+| The menu's tabs and rows: the tab a touch is on, what a touch on a row acts on; as it compiles, a name a tab, and the tabs a touch acts on no longer than the screen | `src/deck/control/menu.zig` | pure |
 | The menu's tabs and rows: a heading, a dim row, a row to touch, the scroll, the largest | core's `src/scene/menu.zig` | pure |
 | What each menu row says of the program | `src/deck/threads/screen_model.zig` | pure |
 | The browser's largest frame, a stale page, the chosen row's mark, a long name short of the row's end | core's `src/scene/browser.zig` | pure |

@@ -66,10 +66,3 @@ test {
     _ = scene;
     _ = display;
 }
-
-test "zlktr-core is the module this build found" {
-    // a value core fixes, read through the import: the wiring is the build's, not a copy here
-    const std = @import("std");
-    try std.testing.expect(@hasDecl(core, "constants"));
-    try std.testing.expect(@hasDecl(core, "rt"));
-}

@@ -398,9 +398,9 @@ Nothing beyond what runs: the kernel project finds all of it in the release kern
 
 | Kind | Where | Checks |
 |---|---|---|
-| Pure | `plan.zig` | the words on the line; each plan's steps and their order; the services, the groups, the mounts, the NAND's volumes and their order at the stop, the loop's numbers |
+| Pure | `plan.zig` | the words on the line; each plan's steps and their order; the services, the cgroup tree's controllers before its groups, the processor's clock, the NAND's volumes and their order at the stop |
 | Pure | `loop.zig`, `stop.zig`, `services.zig`, `backoff.zig`, `watchdog.zig`, `wake.zig` | the gate; restarts, back-off and the give-up; the hold and path files; each end asked, the deadline, the kill, the ends that cross; the report's lines |
-| Pure | `identity.zig`, `irq.zig`, `cmdline.zig` | an environment sector's identity and each reason for none; the interrupt and its thread by name; the isolation check |
+| Pure | `identity.zig`, `irq.zig`, `cmdline.zig` | an environment sector's identity and each reason for none; the interrupt by name; the isolation check |
 | Pure | `src/os/cmdline.zig`, `identity.zig`, `mount.zig` | a word and a key's value on the command line; an address read; what is mounted at and under a place |
 | System | `tests/system/os/process_test.zig`, `signals_test.zig` | a program that cannot be run ends with 127; a signal and a child's end read from the descriptor |
 | Machine (`supervisor`) | `tests/machine/supervisor/start_test.zig` | a mount, a directory, a write, a node waited for, the isolation check, the audio interrupt placed, the identity's record, the Ethernet interface found and brought up |

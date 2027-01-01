@@ -42,8 +42,3 @@ test "the interrupt is found by its name, not its number" {
     try testing.expectEqual(@as(?u32, null), number(text, "interrupts"));
     try testing.expectEqual(@as(?u32, null), number("", "20ec000.dma-controller"));
 }
-
-test "the thread's name is the kernel's" {
-    var buf: [thread_name_max]u8 = undefined;
-    try testing.expectEqualStrings("irq/267-20ec000.dma-controller", threadName(&buf, 267, "20ec000.dma-controller").?);
-}

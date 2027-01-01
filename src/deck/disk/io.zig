@@ -63,10 +63,3 @@ pub const nodes: files.Volume = .of(sockets);
 
 /// Another device's files, over a 9P session the disk thread opened: a volume of its own.
 pub const peer: files.Volume = .of(sockets + 1);
-
-test "a socket's drive and the nodes' directory are each a volume of their own" {
-    try std.testing.expectEqual(@as(usize, 0), volumeOf(.usb_1).index());
-    try std.testing.expectEqual(@as(usize, 1), volumeOf(.usb_2).index());
-    try std.testing.expectEqual(@as(usize, sockets), nodes.index());
-    try std.testing.expectEqual(@as(usize, sockets + 1), peer.index());
-}

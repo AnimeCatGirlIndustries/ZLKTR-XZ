@@ -602,7 +602,7 @@ machine tests, one binary each; `-Dtest-area=deck` the system tests at 32 bits.
 | exFAT under the ring, a file written whole and read back after a pull, a pull under an open file | `tests/machine/drive/stick_test.zig` |
 | A file written whole, cut at every step and read back after each | zlktr-core's `src/files/whole.zig` |
 | The keeper | `disk/preferences.zig` |
-| `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
+| The request ring | `disk/request.zig` |
 | A name kept for the screen, cut at a character's end | zlktr-core's `src/text.zig` |
 | Which load goes first, and where a load stands | `disk/order.zig` |
 | Several reads in flight: their results in every order, what has arrived never past a gap and the end said only once reached; tries a place, one that is gone no try, and a place out of them no end to asking for those before it; a file that ends short; no more asked than there is room for | `disk/Reads.zig` |

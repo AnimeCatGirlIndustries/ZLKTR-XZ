@@ -62,6 +62,11 @@ pub const Said = struct {
     asked: Asked = .none,
 };
 
+comptime {
+    // small enough to copy whole at every look
+    std.debug.assert(@sizeOf(Said) <= 192);
+}
+
 /// The track a lane holds.
 pub const Held = union(enum) {
     /// Nothing a deck can play: nothing loaded, or a track committed and not yet ready.
@@ -85,20 +90,6 @@ pub const Asked = union(enum) {
 
 /// The arena's lane of a deck: the deck's own number.
 pub fn of(deck: board.Deck) u8 {
+    comptime std.debug.assert(arena.Deck.lanes == std.enums.values(board.Deck).len);
     return @backingInt(deck);
-}
-
-const testing = std.testing;
-
-test "every deck has a lane of the arena, and every lane is one deck's" {
-    var seen: [arena.Deck.lanes]bool = @splat(false);
-    for (std.enums.values(board.Deck)) |deck| {
-        try testing.expect(!seen[of(deck)]);
-        seen[of(deck)] = true;
-    }
-    for (seen) |was| try testing.expect(was);
-}
-
-test "what a lane says is small enough to copy whole at every look" {
-    try testing.expect(@sizeOf(Said) <= 192);
 }

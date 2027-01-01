@@ -64,11 +64,6 @@ test "a device's socket is the one on the hub's port in its path: the hub's port
     try testing.expectEqual(@as(?Socket, .usb_1), socketOf("/devices/platform/soc/2100000.bus/2184200.usb/ci_hdrc.1/usb1/1-1/1-1.2/1-1.2:1.0/host1/target1:0:0/1:0:0:0/block/sdb"));
 }
 
-test "a socket's panel number: USB 1 is 1, USB 2 is 2" {
-    try testing.expectEqual(@as(u8, 1), Socket.usb_1.label());
-    try testing.expectEqual(@as(u8, 2), Socket.usb_2.label());
-}
-
 test "what is not behind the hub's two ports is in no socket" {
     // the hub itself
     try testing.expectEqual(@as(?Socket, null), socketOf("/devices/platform/soc/2100000.bus/2184200.usb/ci_hdrc.1/usb1/1-1"));

@@ -71,6 +71,15 @@ pub const Exit = enum(u8) {
     event_ring = 7,
 };
 
+comptime {
+    // published: what reads the program's exit status knows these numbers
+    std.debug.assert(@backingInt(Exit.stopped) == 0);
+    std.debug.assert(@backingInt(Exit.internal) == 1);
+    std.debug.assert(@backingInt(Exit.display) == 3);
+    std.debug.assert(@backingInt(Exit.audio) == 4);
+    std.debug.assert(@backingInt(Exit.event_ring) == 7);
+}
+
 /// How long a thread may take to be in place: the disk thread; a deck's, its device found,
 /// opened and prepared; the controls', its links opened. Not the draw thread: its start ends
 /// in one of two states by itself, in place with its first frame on the panel or ended with
@@ -605,12 +614,4 @@ fn sayEpisodes(which: board.Deck, of_deck: *deck_thread.Shared) void {
             e.left_at,
         });
     }
-}
-
-test "the published statuses keep their numbers" {
-    try std.testing.expectEqual(@as(u8, 0), @backingInt(Exit.stopped));
-    try std.testing.expectEqual(@as(u8, 1), @backingInt(Exit.internal));
-    try std.testing.expectEqual(@as(u8, 3), @backingInt(Exit.display));
-    try std.testing.expectEqual(@as(u8, 4), @backingInt(Exit.audio));
-    try std.testing.expectEqual(@as(u8, 7), @backingInt(Exit.event_ring));
 }

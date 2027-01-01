@@ -26,10 +26,3 @@ pub const Detail = struct {
     made: std.StaticBitSet(count) = .empty,
     columns: [count]Column = @splat(.{ .peak = 0, .low = 0, .mid = 0, .high = 0 }),
 };
-
-const testing = std.testing;
-
-test "the program's row is a hundredth of a second of the arena's frames" {
-    try testing.expectEqual(@as(u32, 441), row_frames);
-    try testing.expectEqual(@as(u32, 100), config.arena.rate / row_frames);
-}

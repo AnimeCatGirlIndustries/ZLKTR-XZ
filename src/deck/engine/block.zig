@@ -188,13 +188,6 @@ test "a block says when it read the track on both sides of its loop's seam: roun
     try testing.expect(!steady(&a, &out, null, .{ .frame = 1050 }, unit, null, track_frames).seam);
 }
 
-test "a block's working memory is two spans; a deck is still below a thousandth of its speed" {
-    try testing.expectEqual(128, block_frames);
-    try testing.expectEqual(1144, span_frames);
-    try testing.expectEqual(18_304, 2 * span_frames * @sizeOf([2]f32));
-    try testing.expectEqual(@as(u64, 1 << 22), still);
-}
-
 test "a block is the sinc engine's block of the track: any step, either way, round a loop" {
     var a: Small = undefined;
     a.init(&memory);

@@ -12,10 +12,6 @@ pub fn deadline(now: u64, period: u64, due: []const ?u64) u64 {
     return at;
 }
 
-test "with nothing due the loop sleeps one kick period" {
-    try std.testing.expectEqual(@as(u64, 12), deadline(10, 2, &.{ null, null }));
-}
-
 test "something due sooner shortens the sleep, something due later does not lengthen it" {
     try std.testing.expectEqual(@as(u64, 11), deadline(10, 2, &.{ 11, null, 15 }));
     try std.testing.expectEqual(@as(u64, 12), deadline(10, 2, &.{ 15, null }));

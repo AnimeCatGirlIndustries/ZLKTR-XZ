@@ -186,7 +186,7 @@ the emulator. Every byte a test reads is written by the test.
 | Two threads: one gives pages new contents while another reads | `tests/system/deck/arena_test.zig` |
 | The page's format | `sample.zig` |
 | A run: inside a page, across an edge, a page missing or being filled, a load that is over, past the longest track | `read.zig` |
-| The deck's arena at its numbers | `root.zig` |
+| The deck's arena at its numbers, as it compiles: its pages in its memory, its tables' size, a block's span in two pages | `root.zig` |
 | A track loaded, placed, rendered through `resample` at three speeds, unloaded, and its pages another's | `life.zig` |
 
 ## Open

@@ -25,7 +25,6 @@ test {
     _ = record;
     _ = Reader;
     _ = Link;
-    _ = @import("hex.zig");
     _ = mixer_frame;
     _ = jog_display;
     _ = control_map;

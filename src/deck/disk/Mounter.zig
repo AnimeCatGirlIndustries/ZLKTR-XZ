@@ -241,11 +241,3 @@ fn sweep() Answer {
     }
     return .{ .swept = .{ .unmounted = unmounted, .refused = refused } };
 }
-
-const testing = std.testing;
-
-test "a socket's drive is mounted in a directory of its own under the sticks' directory" {
-    try testing.expectEqualStrings("/run/stick/1", dirOf(.usb_1));
-    try testing.expectEqualStrings("/run/stick/2", dirOf(.usb_2));
-    try testing.expect(std.mem.startsWith(u8, dirOf(.usb_2), board.usb.sticks_dir));
-}

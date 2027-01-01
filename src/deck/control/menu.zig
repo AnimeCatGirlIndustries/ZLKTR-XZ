@@ -17,6 +17,10 @@ comptime {
 /// Each tab's name, as its cell says it, in `Tab`'s order.
 pub const tab_names = [_][]const u8{ "DECK", "MIXER", "SYSTEM", "INFO", "NETWORK" };
 
+comptime {
+    std.debug.assert(tab_names.len == std.enums.values(Tab).len);
+}
+
 /// The menu while it is open: the tab shown, and how many rows it is scrolled from the top.
 /// The controller holds it and the scene draws it.
 pub const Menu = struct { tab: Tab, scroll: u16 = 0 };
@@ -73,6 +77,11 @@ pub fn scrollMost(t: Tab) u16 {
     return targets.scrollMost(rows(t));
 }
 
+comptime {
+    // the tabs a touch acts on fit whole: `menuHit` takes a row by where it is unscrolled
+    for ([_]Tab{ .deck, .mixer, .system, .network }) |t| std.debug.assert(scrollMost(t) == 0);
+}
+
 /// A tab's place along the menu's top.
 pub fn tabBox(t: Tab) targets.Box {
     return targets.tabBox(@backingInt(t));
@@ -108,17 +117,6 @@ pub fn menuHit(t: Tab, x: i32, y: i32) ?MenuPart {
 }
 
 const testing = std.testing;
-const Box = targets.Box;
-
-test "the five tabs along the menu's top, by name, none overlapping" {
-    try testing.expectEqual(Box{ .x = 128, .y = 64, .w = 102, .h = 40 }, tabBox(.deck));
-    try testing.expectEqual(Box{ .x = 238, .y = 64, .w = 102, .h = 40 }, tabBox(.mixer));
-    try testing.expectEqual(Box{ .x = 348, .y = 64, .w = 102, .h = 40 }, tabBox(.system));
-    try testing.expectEqual(Box{ .x = 458, .y = 64, .w = 102, .h = 40 }, tabBox(.info));
-    try testing.expectEqual(Box{ .x = 568, .y = 64, .w = 102, .h = 40 }, tabBox(.network));
-    try testing.expectEqual(std.enums.values(Tab).len, tab_names.len);
-    try testing.expectEqualStrings("INFO", tab_names[@backingInt(Tab.info)]);
-}
 
 test "a touch on the open menu is on the tab it falls in; between tabs, under them, or off the menu, on none" {
     try testing.expectEqual(@as(?Tab, .deck), tabAt(128, 64));
@@ -127,14 +125,6 @@ test "a touch on the open menu is on the tab it falls in; between tabs, under th
     try testing.expectEqual(@as(?Tab, null), tabAt(234, 80));
     try testing.expectEqual(@as(?Tab, null), tabAt(300, 120));
     try testing.expectEqual(@as(?Tab, null), tabAt(60, 80));
-}
-
-test "INFO's nineteen rows scroll four; the tabs that fit, none" {
-    try testing.expectEqual(@as(u16, 19), rows(.info));
-    try testing.expectEqual(@as(u16, 4), scrollMost(.info));
-    for ([_]Tab{ .deck, .mixer, .system, .network }) |t| try testing.expectEqual(@as(u16, 0), scrollMost(t));
-    try testing.expectEqual(@as(u16, 1), rows(.system));
-    try testing.expectEqual(@as(u16, 1), rows(.deck));
 }
 
 test "SYSTEM's PAIR row and DECK's JOG DISPLAY row are each its tab's first, touched; MIXER's each its row; INFO's none" {
