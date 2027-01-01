@@ -2,10 +2,11 @@
 //! of each said as a line (chart.zig), until it is told to stop. A line read from its
 //! input is a mark: what the operator is about to do at the controls, said into the log
 //! with its time, so that a log says of itself which lines are which control.
-//! A line that begins with a colon (lights.zig) also sets the power controller's lights or
-//! the jogs' and the mixer's levels, so that one sitting charts a light and the key under
-//! it. While it walks through them the replies are taken and not said, so that the step's
-//! line stays in sight. The lights and levels are at rest again when it ends.
+//! A line that begins with a colon (lights.zig) also sets the erp controller's lights or
+//! the jogs' and the mixer's, as the firmware analysis states them, so that one sitting
+//! confirms each light and the key under it. While it walks through them the replies are
+//! taken and not said, so that the step's line stays in sight. The lights and levels are at
+//! rest again when it ends.
 //!
 //! It ends when its input ends or it is sent TERM, INT or HUP, or its output goes, and then says what it counted.
 //! One wait, in a ring: the links' nodes, its input, its signals. It is run with the deck
@@ -115,8 +116,8 @@ pub fn run(in: i32, out_fd: i32) void {
                             .bad => out.print("links-chart: that is no command of the lights; nothing set\n", .{}),
                             .set => {
                                 light(out, &all, &before, &held);
-                                var step: [96]u8 = undefined;
-                                if (held.walk) |walk| out.say(walk.say(&held, &step)) else if (before.walk != null) out.print("links-chart: the walk has ended\n", .{});
+                                var step: [lights.say_max]u8 = undefined;
+                                if (held.walk) |walk| out.say(walk.say(&step)) else if (before.walk != null) out.print("links-chart: the confirmation has ended\n", .{});
                             },
                         }
                         typed_len = 0;

@@ -700,5 +700,5 @@ and check physical appearance at the panel.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (core's `vinyl.Vinyl.choose`). Whether the knob should instead take the time over at its first turn is open.
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
-- MENU, BROWSE, the browse knob's push and its rotation are candidate fields of the control map (`links/control_map.zig`), each from a few presses or clicks in one capture.
+- MENU, BROWSE, the browse knob's push and its rotation are fields of the control map (`links/control_map.zig`) stated from the firmware analysis, each seen on the unit in a few presses or clicks of one capture.
 - The scene's own tests carry the XDJ-XZ's layout as their data (`layout.for_tests`), beside the program's `config`, which gives the running scene its values: a change to a layout number is made in both, and the tests then say what moved.

@@ -288,8 +288,9 @@ sample.
 
 ## Open
 
-- The lights' patterns are candidate: each state was seen once or twice in a capture, the
-  lights themselves never looked at. Verify them at the unit.
+- The lights' bits are stated from the firmware analysis (links.md). Their patterns are the
+  stock program's, each state seen once or twice in a capture and the lights themselves
+  never looked at.
 - The kinds `2d`, `30` and `3f` go in rounds, where jog.md has them on a change only.
 - Slip's fields are written as jog.md names them and none has been seen at the unit: SLIP on
   as the header's bit, status 17's and the Slip light; the deck held away as status 14's bit

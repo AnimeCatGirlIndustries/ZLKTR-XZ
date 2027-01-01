@@ -4,9 +4,10 @@
 //! last good one and says what changed, and after a gap it says every control as it stands
 //! instead of trusting an edge.
 //!
-//! The rows are our own findings on the unit, one control moved at a time while the link
-//! was recorded, except where a row says otherwise. Their record, with what each is not yet
-//! known to do, is in docs/components/deck/spec/links.md.
+//! The rows are stated from the firmware analysis: each controller's own code, which says
+//! where a reply's bit comes from, and the stock host's reading of the reply, which says
+//! what it is, agree on every row. A row says when it has also been seen on the unit. Their
+//! record is in docs/components/deck/spec/links.md.
 //! Offsets are in the order the kernel's link driver hands a reply over in.
 //!
 //! Pure: no I/O, no allocation.
@@ -120,10 +121,9 @@ pub const Row = struct {
     reads: Reads,
 };
 
-/// The one place a control's position is declared. A row's comment is its name in the
-/// record of evidence and how it is known: validated (seen and confirmed on the unit in
-/// repeated runs), candidate (seen in one run), or published (from the vendor's published
-/// source only, never seen by us).
+/// The one place a control's position is declared. Every row is read from the firmware
+/// analysis; a row's comment is its name and what has been seen of it on the unit:
+/// validated (confirmed in repeated runs), seen (in one run), or nothing yet.
 pub const map = [_]Row{
     // Left TEMPO slider, Right TEMPO slider: validated
     .{ .link = .erp, .offset = 2, .field = .word, .reads = .{ .control = .{ .tempo = .left } } },
@@ -139,15 +139,14 @@ pub const map = [_]Row{
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x08 }, .reads = .charted },
     // DECK QUANTIZE button, 1 while pressed: validated
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x80 }, .reads = .{ .control = .quantize } },
-    // Browse rotation: candidate, with sign confirmed in the charting sitting's marked
-    // capture of the encoder:
-    // five clockwise clicks increase the counter by five, anticlockwise returns it.
-    // spec/links.md, "The mixer", gives its standing.
+    // Browse rotation: the mixer's own timer counts the selector, around 0x8000, one a
+    // detent. Seen: five clockwise clicks increase the counter by five, anticlockwise
+    // returns it.
     .{ .link = .mixer, .offset = 20, .field = .word, .reads = .{ .control = .browse } },
     // Channel 1's, channel 2's on-air flag: 1 when the mixer's own rule says the channel is on
     // air (its fader past the curve's threshold, its EQ knobs, the crossfader and more:
     // xz-linux's mculink spec, mixer.md). Seen on the unit with a fader moved alone: 24
-    // validated, 25 a candidate. What the play meter makes of each: controls.md
+    // validated, 25 seen. What the play meter makes of each: controls.md
     .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .{ .control = .{ .on_air = .left } } },
     .{ .link = .mixer, .offset = 25, .field = .byte, .reads = .{ .control = .{ .on_air = .right } } },
     // LOAD 1, LOAD 2: validated. Charted under our own program at a sitting at the unit
@@ -155,20 +154,71 @@ pub const map = [_]Row{
     // times alone, and again in another order; nothing else of any link changed with them
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .load = .left } } },
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x20 }, .reads = .{ .control = .{ .load = .right } } },
-    // Rotary selector push: candidate, three presses in the charting sitting's marked capture.
-    // Bit 7 of this byte also changes transiently; only bit 0 follows the held key.
+    // Rotary selector push: seen, three presses. Bit 7 of this byte is one the mixer does
+    // not write, and shows the cycle before's bit 0 mirrored: it moves for a moment at a push
     .{ .link = .mixer, .offset = 19, .field = .{ .bits = 0x01 }, .reads = .{ .control = .browse_push } },
-    // MENU and BROWSE: candidates, three isolated presses each at a sitting at the unit.
-    // spec/links.md, "The mixer", gives their standing.
+    .{ .link = .mixer, .offset = 19, .field = .{ .bits = 0x80 }, .reads = .charted },
+    // MENU and BROWSE: seen, three isolated presses each at a sitting at the unit
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x08 }, .reads = .{ .control = .menu } },
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x01 }, .reads = .{ .control = .browse_open } },
+    // The rest of the keys the mixer reads by its own converter, each 1 while down, bound
+    // to nothing yet: TAG LIST, INFO, rekordbox, LINK, USB1 and USB2 in byte 16; BACK, TAG
+    // TRACK, TRACK FILTER, SHORTCUT and TIME MODE/AUTO CUE in byte 17
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x02 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x04 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x10 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x20 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x40 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x80 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x01 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x02 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x04 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x08 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x40 }, .reads = .charted },
+    // The mixer's switches, from the panel's controller: byte 8 the CH3, CH4 and AUX input
+    // selectors, two bits each from bit 0; byte 9 the four channels' crossfader assign, two
+    // bits each (0 through, 1 side A, 2 side B); byte 10 MIC1 and MIC2 on, two bits each;
+    // byte 11 bit 0 the feedback eliminator's switch, bit 7 the level of a port line
+    .{ .link = .mixer, .offset = 8, .field = .{ .bits = 0x3f }, .reads = .charted },
+    .{ .link = .mixer, .offset = 9, .field = .byte, .reads = .charted },
+    .{ .link = .mixer, .offset = 10, .field = .{ .bits = 0x0f }, .reads = .charted },
+    .{ .link = .mixer, .offset = 11, .field = .{ .bits = 0x81 }, .reads = .charted },
+    // The touch strip: two touch flags and the chosen touch's zone, its place, then each
+    // touch's place
+    .{ .link = .mixer, .offset = 12, .field = .word, .reads = .charted },
+    .{ .link = .mixer, .offset = 14, .field = .word, .reads = .charted },
+    // Channels 3's and 4's on-air flags
+    .{ .link = .mixer, .offset = 26, .field = .word, .reads = .charted },
+    // The beat effect's state: 28 on, 29 its type (the selector's position, 0 to 13), 30 its
+    // channel (0 to 10), 31 quantize, 32 the beats' index plus one, 33 tap, 34 out of range,
+    // 35 the master's and the AUX's levels not zero, 36 to 37 the BPM times ten, 38 to 39 a
+    // parameter
+    .{ .link = .mixer, .offset = 28, .field = .word, .reads = .charted },
+    .{ .link = .mixer, .offset = 30, .field = .word, .reads = .charted },
+    .{ .link = .mixer, .offset = 32, .field = .word, .reads = .charted },
+    .{ .link = .mixer, .offset = 34, .field = .word, .reads = .charted },
+    .{ .link = .mixer, .offset = 36, .field = .word, .reads = .charted },
+    .{ .link = .mixer, .offset = 38, .field = .word, .reads = .charted },
+    // The versions: the sound processor's, the panel controller's, the touch strip's, the
+    // mixer controller's own
+    .{ .link = .mixer, .offset = 40, .field = .word, .reads = .charted },
+    .{ .link = .mixer, .offset = 44, .field = .word, .reads = .charted },
+    .{ .link = .mixer, .offset = 46, .field = .word, .reads = .charted },
+    .{ .link = .mixer, .offset = 48, .field = .word, .reads = .charted },
+    // Bits the mixer's reply builder does not write, which show the cycle before's bits
+    // mirrored (byte 19 bit 7 above is one): byte 0 bits 0 to 2, byte 1 bits 5 to 7, byte 8
+    // bits 6 and 7, byte 10 bits 4 to 7. And two it echoes: byte 0 bit 6 the frame's own,
+    // byte 1 bits 0 to 2 the test pattern's number
+    .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x47 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 1, .field = .{ .bits = 0xe7 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 8, .field = .{ .bits = 0xc0 }, .reads = .charted },
+    .{ .link = .mixer, .offset = 10, .field = .{ .bits = 0xf0 }, .reads = .charted },
     // The jogs' links have no row: a jog's reply is read by its deck, through the jog's own
     // table of what its bytes say (src/deck/jog/reply.zig; spec/controls.md, "The jog's reply")
 
-    // The rest, candidates: seen at the charting sitting of 2026-11-23, one control moved
-    // at a time, in one run, not yet in the held-out repeat. Every key of the power
-    // controller's reply below was pressed twice on each deck there, and its bit rose
-    // exactly twice (re-read 2026-12-21); the order matches the stock host v1.26's tables.
+    // The erp controller's keys. Each is at the bit its key scan puts it and the stock
+    // host reads it at, and all but REV, USB STOP and TRACK MARK were also seen at the
+    // sitting of 2026-11-23: pressed twice on each deck, the bit rising exactly twice.
     //
     // SHIFT, JOG MODE, TEMPO RESET: each 1 while it is down, pressed twice a second apart;
     // the right deck's each the left's byte plus 12. SHIFT before VINYL SPEED ADJUST, so
@@ -181,20 +231,21 @@ pub const map = [_]Row{
     .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x08 }, .reads = .{ .control = .{ .tempo_range = .right } } },
     .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .left } } },
     .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .tempo_reset = .right } } },
-    // LOOP IN, LOOP OUT, RELOOP/EXIT: candidates, each 1 while it is down, the right deck's
-    // the left's byte plus 12
+    // LOOP IN, LOOP OUT, RELOOP/EXIT: each 1 while it is down, the right deck's the left's
+    // byte plus 12
     .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .left } } },
     .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .loop_in = .right } } },
     .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .left } } },
     .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .loop_out = .right } } },
     .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .left } } },
     .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .reloop = .right } } },
-    // SLIP: a candidate, 1 while it is down, bit 1 of RELOOP/EXIT's byte
+    // SLIP: 1 while it is down, bit 1 of RELOOP/EXIT's byte
     .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .left } } },
     .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .slip = .right } } },
     // The pad mode keys (HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP), the eight pads, 4 BEAT,
-    // CUE/LOOP CALL next and previous, MEMORY and DELETE: candidates, each 1 while it is down,
-    // the right deck's the left's byte plus 12. The mode keys before the pads, so
+    // CUE/LOOP CALL next and previous, MEMORY and DELETE: each 1 while it is down, the right
+    // deck's the left's byte plus 12. The mode keys are a ladder, one told at a time; a pad
+    // is down or up, with no measure of how hard. The mode keys before the pads, so
     // that a mode key and a pad in one reply are told the mode first; the pads in their order
     .{ .link = .erp, .offset = 6, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .left, .key = .hot_cue } } } },
     .{ .link = .erp, .offset = 18, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .pad_mode = .{ .deck = .right, .key = .hot_cue } } } },
@@ -230,14 +281,14 @@ pub const map = [_]Row{
     .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .memory = .right } } },
     .{ .link = .erp, .offset = 8, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .left } } },
     .{ .link = .erp, .offset = 20, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .delete = .right } } },
-    // A deck's keys with no function yet, candidates as the keys above, each 1 while it is
-    // down, the right deck's the left's byte plus 12: MASTER, BEAT SYNC and MASTER
-    // TEMPO; TRACK SEARCH forward and back. Each is known and
-    // bound to nothing, and gets its control in the change that binds it
+    // A deck's keys with no function yet, each 1 while it is down, the right deck's the
+    // left's byte plus 12: MASTER, BEAT SYNC and MASTER TEMPO; TRACK SEARCH forward and
+    // back. Each is known and bound to nothing, and gets its control in the change that
+    // binds it
     .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x70 }, .reads = .charted },
     .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x70 }, .reads = .charted },
     // REV, of that group, bound: the deck's direction and its censor (Core's deck spec,
-    // "Reverse", "Censor"). Its bit is from analysis, to be seen on a unit
+    // "Reverse", "Censor"). Not yet seen in a reply off the unit
     .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .left } } },
     .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .right } } },
     .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x0c }, .reads = .charted },
@@ -248,18 +299,25 @@ pub const map = [_]Row{
     .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x01 }, .reads = .{ .control = .{ .search_forward = .right } } },
     .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .search_back = .left } } },
     .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .search_back = .right } } },
-    // USB STOP: published, the stock host's table alone; not pressed at the sitting
+    // USB STOP: the left deck's byte's bit is USB1 STOP and the right deck's USB2 STOP, both
+    // keys on the right deck's board. Not pressed at the sitting
     .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x10 }, .reads = .charted },
     .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x10 }, .reads = .charted },
-    // The standby key (REC), 1 while pressed (after 20 ms), and one more key, which not
-    // known: the power controller's firmware (xz-linux's mculink spec, power-controller.md,
-    // "The reply"); the stock host's reading names byte 24 "USB REC"
+    // The standby key (REC/WAKE), 1 from a quarter of a millisecond after it goes down until
+    // 20 ms after it comes up; and TRACK MARK, a key of the right deck's board
     .{ .link = .erp, .offset = links.erp_second_key_byte, .field = .{ .bits = 0x01 }, .reads = .{ .control = .standby } },
     .{ .link = .erp, .offset = 25, .field = .{ .bits = 0x01 }, .reads = .charted },
+    // The power switch, 1 on: the link driver's to act on (`board.links.power_switch_byte`)
+    .{ .link = .erp, .offset = 27, .field = .{ .bits = 0x01 }, .reads = .charted },
     // 01 at byte 28 and 00 at 29 in every reply the controller makes (power-controller.md)
     .{ .link = .erp, .offset = 28, .field = .byte, .reads = .charted },
-    // VINYL SPEED ADJUST: 10 bits, high byte first, 0 at one stop and about 1,023 at the
-    // other, turned slowly to each and back. Which stop is 0 is not recorded
+    // The TEMPO slider's centre trimmer, set at the factory, in the slider's own scale: not
+    // a control
+    .{ .link = .erp, .offset = 4, .field = .word, .reads = .charted },
+    .{ .link = .erp, .offset = 16, .field = .word, .reads = .charted },
+    // VINYL SPEED ADJUST: 10 bits, high byte first, 0 to 1,023 with the last ten steps at
+    // each end held to the end, not inverted by the controller: 0 at the end its track
+    // meets ground. Seen turned to each stop and back; which stop reads 0 was not recorded
     .{ .link = .erp, .offset = 0, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .left } } },
     .{ .link = .erp, .offset = 12, .field = .word, .reads = .{ .control = .{ .vinyl_speed = .right } } },
 };
@@ -514,8 +572,8 @@ test "the browse encoder, QUANTIZE and a channel on air are told; a bit the map 
     try testing.expectEqual(Change{ .control = .quantize, .value = 1, .t_ns = 3, .level = false }, pressed[0]);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
 
-    // bit 0 of the QUANTIZE key's byte belongs to no row
-    f = reply(.mixer, &.{ .{ 17, 0x81 }, .{ 20, 0x80 }, .{ 21, 1 } });
+    // byte 18 is one the mixer never writes: no row reads it
+    f = reply(.mixer, &.{ .{ 17, 0x80 }, .{ 18, 0x01 }, .{ 20, 0x80 }, .{ 21, 1 } });
     try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 4, .seq = 4, .bytes = &f }, &out).len);
     try testing.expectEqual(@as(u32, 1), d.uncharted);
 }
@@ -527,6 +585,7 @@ test "the browse encoder, QUANTIZE and a channel on air are told; a bit the map 
 const placed = [_]struct { links.Id, u8, Field, ?Control }{
     .{ .erp, 0, .word, .{ .vinyl_speed = .left } },
     .{ .erp, 2, .word, .{ .tempo = .left } },
+    .{ .erp, 4, .word, null }, // the TEMPO slider's centre trimmer
     .{ .erp, 6, .{ .bits = 0x01 }, .{ .pad_mode = .{ .deck = .left, .key = .hot_cue } } },
     .{ .erp, 6, .{ .bits = 0x02 }, .{ .pad_mode = .{ .deck = .left, .key = .beat_loop } } },
     .{ .erp, 6, .{ .bits = 0x04 }, .{ .pad_mode = .{ .deck = .left, .key = .slip_loop } } },
@@ -559,10 +618,11 @@ const placed = [_]struct { links.Id, u8, Field, ?Control }{
     .{ .erp, 10, .{ .bits = 0x02 }, .{ .search_back = .left } },
     .{ .erp, 10, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
     .{ .erp, 10, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
-    .{ .erp, 10, .{ .bits = 0x10 }, null }, // USB STOP
+    .{ .erp, 10, .{ .bits = 0x10 }, null }, // USB1 STOP
     .{ .erp, 11, .{ .bits = 0x01 }, .{ .shift = .left } },
     .{ .erp, 12, .word, .{ .vinyl_speed = .right } },
     .{ .erp, 14, .word, .{ .tempo = .right } },
+    .{ .erp, 16, .word, null }, // the right slider's trimmer
     .{ .erp, 18, .{ .bits = 0x01 }, .{ .pad_mode = .{ .deck = .right, .key = .hot_cue } } },
     .{ .erp, 18, .{ .bits = 0x02 }, .{ .pad_mode = .{ .deck = .right, .key = .beat_loop } } },
     .{ .erp, 18, .{ .bits = 0x04 }, .{ .pad_mode = .{ .deck = .right, .key = .slip_loop } } },
@@ -595,23 +655,57 @@ const placed = [_]struct { links.Id, u8, Field, ?Control }{
     .{ .erp, 22, .{ .bits = 0x02 }, .{ .search_back = .right } },
     .{ .erp, 22, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
     .{ .erp, 22, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
-    .{ .erp, 22, .{ .bits = 0x10 }, null }, // USB STOP
+    .{ .erp, 22, .{ .bits = 0x10 }, null }, // USB2 STOP
     .{ .erp, 23, .{ .bits = 0x01 }, .{ .shift = .right } },
     .{ .erp, 24, .{ .bits = 0x01 }, .standby },
-    .{ .erp, 25, .{ .bits = 0x01 }, null }, // a key not known
+    .{ .erp, 25, .{ .bits = 0x01 }, null }, // TRACK MARK
+    .{ .erp, 27, .{ .bits = 0x01 }, null }, // the power switch
     .{ .erp, 28, .byte, null }, // 01 in every reply
     .{ .mixer, 0, .{ .bits = 0x80 }, null }, // standby prepared
     .{ .mixer, 0, .{ .bits = 0x10 }, null }, // the test mode
     .{ .mixer, 0, .{ .bits = 0x08 }, null }, // idle
+    .{ .mixer, 0, .{ .bits = 0x47 }, null }, // the frame's bit 6 echoed; three bits not written
+    .{ .mixer, 1, .{ .bits = 0xe7 }, null }, // the test pattern's number; three bits not written
+    .{ .mixer, 8, .{ .bits = 0x3f }, null }, // the CH3, CH4 and AUX input selectors
+    .{ .mixer, 8, .{ .bits = 0xc0 }, null }, // not written
+    .{ .mixer, 9, .byte, null }, // the four crossfader assigns
+    .{ .mixer, 10, .{ .bits = 0x0f }, null }, // MIC1 and MIC2 on
+    .{ .mixer, 10, .{ .bits = 0xf0 }, null }, // not written
+    .{ .mixer, 11, .{ .bits = 0x81 }, null }, // the feedback eliminator's switch; a port line
+    .{ .mixer, 12, .word, null }, // the touch strip: flags, zone, the chosen touch's place
+    .{ .mixer, 14, .word, null }, // each touch's place
     .{ .mixer, 16, .{ .bits = 0x01 }, .browse_open },
+    .{ .mixer, 16, .{ .bits = 0x02 }, null }, // TAG LIST
+    .{ .mixer, 16, .{ .bits = 0x04 }, null }, // INFO
     .{ .mixer, 16, .{ .bits = 0x08 }, .menu },
+    .{ .mixer, 16, .{ .bits = 0x10 }, null }, // rekordbox
+    .{ .mixer, 16, .{ .bits = 0x20 }, null }, // LINK
+    .{ .mixer, 16, .{ .bits = 0x40 }, null }, // USB1
+    .{ .mixer, 16, .{ .bits = 0x80 }, null }, // USB2
+    .{ .mixer, 17, .{ .bits = 0x01 }, null }, // BACK
+    .{ .mixer, 17, .{ .bits = 0x02 }, null }, // TAG TRACK
+    .{ .mixer, 17, .{ .bits = 0x04 }, null }, // TRACK FILTER
+    .{ .mixer, 17, .{ .bits = 0x08 }, null }, // SHORTCUT
     .{ .mixer, 17, .{ .bits = 0x10 }, .{ .load = .left } },
     .{ .mixer, 17, .{ .bits = 0x20 }, .{ .load = .right } },
+    .{ .mixer, 17, .{ .bits = 0x40 }, null }, // TIME MODE/AUTO CUE
     .{ .mixer, 17, .{ .bits = 0x80 }, .quantize },
     .{ .mixer, 19, .{ .bits = 0x01 }, .browse_push },
+    .{ .mixer, 19, .{ .bits = 0x80 }, null }, // not written
     .{ .mixer, 20, .word, .browse },
     .{ .mixer, 24, .byte, .{ .on_air = .left } },
     .{ .mixer, 25, .byte, .{ .on_air = .right } },
+    .{ .mixer, 26, .word, null }, // channels 3 and 4 on air
+    .{ .mixer, 28, .word, null }, // the beat effect: on, its type
+    .{ .mixer, 30, .word, null }, // its channel, quantize
+    .{ .mixer, 32, .word, null }, // the beats' index, tap
+    .{ .mixer, 34, .word, null }, // out of range; the master's and the AUX's levels
+    .{ .mixer, 36, .word, null }, // the BPM times ten
+    .{ .mixer, 38, .word, null }, // a parameter
+    .{ .mixer, 40, .word, null }, // the sound processor's version
+    .{ .mixer, 44, .word, null }, // the panel controller's version
+    .{ .mixer, 46, .word, null }, // the touch strip's version
+    .{ .mixer, 48, .word, null }, // the mixer controller's own version
 };
 
 test "every control is at its byte and bit, told alone when it moves and when it moves back, every other bit of the reply down or up; a field bound to nothing is told as nothing, and is not uncharted" {

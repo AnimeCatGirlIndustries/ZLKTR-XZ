@@ -189,7 +189,7 @@ fn walkReply(comptime id: links.Id, value: u8) [links.of(id).read]u8 {
     return replyOf(id, &.{ .{ 2, value }, .{ links.power_switch_byte, 1 }, .{ 28, 0x01 } });
 }
 
-test "the charting probe's walks: each step is what the link is sent, the power controller's lights, a jog's levels and the mixer's" {
+test "the charting probe's confirmation: each step is what the link is sent, the erp controller's lights, a jog's and the mixer's" {
     const input = try pipe();
     const output = try pipe();
     const run = try std.Thread.spawn(.{}, probe.run, .{ input[0], output[1] });
@@ -204,19 +204,20 @@ test "the charting probe's walks: each step is what the link is sent, the power 
         _ = try said.await(opened, try std.fmt.bufPrint(&name, " {s} reply ", .{links.of(id).label}));
     }
 
-    // the same lines through the same walk here say what each link is to be sent
+    // the same lines through the same confirmation here say what each link is to be sent:
+    // a deck's colours and the step after it, a jog's key light and the next, the mixer's
     var held: lights.Held = .{};
     const typed = [_]struct { line: []const u8, link: links.Id }{
-        .{ .line = ":groups 1", .link = .erp }, .{ .line = "pad 1, red", .link = .erp },
-        .{ .line = ":jog 1", .link = .jog_l },  .{ .line = "half", .link = .jog_l },
-        .{ .line = ":mixer", .link = .mixer },  .{ .line = "nothing", .link = .mixer },
+        .{ .line = ":confirm", .link = .erp },   .{ .line = "as stated", .link = .erp },
+        .{ .line = ":step 8", .link = .jog_l },  .{ .line = "as stated", .link = .jog_l },
+        .{ .line = ":step 20", .link = .mixer },
     };
     for (typed) |one| {
         _ = os.sys.write(input[1], one.line);
         _ = os.sys.write(input[1], "\n");
         _ = held.apply(one.line);
-        var buf: [96]u8 = undefined;
-        at = try said.await(at, held.walk.?.say(&held, &buf));
+        var buf: [lights.say_max]u8 = undefined;
+        at = try said.await(at, held.walk.?.say(&buf));
         switch (one.link) {
             inline .erp, .jog_l, .mixer => |id| {
                 // the step is set by the time it is said: of two more transfers the second

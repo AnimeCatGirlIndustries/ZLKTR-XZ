@@ -1,26 +1,95 @@
-//! A deck's light block in the power controller's frame, 52 bytes (the frame's bytes 0 to 51
-//! for deck 1 and 52 to 103 for deck 2): the layout, and the block with every light dark.
-//! Which light each level and flag is, is not charted (docs/components/deck/spec/links.md,
-//! "Who drives which light"), so the program sets none yet; the charting probe sets them by
-//! this layout.
+//! A deck's light block in the erp controller's frame, 52 bytes (the frame's bytes 0 to 51
+//! for deck 1 and 52 to 103 for deck 2): which byte is which light, and the block with every
+//! light dark. Based on the firmware analysis, the controller's own code and the stock
+//! host's builder of this frame agreeing (docs/components/deck/spec/links.md, "The erp
+//! controller's lights"):
+//!
+//!   0 to 47   twelve colour lights of four bytes: red, green, blue, and a flag that dims
+//!             the light. The four pad mode keys, then pads 1 to 8
+//!   48, 50    not read
+//!   49        eight key lights, a bit each, in the order of the keys in reply byte 9
+//!   51        bit 0 a USB STOP light: USB1's in deck 1's block, USB2's in deck 2's
+//!
+//! The program sets none of them yet; the charting probe sets them by these names.
 const std = @import("std");
 const Link = @import("../links/Link.zig");
 
 pub const State = Link.ErpState;
 pub const len = State.lights_len;
 
-/// The levels of a block: its bytes before the flags.
-pub const levels = 48;
-/// The levels in fours.
-pub const groups = levels / 4;
-/// The two bytes of a block that hold on/off lights, and how many bits of each.
-pub const flags = [_]struct { at: u8, bits: u8 }{ .{ .at = 49, .bits = 8 }, .{ .at = 51, .bits = 1 } };
+/// A colour light, in the block's order.
+pub const Light = enum(u8) {
+    hot_cue,
+    beat_loop,
+    slip_loop,
+    beat_jump,
+    pad_1,
+    pad_2,
+    pad_3,
+    pad_4,
+    pad_5,
+    pad_6,
+    pad_7,
+    pad_8,
 
-/// A deck's lights dark, as the link driver sends them while no program has set any: 1 in
-/// each fourth level.
+    pub const count = std.enums.values(Light).len;
+
+    /// The light's first byte in the block: its red.
+    pub fn at(light: Light) u8 {
+        return @as(u8, @backingInt(light)) * bytes;
+    }
+
+    /// Pad `n`, from 0.
+    pub fn pad(n: u3) Light {
+        return @fromBackingInt(@intCast(@as(u8, @backingInt(Light.pad_1)) + n));
+    }
+
+    /// The bytes of one light.
+    const bytes = 4;
+};
+
+/// What a colour light is sent. A colour is the time it is on in the controller's own
+/// cycle, so nothing is clamped: at `full` or more a colour is on for all of its share.
+pub const Colour = struct {
+    red: u8 = 0,
+    green: u8 = 0,
+    blue: u8 = 0,
+    /// The light's full current taken away, a lesser one left.
+    dim: bool = false,
+
+    /// The least value at which each colour is fully on: red and green 30, a pad's blue 90.
+    /// A pad mode key's blue is full at 30, as its red.
+    pub const full: Colour = .{ .red = 30, .green = 30, .blue = 90 };
+
+    /// Not lit: every colour 0 and the flag set, as the stock host sends an unlit light.
+    pub const off: Colour = .{ .dim = true };
+};
+
+/// The eight key lights of byte 49, each at the bit of its key in the reply's byte 9.
+pub const Key = enum(u3) { reloop, slip, reverse, vinyl, master, sync, master_tempo, tempo_reset };
+
+/// The key lights' byte.
+pub const keys_at = 49;
+/// The byte whose bit 0 is a USB STOP light.
+pub const usb_stop_at = 51;
+
+pub fn set(block: *[len]u8, light: Light, colour: Colour) void {
+    block[light.at()..][0..Light.bytes].* = .{ colour.red, colour.green, colour.blue, @intFromBool(colour.dim) };
+}
+
+pub fn setKey(block: *[len]u8, key: Key, lit: bool) void {
+    const bit = @as(u8, 1) << @backingInt(key);
+    block[keys_at] = if (lit) block[keys_at] | bit else block[keys_at] & ~bit;
+}
+
+pub fn setUsbStop(block: *[len]u8, lit: bool) void {
+    block[usb_stop_at] = @intFromBool(lit);
+}
+
+/// A deck's lights dark, as the link driver sends them while no program has set any.
 pub const dark: [len]u8 = made: {
     var block: [len]u8 = @splat(0);
-    for (0..groups) |group| block[group * 4 + 3] = 1;
+    for (0..Light.count) |light| set(&block, @fromBackingInt(@intCast(light)), .off);
     break :made block;
 };
 
@@ -28,6 +97,54 @@ pub const dark: [len]u8 = made: {
 /// that is open already is closed by nothing sent.
 pub const rest: State = .{ .lights = @splat(dark), .mute_off = 0, .standby_light = 0 };
 
-test "the dark block: 1 in each fourth level, every flag clear" {
-    for (dark, 0..) |byte, at| try std.testing.expectEqual(@as(u8, @intFromBool(at < levels and at % 4 == 3)), byte);
+const testing = std.testing;
+
+test "the dark block: each colour light's flag set and nothing else" {
+    for (dark, 0..) |byte, at| try testing.expectEqual(@as(u8, @intFromBool(at < 48 and at % 4 == 3)), byte);
+}
+
+test "the twelve colour lights at the controller's bytes: the pad mode keys, then the pads" {
+    const want = [_]struct { Light, u8 }{
+        .{ .hot_cue, 0 }, .{ .beat_loop, 4 }, .{ .slip_loop, 8 }, .{ .beat_jump, 12 },
+        .{ .pad_1, 16 },  .{ .pad_2, 20 },    .{ .pad_3, 24 },    .{ .pad_4, 28 },
+        .{ .pad_5, 32 },  .{ .pad_6, 36 },    .{ .pad_7, 40 },    .{ .pad_8, 44 },
+    };
+    try testing.expectEqual(want.len, Light.count);
+    for (want) |row| try testing.expectEqual(row[1], row[0].at());
+    for (0..8) |n| try testing.expectEqual(@as(u8, @intCast(16 + 4 * n)), Light.pad(@intCast(n)).at());
+}
+
+test "a colour light's four bytes are red, green, blue and the dim flag, and no other byte moves" {
+    var block = dark;
+    set(&block, .pad_3, .{ .red = 30, .green = 7, .blue = 90 });
+    try testing.expectEqualSlices(u8, &.{ 30, 7, 90, 0 }, block[24..28]);
+    set(&block, .beat_jump, .{ .blue = 30, .dim = true });
+    try testing.expectEqualSlices(u8, &.{ 0, 0, 30, 1 }, block[12..16]);
+    for (block, dark, 0..) |now, was, at| {
+        if ((at < 12 or at >= 16) and (at < 24 or at >= 28)) try testing.expectEqual(was, now);
+    }
+    set(&block, .pad_3, .off);
+    set(&block, .beat_jump, .off);
+    try testing.expectEqual(dark, block);
+}
+
+test "the key lights' bits in byte 49, and the USB STOP light in byte 51" {
+    const want = [_]struct { Key, u8 }{
+        .{ .reloop, 0x01 }, .{ .slip, 0x02 }, .{ .reverse, 0x04 },      .{ .vinyl, 0x08 },
+        .{ .master, 0x10 }, .{ .sync, 0x20 }, .{ .master_tempo, 0x40 }, .{ .tempo_reset, 0x80 },
+    };
+    for (want) |row| {
+        var block = dark;
+        setKey(&block, row[0], true);
+        try testing.expectEqual(row[1], block[49]);
+        block[49] = 0xff;
+        setKey(&block, row[0], false);
+        try testing.expectEqual(~row[1], block[49]);
+    }
+    var block = dark;
+    setUsbStop(&block, true);
+    try testing.expectEqual(1, block[51]);
+    block[49] = 0;
+    block[51] = 0;
+    try testing.expectEqual(dark, block);
 }

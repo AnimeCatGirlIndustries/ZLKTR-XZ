@@ -28,7 +28,7 @@ leases and the flash writers).
 | deck | `src/deck/` | one process: the two decks' sound, the control surface, the screen, the drives and the network. It reads no arguments |
 | mtd-block-write, recovery-reboot | `src/recovery/` | the recovery image's two tools: one raw erase block of a NAND partition written, and a restart asked of the kernel with a word. Only in the recovery root image |
 | measure | `src/measure/` | times the deck's hot paths (`measure BLOCKS`, `measure load`). Run by hand on the unit with the deck program stopped; in no image |
-| links-chart | `src/probes/links-chart/` | says which bytes of which link's reply a control moves, and sets the lights and levels one at a time. Run by hand on the unit; in the probe image alone (`zbuild/probe.zig`) |
+| links-chart | `src/probes/links-chart/` | says which bytes of which link's reply a control moves, and sets the lights as the firmware analysis states them, a step at a time. Run by hand on the unit; in the probe image alone (`zbuild/probe.zig`) |
 
 Two modules are shared. `src/os/` is the kernel as the programs call it: the kernel's own
 calls, with no C library. A program does not call the kernel itself where `os` has the call.

@@ -197,8 +197,9 @@ are not evidence about the wheel.
 
 ### The lights
 
-Which field lights what, and what each level looks like, with the charting probe alone on
-the unit. `zig build probe-root` makes the probe image (`zbuild/probe.zig`): the kernel's
+That the unit's lights do what the firmware analysis states ([links.md](components/deck/spec/links.md),
+"What a look at the unit confirms"), with the charting probe alone on the unit.
+`zig build probe-root` makes the probe image (`zbuild/probe.zig`): the kernel's
 `utility` variant, with the deck program held from the start and none of the recovery image's
 writers. It is loaded by kexec as any image is and ends with another load or a power cycle.
 As the utility image does, it mounts the unit's `config` and `data` volumes where the flash
@@ -206,26 +207,35 @@ has them, and the start itself may write to them as that image's does; the probe
 neither. The probe asks nothing of the analogue mute, never the jogs' or the mixer's standby,
 and puts the lights and levels back when it ends.
 
-In a shell on the unit, `links-chart | busybox tee /tmp/lights.log`. Each part is a command,
-which begins with a colon; then, for each step, a line with what is seen (the light, its
-colour, brighter or dimmer; `none`), which sets the next. `:back` goes a step back, `:step 20`
-to that step, `:stop` ends the part. The replies' lines stop while a part is on. The first
-part decides between the two descriptions of a deck's light block; the times are estimates
-at 8 s a step.
+In a shell on the unit, `links-chart | busybox tee /tmp/lights.log`, then `:confirm`. Each
+of its twenty steps sets one stated thing and says what is seen if the analysis is right;
+the line typed for it, `as stated` or what is seen instead, is kept in the log and sets the
+next. `:back` goes a step back, `:step 8` to that step, `:stop` ends it. The replies' lines
+stop while it is on. About three minutes at 8 s a step.
 
-| | Type | Steps | About | Settles |
-|---|---|---|---|---|
-| 1 | `:groups 1` | 27 | 4 min | Steps 1 to 3 light one pad red, green and blue, and step 5 white: twelve lights of four bytes each. They light three different lights: 48 levels, one a light. Steps 4 and 6: what the fourth byte does. Then each group's light, and each on/off light's |
-| 2 | `:levels 1 16`, `:levels 1 18` | 22 | 3 min | how many steps of a level can be told apart, and where it stops growing |
-| 3 | `:jog 1` | 14 | 2 min | steps 1 to 5 the four buttons', which by the firmware are full at 3 and 4 and half at 1, 2 and 5; 6 to 10 the display's; 11 to 14 the ring's: off, dim, bright, bright |
-| 4 | `:mixer` | 4 | 1 min | whether the mixer's button level is seen, and on which lights |
-| 5 | `:groups 2` | 27 | 4 min | deck 2's lights are deck 1's, 52 bytes on |
-| 6 | `:jog 2` | 14 | 2 min | the right jog as the left |
-| 7 | `:bytes 1` | 48 | 7 min | each byte's light: first in place of 5 and 6 if part 1 lit three lights |
+| Steps | Says to expect |
+|---|---|
+| 1, 2 | deck 1's, then deck 2's colour lights: the mode keys red, green, blue, white from the left; pads 1 to 4 the same; pads 5 to 8 the same, dimmer |
+| 3, 4 | on both decks RELOOP, REV, MASTER and MASTER TEMPO lit; then SLIP, VINYL, SYNC and TEMPO RESET |
+| 5, 6, 7 | USB1 STOP, USB2 STOP, REC, each lit alone |
+| 8 to 13 | the left jog's PLAY, CUE, LOOP IN and LOOP OUT, each alone; the four at half with the ring dim; the four full with the ring bright |
+| 14 to 19 | the right jog as the left |
+| 20 | the mixer section's lights and meters at about half |
+
+After `:stop` the probe says each reply's moved bytes again: the keys of links.md's list
+are pressed once each, the key's name typed first. The twelve lights on the SoC's lines
+take no probe:
+
+```sh
+for l in quantize usb2 usb1 midi rekordbox browse taglist info menu enc-illumi load1 load2; do
+    echo 1 > /sys/class/leds/xz:$l/brightness; sleep 2; echo 0 > /sys/class/leds/xz:$l/brightness
+done
+```
 
 Ctrl-D ends the probe, and not Ctrl-C, which ends the log too. `/tmp/lights.log` is in
-RAM: it is copied off before anything else is loaded. The power controller's own level for
-its lights (byte 105) is not among these: the driver sends one value and has no field for it.
+RAM: it is copied off before anything else is loaded. The erp controller's own level for
+its key lights (byte 105) is not among these: the driver sends one value and has no field
+for it.
 
 ### The desktop
 
