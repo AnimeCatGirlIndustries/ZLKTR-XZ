@@ -177,7 +177,7 @@ nothing wakes it on a timer.
 
 | Asked | Does | Answers |
 |---|---|---|
-| `sweep` | unmounts whatever `/proc/mounts` lists under `board.usb.sticks_dir` (`/run/stick/`) | `swept { unmounted, refused }` |
+| `sweep` | unmounts whatever `/proc/mounts` lists under `board.usb.sticks_dir` (`/run/stick/`) | `swept`: how many would not unmount, which are logged and left |
 | `mount { socket, name }` | makes `/run/stick/1` (USB 1) or `/run/stick/2`, mounts `/dev/<name>` there as `exfat` with `nosuid`, `nodev`, `noexec`, `noatime`, opens its root. Refused `EROFS`, which the kernel gives where the device says it takes no writes (a stick with its switch set), it is mounted again for reading alone | `mounted { socket, root, read_only }`: the root's descriptor, or none; and whether it is for reading alone |
 | `unmount socket` | unmounts it, again every `config.disk.unmount_again_ms` (5) while the kernel says busy, for `config.disk.unmount_within_ms` (1,000) at most: the kernel lets go of a file closed through a ring a moment after the close completes, and gives no event when it has. An unmount made after its first try is logged with its count of tries, to show whether the retry is needed at all. Nothing mounted there is the same end. Its stick pulled (the unmount `gone`), a drive still busy at the end is detached (`os.mount.detach`, lazily): its mount point is free at once and the kernel lets the device go when a read still held on it fails, since nothing written can reach a stick that is gone. An eject or a stop is never detached: the drive is said to be let go only once it is truly unmounted | `unmounted { socket, made }` |
 | `list { id, fd, into }` | the next entries of the directory `fd` into the op's own buffer (`files/dir.zig`) | `listed { id, result }`: the bytes of entries written, or the kernel's error |
@@ -277,7 +277,7 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | Reading | front to back, a drive's file in reads of `config.load.read_bytes` (256 KiB) with one in flight, a peer's as "Several reads in flight from a peer" says, into the window after the bytes it holds; every op has `config.load.read_within_ms` (10,000). The audio may begin past what has arrived (a parser passes over the last block before it unread): the bytes to it are read through |
 | The window | when a read no longer fits, the bytes still to be used (from the next page's first source frame, or a compressed file's next frame) move to the window's start once they are `config.load.window_move_most` (512 KiB) or fewer. Before the header is known nothing moves, but for an MP3 whose frames are being counted: those counted are let go |
 | A page's frames | the arena's conversion (`disk.Convert`, core's `audio.convert` at 44,100 Hz and pages of 4,096 frames) names the file's frames the page needs (`needs`); `disk.Decoding.frames` (core's `audio.decoding`, at `config.load.source_frames`) has them from the window. A WAV's or an AIFF's are unpacked (`pcm.unpack`); a FLAC's or an MP3's are decoded in order, a frame at a time, each from the byte the last ended at. Frames a file that came whole does not hold, a FLAC or an MP3 with fewer than its header or tag says, are silence; one whose bytes end short of the length it was opened with is lost there |
-| A page made | `arena.take(lane, page, .guaranteed)` gives its memory; `Convert.make` makes its frames a block at a time, which go to the page's 24 bits (`sample.putFloats`, a sample beyond full scale held and counted); it is read back (`sample.load`), published (`arena.publish`), and then taken into the overview and the detail rows, so a reader of a finished column finds its page. Pages are made in the file's order whatever the playhead |
+| A page made | `arena.take(lane, page, .guaranteed)` gives its memory; `Convert.make` makes its frames a block at a time, which go to the page's 24 bits (core's `audio.form.pack`, a sample beyond full scale held and counted); it is read back (`sample.load`), published (`arena.publish`), and then taken into the overview and the detail rows, so a reader of a finished column finds its page. Pages are made in the file's order whatever the playhead |
 | A turn | pages and rows together have `config.load.turn_budget_us` (5,000), looked at between a converted page's blocks, a compressed file's frames and the rows' pages; a page goes on at the next turn. The thread turns again at once while there is work |
 
 | When | The lane |
@@ -659,27 +659,16 @@ a tag holding points and a grid, a WAV with its tag after the audio, an MP3 and 
 loaded; the marks published are the tag's in the arena's frames, and a file with no tag has
 none.
 
-## Portability: what moves to core
+## What is core's
 
-**Proposed.** What has no machine in it moves to zlktr-core, so the desktop reads, decodes and
-analyses a file with the same code; each piece arrives by core's way (its `design.md`, "How a
-piece arrives": a plan as a spec on a branch of core, then the code, then the deck deletes its
-copy in the change that takes core's). The order follows the desktop's library. Core builds
-the library's database itself; the deck's side of it is [library.md](library.md). This line drafts each piece's plan as a branch of core, in the order below; `whole` goes with the vocabulary; a decoder moves with small vectors as data made by a tool that names its encoder, while `tests/encoded/` (the reference encoders, in a container) stays a check here; the MP3 decoder with minimp3 is a module of its own, apart from core's root, as the database is.
-
-| Order | Piece | Here | Its interface in core, with no deck in it | Stays here | Tests that move |
-|---|---|---|---|---|---|
-| 1 | The formats' reading side, to `src/audio/`: **moved** (core `3222182`, `b41ce04`), the deck's copy deleted; core's spec `docs/spec/audio.md` | `codec/root.zig` (`parse`, `Header`, `refusal`), `wav.zig`, `aiff.zig`, the header of `flac.zig` and `mp3.zig` (Xing/LAME, the encoder's delay), `pcm.zig`'s `Info` and `Depth`, `picture.zig` | `parse(source) Error!Header`, where a source is anything with `readAt(offset, buffer) error{ReadFailed}!usize`, short only at the file's end; `Header` and each `Info` (where the audio lies, frames, rate, depth, order); `refusal(e)` to core's `Refusal`; `picture.Find`, stepped over the same source. They import only `std` and core already | the window the loader reads through (core's `audio.decoding.Window`) and every call to them | the pure tests beside each file |
-| 2 | The files' vocabulary, beside core's `listing`: **moved** (core `4fcb775`, its `docs/spec/files.md`: `files.op`, `files.flights`, `files.whole`), the deck's copies deleted | `files/op.zig` (`Op`, `Done`, `Fault`, `Volume`, `File`, a path's rule), `files/Flights.zig`, `disk/whole.zig` (a file written whole and read back, the rule every writer of a drive follows) | `Op` and `Done` as values, generic in nothing; `Flights(Who, shape)`; `whole.Write` and `whole.Read` as machines naming the next op and told its result | `files/Files.zig` (the ring), `files/dir.zig` and the helper, `disk/io.zig`, every thread | the pure tests of `op`, `Flights` and `whole` |
-| 3 | The navigator's paging, beside `listing`: **moved** (`listing.Window`), the navigator's pages read from it | the page logic of `disk/browser.zig`: the folder's names in order, out of listing entries in any order | fed a listing's entries one at a time and merged at each buffer's end; keeps the names nearest a boundary, as many as its shape holds, and gives a row by its index and whether names lie beyond either edge; the shape is a compile-time parameter | the navigator's machine (its ops, generation, epoch, the choice handed to the loader) | the page tests |
-| 4 | Waveforms, to `src/audio/`: **moved** (core `6c70934`, its `docs/spec/waveform.md`), the deck's builders deleted | `waveform/overview.zig`, `waveform/detail.zig` | builders fed a chunk's frames at a time, giving an overview's columns and a window of detail rows; the columns, the window's rows and a chunk's frames compile-time, a row's frames given at its start. The load a view belongs to (`arena.Loaded`) leaves the type: the deck publishes the load beside core's value | the detail window that follows a deck's playhead; publishing; the numbers in `config` | the builders' pure tests, with the load taken out |
-| 5 | The decoders: **moved** (core `a21a6a9`, its `docs/spec/decoders.md`; `audio.pcm.unpack`, `audio.flac.decode`, the module `zlktr_mp3`), the deck's `codec/` and `vendor/minimp3/` deleted | the frame decoding of `flac.zig` (pure Zig), `mp3.zig` with `vendor/minimp3/` (C), `pcm.zig`'s unpacking | a decoder fed a frame's bytes, giving its samples into the caller's buffer. The MP3 decoder links C, so it is a module of its own, not reached from core's root | nothing of the decoding: the loader's (`disk/decode.zig`) **moved** too (core `2c1af4a`, `audio.decoding`, its `docs/spec/decoders.md`, "A file's decoding"), the deck's file deleted; `disk.Decoding` is core's at `config.load.source_frames` with the MP3 decoder | the decoders' pure tests, and vectors as data; `tests/encoded/` stays here |
-| 6 | Conversion: **moved** (core `74ac963`, its `docs/spec/convert.md`), the deck's `disk/convert.zig` deleted; for the desktop's playback, which converts a file once at load to the engine's 44,100 Hz as the deck does | `disk/convert.zig` | which source frames a chunk needs, and the chunk made at the target rate as `[2]f32`, through core's resampler, exact at its edges in any order; the chunk's frames and the target rate compile-time, a file's rate and length each call; `fits` asked first | the arena's 24-bit page written from the chunk's frames (`sample.putFloats`), the rates taken (`config.arena.file_rates`) | `convert`'s pure tests |
-
-What never moves: the disk thread and its helper, `files/Files.zig`, a drive's life
-(`volume.zig`, `drive.zig`, `Mounter.zig`), the loader (`disk/Loader.zig`), and the settings'
-keeper (`disk/preferences.zig`, which maps this controller's fields). The desktop
-converts with core's own converter ("A file already in the page form").
+What has no machine in it is zlktr-core's, and the desktop reads, decodes and analyses a file
+with the same code: a file's formats and header (`audio`), its decoding and its conversion
+(`audio.decoding`, `audio.convert`, the module `zlktr_mp3`), its waveforms, an op's
+vocabulary and a file written whole (`files.op`, `files.flights`, `files.whole`), and a
+folder's page (`listing.Window`). Here are the disk thread and its helper,
+`files/Files.zig`, a drive's life (`volume.zig`, `drive.zig`, `Mounter.zig`), the loader
+(`disk/Loader.zig`), and the settings' keeper (`disk/preferences.zig`, which maps this
+controller's fields). `tests/encoded/`, the reference encoders' files, is a check here.
 
 ## Open
 

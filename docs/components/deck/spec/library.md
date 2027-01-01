@@ -94,7 +94,7 @@ generation and the choice are the same.
 | Reading one | proposed: the disk thread reads the row's length at the row's offset in the row's pack, in the loader's bounded page reads; core's pure `Entry.decode` and `Entry.check` judge it. A deck walks no pack and lists `.zlktr/` once at a mount |
 | What the deck writes into them | proposed: the overview and the detail it made at a load, for a track with none, flagged peaks only, at its engine's rate. Written only past a pack's live end, into space the desktop already grew, the pack synced before the row is committed; never a new pack, never a compaction, never into a pack of another library. With no grown space it writes nothing and keeps what it made for the load. No sample index in the first build: the deck decodes a track whole from its start |
 | A write's cost | on the deck's kernel, a 4 KiB write inside a grown pack writes its own 8 sectors and no directory entry, with the deck's mount; `lazytime` is not needed (measured on the emulator; not yet on the unit's stick) |
-| One code | the overview and detail the deck makes and the ones the desktop writes are the same code, moved to core ([files.md](files.md#portability-what-moves-to-core)), so a prepared waveform and a made one match |
+| One code | the overview and detail the deck makes and the ones the desktop writes are the same code, moved to core ([files.md](files.md#what-is-cores)), so a prepared waveform and a made one match |
 
 ## What the deck needs
 
@@ -103,7 +103,7 @@ generation and the choice are the same.
 | zlktr-core | the `library` module: create, open, the fixed statements, the capped `Listing`, the write batch, the SQLite build and its declarations, cross-compiled for the deck | built in core: the SQLite build and a schema in code (create, open a drive's or a local library, a file that is not a library refused), its tables proposed. The statements, the capped copy of a `Listing` and the batch are not built; the deck does not link the module |
 | zlktr-core | the sort key's fold, small enough for the deck | built in core (`sortkey`); the deck does not call it |
 | zlktr-core | the container's code (`Entry.decode`, `check`, `encode`, the grid's decode) | proposed ([container.md](../../../../../zlktr-core/docs/spec/container.md)) |
-| zlktr-core | the moved pieces: the formats' header readers first, then waveforms, then the decoders ([files.md](files.md#portability-what-moves-to-core)) | built in core and used by the deck: the header readers, the waveforms, the decoders |
+| zlktr-core | the moved pieces: the formats' header readers first, then waveforms, then the decoders ([files.md](files.md#what-is-cores)) | built in core and used by the deck: the header readers, the waveforms, the decoders |
 | the desktop | a library writer for a drive: `.zlktr/library.db` at the schema's version, rows naming the audio by path, sort keys, artwork in the jog's form, waveforms | not built |
 | the desktop | serving a library over 9P (`lib/<uid>/library.db`, `query`, core's tree.md), for the deck's browser of a peer's library | not built |
 

@@ -52,7 +52,7 @@ in [files.md](files.md).
 | A frame | two samples, left then right; a sample is three bytes, low byte first, a signed whole number with full scale at 2^23. 6 bytes. The scale, and the rule that makes a float such a word (the nearest, a half away from 0, held to full scale and counted), are zlktr-core's `audio.sample` (its docs/spec/convert.md, "A sample as a word"), so a file a desktop converts for a deck holds the words a page would |
 | `store(page, frames)` | fills a page with frames handed over as `[2]i32`, each sample within 24 bits (a 16-bit file's sample times 256), and silence after them |
 | `put(page, first, frames)` | the same frames at a place in a page, the rest left as it is |
-| `putFloats(page, first, frames)` | frames as `f32` (core's conversion's) at a place in a page, each sample the nearest 24-bit word; one beyond full scale, or not a number, held and counted: the count returned |
+| core's `audio.form.pack` | frames as `f32` (core's conversion's) into the page's bytes from a place on, each sample the nearest 24-bit word; one beyond full scale, or not a number, held and counted: the count returned |
 | `load(out, page, first)` | frames of a page as `f32`: a sample over 2^23, exact. The page is read as volatile bytes, each loaded once |
 
 ## The writer's calls

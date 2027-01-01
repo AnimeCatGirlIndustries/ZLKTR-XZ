@@ -365,27 +365,23 @@ kernel project has read the tentative address and the group across a wire; then 
 desktop. The second listener stands alone and can go first: it changes nothing for an IPv4
 client.
 
-## What of this belongs in zlktr-core
+## What is core's
 
 The desktop speaks the same protocol from the other side, so what here has no machine in
-it is core's, beside `ninep`, `mdns` and `listing`, and both programs import it. What
-touches a socket, a ring, a thread or the unit's files stays.
+it is core's: `discovery`, a pairing's table (`ninep.pairs`), the first part of the tree
+every device serves (`ninep.tree`), a session seen as a volume (`files.peer`) and when a
+connect is given up or tried again (`ninep.reach`). What touches a socket, a ring, a thread
+or the unit's files is here:
 
-| File | To core | Why |
-|---|---|---|
-| discovery | **moved**: core's `discovery` (`c300b00`), the deck's `net/discovery.zig` deleted | It is given the time, the addresses and each datagram, and gives datagrams back. What is the deck's in it is what `Net.init` gives it: the kind announced (`deck`), the host label's prefix (`deck`), the name (`net.name`), the port, and the table's size and the browse period (`net.peers`, `net.browse_every_s`). The desktop runs the same machine since its `a080274` (its `Advertisement.zig` deleted), so it hears decks as a deck hears it. The session key is not discovery's: the network thread adds it where it publishes (`net/found.zig`) |
-| `Pairs` of `net/pairing.zig` | **moved**: core's `ninep.pairs`, the deck's own deleted | A code shown, its minute and tries, the keys kept by uid, what core's server machine is given for a client: no socket and no clock of its own. The desktop kept the same table twice (its server and its fake deck) and uses core's since its `7fbdabf`. The capacity is `net.keys`. `Pairing`, what the screen draws, stays here: core's view with times as a frame's clock has them and `paired_name`, which the thread fills from discovery |
-| `net/tree.zig` | **moved** in part: the root's and `device`'s names, qids, stats, walks and the root's listing are core's `ninep.tree` | They are the first part of the tree every device serves. What stays is the host: `device` read as core's `Device` record, the pairing, and the time, the random bytes and the count of free connections, which are the thread's to set |
-| `files/Files.zig`, the peer half | **moved**: a session seen as a volume is core's `files.peer`, the deck's own deleted | An op becomes a client's request and a result an op's; a refusal becomes a fault; a list goes on from where the last ended; a flush has a deadline. None of it waits or sends. What stays is the ring's (`attachPeer`, `pump`, `linkCompleted`), the table of files and the flights |
-| `threads/Disk.zig`, the reach | **moved** in part: when the connect and the opening are given up, who answered, and when the next try may begin are core's `ninep.reach.Reach`, which the desktop uses too | Pure, given times and events. What stays is what the thread does of it: which desktop is chosen, the socket and the ring's connect, the session's volume, what the other threads are told and the log |
-| `net/identity.zig` | no | It reads the supervisor's record, a form of this unit's; the rule for a controller's uid is core's already (`ids.controllerUid`) |
-| `net/multicast.zig` | no | the group's membership on this program's interface, through `os.net`; the desktop has its own for its systems |
-| `net/request.zig`, `net/outgoing.zig`, `net/found.zig` | no | What the controls ask of the thread, what the disk thread publishes of its connection, and a device found with its key: this program's wiring between its threads |
-| `threads/Net.zig`, `files/dir.zig` | no | A thread and its ring; the kernel's directory records |
-
-Order: discovery first (done; it gives the desktop what it lacks, finding a deck), then
-`Pairs` (done), then the tree's first piece (done). Each moves
-with its tests, and the deck imports it when `build.zig.zon` names a Core commit that has it, deleting its own.
+| File | What it is |
+|---|---|
+| `Net.init`'s values | what discovery is given for a deck: the kind (`deck`), the host label's prefix (`deck`), the name (`net.name`), the port, the table's size and the browse period (`net.peers`, `net.browse_every_s`) |
+| `net/pairing.zig` | what the screen draws of a pairing: core's view with times as a frame's clock has them, and the name, which the thread fills from discovery |
+| `net/tree.zig` | the host behind the tree: `device`, the pairing, and the time, the random bytes and the count of free connections, which are the thread's to set |
+| `net/identity.zig` | the supervisor's record read; a controller's uid is core's rule (`ids.controllerUid`) |
+| `net/multicast.zig` | the group's membership on this program's interface, through `os.net` |
+| `net/request.zig`, `net/outgoing.zig`, `net/found.zig` | what passes between this program's threads: what the controls ask, what the disk thread says of its connection, and a device found with its session key |
+| `files/Files.zig`, `threads/Disk.zig`, `threads/Net.zig`, `files/dir.zig` | the rings, the sockets, the table of files, which desktop is reached, and the kernel's directory records |
 
 ## Tests
 
