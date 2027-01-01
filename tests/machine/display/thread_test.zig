@@ -314,7 +314,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     far.pixel(10, 62, 0x1E1E1E);
     try far.caughtUp();
 
-    // the settings menu open on INFO, as the controls thread will say it once MENU is bound:
+    // the settings menu open on INFO, as the controls thread says it:
     // its ground between the side columns under the bands, the INFO tab marked along its
     // foot, the DECK tab not; the flank's block still over its column
     status.publish(&.{ .temperature_mc = 48_250 });
@@ -451,14 +451,14 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     var drawn: Draw.Said = undefined;
     try testing.expect(shared.said.read(&drawn) != null);
     try testing.expectEqual(@as(u32, 0), drawn.dropped);
-    // each part of a frame was timed: something, and less than a second
+    // each part of a frame was timed. How long each took is not judged: the graphics cores
+    // work on the host's clock
     const times = drawn.times;
+    for ([_]u32{ times.begun_us, times.paint_us, times.submit_us, times.commit_us, times.shown_us }) |us| try testing.expect(us > 0);
     std.debug.print("the longest: shown to the next begun {d} us, painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us\n", .{ times.begun_us, times.paint_us, times.submit_us, times.commit_us, times.shown_us });
-    for ([_]u32{ times.begun_us, times.paint_us, times.submit_us, times.commit_us, times.shown_us }) |us| try testing.expect(us > 0 and us < std.time.us_per_s);
     // no refresh passed between a frame shown and the next one begun, at any frame of the run:
     // a thread that lets one pass shows at best every second refresh a new frame, however
-    // soon its pictures are done. How long a picture takes is not judged here: the graphics
-    // cores work on the host's clock
+    // soon its pictures are done
     try testing.expect(times.begun_us < drawn.refresh_us);
 }
 
@@ -520,7 +520,8 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
         // a frame a busy host made late may be left on its way
         if (after.late != before.late) continue;
         judged += 1;
-        try testing.expectEqual(after.frames, after.shown);
+        // the thread has ended: the frames the panel has shown, as it counted them
+        try testing.expectEqual(after.frames, thread.shown);
     }
     try testing.expect(judged != 0);
 }

@@ -3,9 +3,9 @@
 //!
 //! What is shown: the display opens with the scene's face and colours; the first frame is
 //! drawn, waited for and the mode set on it; then a frame is drawn only when the one
-//! before has been shown, each shown at a later refresh, with a frame asked for too soon
-//! refused and counted; and the last frame's picture holds the scene: its columns, its
-//! bands, the first letter of the track's name, each in its ink's colour.
+//! before has been shown, each shown at a later refresh; and the last frame's picture
+//! holds the scene: its columns, its bands, the first letter of the track's name, each in
+//! its ink's colour.
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
@@ -78,9 +78,8 @@ test "the scene's frames are drawn and shown: the first with the mode set, each 
     far.pixel(122, 5, label);
     far.pixel(128, 5, label);
     far.pixel(125, 5, column);
-    // each band's pixels whose centres lie on the edge its two triangles share, which the
-    // emulator's stand-in drew for neither until its QEMU 096b226d44b0: drawn once, in the
-    // band's colour
+    // each band's pixels whose centres lie on the edge its two triangles share: drawn once,
+    // in the band's colour
     for ([_][2]u16{ .{ 397, 0 }, .{ 392, 1 }, .{ 387, 2 }, .{ 382, 3 }, .{ 377, 4 }, .{ 677, 0 }, .{ 657, 4 } }) |at| far.pixel(at[0], at[1], column);
     try far.caughtUp();
 }

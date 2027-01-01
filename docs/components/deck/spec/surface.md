@@ -119,7 +119,7 @@ stands whole. What this thread does with it:
 | Cost | the paint's and the commit's largest a beat, reset each beat, with the frames painted and skipped |
 | The cursor and the focus's mark | draw commands at the list's end, from the model |
 
-The panel's refresh is 61.58 Hz by its timing, 16.24 ms. A frame's deadline is the next
+The panel's refresh is 61.58 Hz by its timing, 16.24 ms (`board.panel`). A frame's deadline is the next
 refresh; a frame not ready is shown one refresh late and counted.
 
 ## Lights and levels

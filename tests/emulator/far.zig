@@ -198,8 +198,8 @@ pub fn soundTone(deck: board.Deck, frames: u32, want: Tone) !void {
 }
 
 /// How long after a flip's event the panel has the frame it was for, whichever way the event
-/// came: at the frame's end, 480 us before the panel takes the buffer, or a refresh of
-/// 16.24 ms before that end (`Card.drawIndex`).
+/// came: at the frame's end, 480 us before the panel takes the buffer, or a refresh
+/// (`board.panel`) before that end (`Card.drawIndex`).
 const panel_has_it_ms = 20;
 
 /// The machine's picture is taken: what its display scans out. Said only once the frame

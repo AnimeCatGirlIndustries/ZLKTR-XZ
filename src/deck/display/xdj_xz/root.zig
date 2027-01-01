@@ -8,7 +8,6 @@
 //!   Painter   a frame's list as vertices and draws of that stream, over one texture
 //!   Display   the whole: what an application opens, shows its first frame on and draws each frame with
 pub const Display = @import("Display.zig");
-pub const Painter = @import("Painter.zig");
 pub const drm = @import("drm.zig");
 pub const kms = struct {
     pub const Card = @import("kms/Card.zig");
@@ -25,7 +24,7 @@ pub const vivante = struct {
 
 test {
     _ = Display;
-    _ = Painter;
+    _ = @import("Painter.zig");
     _ = drm;
     _ = kms.Card;
     _ = kms.uapi;

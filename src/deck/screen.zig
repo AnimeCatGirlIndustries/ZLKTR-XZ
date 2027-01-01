@@ -6,8 +6,8 @@ const board = @import("board");
 
 pub const scene = @import("zlktr_core").scene.Scene(.{
     .Deck = board.Deck,
-    .panel_width = config.panel.width,
-    .panel_height = config.panel.height,
+    .panel_width = board.panel.width,
+    .panel_height = board.panel.height,
     .flank_width = config.screen.flank_width,
     .header_height = config.screen.header_height,
     .overview_width = config.screen.overview_width,

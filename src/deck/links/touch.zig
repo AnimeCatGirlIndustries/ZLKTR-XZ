@@ -3,8 +3,9 @@
 //! leaves out a value equal to the last one sent for its code, so the last X, Y and pressure
 //! are kept here. A report is put on the panel's pixels by the measured line.
 //!
-//! Pure: no I/O, no allocation. The numbers are the deck's (../config.zig).
+//! Pure: no I/O, no allocation. The numbers are the deck's (../config.zig) and the panel's (`board.panel`).
 const std = @import("std");
+const board = @import("board");
 const config = @import("config");
 
 /// One input event as the kernel writes it on this machine: the time as two native words,
@@ -91,8 +92,8 @@ pub fn calibrate(x: u16, y: u16) Point {
     const px = config.touch.x_at_zero + config.touch.x_per_raw * @as(f32, @floatFromInt(x));
     const py = config.touch.y_at_zero + config.touch.y_per_raw * @as(f32, @floatFromInt(y));
     return .{
-        .x = @intFromFloat(std.math.clamp(@round(px), 0, @as(f32, config.panel.width - 1))),
-        .y = @intFromFloat(std.math.clamp(@round(py), 0, @as(f32, config.panel.height - 1))),
+        .x = @intFromFloat(std.math.clamp(@round(px), 0, @as(f32, board.panel.width - 1))),
+        .y = @intFromFloat(std.math.clamp(@round(py), 0, @as(f32, board.panel.height - 1))),
     };
 }
 

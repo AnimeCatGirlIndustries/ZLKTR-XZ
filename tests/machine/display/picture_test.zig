@@ -20,6 +20,7 @@
 //! pixels as they were.
 const std = @import("std");
 const os = @import("os");
+const board = @import("board");
 const deck = @import("deck");
 const draw = @import("zlktr_core").draw;
 const far = @import("far");
@@ -62,7 +63,9 @@ const page: draw.text.Page = .{ .width = page_w, .height = page_h, .coverage = &
 
 const List = draw.List(.{ .commands = 16, .glyphs = 16 });
 const whole = draw.cmd.whole;
-const screen: draw.Rect = .{ .x = 0, .y = 0, .w = deck.config.panel.width, .h = deck.config.panel.height };
+const screen: draw.Rect = .{ .x = 0, .y = 0, .w = board.panel.width, .h = board.panel.height };
+/// A whole waveform with nothing in it: the first source of a list that draws only a window.
+const no_whole: draw.wave.Source = .{ .whole = .{ .filled = 0, .columns = &.{} } };
 
 /// The display's next frame shown, waited for.
 fn awaitShown(display: *Display) !void {
@@ -217,7 +220,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     };
     const made = [1]usize{0b1_1110_1111};
     list.scroll(.{ .x = 500, .y = 100, .w = 20, .h = 8 }, 1, draw.wave.top(4 * draw.wave.one, 100, 104), white, whole);
-    try pictureOf(&display, &list, &.{ .{ .whole = .none }, .{ .window = .{ .key = 1, .first = 0, .columns = &rows, .made = &made } } });
+    try pictureOf(&display, &list, &.{ no_whole, .{ .window = .{ .key = 1, .first = 0, .columns = &rows, .made = &made } } });
     // rows 8 down to 5, from the top: full bars
     for ([_]u16{ 100, 101, 102, 103 }) |y| {
         far.pixel(500, y, rgb[white]);
@@ -252,7 +255,7 @@ test "a picture of each thing a list asks for holds what the list says" {
         list.reset();
         list.fill(screen, black, whole);
         list.scroll(.{ .x = 500, .y = 200, .w = 20, .h = 8 }, 1, draw.wave.top(@intCast(foot * draw.wave.one), 200, 207), white, whole);
-        try pictureOf(&display, &list, &.{ .{ .whole = .none }, ring_window });
+        try pictureOf(&display, &list, &.{ no_whole, ring_window });
         // the strip's row k shows the track's row foot + 7 - k: a bar when that is even
         for (0..8) |k| {
             const row = foot + 7 - @as(u32, @intCast(k));

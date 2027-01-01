@@ -33,7 +33,7 @@ test "the screen's pairing is core's view, its times as the frame's clock has th
     const key: Key = @splat(7);
     try testing.expect(p.judged(.{ .client = .from(0xA), .against = p.shown.?, .now = .from(15 * std.time.ns_per_s), .session = &key }));
     const gone: Pairing = .of(p.take().?);
-    try testing.expectEqual(Pairing.Ended.paired, gone.ended.?);
+    try testing.expectEqual(pairs.Ended.paired, gone.ended.?);
     try testing.expectEqual(15 * std.time.ns_per_s, gone.ended_ns);
     try testing.expectEqual(Uid.from(0xA), gone.paired.?);
 }

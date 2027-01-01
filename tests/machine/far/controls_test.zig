@@ -492,7 +492,7 @@ test "each jog is written its deck's display: the left, holding a track, the rec
         far.sent(.jog_l, &buf);
     }
     shown = .{};
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, (deck.lights.Lights{}).jogAt(.right, 0), false, &buf);
+    deck.links.jog_display.frame(.{ .number = 0, .body = .{ .status = shown } }, .right, mode, (deck.lights.Lights{}).jogAt(.right, 0), false, &buf);
     far.sent(.jog_r, &buf);
 }
 
@@ -1114,7 +1114,7 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
     const mode = (deck.control.step.State{}).jog_display;
     var buf: [links.of(.jog_r).write]u8 = undefined;
     for (0..frames) |k| {
-        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{ .range = .sixteen } } }, .right, mode, (deck.lights.Lights{}).jogAt(.right, 0), true, &buf);
+        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .body = .{ .status = .{ .range = .sixteen } } }, .right, mode, (deck.lights.Lights{}).jogAt(.right, 0), true, &buf);
         far.sent(.jog_r, &buf);
     }
 }

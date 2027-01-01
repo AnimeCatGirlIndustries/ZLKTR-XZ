@@ -96,9 +96,10 @@ pub const Net = struct {
     pairing: *core.rt.Published(network.pairing.Pairing),
 };
 
-/// What the thread says of itself, published at each tick.
+/// The analogue outputs, as the machine's owner last confirmed them: `up` when open.
 pub const Outputs = enum { down, up };
 
+/// What the thread says of itself, published at each tick.
 pub const Said = struct {
     /// Each deck's brake, start and lift, the lock, the knob's place, what it sets and the
     /// overlay's times: what the screen's overlay is drawn from. The tempo and its lock are the deck's,
@@ -802,10 +803,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     var record = jog_of.pending orelse jog_of.sender.next(jog_of.view, .{ .strip = if (jog_of.strip_made) &jog_of.strip else null, .picture = picture, .hot_cues = hot });
     // a status kept from a refused write says the view as it is now
     switch (record.body) {
-        .status => {
-            record.body = .{ .status = jog_of.view };
-            record.held = jog_of.view.track == .loaded;
-        },
+        .status => record.body = .{ .status = jog_of.view },
         .cue_points, .memory_hot_cues, .hot_cues, .strip_clear, .artwork_clear, .strip, .artwork => {},
     }
     const mode = self.state.jog_display;

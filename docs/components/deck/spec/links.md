@@ -621,7 +621,7 @@ The build, in two parts.
    `normal`; `mixer.talkover_level`, four choices, the second by default; `mixer.headphones`,
    `mono_split` or `stereo`, the second by default; `mixer.usb_output_level`, four choices,
    the first by default), and `build.zig.zon` takes that Core commit in the commit that adopts them. The controls
-   line is told the rows, since it moves `control/settings.zig`'s meaning into core.
+   line is told the rows.
    `mixer_frame.Settings` gains the five fields, their enums in core's options' order, and
    `of` writes byte 4 bits 3 to 5 and byte 7 bits 0 to 3; its tests hold that the defaults
    still make the frame as recorded and that each setting moves its own bits alone.

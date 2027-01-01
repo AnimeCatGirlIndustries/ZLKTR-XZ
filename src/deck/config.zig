@@ -7,8 +7,7 @@ const core = @import("zlktr_core");
 
 /// The program's beat to the supervisor (src/deck/app/lifecycle.zig).
 pub const heartbeat = struct {
-    /// A choice: the time between two beats: about 60 frames of the panel at its 16.24 ms a
-    /// frame, to the second, counted on the clock. The supervisor
+    /// A choice: the time between two beats, a second, counted on the clock. The supervisor
     /// stops kicking the watchdog when the beat is 10 s old (src/supervisor/plan.zig,
     /// `heartbeat_limit_s`): ten beats may be missed before it does.
     pub const period_ms = 1000;
@@ -21,12 +20,6 @@ pub const heartbeat = struct {
     /// Where the outputs' and the screen's counts are written at each beat
     /// (src/deck/app/counts.zig), for `tools/health`.
     pub const counts_path = "/run/deck.counts";
-};
-
-/// The panel: its pixels (the stock device tree's LDB-WVGA mode).
-pub const panel = struct {
-    pub const width = 800;
-    pub const height = 480;
 };
 
 /// Where things are on the screen, in the panel's pixels.
@@ -115,8 +108,8 @@ pub const screen = struct {
     pub const overlay_dark = 176;
 
     /// A choice: the screen's one blink, on for this many of the panel's refreshes and off
-    /// for as many: a quarter second each way at 60 a second. Counted in refreshes, so every
-    /// edge falls on one and everything that blinks does so together.
+    /// for as many: 244 ms each way at the panel's 16.24 ms a refresh (`board.panel`). Counted in refreshes, so
+    /// every edge falls on one and everything that blinks does so together.
     pub const blink_frames = 15;
 };
 

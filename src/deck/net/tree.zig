@@ -202,7 +202,7 @@ test "a client pairs by the code the deck shows and attaches; the key is kept fo
     try pairAndAttach(&rig);
     try testing.expect(rig.host.pairs.keyFor(client_uid) != null);
     try testing.expect(!rig.host.pairs.showing());
-    try testing.expectEqual(paired.Pairing.Ended.paired, rig.host.pairs.view.ended.?);
+    try testing.expectEqual(ninep.pairs.Ended.paired, rig.host.pairs.view.ended.?);
 
     const walked = try rig.send(6, .{ .twalk = try .init(1, 2, &.{"device"}) });
     try testing.expectEqual(@as(usize, 1), walked.rwalk.slice().len);

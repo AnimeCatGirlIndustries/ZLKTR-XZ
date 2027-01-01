@@ -69,9 +69,6 @@ pub const Disk = struct {
 pub const Said = struct {
     /// Frames given to the display.
     frames: u32 = 0,
-    /// Of those, the frames the panel has shown. One fewer than `frames` while one is on its
-    /// way to it.
-    shown: u32 = 0,
     /// Refreshes on which the panel showed a frame again because the next was not ready.
     repeated: u64 = 0,
     /// Periods that passed with the frame given not yet shown.
@@ -170,8 +167,9 @@ test "a wait on the card that ends with nothing to read is a lost display" {
 shared: *Shared,
 decks: [board.decks]FromDeck,
 disk: Disk,
-/// What the controls thread publishes: each deck's brake and start, which its overlay shows,
-/// and the settings menu's state.
+/// What the controls thread publishes: each deck's vinyl settings and its panel's times,
+/// the menu's and the browser's state, the jogs' display mode, the mixer's settings and the
+/// dark word.
 controls: *rt.Published(Controls.Said),
 /// What the settings menu's INFO says, as the main thread has it.
 of_info: Info,
@@ -199,8 +197,11 @@ browser_page: Copy(loader.browser.View) = .{},
 code: Copy(scene.pairing.Pairing) = .{},
 /// The shown tab's rows, made each frame while the menu is open.
 menu_rows: screen_model.Rows = .{},
-/// The panel's light: put out at the stop's dark step, as the controls thread publishes it.
+/// The panel's light: lit once the first frame is shown, put out when the controls thread
+/// says dark or the display is lost.
 backlight: Backlight = .{},
+/// The controls thread said dark, at the stop's dark step: the light is out and the ground
+/// alone is drawn. Not undone.
 dark: bool = false,
 /// Dark, the ground shown: no frame is drawn, and none is waited for, from then on.
 asleep: bool = false,
@@ -470,7 +471,6 @@ test "a copy is none before the first value, the last whole one after, and a rea
 fn publish(self: *Draw, display: *const Display) void {
     self.shared.said.publish(&.{
         .frames = display.frames,
-        .shown = self.shown,
         .repeated = display.repeated(),
         .late = self.pace.late,
         .dropped = self.dropped,

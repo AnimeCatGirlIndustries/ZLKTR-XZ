@@ -40,16 +40,16 @@ const Colour = core.units.Colour;
 /// page: the face's, 25 cells of 10 by 18 across and eight rows of them.
 pub const max_commands = 448;
 pub const max_glyphs = 1600;
-pub const page_w = 256;
-pub const page_h = 144;
+const page_w = 256;
+const page_h = 144;
 /// A waveform's slot: the widest strip, the tallest, and how many sources a frame has: a
 /// deck's overview and its scrolling rows, each, for two decks.
-pub const wave_w = 256;
-pub const wave_h = 512;
+const wave_w = 256;
+const wave_h = 512;
 pub const wave_sources = 4;
 
 /// A fill is a quad and a glyph is a quad: no frame has more than this.
-pub const max_quads = max_commands + max_glyphs;
+const max_quads = max_commands + max_glyphs;
 /// Two triangles a quad.
 const quad_vertices = 6;
 pub const vertex_bytes = max_quads * quad_vertices * Stream.vertex_bytes;
@@ -63,8 +63,8 @@ const white_x = 0;
 const white_w = step;
 const page_x = white_x + white_w;
 const waves_x = page_x + page_w;
-pub const atlas_w = waves_x + wave_sources * wave_w;
-pub const atlas_h = @max(page_h, wave_h);
+const atlas_w = waves_x + wave_sources * wave_w;
+const atlas_h = @max(page_h, wave_h);
 
 comptime {
     // a scrolling slot's ring is the texture's own repeat: its rows are the atlas's height
@@ -96,7 +96,7 @@ pub const Slots = struct {
         self.width[source] = width;
     }
 };
-pub const atlas_texels = atlas_w * atlas_h;
+const atlas_texels = atlas_w * atlas_h;
 pub const atlas_bytes = atlas_texels * 2;
 
 comptime {
@@ -442,7 +442,7 @@ test "a scrolling slot is a ring of the track's rows: a frame writes only what c
     var columns: [64]draw.wave.Column = @splat(.{ .peak = 255, .low = 0, .mid = 0, .high = 255 });
     const words = 64 / @bitSizeOf(usize);
     const made: [words]usize = @splat(std.math.maxInt(usize));
-    const waves = [_]draw.wave.Source{ .{ .whole = .none }, .{ .window = .{ .key = 7, .first = 0, .columns = &columns, .made = &made } } };
+    const waves = [_]draw.wave.Source{ .{ .whole = .{ .filled = 0, .columns = &.{} } }, .{ .window = .{ .key = 7, .first = 0, .columns = &columns, .made = &made } } };
     const strip: draw.Rect = .{ .x = 0, .y = 0, .w = 16, .h = 8 };
     const List8 = draw.List(.{ .commands = 2, .glyphs = 2 });
     const Paint = struct {

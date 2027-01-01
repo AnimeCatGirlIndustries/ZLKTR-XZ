@@ -12,15 +12,14 @@
 //!           the frame built and given to the display, the frame shown waited for
 //!   Net     the deck's own 9P server: its connections on core's machine, pairing asked and
 //!           what the screen draws of it published
-//!   screen_model the screen's model made from what the draw thread reads: the menu's rows'
-//!           words
+//!   screen_model the screen's model made from what the draw thread reads: a deck's view, the
+//!           menu's rows' words
 pub const Disk = @import("Disk.zig");
 pub const Controls = @import("Controls.zig");
 pub const deck = @import("deck.zig");
 pub const deck_phase = @import("deck_phase.zig");
 pub const Draw = @import("Draw.zig");
 pub const Net = @import("Net.zig");
-pub const screen_model = @import("screen_model.zig");
 
 test {
     _ = Disk;
@@ -29,5 +28,5 @@ test {
     _ = deck_phase;
     _ = Draw;
     _ = Net;
-    _ = screen_model;
+    _ = @import("screen_model.zig");
 }

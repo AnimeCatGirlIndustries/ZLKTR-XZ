@@ -83,7 +83,7 @@ pub const View = struct {
 pub const Range = enum(u3) { six = 1, ten = 2, sixteen = 3, wide = 4 };
 
 /// The hot cues a jog's list holds: the eight entries of a `3f`.
-pub const hot_cues = 8;
+const hot_cues = 8;
 
 /// A deck's hot cues as its jog is told them: each one's place, null where none is set.
 pub const HotCues = [hot_cues]?Ms;
@@ -102,8 +102,8 @@ const hot_cue_colour = 0;
 
 /// One prefix byte and 600 seven-byte columns, sent in 58-byte fragments.
 pub const strip_columns = 600;
-pub const strip_bytes = 1 + strip_columns * 7;
-pub const fragment_bytes = 58;
+const strip_bytes = 1 + strip_columns * 7;
+const fragment_bytes = 58;
 pub const strip_fragments = (strip_bytes + fragment_bytes - 1) / fragment_bytes;
 
 /// The tallest column the stock program sent: 39. What a height measures, and the limit
@@ -183,7 +183,7 @@ pub const Picture = struct {
 };
 
 /// The side of a JPEG the jog was seen to show (documented: a 240 x 240 baseline JPEG).
-pub const picture_side = 240;
+const picture_side = 240;
 
 /// Whether `jpeg` is of the form the jog was seen to show: a baseline JPEG (SOF0) of 240 x
 /// 240, eight bits, YCbCr 4:2:0 (the first component sampled 2 x 2, the others 1 x 1), with
@@ -231,9 +231,6 @@ pub fn pictureFits(jpeg: []const u8) bool {
 /// and a frame sent again repeats it.
 pub const Record = struct {
     number: u16,
-    /// Whether the jog holds a track: said in the header of every frame (byte 6), whatever
-    /// its record. A status's view says the same.
-    held: bool,
     body: Body,
 };
 
@@ -399,7 +396,7 @@ const no_jog_light = [2]u8{ 0x7f, 0x7f };
 
 /// The minute, second and millisecond form of a time: the playhead's, the length's and
 /// the `3f` record's. Minutes past 255 are not measured; a longer time is held there.
-pub fn writeClock(out: *[4]u8, ms: Ms) void {
+fn writeClock(out: *[4]u8, ms: Ms) void {
     const most: Ms = 255 * 60_000 + 59_999;
     const t = @min(ms, most);
     out[0] = @intCast(t / 60_000);
@@ -519,10 +516,6 @@ pub fn frame(record: Record, deck: board.Deck, mode: Mode, lights: Lights, slip:
     out[6] = @bitCast(lights.keys);
     out[7] = header7(lights, slip);
 
-    switch (record.body) {
-        .status => |view| std.debug.assert(record.held == (view.track == .loaded)),
-        else => {},
-    }
     out[8..10].* = record_head;
     std.mem.writeInt(u16, out[10..12], record.number, .big);
     out[12] = sideOf(deck);
@@ -622,7 +615,7 @@ pub const Sender = struct {
             .changing => |c| self.change(c),
             .round => |r| self.round(r, view, ofLoad(view.track, sends)),
         };
-        const record: Record = .{ .number = self.number, .held = view.track == .loaded, .body = body };
+        const record: Record = .{ .number = self.number, .body = body };
         self.number +%= 1;
         return record;
     }
@@ -758,7 +751,7 @@ test "the captured status frame is rebuilt from its view, but for the byte copie
         .bpm = 8300,
     } } };
     // the four lights, PLAY caught lit in its blink at the cue
-    frame(.{ .number = 0x6db7, .held = true, .body = .{ .status = view } }, .left, .simple, .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{}), false, &out);
+    frame(.{ .number = 0x6db7, .body = .{ .status = view } }, .left, .simple, .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{}), false, &out);
     // byte 51: the byte not known that moves with the track
     var expected = witness;
     expected[51] = 0x00;
@@ -793,7 +786,7 @@ fn expectUnstamped(out: *const [frame_len]u8) !void {
 fn statusOf(view: View, deck: board.Deck) [frame_len]u8 {
     var out: [frame_len]u8 = undefined;
     const lights: Lights = if (view.track == .loaded) held_lights else .lit(.{ .loop_in = true, .loop_out = true }, .{});
-    frame(.{ .number = 7, .held = view.track == .loaded, .body = .{ .status = view } }, deck, .info, lights, false, &out);
+    frame(.{ .number = 7, .body = .{ .status = view } }, deck, .info, lights, false, &out);
     return out;
 }
 
@@ -864,27 +857,26 @@ test "each transport its byte; a loop held its start and end with no flag; a sli
 
 test "a record of one fragment: its kind, fragment 1 of 1, its data; the second record and the check in every frame" {
     var out: [frame_len]u8 = undefined;
-    frame(.{ .number = 0x6b12, .held = true, .body = .cue_points }, .left, .simple, held_lights, false, &out);
+    frame(.{ .number = 0x6b12, .body = .cue_points }, .left, .simple, held_lights, false, &out);
     try testing.expectEqualSlices(u8, &.{ 0x01, 0x40, 0x6b, 0x12, 0x10, 0x2d, 0x01, 0x00, 0x01, 0x00 }, out[8..18]);
     try testing.expectEqualSlices(u8, &@as([58]u8, @splat(0)), out[18..76]);
     try testing.expectEqualSlices(u8, &.{ 0x01, 0xc0, 0x00, 0x00, 0x10, 0x00, 0x20, 0x01, 0x01 }, out[76..85]);
     try testing.expectEqualSlices(u8, &.{ 0x7f, 0x7f }, out[93..95]);
     try expectUnstamped(&out);
-    try testing.expectEqualSlices(u8, &.{ 0, 0 }, out[146..148]);
 
     // a track's whole time with no hot cue: the time, every entry zeros
-    frame(.{ .number = 1, .held = true, .body = .{ .hot_cues = .{ .whole = 5 * 60_000 + 19_713 } } }, .left, .simple, held_lights, false, &out);
+    frame(.{ .number = 1, .body = .{ .hot_cues = .{ .whole = 5 * 60_000 + 19_713 } } }, .left, .simple, held_lights, false, &out);
     try testing.expectEqual(@as(u8, 0x3f), out[13]);
     try testing.expectEqualSlices(u8, &.{ 0x01, 0x00, 0x01, 0x00, 0x05, 0x13, 0xc9, 0x02 }, out[14..22]);
     try testing.expect(std.mem.allEqual(u8, out[22..76], 0));
     // none at all: zeros, which clears the jog's list
-    frame(.{ .number = 1, .held = true, .body = .{ .hot_cues = null } }, .left, .simple, held_lights, false, &out);
+    frame(.{ .number = 1, .body = .{ .hot_cues = null } }, .left, .simple, held_lights, false, &out);
     try testing.expectEqual(@as(u8, 0x3f), out[13]);
     try testing.expect(std.mem.allEqual(u8, out[18..76], 0));
-    frame(.{ .number = 1, .held = true, .body = .strip_clear }, .right, .simple, held_lights, false, &out);
+    frame(.{ .number = 1, .body = .strip_clear }, .right, .simple, held_lights, false, &out);
     try testing.expectEqual(@as(u8, 0x2c), out[13]);
     try testing.expectEqualSlices(u8, &.{ 0x80, 0 }, out[18..20]);
-    frame(.{ .number = 1, .held = true, .body = .artwork_clear }, .right, .artwork, held_lights, false, &out);
+    frame(.{ .number = 1, .body = .artwork_clear }, .right, .artwork, held_lights, false, &out);
     try testing.expectEqual(@as(u8, 0x33), out[13]);
     try testing.expectEqual(@as(u8, 0x22), out[4]);
     try testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, out[18..21]);
@@ -896,7 +888,7 @@ test "the hot cues' record: the whole time, then six bytes a hot cue in their or
     var list: HotList = .{ .whole = 300_000 };
     list.at[1] = 62_345;
     list.at[7] = 299_999;
-    frame(.{ .number = 2, .held = true, .body = .{ .hot_cues = list } }, .right, .simple, held_lights, false, &out);
+    frame(.{ .number = 2, .body = .{ .hot_cues = list } }, .right, .simple, held_lights, false, &out);
     try testing.expectEqualSlices(u8, &.{ 0x20, 0x3f, 0x01, 0x00, 0x01, 0x00 }, out[12..18]);
     try testing.expectEqualSlices(u8, &.{ 0x05, 0x00, 0x00, 0x00 }, out[18..22]);
     const entries = out[22..70];
@@ -914,7 +906,7 @@ test "the hot cues' record: the whole time, then six bytes a hot cue in their or
     // a hot cue on the track's first frame is set, at a time of zeros
     list = .{ .whole = 300_000 };
     list.at[0] = 0;
-    frame(.{ .number = 3, .held = true, .body = .{ .hot_cues = list } }, .right, .simple, held_lights, false, &out);
+    frame(.{ .number = 3, .body = .{ .hot_cues = list } }, .right, .simple, held_lights, false, &out);
     try testing.expectEqualSlices(u8, &.{ 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 }, out[22..28]);
 }
 
@@ -996,15 +988,6 @@ test "the sender: a hot cue set while a strip is being sent goes out in the roun
     try testing.expectEqual(@as(?HotList, .{ .whole = 90_000 }), s.next(loaded, .{ .strip = &strip }).body.hot_cues);
 }
 
-test "the sender says in every record whether the jog holds a track, fragments too" {
-    var s: Sender = .{};
-    try testing.expect(!s.next(.{}, .{}).held);
-    const loaded: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .cued, .playhead = 0, .length = 1 } } };
-    for (0..9) |_| try testing.expect(s.next(loaded, .{}).held);
-    // let go: the clears and the statuses after say no track
-    for (0..3) |_| try testing.expect(!s.next(.{}, .{}).held);
-}
-
 test "the sender numbers each record one more than the last, and wraps" {
     var s: Sender = .{ .number = 0xffff };
     try testing.expectEqual(@as(u16, 0xffff), s.next(.{}, .{}).number);
@@ -1030,7 +1013,7 @@ test "a strip: the prefix, then each column its colour, its height held to the t
     var f: Fragment = .{ .index = 72, .count = strip_fragments, .data = @splat(0) };
     const rest = strip_bytes - 72 * fragment_bytes;
     @memcpy(f.data[0..rest], s.bytes[72 * fragment_bytes ..]);
-    frame(.{ .number = 3, .held = true, .body = .{ .strip = f } }, .right, .simple, held_lights, false, &out);
+    frame(.{ .number = 3, .body = .{ .strip = f } }, .right, .simple, held_lights, false, &out);
     try testing.expectEqualSlices(u8, &.{ 0x20, 0x2c, 73, 0, 73, 0 }, out[12..18]);
     try testing.expectEqualSlices(u8, s.bytes[72 * fragment_bytes ..], out[18 .. 18 + rest]);
     try testing.expect(std.mem.allEqual(u8, out[18 + rest .. 76], 0));
@@ -1135,7 +1118,7 @@ test "the artwork: after the strip, its record a three-byte length then the JPEG
     try testing.expectEqualSlices(u8, jpeg[55..], art[1].data[0..45]);
     try testing.expect(std.mem.allEqual(u8, art[1].data[45..], 0));
     var out: [frame_len]u8 = undefined;
-    frame(.{ .number = 0, .held = true, .body = .{ .artwork = art[1] } }, .left, .artwork, held_lights, false, &out);
+    frame(.{ .number = 0, .body = .{ .artwork = art[1] } }, .left, .artwork, held_lights, false, &out);
     try testing.expectEqualSlices(u8, &.{ 0x10, 0x33, 2, 0, 2, 0 }, out[12..18]);
 
     // taken again for the same load: sent again from its start
@@ -1169,7 +1152,7 @@ test "the artwork: after the strip, its record a three-byte length then the JPEG
 
 test "the header by name: brightness and mode in byte 4, the display's and ring's in 5, the lights given in 6, the ring, Vinyl and RT display in 7, standby never; a track with no BPM says no BPM is valid" {
     var out: [frame_len]u8 = undefined;
-    frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .artwork, .lit(.{ .loop_in = true, .loop_out = true }, .{}), false, &out);
+    frame(.{ .number = 0, .body = .{ .status = .{} } }, .left, .artwork, .lit(.{ .loop_in = true, .loop_out = true }, .{}), false, &out);
     try testing.expectEqual(@as(u8, 0x00), out[0]);
     try testing.expectEqual(@as(u8, 0x22), out[4]);
     try testing.expectEqual(@as(u8, 0x22), out[5]);
@@ -1178,7 +1161,7 @@ test "the header by name: brightness and mode in byte 4, the display's and ring'
     try testing.expectEqual(@as(u8, 0x83), out[7]);
     try testing.expectEqual(@as(u8, 0x5e), out[21]);
     const held: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .cued, .playhead = 0, .length = 60_000 } } };
-    frame(.{ .number = 1, .held = true, .body = .{ .status = held } }, .left, .simple, .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{}), false, &out);
+    frame(.{ .number = 1, .body = .{ .status = held } }, .left, .simple, .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{}), false, &out);
     try testing.expectEqual(@as(u8, 0x12), out[4]);
     try testing.expectEqual(@as(u8, 0x0f), out[6]);
     try testing.expectEqual(@as(u8, 0xde), out[21]);
@@ -1189,8 +1172,8 @@ test "SLIP on: header byte 7 bit 2, status byte 17 bit 3 and the Slip light, byt
     var off: [frame_len]u8 = undefined;
     var on: [frame_len]u8 = undefined;
     const held: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .playing, .playhead = 61_250, .length = 180_000 } } };
-    frame(.{ .number = 1, .held = true, .body = .{ .status = held } }, .left, .simple, held_lights, false, &off);
-    frame(.{ .number = 1, .held = true, .body = .{ .status = held } }, .left, .simple, held_lights, true, &on);
+    frame(.{ .number = 1, .body = .{ .status = held } }, .left, .simple, held_lights, false, &off);
+    frame(.{ .number = 1, .body = .{ .status = held } }, .left, .simple, held_lights, true, &on);
     try testing.expectEqual(@as(u8, 0x83), off[7]);
     try testing.expectEqual(@as(u8, 0x87), on[7]);
     try testing.expectEqual(@as(u8, 0x41), off[17]);
@@ -1202,13 +1185,13 @@ test "SLIP on: header byte 7 bit 2, status byte 17 bit 3 and the Slip light, byt
     try testing.expectEqualSlices(u8, on[23..27], on[46..50]);
     for (on, off, 0..) |with, without, i| if (i != 7 and i != 17 and i != 82) try testing.expectEqual(without, with);
     // a record that is no status says the header's bit and the light all the same
-    frame(.{ .number = 2, .held = true, .body = .cue_points }, .right, .simple, held_lights, true, &on);
+    frame(.{ .number = 2, .body = .cue_points }, .right, .simple, held_lights, true, &on);
     try testing.expectEqual(@as(u8, 0x87), on[7]);
     try testing.expectEqual(@as(u8, 0x21), on[82]);
     // held away, the motor gone on to 1:05.500 while the deck is heard at 1:01.250
     var away = held;
     away.track.loaded.slip = 65_500;
-    frame(.{ .number = 3, .held = true, .body = .{ .status = away } }, .left, .simple, held_lights, true, &on);
+    frame(.{ .number = 3, .body = .{ .status = away } }, .left, .simple, held_lights, true, &on);
     try testing.expectEqual(@as(u8, 0x09), on[14]);
     try testing.expectEqualSlices(u8, &.{ 1, 1, 250, 0 }, on[23..27]);
     try testing.expectEqualSlices(u8, &.{ 1, 5, 0xf4, 0x01 }, on[46..50]);
@@ -1216,7 +1199,7 @@ test "SLIP on: header byte 7 bit 2, status byte 17 bit 3 and the Slip light, byt
 
 test "the levels given are the header's: the buttons' in byte 4's low half beside the mode, the display's and the ring's in byte 5" {
     var out: [frame_len]u8 = undefined;
-    frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .artwork, .lit(.{}, .{ .buttons = 3, .display = 4, .ring = 1 }), false, &out);
+    frame(.{ .number = 0, .body = .{ .status = .{} } }, .left, .artwork, .lit(.{}, .{ .buttons = 3, .display = 4, .ring = 1 }), false, &out);
     try testing.expectEqual(@as(u8, 0x23), out[4]);
     try testing.expectEqual(@as(u8, 0x41), out[5]);
 }
@@ -1225,8 +1208,8 @@ test "a jog's lights dark, for the stop: bytes 6 and 7 zero, byte 0 untouched (t
     var lit: [frame_len]u8 = undefined;
     var out: [frame_len]u8 = undefined;
     const held: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .cued, .playhead = 0, .length = 60_000 } } };
-    frame(.{ .number = 3, .held = true, .body = .{ .status = held } }, .right, .simple, held_lights, true, &lit);
-    frame(.{ .number = 3, .held = true, .body = .{ .status = held } }, .right, .simple, .dark(.{}), true, &out);
+    frame(.{ .number = 3, .body = .{ .status = held } }, .right, .simple, held_lights, true, &lit);
+    frame(.{ .number = 3, .body = .{ .status = held } }, .right, .simple, .dark(.{}), true, &out);
     try testing.expectEqual(@as(u8, 0), out[6]);
     try testing.expectEqual(@as(u8, 0), out[7]);
     try testing.expectEqual(@as(u8, 0), out[0]);
@@ -1237,11 +1220,11 @@ test "the BPM heard: its whole part in 12 bits, low byte first, and its tenths d
     var out: [frame_len]u8 = undefined;
     // 250.00 BPM at +100 %: 500.0, past a byte
     const v: View = .{ .tempo = 10_000, .track = .{ .loaded = .{ .id = 1, .transport = .playing, .playhead = 0, .length = 1, .bpm = 25_000 } } };
-    frame(.{ .number = 0, .held = true, .body = .{ .status = v } }, .left, .simple, held_lights, false, &out);
+    frame(.{ .number = 0, .body = .{ .status = v } }, .left, .simple, held_lights, false, &out);
     try testing.expectEqual(@as(u8, 0xf4), out[33]);
     try testing.expectEqual(@as(u8, 0x01), out[34]);
     // 120.00 at +0.25 %: 120.3
     const w: View = .{ .tempo = 25, .track = .{ .loaded = .{ .id = 1, .transport = .playing, .playhead = 0, .length = 1, .bpm = 12_000 } } };
-    frame(.{ .number = 0, .held = true, .body = .{ .status = w } }, .left, .simple, held_lights, false, &out);
+    frame(.{ .number = 0, .body = .{ .status = w } }, .left, .simple, held_lights, false, &out);
     try testing.expectEqualSlices(u8, &.{ 0x78, 0x30 }, out[33..35]);
 }

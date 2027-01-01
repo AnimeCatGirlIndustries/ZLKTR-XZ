@@ -79,7 +79,7 @@ pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *c
 }
 
 /// What the menu's rows are made from.
-pub const Sources = struct {
+const Sources = struct {
     versions: *const info.Versions,
     status: *const info.Status,
     /// What the deck-net thread says of pairing: null when the deck does not serve, when the
@@ -92,14 +92,13 @@ pub const Sources = struct {
     connection: ?*const Outgoing = null,
 };
 
-/// The most rows a tab has, and the most characters a value is: the rest of its row.
+/// The most rows a tab has.
 const rows_most = @max(menus.rows(.info), menus.rows(.mixer), menus.rows(.network), menus.rows(.deck), menus.rows(.system));
-pub const value_chars = scene.menu.value_chars;
 
 /// A tab's rows and the text they say, kept by the draw thread from frame to frame.
 pub const Rows = struct {
     rows: [rows_most]Row = undefined,
-    text: [rows_most][value_chars]u8 = undefined,
+    text: [rows_most][scene.menu.value_chars]u8 = undefined,
 };
 
 /// The rows of the tab `tab`, top to bottom, written into `into`.
@@ -200,9 +199,9 @@ fn words(v: anytype) []const u8 {
 
 /// What a row says: null for a heading, which says nothing beside its label; dim for a value
 /// that could not be had.
-pub const Said = struct { text: ?[]const u8, dim: bool = false };
+const Said = struct { text: ?[]const u8, dim: bool = false };
 
-pub fn networkValue(row: menus.NetworkRow, peer: ?*const Outgoing, buf: []u8) Said {
+fn networkValue(row: menus.NetworkRow, peer: ?*const Outgoing, buf: []u8) Said {
     const connected = if (peer) |p| p.state == .present else false;
     return switch (row) {
         .client => .{ .text = if (peer) |p| switch (p.state) {
@@ -218,7 +217,7 @@ pub fn networkValue(row: menus.NetworkRow, peer: ?*const Outgoing, buf: []u8) Sa
 }
 
 /// An INFO row's label: a heading's is the whole of it.
-pub fn labelOf(row: InfoRow) []const u8 {
+fn labelOf(row: InfoRow) []const u8 {
     return switch (row) {
         .versions => "VERSIONS",
         .build => "BUILD",
@@ -246,7 +245,7 @@ pub fn labelOf(row: InfoRow) []const u8 {
 const core_shown = 7;
 
 /// What an INFO row says, written into `buf` where it is made.
-pub fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairing: ?*const scene.pairing.Pairing, buf: []u8) Said {
+fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairing: ?*const scene.pairing.Pairing, buf: []u8) Said {
     return switch (row) {
         .versions, .hardware, .network => .{ .text = null },
         .build => .{ .text = print(buf, "{s} CORE {s}{s}", .{ v.build.slice(), v.core.slice()[0..@min(v.core.len, core_shown)], if (v.changed) " CHANGED" else "" }) },
@@ -342,7 +341,6 @@ fn drive(state: *const volume.State, buf: []u8) Said {
 
 const testing = std.testing;
 
-/// SLIP and QUANTIZE off.
 /// A deck's report with this load, transport and tempo, and nothing else said: for the tests.
 fn reported(loaded: ?Loaded, transport: core.deck.model.Transport, tempo: i32) engine.Report {
     return .{ .view = .{ .at = .{ .frame = 0 }, .of = loaded, .frames = 0, .tempo = tempo, .transport = transport }, .clock = undefined, .written = 0, .step = 0, .phase = .running };
@@ -373,10 +371,6 @@ test "a deck that holds nothing, or whose lane speaks of another load, shows no 
     try testing.expectEqual(DeckView{}, deckView(&reported(first, .playing, 0), &.{ .held = .{ .ready = held(next, "other.wav") } }, &.{}, &.{}, null, null, 0));
     // the lane has nothing to say of a track
     try testing.expectEqual(DeckView{}, deckView(&reported(first, .playing, 0), &.{}, &.{}, &.{}, null, null, 0));
-    // a load asked and nothing held: no track, the load its next
-    const asked = deckView(&reported(first, .playing, 0), &.{ .asked = .{ .loading = .{ .name = .cut("next.wav") } } }, &.{}, &.{}, null, null, 0);
-    try testing.expectEqualStrings("", asked.name);
-    try testing.expectEqualStrings("next.wav", asked.next.loading);
 }
 
 test "a deck's overview is shown only when it is of the load the deck plays; the mark follows the playhead" {
@@ -419,18 +413,21 @@ test "a deck's hot cues, its stored loops and the beats of the loop it plays are
     for ([_]*const engine.report.Points{ &points, &.{} }) |other| {
         const without = deckView(&report, &said, other, &.{}, null, null, 0);
         try testing.expectEqual(@as([core.model.points.hot_cues]?u32, @splat(null)), without.hot);
-        try testing.expectEqual(@as([scene.decks.stored_loops]?core.sinc.Loop, @splat(null)), without.loops);
+        try testing.expectEqual(@as([core.model.points.loops]?core.sinc.Loop, @splat(null)), without.loops);
         try testing.expectEqual(core.deck.model.LoopView{ .state = .looping, .in = 100, .out = 88_300 }, without.loop);
     }
 }
 
 test "a lane's asked load is the deck's next, whether or not it holds a track" {
     const first: Loaded = .{ .lane = 0, .load = 7 };
-    // nothing held, a file being loaded: an empty deck with its next named
+    // nothing held, a file being loaded: no track, its next named, whether the deck's report
+    // names no load or one
     const loading_only: lane.Said = .{ .asked = .{ .loading = .{ .name = .cut("next.wav") } } };
-    const empty = deckView(&reported(null, .stopped, 0), &loading_only, &.{}, &.{}, null, null, 0);
-    try testing.expectEqualStrings("", empty.name);
-    try testing.expectEqualStrings("next.wav", empty.next.loading);
+    for ([_]?Loaded{ null, first }) |of| {
+        const empty = deckView(&reported(of, .stopped, 0), &loading_only, &.{}, &.{}, null, null, 0);
+        try testing.expectEqualStrings("", empty.name);
+        try testing.expectEqualStrings("next.wav", empty.next.loading);
+    }
     // a track held and playing, the next refused: the track as it was, and why
     const refused: lane.Said = .{ .held = .{ .ready = held(first, "tone.wav") }, .asked = .{ .refused = .{ .why = .unsupported_rate } } };
     const held_on = deckView(&reported(first, .playing, 0), &refused, &.{}, &.{}, null, null, 0);
@@ -461,7 +458,7 @@ test "INFO's rows from the top: a heading, then each version, the loader's build
 }
 
 test "what each row says of the hardware and the network, and dim where nothing could be had" {
-    var buf: [value_chars]u8 = undefined;
+    var buf: [scene.menu.value_chars]u8 = undefined;
     const nothing: info.Status = .{};
     // nothing said yet: links silent, no refresh, no touch, empty sockets, no zone, no network
     try testing.expectEqual(Said{ .text = "SILENT", .dim = true }, value(.link_mixer, &versions, &nothing, null, &buf));
@@ -526,7 +523,7 @@ test "INFO says why what is in a socket is not a drive, each reason its own" {
 }
 
 test "INFO's jog links, from each deck's own counts: replies a second, and when reopened or dropping, how often" {
-    var buf: [value_chars]u8 = undefined;
+    var buf: [scene.menu.value_chars]u8 = undefined;
     var s: info.Status = .{};
     try testing.expectEqual(Said{ .text = "SILENT", .dim = true }, value(.link_jog_l, &versions, &s, null, &buf));
     s.jogs[0] = .{ .replies = 500, .opens = 1 };
@@ -546,7 +543,7 @@ test "INFO's jog links, from each deck's own counts: replies a second, and when 
 }
 
 test "INFO's PEER: the last desktop paired by its name, none, unnamed, or not serving" {
-    var buf: [value_chars]u8 = undefined;
+    var buf: [scene.menu.value_chars]u8 = undefined;
     const s: info.Status = .{};
     try testing.expectEqual(Said{ .text = "NOT SERVING", .dim = true }, value(.peer, &versions, &s, null, &buf));
     var p: scene.pairing.Pairing = .{};
@@ -571,7 +568,7 @@ test "NETWORK shows the outgoing authenticated connection, clears stale endpoint
     try testing.expectEqualStrings("5640", got[3].value.?);
     try testing.expect(got[4].touch and !got[3].touch);
     connection.state = .none;
-    var buf: [value_chars]u8 = undefined;
+    var buf: [scene.menu.value_chars]u8 = undefined;
     try testing.expectEqualStrings("--", networkValue(.endpoint, &connection, &buf).text.?);
     try testing.expectEqualStrings("--", networkValue(.server, &connection, &buf).text.?);
     try testing.expectEqual(Said{ .text = "NO SERVER", .dim = true }, networkValue(.files, &connection, &buf));

@@ -1,6 +1,8 @@
-//! The XDJ-XZ as the numbers more than one program here must agree on: which core is whose,
-//! and who outranks whom among the real-time threads. One home, read by the deck program
-//! and by the supervisor; a number that only one program reads stays in that program.
+//! The XDJ-XZ's own facts. First the numbers more than one program here must agree on: which
+//! core is whose, and who outranks whom among the real-time threads. One home, read by the
+//! deck program and by the supervisor. Then what the unit is, whoever reads it: its links,
+//! its USB sockets, its key lights, its panel. A number a program chooses stays in that
+//! program.
 //!
 //! A number that is in this file is read from it, never written a second time in the deck's
 //! own configuration: the deck threads' priorities are such.
@@ -38,6 +40,15 @@ comptime {
 /// One type for which deck is meant, wherever one is.
 pub const Deck = enum(u1) { left, right };
 pub const decks = std.enums.values(Deck).len;
+
+/// The panel: its pixels. Its mode is the panel's timing in the kernel's device tree
+/// (xz-linux, `imx6q-xdj-xz.dts`), which the kernel gives the display's card: a 30 MHz pixel
+/// clock over 928 by 525, so a frame every 16.24 ms, 61.58 a second
+/// (tests/machine/display/card_test.zig).
+pub const panel = struct {
+    pub const width = 800;
+    pub const height = 480;
+};
 
 /// The control surface's microcontrollers and the links to them.
 pub const links = @import("links.zig");

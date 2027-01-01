@@ -46,7 +46,7 @@ pub const Jog = struct {
     /// The jog's frame with these, on a deck with no track.
     pub fn frame(jog: Jog, side: board.Deck) [jog_display.frame_len]u8 {
         var out: [jog_display.frame_len]u8 = undefined;
-        jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, side, .info, .lit(jog.keys, jog.levels), false, &out);
+        jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, side, .info, .lit(jog.keys, jog.levels), false, &out);
         return out;
     }
 };

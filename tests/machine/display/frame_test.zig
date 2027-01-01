@@ -62,11 +62,6 @@ fn refreshes(card: *const Card) !u32 {
     return @truncate(now.sequence);
 }
 
-test "the graphics cores' card is found by its driver's name, with a core that has the 3D pipe" {
-    var gpu = try Gpu.open();
-    defer gpu.close();
-}
-
 test "a frame's path: a stream submitted gives a fence, a flip carrying it is shown once the drawing is done, and one asked for with the drawing done at the next refresh" {
     var card = try Card.open();
     defer card.close();

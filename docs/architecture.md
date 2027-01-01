@@ -32,8 +32,9 @@ leases and the flash writers).
 
 Two modules are shared. `src/os/` is the kernel as the programs call it: the kernel's own
 calls, with no C library. A program does not call the kernel itself where `os` has the call.
-`src/board/` holds the facts more than one program must agree on: which core is whose, the
-real-time priorities, the links' table, the USB sockets. The drawing library, a list of draw
+`src/board/` holds the unit's facts: what more than one program must agree on (which core is
+whose, the real-time priorities) and what the unit is (the links' table, the USB sockets, the
+key lights, the panel's pixels). The drawing library, a list of draw
 commands with no I/O, is zlktr-core's `draw`.
 
 `src/deck/config.zig`, the deck's numbers, is a module of its own (`config`). The screen

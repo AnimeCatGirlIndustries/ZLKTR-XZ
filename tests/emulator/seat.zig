@@ -26,6 +26,15 @@ const rt = deck.core.rt;
 /// host needs. What is waited for is what the deck says, never the time.
 pub const patience_ns = 20 * std.time.ns_per_s;
 
+/// A jog's display's frame with nothing loaded and nothing yet known of its deck, which is
+/// what the controls thread first writes: record 0 with a status that says no track, in the
+/// simple mode, SLIP off. A jog answers with its platter's inputs only once it is written one.
+pub fn unloaded(which: board.Deck) [deck.links.jog_display.frame_len]u8 {
+    var out: [deck.links.jog_display.frame_len]u8 = undefined;
+    deck.links.jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, which, .simple, (deck.lights.Lights{}).jogAt(which, 0), false, &out);
+    return out;
+}
+
 /// The seat at a deck whose arena is an `Arena`.
 pub fn Seat(comptime Arena: type) type {
     return struct {
@@ -65,8 +74,7 @@ pub fn Seat(comptime Arena: type) type {
                 }
                 far.sleepMs(10);
             }
-            var shown: [board.links.of(.jog_l).write]u8 = undefined;
-            deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, self.which, .simple, (deck.lights.Lights{}).jogAt(self.which, 0), false, &shown);
+            const shown = unloaded(self.which);
             // refused as busy where a display's frame written before still waits: the
             // emulator's locked model clocks a jog only when its far end has a reply for it.
             // That frame is a display's too, and goes first

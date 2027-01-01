@@ -145,8 +145,7 @@ test "a jog's node is read by one opener and written by another at once: a write
     var writes = Link.init(.jog_l, .write);
     try testing.expect(writes.open());
     defer writes.close();
-    var frame: [board.links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, (deck.lights.Lights{}).jogAt(.left, 0), false, &frame);
+    const frame = far.seat.unloaded(.left);
     // taken, or refused because a frame written before still waits: either way the node
     // took the write from an opener that is not its reader
     switch (writes.write(&frame)) {
@@ -187,13 +186,6 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
     }
 }
 
-/// The right jog display's first frame with nothing loaded.
-fn displayFirst() [board.links.of(.jog_r).write]u8 {
-    var frame: [board.links.of(.jog_r).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .right, .simple, (deck.lights.Lights{}).jogAt(.right, 0), false, &frame);
-    return frame;
-}
-
 test "the right jog's first open, its device unbound under its reader: the link is gone and closed; bound again, it opens, is told the state and is written again" {
     try far.rebound(.jog_r);
     var link = Link.init(.jog_r, .read_write);
@@ -203,7 +195,7 @@ test "the right jog's first open, its device unbound under its reader: the link 
     // a jog is written nothing at its open: its frames are its display's, written by the
     // link's owner, here as the controls thread writes the first of them
     try testing.expectEqual(@as(u32, 0), link.written);
-    try testing.expectEqual(Link.Wrote.wrote, link.write(&displayFirst()));
+    try testing.expectEqual(Link.Wrote.wrote, link.write(&far.seat.unloaded(.right)));
     try testing.expectEqual(@as(u32, 1), link.written);
 
     try far.unbind(.jog_r);
@@ -225,7 +217,7 @@ test "the right jog's first open, its device unbound under its reader: the link 
     }
     try expectAnswering(&link);
     // a driver newly bound has been written nothing: the frame is taken
-    try testing.expectEqual(Link.Wrote.wrote, link.write(&displayFirst()));
+    try testing.expectEqual(Link.Wrote.wrote, link.write(&far.seat.unloaded(.right)));
     try testing.expectEqual(@as(u32, 2), link.written);
 
     // and the device that was not touched is as it was

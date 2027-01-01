@@ -12,6 +12,7 @@
 //! docs/components/deck/spec/screen.md, "The unit's display".
 const std = @import("std");
 const os = @import("os");
+const board = @import("board");
 const config = @import("config");
 const drm = @import("../drm.zig");
 const uapi = @import("uapi.zig");
@@ -213,7 +214,7 @@ fn findPanel(fd: i32) Error!Found {
         c.count_encoders = 0;
         try drm.call(fd, uapi.ioctl.mode_getconnector, &c);
         const mode = for (modes[0..@min(c.count_modes, config.display.max_modes)]) |m| {
-            if (m.hdisplay == config.panel.width and m.vdisplay == config.panel.height) break m;
+            if (m.hdisplay == board.panel.width and m.vdisplay == board.panel.height) break m;
         } else continue;
         var found: Found = .{ .connector_id = id, .crtc_id = crtcs[0], .crtc_index = 0, .mode = mode };
         if (c.encoder_id != 0) {
