@@ -228,14 +228,11 @@ Tests kept are of three kinds: a unit test of one rule in Core, a fixture
 test replaying a recorded hand, and a machine case that drives a deck
 from a link frame to its audio and lights.
 
-Spec corrections in this repository: CUE "ignored in every state", the
-command size, outputs as a step effect, `control.stop_within_ms`, and
-file line counts in [controls.md](spec/controls.md) and
-[deck.md](spec/deck.md); the stop order, a full ring dropping events, the
-platter in the report and a panel link read in
+Spec corrections in this repository: the stop order, a full ring dropping
+events and the platter in the report in
 [architecture.md](../../architecture.md) and
-[deck-thread.md](spec/deck-thread.md); `Link.Use.read`, the light routes
-and the key grades in [links.md](spec/links.md); the section kept from
+[deck-thread.md](spec/deck-thread.md); the light routes and the key
+grades in [links.md](spec/links.md); the section kept from
 before the cue and loop plan in [engine.md](spec/engine.md). The partial
 write replayed twice ([audio.md](spec/audio.md)) is fixed in stage 1.
 
@@ -281,10 +278,9 @@ library plan's decision, not a third declaration of Core's modules.
 | The surface proposal | Superseded by stages 1, 2 and 4, which move its seams into Core | Its equivalence cases are stage 1's replay check |
 
 Stale statements in other repositories are reported, not edited here: the
-Linux `mculink` status and mixer spec cite files that do not exist and the
-power controller spec says "48 levels, one a light" for twelve groups of
-four bytes (the next change in Linux); Core's specs cite open-item numbers
-no longer in `open.md` (the library plan's first phase).
+Linux `mculink` status and mixer spec cite files that do not exist, and the
+driver's comment in `link.zig` says 48 levels for twelve colour lights of
+four bytes.
 
 ## Readings from the unit, 2026-12-21
 
