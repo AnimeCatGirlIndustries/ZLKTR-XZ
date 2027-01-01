@@ -162,8 +162,8 @@ report, and a deck is never sent its own range back
 ([deck.md](spec/deck.md), "The tempo"). Not built:
 master tempo, which needs a resampler that holds pitch; the key is known and
 bound to nothing. The screen draws no range. Checked on the emulator at the
-links' far end; the key's row and what the jog draws for 8 and 50 are not
-seen at the unit.
+links' far end; what the jog draws for a range other than 10 is not seen at
+the unit.
 
 Open, QUANTIZE after an overflow: a deck that lost events is sent
 `quantize_kept` as the left deck last reported it. A press that toggled the

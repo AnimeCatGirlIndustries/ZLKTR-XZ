@@ -335,7 +335,7 @@ SEARCH, SLIP and REV are core's `docs/spec/deck.md`.
 | SHIFT held, and a turn | Scrub | Scrub | Scrub | Scrub; the spin ends | jumps the playhead |
 | SHIFT let go | | | | | Held if touched, else Free, coasting. No cool-down |
 | PLAY pressed | the motor starts or brakes | as Free | the motor starts or brakes underneath, heard after the let-go | the spin aims at the motor; a deck now stopped follows the platter from the next block | as Free |
-| CUE pressed, let go | by what the deck does and how its platter stands: [deck.md](deck.md), "CUE under the platter, and IN and OUT ADJUST" and the table before it. A press does nothing in a scrub; a let-go ends the cue's sound in any state | | | | |
+| CUE pressed, let go | by what the deck does and how its platter stands: [deck.md](deck.md), "CUE under the platter, and IN and OUT ADJUST" and the table before it. A press does nothing in a scrub; a let-go acts on the cue's sound in any state | | | | |
 | `load`, `unload` | the track taken or dropped, stopped at its first frame | the nudge ends, Free: the load stops the motor it bent | the hold goes on at the first frame | the spin ends: Held if touched (at rest if the platter is still at the load), else Free | the scrub goes on |
 | `tempo_reset`, the slider, the vinyl times | the same in every state ([deck.md](deck.md)) | | | | |
 | JOG MODE | nothing to the deck in any state | | | | |
@@ -438,8 +438,7 @@ held, QUANTIZE, SLIP, the right deck; the holds and the modes are core's model's
 sets any bit of a reply (`tests/machine/far/controls_test.zig`): a pad in two modes and
 TEMPO RANGE, read from each deck's ring. No deck's thread runs in those cases: for TEMPO
 RANGE the test publishes the deck's report, and the jog's frames and what is published for
-`deck.conf` follow it. What the emulator cannot say: that a pad's bit is the pad's. A
-sitting at the unit pressing each closes that.
+`deck.conf` follow it.
 
 ## The play meter
 
@@ -617,7 +616,7 @@ Never measured on the unit:
 - First guesses, all under `deck.jog`: `look_back_ms` (2), `release_ms` (25), `hand_speed_ppm` (250,000), `grab_drop_ppm` and `grab_window_ms` (25% in 20 ms), `rest_after_ms` (10), `cadence_most_ms` (10).
 - `deck.jog.hold_band` (24) is untuned. Under a resting touch the first 24 counts of a slow move are silent, then caught up at the correction's floor: on real data about 330 ms of hand movement.
 - `control.knob_dead_band` (8) and the lift's default (100, core's settings table) are unmeasured. Which stop of the knob reads 0 is not recorded.
-- TEMPO RANGE (byte 8 bit 3, the right deck's byte 20) sends its deck `tempo_range` at a press: a hand's change. The controls hold no range: the thread reads each deck's from its report at its tick (`Controls.seeLevels`, `Report.view.range`) for what is kept in `deck.conf` by the row `tempo.range` of core's settings table, each deck's own, and a drive's kept range is sent its deck as `tempo_range_kept`. The key's row is the stock host's table's, not pressed at a sitting.
+- TEMPO RANGE (byte 8 bit 3, the right deck's byte 20) sends its deck `tempo_range` at a press: a hand's change. The controls hold no range: the thread reads each deck's from its report at its tick (`Controls.seeLevels`, `Report.view.range`) for what is kept in `deck.conf` by the row `tempo.range` of core's settings table, each deck's own, and a drive's kept range is sent its deck as `tempo_range_kept`.
 - Which way a TEMPO slider is faster on the stock unit is unconfirmed; the top is taken as slower. The sliders' readings (`control.sliders`) are one unit's.
 - The presets' values (core's `vinyl.presets`) are untuned.
 

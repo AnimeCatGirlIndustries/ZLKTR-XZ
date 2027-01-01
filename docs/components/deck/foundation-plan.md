@@ -228,12 +228,9 @@ Tests kept are of three kinds: a unit test of one rule in Core, a fixture
 test replaying a recorded hand, and a machine case that drives a deck
 from a link frame to its audio and lights.
 
-Spec corrections in this repository: a full ring dropping
-events and the platter in the report in
-[architecture.md](../../architecture.md) and
-[deck-thread.md](spec/deck-thread.md); the light routes and the key
-grades in [links.md](spec/links.md); the section kept from
-before the cue and loop plan in [engine.md](spec/engine.md). The partial
+Spec corrections in this repository: the light routes and the key
+grades in [links.md](spec/links.md); the section kept from before the cue
+and loop plan in [engine.md](spec/engine.md). The partial
 write replayed twice ([audio.md](spec/audio.md)) is fixed in stage 1.
 
 ### 7. Release candidate on the unit

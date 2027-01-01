@@ -86,10 +86,12 @@ traces. It touches `/run/deck.heartbeat` at the first beat, and after that only 
 has published a report since the last beat. The network thread is not watched: a deck that
 cannot serve still plays.
 
-Told to stop, it asks both decks to stop, so they fade together. The controls thread waits
-for them and takes the analogue outputs down, and the decks' threads are joined. Then the
-draw thread, the network thread and the disk thread stop, in that order. The exit status is
-0 for a stop that was asked, 1 for an internal fault, 3 for the display, 4 for audio and 7
+Told to stop, it stops the controls thread first. The machine's owner, on that thread, tells
+both decks to fade, so they fade together, and waits for them; has the screen and the jogs'
+displays go dark; and sends the power controller the frame that darkens its lights
+([machine.md](components/deck/spec/machine.md), "The stop"). Then the decks' threads are asked
+to end and joined, and the draw, network and disk threads stop, in that order. The exit
+status is 0 for a stop that was asked, 1 for an internal fault, 3 for the display, 4 for audio and 7
 for an event ring. Every thread starts in the same frame (`app/Thread.zig`): it is named,
 put on its core, put in its class, and then given to its body.
 
@@ -114,7 +116,7 @@ meets a write gives nothing, so the reader tries again at its next turn. A **rin
 |---|---|---|---|
 | a jog's link | its deck | each reply the driver hands over, with its time and number | the deck's own non-blocking read, up to 16 records a turn |
 | controls | a deck | events, applied in the order sent: the keys' and the pads', and each change of SHIFT, the brake, start and lift times, where the slider stands, the tempo's range, SLIP and QUANTIZE | the deck's ring of 64; up to 16 taken a turn. An event a full ring refuses is dropped and counted, and each after it until the ring has room for the deck to be told: `released`, then its levels as they stand |
-| a deck | any thread | its report: transport, tempo, playhead, platter, device clock, phase | published once a turn |
+| a deck | any thread | its report: transport, tempo, playhead, its jog's touch, device clock, phase | published once a turn |
 | a deck | main | its counts; platter episodes; the trace | published; a ring of 16; a ring of 2,048. Read and drained at the beat |
 | controls | disk | `load`, `browse` | a ring of 8, then the disk thread's eventfd |
 | disk | a deck | what its lane holds (`lane.Said`) and the track's marks as its file had them (`lane.Marks`) | two published values a lane; the deck's thread looks at each one's generation once a turn. The deck's track is the one its lane holds |
