@@ -371,7 +371,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => bound += 1,
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .tempo_range, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby => {},
+            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .tempo_range, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby, .on_air => {},
             .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize, .reverse, .search_forward, .search_back => {},
         }
     }
