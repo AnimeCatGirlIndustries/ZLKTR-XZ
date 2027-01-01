@@ -962,9 +962,10 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     running.reports[@backingInt(board.Deck.left)].publish(&playing);
     try awaitLines(.initMany(&.{ .selector, .browse }));
 
-    // the stop: its dark step puts every line out and gives the erp controller both decks'
-    // lights dark with the release still asked, a state no other path makes; the release is
-    // taken back after it
+    // the stop: every line is out after it, and its dark step gives the erp controller both
+    // decks' lights dark with the release still asked, a state no other path makes; the
+    // release is taken back after it. That the dark step itself puts the lines out is the
+    // lights module's own test: here the thread's end would put them out too
     for (&running.reports) |*report| report.publish(&reportAt(.done));
     running.stop();
     stopped = true;

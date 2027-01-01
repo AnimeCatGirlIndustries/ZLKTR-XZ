@@ -131,8 +131,8 @@ fn part(of_255: u8, parts: u8) u8 {
 }
 
 /// The counts that show a colour of red, green and blue of 255 on one of these lights,
-/// based on the firmware analysis (the stock host's conversion, links.md, "The erp
-/// controller's lights"). The three colours of a light are not equally bright for a count,
+/// based on the firmware analysis (the stock host's conversion, links.md, "The colours'
+/// counts"). The three colours of a light are not equally bright for a count,
 /// so a mixed colour is not its three shares: a grey is that share of `white`, and any
 /// other colour has the lesser colours drawn down by which of the three is greatest. A
 /// colour alone is its share: red and green of 30, blue of 90.
@@ -336,7 +336,9 @@ test "a colour's counts: one colour alone its share, white and its greys, and ea
         .{ .{ 255, 140, 0 }, .{ 25, 17, 0 } },
         .{ .{ 0, 112, 255 }, .{ 0, 15, 67 } },
         .{ .{ 40, 226, 20 }, .{ 3, 27, 7 } },
+        .{ .{ 20, 226, 120 }, .{ 2, 27, 17 } },
         .{ .{ 224, 100, 27 }, .{ 23, 12, 9 } },
+        .{ .{ 224, 27, 100 }, .{ 27, 3, 17 } },
     };
     for (rows) |row| {
         const got = counts(row[0][0], row[0][1], row[0][2]);

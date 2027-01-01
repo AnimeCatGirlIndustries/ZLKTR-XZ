@@ -133,7 +133,7 @@ pub const Said = struct {
     uncharted: u32 = 0,
     /// Replies read, a link: INFO's replies a second.
     replies: [board.links.count]u32 = @splat(0),
-    /// Frames written, a link.
+    /// Frames written, a link; the erp controller's, the states its driver took.
     written: [board.links.count]u32 = @splat(0),
     /// What went wrong at each link this thread reads (`read_links`), by its reader's counts:
     /// running totals from the program's start, which wrap. A link's line is said at the beat

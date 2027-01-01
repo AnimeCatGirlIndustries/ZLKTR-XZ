@@ -592,7 +592,7 @@ gives 23.5. The tracker's numbers are a compile-time parameter, tried by a rebui
 Unbuilt, or a stand-in:
 
 - The outputs' settle and what asking the mute's release does are the machine's ([machine.md](machine.md)).
-- A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band alone ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame, and in the lights: the pad mode keys', the HOT CUE pads', SLIP's and REV's in the erp controller's state and QUANTIZE's on its line ([links.md](links.md), "The lights module"). The pads in the other three modes are dark until a spec says what each shows.
+- A deck's pad mode, its SLIP and QUANTIZE are shown on the screen's band ([screen.md](screen.md), "The ground, the side columns and the bands"), SLIP also in the jog's frame, and in the lights: the pad mode keys', the HOT CUE pads', SLIP's and REV's in the erp controller's state and QUANTIZE's on its line ([links.md](links.md), "The lights module"). The pads in the other three modes are dark until a spec says what each shows.
 - SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open).
 - `deck.loop_hold_ms` (700) is a first value, never tried at the unit.
 - CDJ mode does not exist.

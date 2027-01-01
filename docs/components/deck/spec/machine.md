@@ -123,5 +123,5 @@ power-off.
 |---|---|
 | No mute on a warm path | by the power controller's firmware its mute, once released, closes only at its power-down; by the mixer's firmware no field mutes its converters and its standby request holds the DSP in reset. So a restart of the program, a reboot, a kexec or a program that died have no mute to close. Read in the firmware; untested at the unit |
 | A flick of the power switch | the power controller powers the machine down and starts it again by itself; nothing of the program's stop runs past that ([supervisor](../../supervisor/spec/README.md), "A flick of the switch") |
-| The lights in each state | uncharted ([links.md](links.md)) |
+| The lights in each state | each shows its rule from the controls thread's first tick to the stop's dark step, whatever the machine's state ([links.md](links.md), "The lights module"); none has been looked at on the unit |
 | The off frame of the mixer and the jogs | not known: what the microcontrollers do with no traffic |

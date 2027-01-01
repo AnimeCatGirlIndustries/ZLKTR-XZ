@@ -162,9 +162,9 @@ Core defines key behavior and the model in
 
 The emulator needs no change for any of them: its far ends pass every bit of a reply a test
 sets ([links.md](links.md), "Tests"). The pads' and the loop keys' own lights are in the
-power controller's frame, which the kernel's driver makes: they wait on that driver's
-interface and on a sitting that charts them (links.md), and are the one part of this plan
-that the kernel's project carries.
+erp controller's state, which the kernel's driver carries: the HOT CUE pads' and RELOOP's
+are given by its state call ([links.md](links.md), "The lights module"), and none has been
+looked at on the unit.
 
 What follows was written before that plan and stands where the plan does not say otherwise.
 

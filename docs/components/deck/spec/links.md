@@ -487,6 +487,8 @@ full.
 | Red greatest, otherwise | red from `r - 82g/255`; green from `255 (g/255)^(170/173)`; blue as alone |
 
 "From" is the value of 255 that is then counted as a colour alone; each step is towards 0.
+Of two colours equal and greatest, blue's rows are taken when blue is one of them, else
+red's: green's rows need green above red.
 The rule's four colours are white 21, 30, 33; orange (255, 128, 0) 25, 15, 0; blue 0, 0,
 90; red 30, 0, 0.
 
@@ -508,7 +510,7 @@ undone; both blocks of the erp controller's state and the twelve lines go dark w
 at the same tick. The lines are put out when the controls thread ends, however it ends; a
 program killed leaves them as last written until the next start's first showing, and a
 line whose file refused its write stays as it was until it is to show something else, so
-the selector's light, refused once, is dark for that run. The jog's own
+the selector's light, refused once, stays as the last program left it for that run. The jog's own
 standby (its header's byte 0 bit 7) is not a light and no caller of the module can set it.
 
 ### The patterns
@@ -714,7 +716,7 @@ What the analysis leaves, and why:
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the state call's release asked and taken back, one reader, a write-only open beside a reader, the mixer's first frame taken and answered, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
-| `tests/machine/far/controls_test.zig` (`far`), the lights' case | with the runner at the erp controller's far end: both decks' blocks as their lights, sent with the mute's release, a deck handed another load's hot cues lighting no pad; no state given while nothing changes, and one, the same, after the controller's device is unbound and bound again; the kernel's LED devices read back, lit for QUANTIZE, MENU and BROWSE as each is shown, QUANTIZE's out when it is turned off, and every one dark after the stop; the stop's dark state sent with the release still asked |
+| `tests/machine/far/controls_test.zig` (`far`), the lights' case | with the runner at the erp controller's far end: both decks' blocks as their lights, sent with the mute's release, a deck handed another load's hot cues lighting no pad; no state given while nothing changes, and one more after the controller's device is unbound and bound again; the kernel's LED devices read back, lit for QUANTIZE, MENU and BROWSE as each is shown, QUANTIZE's out when it is turned off, and every one dark after the stop; the stop's dark state sent with the release still asked |
 | `tests/machine/far/chart_test.zig` (`far`) | the charting probe's lines; steps of its confirmation as the frame each link is sent |
 | `tests/system/deck/links_reader_test.zig` (`deck-system`) | a read a record, a gap in the numbers as replies lost, what is no record counted and passed over, a node ended, a count wrapping |
 | `tests/system/deck/controls_test.zig` (`deck-system`) | the trouble at the two links the controls read published a link each, a jog's left out; each count and each drop alone a reason to speak, an uncharted reply not; a link's line said when its own counts moved, and its text |
