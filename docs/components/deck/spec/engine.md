@@ -161,10 +161,11 @@ Core defines key behavior and the model in
 | Slip | done: the SLIP key, its event to its deck, the deck's own level reported; the SLIP LOOP pad mode, the deck's own, its pads down and up; the report's `slip`, the place the deck's motor has gone on to; `S` and `SLIP LOOP` on the band; SLIP and the slip time in the jog's frame; `Counts.slips`; the trace's deck line and the replay; SLIP's light in the erp controller's state | [controls.md](controls.md); [deck.md](deck.md); [jog-display.md](jog-display.md); [screen.md](screen.md) | `-Dtest-area=far`, `-Dtest-area=links`, `-Dtest-area=drive`, `-Dtest-area=deck`, `-Dtest-area=display` |
 
 The emulator needs no change for any of them: its far ends pass every bit of a reply a test
-sets ([links.md](links.md), "Tests"). The pads' and the loop keys' own lights are in the
-erp controller's state, which the kernel's driver carries: the HOT CUE pads' and RELOOP's
-are given by its state call ([links.md](links.md), "The lights module"), and none has been
-looked at on the unit.
+sets ([links.md](links.md), "Tests"). The pads' lights and RELOOP's are in the erp
+controller's state, which the kernel's driver carries: the HOT CUE pads' and RELOOP's are
+given by its state call ([links.md](links.md), "The lights module"), and none of that
+controller's lights has been looked at on the unit. LOOP IN's and LOOP OUT's are in the
+jog's frame.
 
 What follows was written before that plan and stands where the plan does not say otherwise.
 
