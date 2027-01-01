@@ -41,10 +41,10 @@ said=$(
         }
         $1 == "sound" {
             at = ""; for (i = 3; i < NF; i++) if ($i == "hw_ptr") at = $(i + 1)
-            if (!later) { had[$2] = at; next }
-            if (NF < 3) { print "????  sound " $2 ": its state"; next }
+            if (!later) { had[$2] = at; read[$2] = NF > 2; runs[$2] = /RUNNING/; next }
+            if (NF < 3 || !read[$2]) { print "????  sound " $2 ": its state"; next }
             # not greater: the count wraps
-            out((/RUNNING/ && at != "" && at != had[$2]) ? "" : " it does not play on", "sound " $2)
+            out((runs[$2] && /RUNNING/ && at != "" && at != had[$2]) ? "" : " it does not play on", "sound " $2)
         }'
 
     # The log. The kernel writes at facility 0 (<0> to <7>); a program'"'"'s lines are higher, and
@@ -61,20 +61,21 @@ said=$(
         / Booting Linux on physical CPU/ { whole = 1 }
         /L2C-310: enabling full line of zeros but not enabled/ { next } # at every start of this SoC
         /^<[0-7]>/ {
-            if (/ sd[a-z]|dev sd[a-z]|FAT-fs|exFAT-fs/) { if (/^<[0-3]>/) stick++ }
-            else if (/^<[0-3]>/ || /WARNING:|BUG:|Oops|rcu.*stall/) { k++; if (k == 1) kernel = $0 }
+            fault = /WARNING:|BUG:|Oops|rcu.*stall/
+            if (!fault && /dev sd[a-z][0-9]*[, )]|\[sd[a-z]\]|FAT-fs \(sd/) { if (/^<[0-3]>/) stick++ }
+            else if (fault || /^<[0-3]>/) { k++; if (k == 1) kernel = $0 }
             next
         }
         / info: deck: build / { split("", last) }
-        /\] error: |supervisor: [a-z]+ (failed|killed by|exited with status [1-9])/ { p++; if (p == 1) program = $0 }
+        /\] error: |supervisor: (spawn [a-z]+:|[a-z]+ (failed|killed by|exited with status [1-9]))/ { p++; if (p == 1) program = $0 }
         / deck: draw: frames /  { last[1] = judge("screen: " count("frames") " frames", "periods late,commands dropped") }
         / deck: deck-1: cuts: / { last[2] = judge("deck 1", turns) }
         / deck: deck-2: cuts: / { last[3] = judge("deck 2", turns) }
         BEGIN { turns = "underruns,suspensions,blocks with no room,turns over budget,blocks starved"; split("the screen,deck 1,deck 2", of, ",") }
         END {
             if (stick) print "note  " stick " errors of a USB drive in the log"
-            print k ? "BAD   kernel log: " k " lines, the first: " kernel : whole ? "good  kernel log: no error since the start" : "????  kernel log: its start is gone, and no error in the rest"
-            print p ? "BAD   programs: " p " faults, the first: " program : whole ? "good  programs: no fault since the start" : "????  programs: the log'"'"'s start is gone, and no fault in the rest"
+            print k ? "BAD   kernel log: " k " lines, the first: " kernel : whole ? "good  kernel log: no error since the start" : "????  kernel log: not read, or its start is gone; no error in what there is"
+            print p ? "BAD   programs: " p " faults, the first: " program : whole ? "good  programs: no fault since the start" : "????  programs: the log not read, or its start gone; no fault in what there is"
             for (i = 1; i <= 3; i++) print (i in last) ? last[i] : "????  " of[i] ": the program'"'"'s counts are not in the log"
         }'
 

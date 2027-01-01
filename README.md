@@ -124,7 +124,8 @@ Run it after every load. It reads for 2 s and changes nothing: the kernel's and 
 the log, each microcontroller link's counters and both streams of the deck's sound card moving on, the
 deck program's counts of late frames and underruns, and the network. A line an item, then `WELL` (exit
 0), `NOT WELL` (1), or `NOT KNOWN` (2) when none is bad but one could not be read. The log is a ring:
-after long playing its start is gone, and the answer is `NOT KNOWN`. On an emulated machine the
+after long playing its start is gone, and the answer is `NOT KNOWN`. A service that failed since the
+start counts as a fault though the supervisor started it again. On an emulated machine the
 program's counts of time may not be zero; that has not been measured. `tools/test-health` holds what is
 well, each fault and each thing unread.
 
