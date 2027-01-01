@@ -42,7 +42,7 @@ machine nor flash. Run Core's own tests for tracker, platter and model changes.
 | How the program fits together: its threads, what one hands another, a key to the sound it ends in | `program` |
 | Storage and drive events | The one that covers the change: `drive` (a track's load and play, the disk thread, the mounter, and the listing and a stick's refusal as the loader meets them), `files` (the file layer: volumes, peers, a stick's files), `stream` (a track past its load window), `stream_desktop` (a desktop's converted one: run it for a change to how a page-form file is loaded or refilled, or to a peer's reads). A change to the listing or the tree's version runs `drive` and `files` |
 | Network thread | `deck` and the relevant system cases |
-| Supervisor | `supervisor`, `boot`, and `restart` for stop behavior |
+| Supervisor | `supervisor`, `boot`, `root`, and `restart` for stop behavior |
 | Root generation or recovery | `root` or `recovery` as affected |
 | System volume layout | `zig build system-volume` with configured inputs |
 | Kernel boundary, shared emulator infrastructure | Full machine suite |

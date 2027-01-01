@@ -67,6 +67,10 @@ pub fn name(which: board.Deck) []const u8 {
     };
 }
 
+comptime {
+    for (std.enums.values(board.Deck)) |which| std.debug.assert(name(which).len <= os.sched.max_name);
+}
+
 /// What every other thread reaches of a deck. Placed once, by whoever starts the deck's
 /// thread, and never moved.
 pub const Shared = struct {

@@ -418,6 +418,43 @@ test "TEMPO RANGE's change is kept as its deck reports it, the left deck's and t
     try testing.expectEqual([board.decks]u8{ 2, 0 }, held.tempo_range);
 }
 
+test "QUANTIZE's change is kept as the left deck reports it, and is what an overflow's levels say from then; the right deck's report of it changes nothing" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    var held: deck.disk.preferences.Preferences = undefined;
+    // each deck reports what is kept at the start, so what is kept after is the report's doing
+    const began = controls.kept.quantize;
+    var turned = reportOf(1);
+    turned.view.quantize = began;
+    for (&made.reports) |*report| report.publish(&turned);
+    controls.look();
+    controls.feed(changed(.quantize, 1));
+    for (std.enums.values(board.Deck)) |which| try testing.expectEqual(@as(?engine.Command, .quantize), made.sent(which));
+    // not yet as either deck has it, nor by the right deck's word
+    turned.view.quantize = !began;
+    made.reports[1].publish(&turned);
+    controls.look();
+    try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
+    made.reports[0].publish(&turned);
+    controls.look();
+    try testing.expect(made.shared.preferences.read(&held) != null);
+    try testing.expectEqual(!began, held.quantize);
+    // the right ring full, and a key dropped: what it is told once it has room says the same
+    const filler: engine.command.Sent = .at(0, .unload);
+    while (made.rings[1].push(&filler)) {}
+    controls.feed(changed(.{ .tempo_range = .right }, 1));
+    while (made.sent(.right) != null) {}
+    controls.look();
+    var said: ?bool = null;
+    while (made.sent(.right)) |command| switch (command) {
+        .quantize_kept => |on| said = on,
+        else => {},
+    };
+    try testing.expectEqual(@as(?bool, !began), said);
+}
+
 test "the stop goes on waiting for the panel to be dark over a look that meets the draw thread's write" {
     var made: Made = .{};
     try made.begin();

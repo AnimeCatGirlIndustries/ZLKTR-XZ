@@ -3,6 +3,5 @@
 //! their own, far-machine's links and controls beside them in theirs, so that each stays
 //! within a few times its budget. One line a file.
 test {
-    _ = @import("jog_far.zig");
     _ = @import("jog_test.zig");
 }

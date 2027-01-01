@@ -81,11 +81,11 @@ after its first program was seen started.
 
 A counted boot takes 2.0 to 4.7 s of the machine's clock to the first program.
 Each start's end on the machine's clock against its limit, the whole set counted
-in one run (its test binaries then held the pure tests too, which no longer run there):
+in one run:
 
 | Start | First program by | Ended at | Limit |
 |---|---|---|---|
-| the 20 test binaries | 4.7 s | 214.4 s | 1,127 s |
+| the test binaries | 4.7 s | 214.4 s | 1,127 s |
 | `boot` | 3.6 s | 28.0 s | 90 s |
 | `restart` | 3.7 s | 7.4 s | 60 s |
 | `restart`, standby and the key's start | 3.7 s | 18.9 s | 60 s |

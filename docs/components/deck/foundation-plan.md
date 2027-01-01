@@ -215,10 +215,9 @@ library plan; this plan takes deck, jog, control, audio and tempo.
 
 | Remove | Reason |
 |---|---|
-| `read.pagesOf`, `layout.for_tests`, and `pub` on `catchup.reaches`, `Resampler.begins`, `Arena.beginOn`, `deck_phase.stop_blocks` | No caller outside tests |
+| `layout.for_tests`, and `pub` on `catchup.reaches`, `Resampler.begins`, `deck_phase.stop_blocks` | No caller outside tests |
 | Five deck tests here that repeat Core's model tests, with their duplicated hand helpers | Same behavior asserted twice |
 | Three block tests here that repeat Core's resampler tests | Same behavior asserted twice |
-| Tests of an internal struct's size or field order: the deck's 240 bytes, the report's 96, the command's 12 and its field order, the phase's block count | They restate a compile-time assert of the implementation |
 | The spec statements listed below | They contradict the code |
 
 A size or field order that is a wire, ioctl or file layout is a contract

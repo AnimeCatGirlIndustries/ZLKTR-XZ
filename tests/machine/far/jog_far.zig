@@ -1,8 +1,7 @@
 //! A jog's far end, as the far cases send it: a platter whose replies are made in the test,
 //! each field named (spec/controls.md, "The jog's reply"; AGENTS.md, test data). A reply is
 //! sent to the link's far end with `far.reply`; the runner hands it over at the jog's next
-//! transfer, and nothing of the program's own table (`deck.jog.reply`) makes the bytes: its
-//! `read` is what each one is checked against here.
+//! transfer, and nothing of the program's own table (`deck.jog.reply`) makes the bytes.
 const std = @import("std");
 const board = @import("board");
 const deck = @import("deck");
@@ -80,5 +79,3 @@ pub fn periodAt(speed: Speed) ?u16 {
 pub fn gap(ms: u64) void {
     far.sleepMs(ms);
 }
-
-const testing = std.testing;

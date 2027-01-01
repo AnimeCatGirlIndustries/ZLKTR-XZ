@@ -434,9 +434,9 @@ heard, the block the arena gives at the model's step.
 |---|---|
 | core's `src/deck/model.zig`, `src/deck/sent.zig` | the tempo and the commands: a tempo as a step, a load and an unload, PLAY as an edge of the jog's reply, the slider, the lock and TEMPO RESET, a tempo changed while playing and during a start. A block's step: an empty and a stopped deck, a track's end, the brake and the start in a line. The platter: a steady drag moves the step less than 0.5% a block, ten held turns through the wrap end within a count, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the correction's bounds, a flick past 8, a nudge, a scrub, a load in a spin. CUE, the loop and IN and OUT ADJUST. The names and the order of what is sent |
 | `src/deck/engine/deck.zig` | what is heard at the model's step: an empty and a stopped deck silent by the same call, a tempo of 0 gives the track's frames, a lane unloaded under a deck is silence and counted, a deck braked to nothing is still, a resting hand is silent, a platter stopped dead is silent from the first block that knows of it, PLAY under a held record is not heard, the block after CUE is silence |
-| `src/deck/engine/report.zig` | an empty and a playing deck's; a deck slip holds away; the stem that missed; the counts; an episode |
+| `src/deck/engine/report.zig` | an empty and a playing deck's; a deck slip holds away; a deck that missed frames; the counts; an episode |
 | `src/deck/app/trace.zig` | a line of the trace as text, a pad's and a jump of beats' among them |
-| `tests/machine/far/controls_test.zig`, `far-machine` | a pad, a pad mode key and each cue and loop key pressed at the links' far end, what the deck is sent ([controls.md](controls.md)) |
+| `tests/machine/far/controls_test.zig`, `far-machine` | a pad, a pad mode key and TEMPO RANGE pressed at the links' far end, what the deck is sent ([controls.md](controls.md)) |
 | `tests/machine/deck/thread_test.zig`, `deck-machine` | a deck's thread on the card: silence, a track played at its pitch, the tempo, a pause, a suspended link, both decks |
 | `tests/machine/far/jog_test.zig`, `far-jog-machine` | a deck's thread reading its jog at the far end ([controls.md](controls.md), "How it is checked") |
 

@@ -510,6 +510,8 @@ test "the utility plan is the release plan with SSH and its terminals, the seria
         const program = started(plan, "deck").?;
         try testing.expectEqualStrings("/run/deck.path", program.path_file.?);
         try testing.expectEqualStrings("/run/deck.hold", program.hold_file.?);
+        // the two mounts, the host keys' directory and the two services, and nothing else
+        try testing.expectEqual(of(.release, emulator).steps.len + 5, plan.steps.len);
     }
 }
 

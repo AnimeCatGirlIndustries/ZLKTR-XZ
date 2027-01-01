@@ -113,7 +113,7 @@ power-off.
 |---|---|---|
 | Pure | `src/deck/machine/root.zig` | the start: the mixer's frame written until taken, the outputs asked at the first tick the decks run silent and the mixer's frame has gone out, asked again until made, `running` on the driver's word; the screen holding nothing; a mixer whose frame never goes out holding the outputs, said once, never passed on a time; a deck no longer ready; a refused call; the stop's fade, lights and off; standby refused while a deck plays, else asked of the supervisor once; a stop with nothing to darken; a deck that never says done, said once and waited for; the mixer's node coming back |
 | Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner: the outputs down while a deck is not running silent or its clock has taken no frames, up once both are; at the stop each deck told to fade once, then the outputs down; the standby key alone doing nothing, and with SHIFT held asking standby |
-| The emulator, `boot`, `restart`, `root` | `zbuild/emulator.zig` | the program started, stopped at the switch, told to stop and killed, each time started again by the supervisor and beating |
+| The emulator, `restart`, `root` | `zbuild/emulator.zig` | the program started, stopped at the switch, told to stop and killed, each time started again by the supervisor and beating |
 
 ## Open
 

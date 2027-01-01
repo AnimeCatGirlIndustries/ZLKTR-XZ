@@ -19,6 +19,7 @@ pub const tab_names = [_][]const u8{ "DECK", "MIXER", "SYSTEM", "INFO", "NETWORK
 
 comptime {
     std.debug.assert(tab_names.len == std.enums.values(Tab).len);
+    for (tab_names, std.enums.values(Tab)) |said, tab| std.debug.assert(std.ascii.eqlIgnoreCase(said, @tagName(tab)));
 }
 
 /// The menu while it is open: the tab shown, and how many rows it is scrolled from the top.

@@ -221,8 +221,7 @@ and a mode's key, and keep no mode and no record of which pads are down:
 their translation of a pad by mode, their let-gos made up at a mode change
 and `Controls.Said.pads` are gone, with Core's events `hot_cue`,
 `hot_cue_up`, `beat_loop`, `beat_jump`, `slip_loop` and `slip_loop_up`.
-The deck lets go the pads it holds when its mode changes. The replay reads
-the older traces' pad lines.
+The deck lets go the pads it holds when its mode changes.
 
 Built: step 4. The deck holds LOOP IN and LOOP OUT from their press to
 their let-go, keeps 4 BEAT's hold while it waits, and times the holds from

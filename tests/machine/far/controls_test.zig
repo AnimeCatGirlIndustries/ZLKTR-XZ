@@ -3,9 +3,9 @@
 //! outputs are brought up once the decks' streams are running and silent and the kernel has
 //! been up long enough for them to come up clean; a
 //! stop takes them down; LOAD is a load asked of the disk thread; each jog is written its
-//! display; the knob shows its overlay and a touch locks it; a pad, a loop key and QUANTIZE
-//! pressed are a deck's events, and SLIP and QUANTIZE are shown and kept as the deck's
-//! report says them. The jog's reading is the
+//! display; the knob shows its overlay and a touch locks it; a pad and TEMPO RANGE
+//! pressed are a deck's events, and its range and SLIP are shown, and the range kept, as the
+//! deck's report says them. The jog's reading is the
 //! deck's, and its case is the deck's (tests/machine/far/jog_test.zig). It runs after the
 //! links' own cases and the charting probe's, on links they have closed.
 const std = @import("std");
@@ -13,7 +13,6 @@ const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
-const jog_far = @import("jog_far.zig");
 
 const testing = std.testing;
 const links = board.links;
@@ -942,7 +941,7 @@ test "at the power controller's far end: a pad going down and coming up are each
     try testing.expectEqual(@as(u32, 0), running.events[@backingInt(board.Deck.left)].len);
 }
 
-test "at the power controller's far end: TEMPO RANGE is its deck's event alone; once the deck reports its next range it is kept on a drive, and its jog is written it" {
+test "at the power controller's far end: TEMPO RANGE is its deck's event alone; once the deck reports its next range it is kept on a drive, and its jog is written it, and SLIP as the report has it" {
     var running: Running = .{};
     try running.begin();
     defer {
@@ -959,6 +958,7 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
     const tempo = deck.core.control.tempo;
     var report = reportAt(.trying);
     report.view.range = tempo.next(tempo.range_default);
+    report.view.slip_on = true;
     try testing.expectEqual(@as(u32, 160_000), tempo.ranges_ppm[report.view.range]);
     running.reports[@backingInt(board.Deck.right)].publish(&report);
     // the left deck was sent nothing, and the right nothing more
@@ -972,8 +972,10 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
         if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
         far.sleepMs(2);
     }
-    // the right jog's display is written 16, two ticks' frames on from the count read
-    // now, as SLIP's case waits: every frame from there is of a tick that read the report
+    // the right jog's display is written 16 and SLIP on. The report is of no track, so each
+    // frame is the status of no track, its record's number the count of frames written before
+    // it. A tick under way at the publish may have read the report before it: two ticks'
+    // frames on from the count read now, every frame is of a later tick
     const from = (try running.said()).written[@backingInt(links.Id.jog_r)] + 2 * deck.config.control.jog_frames_a_tick;
     try running.written(.jog_r, from);
     const frames = 3;
@@ -981,7 +983,7 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
     const mode = (deck.control.step.State{}).jog_display;
     var buf: [links.of(.jog_r).write]u8 = undefined;
     for (0..frames) |k| {
-        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{ .range = .sixteen } } }, .right, mode, deck.control.jog_view.lightsAt(&.{}, 0), false, &buf);
+        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{ .range = .sixteen } } }, .right, mode, deck.control.jog_view.lightsAt(&.{}, 0), true, &buf);
         far.sent(.jog_r, &buf);
     }
 }

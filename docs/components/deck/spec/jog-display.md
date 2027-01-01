@@ -38,7 +38,7 @@ Offsets are of the frame in the link driver's byte order.
 
 | Offset | Written | Name in the code | Standing |
 |---:|---|---|---|
-| 0 | `00`: the standby (bit 7) not asked; the link re-arm (bit 6) never; no test pattern, no screen saver | `jog_standby`, `JogStandby`, `header0` | named. The standby is one way, until the jog's reset; nothing in the program asks it |
+| 0 | `00`: the standby (bit 7) not asked; the link re-arm (bit 6) never; no test pattern, no screen saver | `header_0` | named. The standby is one way, until the jog's reset; nothing in the program asks it |
 | 1 to 3 | zero: no PC control, calibration or test number; no Jog light value | `header_1` | as captured |
 | 4 | the buttons' brightness less one, 2, in bits 0 to 3; the display mode in bits 4 and 5 (0 INFO, 1 SIMPLE, 2 ARTWORK) | `button_brightness_less_one`, `modeOf` | as captured; the mode named |
 | 5 | `22`: the display's brightness less one, 2, and the ring's brightness, 2 | `display_brightness_less_one`, `ring_brightness` | as captured |
@@ -263,7 +263,7 @@ One setting for both jogs.
 | A view from a report, its tempo from a grid, its slip's place; the hot cues' times from the deck's points; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
 | The mode applied from a drive's settings; its line in `deck.conf` | `src/deck/control/step.zig`, `src/deck/disk/preferences.zig` | pure |
 | Where the JOG DISPLAY row is and that a touch falls on it; what the row says | core's `src/scene/targets.zig`, core's `src/scene/menu.zig` | pure |
-| Each jog written its deck's display; its track's tempo from the lane's marks, and none from another load's; its deck's hot cues in every round's list, and none from another load's points; SLIP on after its key; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
+| Each jog written its deck's display; its track's tempo from the lane's marks, and none from another load's; its deck's hot cues in every round's list, and none from another load's points; SLIP on once its deck reports it; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
 | A jog's node read by one opener and written by another | `tests/machine/links/link_test.zig`, `tests/machine/far/links_test.zig` | machine, areas `links`, `far` |
 
 ## To change it

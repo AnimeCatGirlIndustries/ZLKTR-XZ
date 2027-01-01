@@ -260,8 +260,9 @@ const root_asks = [_]Asked{
     .{ .command = "kexec --version | awk '{ print $1 }'", .says = "kexec-tools" },
     .{ .command = "cat /sys/kernel/kexec_loaded", .says = "0" },
     .{ .command = "test -s /proc/device-tree/model && echo there", .says = "there" },
-    // what is mounted where, in the plan's order; and /tmp has room for an image
-    .{ .command = "awk '$2 == \"/run\" || $2 == \"/tmp\" || $2 == \"/sys/fs/cgroup\" || $2 == \"/sys/fs/pstore\" || $2 == \"/dev/pts\" { printf \"%s=%s \", $2, $3 }' /proc/mounts", .says = "/run=tmpfs /tmp=tmpfs /sys/fs/cgroup=cgroup2 /sys/fs/pstore=pstore /dev/pts=devpts" },
+    // what is mounted where, in the plan's order, and which take no device and no program with
+    // its owner's rights; and /tmp has room for an image
+    .{ .command = "awk '$2 == \"/run\" || $2 == \"/tmp\" || $2 == \"/sys/fs/cgroup\" || $2 == \"/sys/fs/pstore\" || $2 == \"/mnt/cache\" || $2 == \"/var/log\" || $2 == \"/dev/pts\" { printf \"%s=%s%s \", $2, $3, ($4 ~ /nosuid,nodev/) ? \",guarded\" : \"\" }' /proc/mounts", .says = "/run=tmpfs,guarded /tmp=tmpfs /sys/fs/cgroup=cgroup2 /sys/fs/pstore=pstore /mnt/cache=tmpfs /var/log=tmpfs,guarded /dev/pts=devpts" },
     .{ .command = "df -k /tmp | awk 'NR == 2 { print ($4 >= 16384) ? \"room\" : \"short\" }'", .says = "room" },
     // the program started again by the supervisor, twice: told to stop, which is a stop that
     // was asked for; then killed, which is a failure. Each time another process named deck
