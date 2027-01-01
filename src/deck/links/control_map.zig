@@ -610,8 +610,8 @@ const placed = [_]struct { links.Id, u8, Field, ?Control }{
     .{ .mixer, 17, .{ .bits = 0x80 }, .quantize },
     .{ .mixer, 19, .{ .bits = 0x01 }, .browse_push },
     .{ .mixer, 20, .word, .browse },
-    .{ .mixer, 24, .byte, null }, // channel 1 on air
-    .{ .mixer, 25, .byte, null }, // channel 2 on air
+    .{ .mixer, 24, .byte, .{ .on_air = .left } },
+    .{ .mixer, 25, .byte, .{ .on_air = .right } },
 };
 
 test "every control is at its byte and bit, told alone when it moves and when it moves back, every other bit of the reply down or up; a field bound to nothing is told as nothing, and is not uncharted" {

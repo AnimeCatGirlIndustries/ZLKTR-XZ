@@ -222,6 +222,8 @@ test "a track loaded by its key and played is asked of the disk thread as a play
     report.view.of = next;
     made.reports[1].publish(&report);
     controls.look();
+    // and what says that a mixer with no device does not answer
+    try testing.expect(!controls.state.mixer_answers);
     try testing.expectEqual(@as(?u32, @bitCast(next)), controls.state.plays[1].load);
 }
 
