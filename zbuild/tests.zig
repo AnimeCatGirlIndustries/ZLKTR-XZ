@@ -170,8 +170,8 @@ pub const specs = [_]Spec{
     // two; about three times that
     .{ .name = "far-machine", .kind = .machine, .on_deck = .{ .area = .far, .budget_s = 40 }, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
     // a deck's thread reading its jog, the runner sending the platter's replies: each case
-    // waits for the deck to say where it has come to rest, at the correction's floor after a
-    // stop. 7.6 to 11.3 s at the host's load 6 to 8
+    // waits for what the deck says of them, and two for its jog opened again, tried each
+    // second. 7.6 to 11.3 s at the host's load 6 to 8 with two cases more than it has now
     .{ .name = "far-jog-machine", .kind = .machine, .on_deck = .{ .area = .far, .budget_s = 30 }, .root = .{ .file = .{ .path = "tests/machine/far/jog_root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // a deck's device on the card, the runner listening at the far end of its links: its
     // cases play sound to the card and sit out held clocks and an underrun, the device's

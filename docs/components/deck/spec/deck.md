@@ -508,8 +508,7 @@ Doubts, none tried at the unit, each a case for a test or physical listening:
   stays held, and what the platter turned meanwhile is not the end's), are core's model's
   tests.
 - CUE is pressed at the jog's far end under a deck's thread (`far-jog-machine`): sounding
-  from the cue point while held, back on it at the let-go, the cue point moved to where a
-  stopped deck stands, a playing deck taken back to it; and the jog's link lost while CUE
-  is down, which is its let-go. The loop keys and the pads are
+  from the cue point while held, and back on it when the jog's link is lost with CUE down,
+  which is its let-go. CUE's other rules are core's model's tests. The loop keys and the pads are
   pressed at the power controller's far end with no deck's thread, and sent to a deck's
   thread as the controls would in the drive area: no machine test has both ends at once.
