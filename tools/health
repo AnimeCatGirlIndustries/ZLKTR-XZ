@@ -1,84 +1,96 @@
 #!/bin/sh
-# Is the running controller well? One line an item, and exit 0 only if every item is good.
-# It reads and changes nothing, and runs on the unit and on an emulated machine alike, with
-# what BusyBox has there:
+# Is the running controller well? It reads for 2 s and changes nothing, with what BusyBox has:
 #
 #   xs unit ssh < tools/health
 #
+# A line an item: good; BAD, and what; or `????`, when it could not be read. Every item has to
+# be there and good for WELL (exit 0). One or more BAD is NOT WELL (exit 1); none BAD but one
+# not read is NOT KNOWN (exit 2). What this script does not say at all counts as not read.
+#
 # HEALTH_ROOT is for its test (tools/test-health): the directory /proc and /sys are read under.
 r=${HEALTH_ROOT:-}
-bad=0
-say() { [ "$1" = good ] || bad=1; echo "$1  $2"; }
+card=$r/proc/asound/ALPHATHETAD810 # the deck's own: a USB sound device is another card
+items=13
 
-read -r up _ < "$r/proc/uptime"
-echo "$up s up, $(grep -o 'zlktr\.[a-z]*=[^ ]*' "$r/proc/cmdline" | tail -n 2 | while read -r w; do printf '%s ' "$w"; done)"
+links() { for l in erp jog-l jog-r mixer panel-update; do echo "link $l $(cat "$r/sys/class/misc/mcu-$l/stats" 2>/dev/null)"; done; }
+sound() { for s in pcm0p pcm1p; do echo "sound $s $(awk '/^state|^hw_ptr|^closed/ { gsub(":", " "); printf "%s ", $0 }' "$card/$s/sub0/status" 2>/dev/null)"; done; }
 
-# The kernel's log. Errors by level, and the words of a fault at any level. The one line left
-# out is the cache controller's at every start of this SoC.
-log=$(dmesg -r | awk '
-    /L2C-310: enabling full line of zeros but not enabled/ { next }
-    /^<[0-3]>/ || /WARNING:|BUG:|Oops|rcu.*stall/ { n++; if (n == 1) first = $0 }
-    END { if (n) print n " lines, the first: " first }')
-[ -z "$log" ] && say good "kernel log: no error" || say BAD "kernel log: $log"
+read -r up _ <"$r/proc/uptime" && echo "up $up s: $(cat "$r/proc/cmdline")"
+ls "$r"/sys/fs/pstore/dmesg-* >/dev/null 2>&1 && echo "note  an earlier kernel's crash is kept in /sys/fs/pstore"
 
-# A crash of an earlier kernel is a note: it says nothing of the one that runs.
-ls "$r"/sys/fs/pstore/dmesg-* >/dev/null 2>&1 && echo "note  a crash of an earlier kernel is kept in /sys/fs/pstore"
+said=$(
+    # Each link and stream must move on between two readings. Its faults are counted from the
+    # start, but for `dropped`, which also counts what came while no program read: that must
+    # not grow.
+    { links; sound; sleep 2; echo later; links; sound; } | awk '
+        function out(wrong, what) { print (wrong == "" ? "good  " what : "BAD   " what ", but" wrong) }
+        /^later$/ { later = 1; next }
+        $1 == "link" {
+            ok = NF == 14 && $3 == "transfers"; split("errors dropped bad-check realigned stalled", names, " ")
+            for (i = 1; i <= 5; i++) if ($(3 + 2 * i) != names[i] || $(4 + 2 * i) !~ /^[0-9]+$/) ok = 0
+            if (!later) { had[$2] = ok; was[$2] = $4; drops[$2] = $8; next }
+            if (!ok || !had[$2]) { print "????  link " $2 ": its counters"; next }
+            wrong = ""
+            for (i = 1; i <= 5; i++) {
+                n = $(4 + 2 * i); if (names[i] == "dropped") n -= drops[$2]
+                if (n != 0) wrong = wrong " " names[i] " " n
+            }
+            # the update port sends only what a program writes to it
+            if ($2 != "panel-update" && $4 <= was[$2]) wrong = wrong " no transfer in 2 s"
+            out(wrong, "link " $2 ": " $4 - was[$2] " transfers in 2 s")
+        }
+        $1 == "sound" {
+            at = ""; for (i = 3; i < NF; i++) if ($i == "hw_ptr") at = $(i + 1)
+            if (!later) { had[$2] = at; next }
+            if (NF < 3) { print "????  sound " $2 ": its state"; next }
+            # not greater: the count wraps
+            out((/RUNNING/ && at != "" && at != had[$2]) ? "" : " it does not play on", "sound " $2)
+        }'
 
-# The links and the sound, read twice: each must move on between the readings.
-moving() {
-    for f in "$r"/sys/class/misc/mcu-*/stats; do [ -f "$f" ] && echo "link ${f#"$r"/sys/class/misc/} $(cat "$f")"; done
-    for f in "$r"/proc/asound/card*/pcm*p/sub0/status; do
-        [ -f "$f" ] && echo "sound ${f#"$r"/proc/asound/} $(awk '/^state|^hw_ptr|^closed/ { printf "%s ", $0 }' "$f")"
-    done
-}
-first=$(moving)
-sleep 2
-second=$(moving)
-verdicts=$(printf '%s\n====\n%s\n' "$first" "$second" | awk '
-    /^====$/ { later = 1; next }
-    $1 == "link" {
-        name = $2; sub("/stats", "", name)
-        if (!later) { was[name] = $4; next }
-        seen++; wrong = ""
-        for (i = 5; i < NF; i += 2) if ($(i + 1) != 0) wrong = wrong " " $i " " $(i + 1)
-        # the update port sends only what a program writes to it
-        if (name !~ /update$/ && $4 <= was[name]) wrong = wrong " no transfer in 2 s"
-        print (wrong == "" ? "good" : "BAD") "  " name ": " $4 - was[name] " transfers in 2 s, " (wrong == "" ? "none wrong" : "but" wrong)
-    }
-    $1 == "sound" {
-        name = $2; sub("/sub0/status", "", name); at = ""
-        for (i = 3; i <= NF; i++) if ($i ~ /^hw_ptr/) at = ($i == "hw_ptr" ? $(i + 2) : $(i + 1))
-        if (!later) { had[name] = at; next }
-        heard++
-        ok = /RUNNING/ && at > had[name]
-        print (ok ? "good" : "BAD") "  sound " name ": " (ok ? at - had[name] " frames in 2 s" : "not playing on")
-    }
-    END {
-        if (seen < 5) print "BAD  links: " seen + 0 " of 5"
-        if (!heard) print "BAD  sound: no playback stream"
-    }')
-echo "$verdicts"
-case $verdicts in *BAD*) bad=1;; esac
+    # The log. The kernel writes at facility 0 (<0> to <7>); a program'"'"'s lines are higher, and
+    # say their severity in words. It is a ring: once its start is gone, no error in it is no
+    # proof there was none, and the program'"'"'s last counts may be gone with it. A count is the
+    # running program'"'"'s only after its own first line.
+    dmesg -r | awk '
+        function count(name,    at) { at = index($0, name " "); return at ? substr($0, at + length(name) + 1) + 0 : "not said" }
+        function judge(what, names,    n, i, list, wrong, v) {
+            n = split(names, list, ",")
+            for (i = 1; i <= n; i++) { v = count(list[i]); if (v "" != "0") wrong = wrong " " list[i] " " v }
+            return (wrong == "" ? "good  " what : "BAD   " what ", but" wrong)
+        }
+        / Booting Linux on physical CPU/ { whole = 1 }
+        /L2C-310: enabling full line of zeros but not enabled/ { next } # at every start of this SoC
+        /^<[0-7]>/ {
+            if (/ sd[a-z]|dev sd[a-z]|FAT-fs|exFAT-fs/) { if (/^<[0-3]>/) stick++ }
+            else if (/^<[0-3]>/ || /WARNING:|BUG:|Oops|rcu.*stall/) { k++; if (k == 1) kernel = $0 }
+            next
+        }
+        / info: deck: build / { split("", last) }
+        /\] error: |supervisor: [a-z]+ (failed|killed by|exited with status [1-9])/ { p++; if (p == 1) program = $0 }
+        / deck: draw: frames /  { last[1] = judge("screen: " count("frames") " frames", "periods late,commands dropped") }
+        / deck: deck-1: cuts: / { last[2] = judge("deck 1", turns) }
+        / deck: deck-2: cuts: / { last[3] = judge("deck 2", turns) }
+        BEGIN { turns = "underruns,suspensions,blocks with no room,turns over budget,blocks starved"; split("the screen,deck 1,deck 2", of, ",") }
+        END {
+            if (stick) print "note  " stick " errors of a USB drive in the log"
+            print k ? "BAD   kernel log: " k " lines, the first: " kernel : whole ? "good  kernel log: no error since the start" : "????  kernel log: its start is gone, and no error in the rest"
+            print p ? "BAD   programs: " p " faults, the first: " program : whole ? "good  programs: no fault since the start" : "????  programs: the log'"'"'s start is gone, and no fault in the rest"
+            for (i = 1; i <= 3; i++) print (i in last) ? last[i] : "????  " of[i] ": the program'"'"'s counts are not in the log"
+        }'
 
-# The deck program's own counts, from the last line it wrote of each.
-counts=$(dmesg | awk '
-    function count(name,    at) { at = index($0, name " "); return at ? substr($0, at + length(name) + 1) + 0 : -1 }
-    function judge(what, names,    n, i, list, wrong, v) {
-        n = split(names, list, ",")
-        for (i = 1; i <= n; i++) { v = count(list[i]); if (v) wrong = wrong " " list[i] " " (v < 0 ? "not said" : v) }
-        return (wrong == "" ? "good" : "BAD") "  " what ": " (wrong == "" ? "none of " names : "but" wrong)
-    }
-    /deck: draw: frames/ { said["draw"] = judge("screen, " count("frames") " frames", "periods late,commands dropped") }
-    /deck: deck-1: /     { said["1"] = judge("deck 1", "underruns,suspensions,blocks with no room,turns over budget,blocks starved") }
-    /deck: deck-2: /     { said["2"] = judge("deck 2", "underruns,suspensions,blocks with no room,turns over budget,blocks starved") }
-    END {
-        n = split("draw 1 2", keys, " ")
-        for (i = 1; i <= n; i++) print (keys[i] in said) ? said[keys[i]] : "BAD  the deck program has said nothing of " (keys[i] == "draw" ? "the screen" : "deck " keys[i])
-    }')
-echo "$counts"
-case $counts in *BAD*) bad=1;; esac
-
-[ "$(cat "$r/sys/class/net/eth0/carrier" 2>/dev/null)" = 1 ] && say good "network: the link is up" || say BAD "network: no link"
-
-[ $bad = 0 ] && echo "WELL" || echo "NOT WELL"
-exit $bad
+    case $(cat "$r/sys/class/net/eth0/carrier" 2>/dev/null) in
+    (1) echo "good  network: the link is up" ;;
+    (0) echo "BAD   network: no link" ;;
+    (*) echo "????  network: its link" ;;
+    esac
+)
+echo "$said"
+good=$(echo "$said" | grep -c '^good  ')
+case "
+$said" in
+*"
+BAD "*) echo "NOT WELL"; exit 1 ;;
+esac
+[ "$good" = $items ] && { echo "WELL"; exit 0; }
+echo "NOT KNOWN: $good of $items read and good"
+exit 2

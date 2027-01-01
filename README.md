@@ -120,11 +120,13 @@ The root images are separate steps, since they fetch pinned packages and need Do
 
     xs unit ssh < tools/health
 
-Run it after every load. It reads for 2 s and changes nothing: the kernel's log, each
-microcontroller link's counters and both sound streams moving on, the program's own counts of late
-frames and underruns, and the network. One line an item, then `WELL`, or `NOT WELL` and exit 1. The
-program's counts are those of its last log line, written when a count moves. `tools/test-health`
-checks the script against each fault.
+Run it after every load. It reads for 2 s and changes nothing: the kernel's and the programs' faults in
+the log, each microcontroller link's counters and both streams of the deck's sound card moving on, the
+deck program's counts of late frames and underruns, and the network. A line an item, then `WELL` (exit
+0), `NOT WELL` (1), or `NOT KNOWN` (2) when none is bad but one could not be read. The log is a ring:
+after long playing its start is gone, and the answer is `NOT KNOWN`. On an emulated machine the
+program's counts of time may not be zero; that has not been measured. `tools/test-health` holds what is
+well, each fault and each thing unread.
 
 ## State
 
