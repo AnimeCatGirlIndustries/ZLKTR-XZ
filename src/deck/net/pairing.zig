@@ -29,7 +29,7 @@ test "the screen's pairing is core's view, its times as the frame's clock has th
     try testing.expectEqual([6]u8{ 1, 2, 3, 4, 5, 6 }, shown.code.?);
     try testing.expectEqual(10 * std.time.ns_per_s + core.constants.ninep.pairing.code_life_ns, shown.until_ns);
     try testing.expectEqual(core.constants.ninep.pairing.code_tries, shown.tries);
-    try testing.expectEqualStrings("", shown.pairedName());
+    try testing.expectEqualStrings("", shown.paired_name.slice());
     const key: Key = @splat(7);
     try testing.expect(p.judged(.{ .client = .from(0xA), .against = p.shown.?, .now = .from(15 * std.time.ns_per_s), .session = &key }));
     const gone: Pairing = .of(p.take().?);

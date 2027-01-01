@@ -209,7 +209,7 @@ fn networkValue(row: menus.NetworkRow, peer: ?*const Outgoing, buf: []u8) Said {
             .reaching => "CONNECTING",
             .present => "CONNECTED",
         } else "DISCONNECTED", .dim = !connected },
-        .server => if (peer) |p| (if (p.state != .none) .{ .text = if (p.name_len == 0) "UNNAMED" else p.nameText() } else none()) else none(),
+        .server => if (peer) |p| (if (p.state != .none) .{ .text = if (p.name.len == 0) "UNNAMED" else p.name.slice() } else none()) else none(),
         .endpoint => if (peer) |p| (if (p.state != .none) .{ .text = dotted(buf, p.address) } else none()) else none(),
         .port => if (peer) |p| (if (p.state != .none) .{ .text = print(buf, "{d}", .{p.port}) } else none()) else none(),
         .files => .{ .text = if (connected) "BROWSE SERVER" else "NO SERVER", .dim = !connected },
@@ -274,7 +274,7 @@ fn value(row: InfoRow, v: *const info.Versions, s: *const info.Status, pairing: 
             .other => print(buf, "{s} NOT READY", .{n.name.slice()}),
         } } else .{ .text = "NOT FOUND", .dim = true },
         .address => if (s.network) |*n| (if (n.address) |a| .{ .text = dotted(buf, a) } else .{ .text = "NONE", .dim = true }) else none(),
-        .peer => if (pairing) |p| (if (p.paired == null) .{ .text = "NONE", .dim = true } else if (p.paired_name_len == 0) .{ .text = "UNNAMED" } else .{ .text = p.pairedName() }) else .{ .text = "NOT SERVING", .dim = true },
+        .peer => if (pairing) |p| (if (p.paired == null) .{ .text = "NONE", .dim = true } else if (p.paired_name.len == 0) .{ .text = "UNNAMED" } else .{ .text = p.paired_name.slice() }) else .{ .text = "NOT SERVING", .dim = true },
     };
 }
 
@@ -550,16 +550,13 @@ test "INFO's PEER: the last desktop paired by its name, none, unnamed, or not se
     try testing.expectEqual(Said{ .text = "NONE", .dim = true }, value(.peer, &versions, &s, &p, &buf));
     p.paired = .from(0xA);
     try testing.expectEqualStrings("UNNAMED", value(.peer, &versions, &s, &p, &buf).text.?);
-    const name = "lee's laptop";
-    @memcpy(p.paired_name[0..name.len], name);
-    p.paired_name_len = name.len;
+    p.paired_name = .cut("lee's laptop");
     try testing.expectEqualStrings("lee's laptop", value(.peer, &versions, &s, &p, &buf).text.?);
 }
 
 test "NETWORK shows the outgoing authenticated connection, clears stale endpoint fields, and FILES is a row to touch" {
-    var connection: Outgoing = .{ .state = .present, .name_len = 6, .port = 5640, .address = .{ 192, 0, 2, 1 } };
+    var connection: Outgoing = .{ .state = .present, .name = .cut("STUDIO"), .port = 5640, .address = .{ 192, 0, 2, 1 } };
     // The address is synthetic, in the documentation range.
-    @memcpy(connection.name[0..6], "STUDIO");
     var rows: Rows = .{};
     const got = menuRows(.network, .{ .versions = &versions, .status = &.{}, .connection = &connection }, &rows);
     try testing.expectEqualStrings("CONNECTED", got[0].value.?);

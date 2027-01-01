@@ -28,7 +28,7 @@ pub const library = "aaaabbbbccccdddd";
 
 /// The desktop as the network thread publishes it: found, with the key a pairing gave.
 pub const found: deck.net.Found = .{
-    .peer = .{ .uid = theirs, .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) },
+    .peer = .{ .uid = theirs, .kind = .desktop, .name = .{}, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) },
     .key = key,
 };
 

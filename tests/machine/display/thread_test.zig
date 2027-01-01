@@ -340,7 +340,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
 
     // The outgoing connection's NETWORK tab, then the navigator's second row selected.
     // The disk and controller publish independently, as they do in the program.
-    peer.publish(&.{ .state = .present, .name_len = 0, .port = 5640, .address = .{ 192, 0, 2, 1 } });
+    peer.publish(&.{ .state = .present, .port = 5640, .address = .{ 192, 0, 2, 1 } });
     said.menu = .{ .tab = .network };
     controls.publish(&said);
     try awaitFrames(frames(), 3);

@@ -66,8 +66,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
 
     // the desktop as the network thread publishes it: found, with the key a pairing gave
     var announced_peer = desktop.found;
-    @memcpy(announced_peer.peer.name[0..6], "Studio");
-    announced_peer.peer.name_len = 6;
+    announced_peer.peer.name = .cut("Studio");
     var peers = try desktop.peersOf(announced_peer);
 
     var running: bench.Running = undefined;
@@ -75,7 +74,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     defer running.end();
     const shared = &running.shared;
     const reached = try awaitPeer(shared, .present, 15 * std.time.ns_per_s);
-    try testing.expectEqualStrings("Studio", reached.name[0..reached.name_len]);
+    try testing.expectEqualStrings("Studio", reached.name.slice());
 
     // A discovery goodbye/expiry, then a conflicting endpoint claiming the same UID,
     // must not replace a live authenticated socket. The following browse and LOAD
@@ -83,8 +82,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expect(peers.publish(&.{}));
     var conflict = announced_peer;
     conflict.peer.port = 0;
-    @memcpy(conflict.peer.name[0..5], "Other");
-    conflict.peer.name_len = 5;
+    conflict.peer.name = .cut("Other");
     try testing.expect(peers.publish(&.{conflict}));
 
     // Browse the served libraries to their audio, then LOAD the highlighted second
@@ -99,7 +97,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expectEqualStrings("b chosen.wav", page.rows[2].name.slice());
     const held_peer = try awaitPeer(shared, .present, 15 * std.time.ns_per_s);
     try testing.expectEqual(@as(u16, port), held_peer.port);
-    try testing.expectEqualStrings("Studio", held_peer.nameText());
+    try testing.expectEqualStrings("Studio", held_peer.name.slice());
     const choice: deck.disk.browser.Selection = .{ .generation = page.generation, .row = 2 };
     const left = lane.of(.left);
     try lanes.load(shared, .left, choice);
@@ -480,7 +478,7 @@ test "the network thread and the disk thread together: a desktop announcing itse
         far.sleepMs(500);
         if (shared.peer.read(&is) != null and is.state == .present) break is;
     } else return error.TestUnexpectedResult;
-    try testing.expectEqualStrings("Studio", reached.nameText());
+    try testing.expectEqualStrings("Studio", reached.name.slice());
     try testing.expectEqual(@as(u16, port), reached.port);
     try testing.expect(far_end.far.attached.load(.acquire));
 

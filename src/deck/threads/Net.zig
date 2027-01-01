@@ -522,10 +522,10 @@ fn turn(self: *Net, group: *multicast.Socket, now: u64) void {
     if (heard or self.republish) {
         self.republish = false;
         // a paired peer heard of only now: the pairing is published again with its name
-        if (self.pairing.paired != null and self.pairing.paired_name_len == 0) {
+        if (self.pairing.paired != null and self.pairing.paired_name.len == 0) {
             var view = self.pairing;
             self.namePaired(&view);
-            if (view.paired_name_len != 0) {
+            if (view.paired_name.len != 0) {
                 self.pairing = view;
                 self.shared.pairing.publish(&view);
             }
@@ -580,6 +580,5 @@ fn inFlight(self: *const Net) bool {
 fn namePaired(self: *const Net, view: *net.pairing.Pairing) void {
     const uid = view.paired orelse return;
     const found = self.discovery.peer(uid) orelse return;
-    view.paired_name_len = found.name_len;
-    @memcpy(view.paired_name[0..found.name_len], found.nameText());
+    view.paired_name = found.name;
 }

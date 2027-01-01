@@ -368,7 +368,7 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     try toGroup(desktop, w.finish());
     const found = try awaitPeer(.from(0xFEDC_BA98_7654_3210));
     try testing.expectEqual(core.discovery.Kind.desktop, found.kind);
-    try testing.expectEqualStrings("Studio", found.nameText());
+    try testing.expectEqualStrings("Studio", found.name.slice());
     try testing.expectEqual(@as(u16, 5640), found.port);
     try testing.expectEqual([4]u8{ 192, 0, 2, 20 }, found.address);
 
@@ -380,7 +380,7 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     _ = open(fd, .from(0xFEDC_BA98_7654_3210), .{ .code = &typed(shown.code.?) }, @splat(0x42)).session;
     const paired = try running.awaitPairing(&pairedNow);
     try testing.expectEqual(@as(?core.ids.Uid, .from(0xFEDC_BA98_7654_3210)), paired.paired);
-    try testing.expectEqualStrings("Studio", paired.pairedName());
+    try testing.expectEqualStrings("Studio", paired.paired_name.slice());
 
     // a question for the service: the deck answers
     var q: [128]u8 = undefined;

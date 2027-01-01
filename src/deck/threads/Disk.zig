@@ -552,7 +552,7 @@ fn reach(self: *Disk, all: *Files) !void {
     const stopping = self.thread.stopAsked();
     const asked = if (stopping) self.peer.stop() else self.peer.due(now);
     if (asked != .nothing) {
-        if (stopping) log.info("the desktop {s} is let go: the thread stops", .{self.peer_is.nameText()}) else log.warn("the desktop {s} did not open a session within {d} ms: given up", .{ self.peer_is.nameText(), config.net.open_within_ms });
+        if (stopping) log.info("the desktop {s} is let go: the thread stops", .{self.peer_is.name.slice()}) else log.warn("the desktop {s} did not open a session within {d} ms: given up", .{ self.peer_is.name.slice(), config.net.open_within_ms });
     }
     // the connect's completion, or the session's end, then says that it is over
     switch (asked) {
@@ -588,7 +588,7 @@ fn connect(self: *Disk, all: *Files, now: MonoNs) !void {
     const fd = switch (os.net.stream()) {
         .fd => |fd| fd,
         .failed => |f| {
-            log.warn("a socket to reach the desktop {s} cannot be made ({t}: {t})", .{ desktop.nameText(), f.at, f.err });
+            log.warn("a socket to reach the desktop {s} cannot be made ({t}: {t})", .{ desktop.name.slice(), f.at, f.err });
             _ = self.peer.connected(false);
             _ = self.peer.closed(now);
             return;
@@ -598,9 +598,8 @@ fn connect(self: *Disk, all: *Files, now: MonoNs) !void {
     self.peer_key = chosen.key.?;
     self.peer_address = os.net.endpoint(desktop.address, desktop.port);
     _ = try all.io.connect(@backingInt(Tag.connect), fd, @ptrCast(&self.peer_address), @sizeOf(linux.sockaddr.in));
-    self.peer_is = .{ .uid = desktop.uid, .name_len = desktop.name_len, .address = desktop.address, .port = desktop.port };
-    @memcpy(self.peer_is.name[0..desktop.name_len], desktop.nameText());
-    log.info("connecting to the desktop {s}", .{desktop.nameText()});
+    self.peer_is = .{ .uid = desktop.uid, .name = desktop.name, .address = desktop.address, .port = desktop.port };
+    log.info("connecting to the desktop {s}", .{desktop.name.slice()});
 }
 
 /// The peer's socket connected, or not: its session opens, resuming with the key. A socket
@@ -613,7 +612,7 @@ fn connected(self: *Disk, all: *Files, res: i32) !void {
             os.sys.fillRandom(&random);
             all.attachPeer(disk_io.peer, &self.link, self.peer_fd.?, self.shared.ours.?, .{ .session = &self.peer_key }, random, config.net.msize);
         },
-        .close => if (!given_up) log.warn("the desktop {s} could not be reached ({t})", .{ self.peer_is.nameText(), @as(linux.E, @fromBackingInt(@intCast(-res))) }),
+        .close => if (!given_up) log.warn("the desktop {s} could not be reached ({t})", .{ self.peer_is.name.slice(), @as(linux.E, @fromBackingInt(@intCast(-res))) }),
     }
 }
 
@@ -624,10 +623,10 @@ fn told(self: *Disk, all: *Files, news: Files.Told) !void {
             .present => {
                 self.loader.peer_uid = opened.server;
                 self.loader.peerPresent(true);
-                log.info("the desktop {s} is reached: its files may be read", .{self.peer_is.nameText()});
+                log.info("the desktop {s} is reached: its files may be read", .{self.peer_is.name.slice()});
             },
             .end => {
-                log.warn("another device than the desktop {s} answered: its files are refused", .{self.peer_is.nameText()});
+                log.warn("another device than the desktop {s} answered: its files are refused", .{self.peer_is.name.slice()});
                 _ = try all.detach(opened.volume);
             },
             .nothing => {},
@@ -637,7 +636,7 @@ fn told(self: *Disk, all: *Files, news: Files.Told) !void {
             self.peer.ended();
             self.loader.peer_uid = null;
             self.loader.peerPresent(false);
-            if (of_itself) log.info("the desktop {s} is no longer reached ({any})", .{ self.peer_is.nameText(), e.why });
+            if (of_itself) log.info("the desktop {s} is no longer reached ({any})", .{ self.peer_is.name.slice(), e.why });
         },
     }
     self.sayPeer();
