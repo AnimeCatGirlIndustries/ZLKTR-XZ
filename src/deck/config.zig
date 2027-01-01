@@ -723,6 +723,9 @@ pub const preferences = struct {
     /// Wait for this much idle time after the last settings change before writing.
     pub const write_after_ms = 5000;
 
+    /// The wrong lines of a file named in the log; any more are counted.
+    pub const wrong_named = 8;
+
     /// An op's deadline in a write: a drive read's, which is over the longest a stick was
     /// seen to stall after a write.
     pub const op_within_ms = load.read_within_ms;

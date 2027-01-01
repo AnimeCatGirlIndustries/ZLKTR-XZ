@@ -673,9 +673,12 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
         .read => |r| {
             self.shared.read.publish(&r.preferences);
             log.info("USB {d}: the settings read from {s} ({d} lines)", .{ r.socket.label(), preferences.file_name, r.lines });
+            for (r.wrong.named()) |w| log.warn("USB {d}: {s}: line {d} {s}: passed over", .{ r.socket.label(), preferences.file_name, w.line, w.why.words() });
+            const more = r.wrong.count - r.wrong.named().len;
+            if (more > 0) log.warn("USB {d}: {s}: {d} more wrong lines passed over", .{ r.socket.label(), preferences.file_name, more });
         },
         .absent => |socket| log.info("USB {d}: no {s}", .{ socket.label(), preferences.file_name }),
-        .refused => |r| log.warn("USB {d}: {s} is refused at its line {d} ({t}): not applied{s}", .{ r.socket.label(), preferences.file_name, r.line, r.why, if (self.keeper.read_only[@backingInt(r.socket)]) "" else ", and written over at the next change" }),
+        .too_long => |socket| log.warn("USB {d}: {s} is longer than {d} bytes: not applied{s}", .{ socket.label(), preferences.file_name, core.config_file.max_bytes, if (self.keeper.read_only[@backingInt(socket)]) "" else ", and written over at the next change" }),
         .unreadable => |u| log.warn("USB {d}: {s} could not be read ({t})", .{ u.socket.label(), preferences.file_name, u.why }),
         .kept => |k| log.info("USB {d}: the settings are kept in {s} ({d} bytes)", .{ k.socket.label(), preferences.file_name, k.bytes }),
         .failed => |f| log.warn("USB {d}: the settings could not be kept ({t}); tried again {s}", .{ f.socket.label(), f.why, switch (f.until) {

@@ -490,7 +490,10 @@ entered sends the navigator back to the first page. Its ops are a volume's as an
 
 `disk/preferences.zig`, run by the disk thread. `Preferences` is what the controls thread
 holds; it is written to `deck.conf` in a drive's root with zlktr-core's `config_file`
-codec, which writes only what is not the table's default (a file of the defaults is empty).
+codec, which writes only what is not the table's default, into the file the drive had when it
+was read: a person's comments and the lines a change leaves alone stay as they were, and a
+wrong line becomes a comment (its `docs/spec/config-file.md`, "What a save writes"). With no
+such text a file of the defaults is empty.
 
 | Key | Value | Default |
 |---|---|---|
@@ -511,7 +514,7 @@ A value both decks share is one line; one they do not is a line a deck
 
 | When | The keeper (`Keeper`), one job at a time |
 |---|---|
-| A drive is present and none is kept on | its file is read (`whole.Read`), USB 1 first. Read: published in `Shared.read`, and the drive is the one kept on; the controls thread applies it only if no hand has changed anything since the start. Refused by the codec (a wrong line, or over 16 KiB): not applied, the drive still kept on. Absent: the next present drive. Unreadable: not tried again while that drive is in |
+| A drive is present and none is kept on | its file is read (`whole.Read`), USB 1 first. Read: published in `Shared.read`, and the drive is the one kept on; the controls thread applies it only if no hand has changed anything since the start. A wrong line sets nothing and the rest is applied: the log names the first `config.preferences.wrong_named` (8) by line and reason, and counts the others. Over 16 KiB: nothing is applied, the drive is still the one kept on, and the next change writes over it. Absent: the next present drive. Unreadable: not tried again while that drive is in |
 | The controls thread's first value | the start's: nothing is written |
 | A hand changes something | the whole held value is owed `config.preferences.write_after_ms` (5,000) after the last change; a value changed back to what the drive holds is not owed |
 | The wait is out | written to the drive kept on, else the first present that takes writes, USB 1 first; not begun while a load reads that drive |
@@ -526,7 +529,7 @@ each within `config.preferences.op_within_ms` (10,000):
 
 | | Steps |
 |---|---|
-| Write | the bytes into `deck.conf.copy`; an empty `deck.conf.ready`, which says that the copy is whole; `deck.conf` removed, made again and written; `.ready` removed, then the copy. The copy and `deck.conf` are synced, and the directory before the first of these and after each: nine syncs. Settings all at their defaults are a file of no bytes. A failing op lets the files go |
+| Write | the bytes into `deck.conf.copy`; an empty `deck.conf.ready`, which says that the copy is whole; `deck.conf` removed, made again and written; `.ready` removed, then the copy. The copy and `deck.conf` are synced, and the directory before the first of these and after each: nine syncs. Settings all at their defaults, with no text of a person's, are a file of no bytes. A failing op lets the files go |
 | Read | the copy where it and `.ready` are there, else `deck.conf`. Reading writes nothing. A file read from the copy is a write a pull cut: the bytes read are written again at once, but not while a load reads that drive, which finishes it |
 
 The stop gives a write `config.preferences.at_stop_within_ms` (3,000): syncs slower than about

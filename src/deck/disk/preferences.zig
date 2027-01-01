@@ -8,8 +8,9 @@
 //! The drive the settings are kept on is the first present with a file, USB 1 first, and
 //! stays so while it is present: with no drive kept on, each drive that is present has its
 //! file looked for. A file read is given to the controller,
-//! whose step applies it only if no hand has changed anything since the start. A file core's
-//! codec refuses is not applied, and its drive is still the one kept on. A file read from
+//! whose step applies it only if no hand has changed anything since the start. A wrong line of
+//! it costs only itself; a file longer than is read is not applied, and its drive is still the
+//! one kept on. A file read from
 //! the copy of a save a pull cut is written again as it was read, which finishes that save.
 //!
 //! The controller publishes once at its start, and then only when a hand changes something:
@@ -22,8 +23,9 @@
 //! is mounted anew. When the program stops, what is owed is written at
 //! once, neither its wait nor a load waited for.
 //!
-//! The values written are those that are not the table's defaults: a file of the defaults
-//! is empty.
+//! The values written are those that are not the table's defaults, in the file the drive had:
+//! a person's comments stay in it where they were, and a wrong line becomes one (core's
+//! `Codec.write`). With no such text, a file of the defaults is empty.
 const std = @import("std");
 const board = @import("board");
 const core = @import("zlktr_core");
@@ -166,13 +168,13 @@ comptime {
 /// What came of a job, for the log; a file read is also for the controller.
 pub const Ended = union(enum) {
     /// A drive's file read, which makes it the drive the settings are kept on: its settings,
-    /// and how many of its lines set one.
-    read: struct { socket: Socket, preferences: Preferences, lines: usize },
+    /// how many of its lines set one, and its wrong lines, which set nothing.
+    read: struct { socket: Socket, preferences: Preferences, lines: usize, wrong: Wrong = .{} },
     /// A drive with no file.
     absent: Socket,
-    /// A drive's file refused whole by core's codec, at its line, for why: not applied, and
-    /// written over at the next change where the drive takes writes.
-    refused: struct { socket: Socket, line: usize, why: core.config_file.Why },
+    /// A drive's file longer than core's codec reads: not applied, and written over at the
+    /// next change where the drive takes writes.
+    too_long: Socket,
     /// A drive's file that could not be read: not tried again while the drive is present.
     unreadable: struct { socket: Socket, why: files.Fault },
     /// The settings written.
@@ -180,6 +182,16 @@ pub const Ended = union(enum) {
     /// The settings not written, and until when they are not tried again on that drive: the
     /// next change, or its next mount where a sync failed.
     failed: struct { socket: Socket, why: files.Fault, until: enum { change, mounted } },
+};
+
+/// How many lines of a file are wrong, and the first of them.
+pub const Wrong = struct {
+    count: usize = 0,
+    first: [config.preferences.wrong_named]core.config_file.Wrong = @splat(.{ .line = 0, .why = .not_a_setting }),
+
+    pub fn named(self: *const Wrong) []const core.config_file.Wrong {
+        return self.first[0..@min(self.count, self.first.len)];
+    }
 };
 
 /// Whether a drive's settings are saved to it, for whoever shows the drive.
@@ -208,6 +220,10 @@ pub const Keeper = struct {
     on_drive: ?Preferences = null,
     /// Each present drive whose file has been looked for.
     looked: [sockets]bool = @splat(false),
+    /// The file the drive kept on had when it was read, whose text a save keeps; no bytes when
+    /// it had none, or one too long.
+    had: [core.config_file.max_bytes]u8 = undefined,
+    had_len: usize = 0,
     /// The drive kept on was read from the copy of a save a pull cut: how many bytes of the
     /// buffer to write there again, which finishes it (core's drive.md).
     cut: ?usize = null,
@@ -317,6 +333,7 @@ pub const Keeper = struct {
         if (self.drive) |d| if (!present[@backingInt(d)]) {
             self.drive = null;
             self.on_drive = null;
+            self.had_len = 0;
             self.cut = null;
             if (self.failed_on == d) self.failed_on = null;
         };
@@ -342,8 +359,9 @@ pub const Keeper = struct {
         self.drive = d;
         const values = self.held.values();
         const defaults: Table.Values = .defaults();
-        // the table's lines, a deck each at most, are far under the file's most
-        const text = if (owes) Codec.write(&values, &defaults, self.buffer[0..core.config_file.max_bytes]).? else self.buffer[0..self.cut.?];
+        // the table's own lines always have room, and a person's text what they leave
+        comptime std.debug.assert(Codec.rows_bytes_most <= core.config_file.max_bytes);
+        const text = if (owes) Codec.write(&values, &defaults, self.had[0..self.had_len], self.buffer[0..core.config_file.max_bytes]).? else self.buffer[0..self.cut.?];
         self.job = .{ .socket = d, .work = .{ .writing = .{ .machine = .init(io.volumeOf(d), file_name, text), .of = if (owes) self.held else self.on_drive } } };
         self.cut = null;
         return self.job.?.next();
@@ -436,17 +454,18 @@ pub const Keeper = struct {
                 if (copied and n <= core.config_file.max_bytes) self.cut = n;
                 const defaults: Table.Values = .defaults();
                 var values: Table.Values = undefined;
-                switch (Codec.parse(self.buffer[0..n], .drive, &defaults, &values)) {
-                    .loaded => |lines| {
-                        const p: Preferences = .of(&values);
-                        self.on_drive = p;
-                        return .{ .read = .{ .socket = socket, .preferences = p, .lines = lines } };
-                    },
-                    .refused => |r| {
-                        self.on_drive = null;
-                        return .{ .refused = .{ .socket = socket, .line = r.line, .why = r.why } };
-                    },
-                }
+                var wrong: Wrong = .{};
+                const read = Codec.parse(self.buffer[0..n], &defaults, &values, &wrong.first) catch {
+                    self.on_drive = null;
+                    self.had_len = 0;
+                    return .{ .too_long = socket };
+                };
+                wrong.count = read.wrong;
+                @memcpy(self.had[0..n], self.buffer[0..n]);
+                self.had_len = n;
+                const p: Preferences = .of(&values);
+                self.on_drive = p;
+                return .{ .read = .{ .socket = socket, .preferences = p, .lines = read.set, .wrong = wrong } };
             },
         }
     }
@@ -535,10 +554,10 @@ fn expectOneLine(p: Preferences, begins: []const u8) !void {
     const values = p.values();
     const defaults: Table.Values = .defaults();
     var out: [256]u8 = undefined;
-    const text = Codec.write(&values, &defaults, &out).?;
+    const text = Codec.write(&values, &defaults, "", &out).?;
     try testing.expectStringStartsWith(text, begins);
     var back: Table.Values = undefined;
-    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse(text, .drive, &defaults, &back));
+    try testing.expectEqual(core.config_file.Read{ .set = 1 }, try Codec.parse(text, &defaults, &back, &.{}));
     try testing.expectEqual(p, Preferences.of(&back));
 }
 
@@ -558,7 +577,7 @@ test "every setting, each away from its default, is its own line of deck.conf an
     const values = given.values();
     const defaults: Table.Values = .defaults();
     var out: [core.config_file.max_bytes]u8 = undefined;
-    const text = Codec.write(&values, &defaults, &out).?;
+    const text = Codec.write(&values, &defaults, "", &out).?;
     try testing.expectEqualStrings(
         \\deck1.vinyl.brake_ms = 700
         \\deck2.vinyl.brake_ms = 1500
@@ -581,7 +600,7 @@ test "every setting, each away from its default, is its own line of deck.conf an
         \\
     , text);
     var back: Table.Values = undefined;
-    try testing.expect(Codec.parse(text, .drive, &defaults, &back) == .loaded);
+    try testing.expectEqual(@as(usize, 0), (try Codec.parse(text, &defaults, &back, &.{})).wrong);
     try testing.expectEqual(given, Preferences.of(&back));
     // and each of these alone: two that are on or off could trade places unseen above
     inline for (comptime std.meta.fieldNames(mixer_frame.Settings)) |name| {
@@ -592,7 +611,7 @@ test "every setting, each away from its default, is its own line of deck.conf an
     try expectOneLine(.{ .quantize = false }, "quantize = off\n");
     try expectOneLine(.{ .jog_display = .info }, "jog.display = info\n");
     const plain = (Preferences{}).values();
-    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
+    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, "", &out).?);
 }
 
 test "the start's value writes nothing; a change is written whole to USB 1 the wait after it, and nothing more until the next" {
@@ -905,7 +924,7 @@ test "a drive's file is read at the start for the controller, and its drive kept
     k.heard(&changed, 2, 61 * sec);
     const write = k.next(66 * sec, both, none).?;
     try testing.expectEqual(io.volumeOf(.usb_1), write.open.volume);
-    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\ndeck1.vinyl.start_ms = 300\nvinyl.locked = on\n", k.job.?.work.writing.machine.bytes);
+    try testing.expectEqualStrings("# the DJ's\ndeck2.vinyl.brake_ms = 700\nvinyl.locked = on\ndeck1.vinyl.start_ms = 300\n", k.job.?.work.writing.machine.bytes);
 }
 
 test "the first drive with a file is the one kept on: USB 1 without one, USB 2 with one; a hand's change before the file was read is written over it at once" {
@@ -927,16 +946,36 @@ test "the first drive with a file is the one kept on: USB 1 without one, USB 2 w
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 1200\n", k.job.?.work.writing.machine.bytes);
 }
 
-test "a file core's codec refuses is said with its line and why, not applied, and written over only at a change; a file that cannot be read is not tried again while its drive is in" {
+test "a wrong line costs only itself: it is said, the rest is applied, and nothing is written until a change, which keeps the person's text and makes the wrong line a comment" {
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
-    says = "vinyl.brake_ms = 700\nvinyl.brake_ms = fast\n";
+    says = "# the DJ's\nvinyl.brake_ms = 700 # slow\nvinyl.start_ms = fast\nvinyl.locked = on\n";
     const op = k.next(1 * sec, usb_1_only, none).?;
-    try testing.expectEqual(Ended{ .refused = .{ .socket = .usb_1, .line = 2, .why = .wrong_value } }, try through(&k, op, 1 * sec, usb_1_only, &hasFile));
+    const read = (try through(&k, op, 1 * sec, usb_1_only, &hasFile)).read;
+    try testing.expectEqual(@as(usize, 2), read.lines);
+    try testing.expectEqualSlices(core.config_file.Wrong, &.{.{ .line = 3, .why = .wrong_value }}, read.wrong.named());
+    try testing.expectEqual(@as(u16, 700), read.preferences.deck[0].brake_ms);
+    try testing.expect(read.preferences.deck[1].locked);
     try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
-    k.heard(&brake(10), 2, 61 * sec);
-    try testing.expect(k.next(66 * sec, usb_1_only, none).? == .open);
+    // a change, and another after its save: each is made in the file as it was read
+    var held = read.preferences;
+    for ([_]struct { u16, []const u8 }{ .{ 200, "jog.display = info\n" }, .{ 300, "" } }, 2..) |change, generation| {
+        const at = 60 * sec * generation;
+        held.deck[1].start_ms = change[0];
+        held.jog_display = if (change[1].len > 0) .info else .simple;
+        k.heard(&held, @intCast(generation), at);
+        const write = k.next(at + 5 * sec, usb_1_only, none).?;
+        var text: [256]u8 = undefined;
+        const want = try std.fmt.bufPrint(&text, "# the DJ's\nvinyl.brake_ms = 700 # slow\n# vinyl.start_ms = fast\nvinyl.locked = on\ndeck2.vinyl.start_ms = {d}\n{s}", change);
+        try testing.expectEqualStrings(want, k.job.?.work.writing.machine.bytes);
+        try testing.expect(try through(&k, write, at + 5 * sec, usb_1_only, &noFile) == .kept);
+    }
+    // the drive gone, its text is no other drive's
+    try noneHaveFiles(&k, 300 * sec, usb_2_only);
+    try testing.expectEqualStrings("vinyl.brake_ms = 700\ndeck2.vinyl.start_ms = 300\nvinyl.locked = on\n", k.job.?.work.writing.machine.bytes);
+}
 
+test "a file that cannot be read is not tried again while its drive is in" {
     var u: Keeper = .{};
     u.heard(&.{}, 1, 0);
     const look = u.next(1 * sec, usb_1_only, none).?;
@@ -954,11 +993,15 @@ fn unreadable(op: files.Op) files.Done {
     };
 }
 
-test "a file longer than the most core's codec takes is refused as too long" {
+test "a file longer than core's codec reads is said, not applied, and written over at a change" {
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
     const long: [core.config_file.max_bytes + 1]u8 = @splat('#');
     says = &long;
     const op = k.next(1 * sec, usb_1_only, none).?;
-    try testing.expectEqual(Ended{ .refused = .{ .socket = .usb_1, .line = 0, .why = .too_long } }, try through(&k, op, 1 * sec, usb_1_only, &hasFile));
+    try testing.expectEqual(Ended{ .too_long = .usb_1 }, try through(&k, op, 1 * sec, usb_1_only, &hasFile));
+    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
+    k.heard(&brake(10), 2, 61 * sec);
+    _ = k.next(66 * sec, usb_1_only, none).?;
+    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 10\n", k.job.?.work.writing.machine.bytes);
 }
