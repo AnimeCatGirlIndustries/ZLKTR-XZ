@@ -10,6 +10,9 @@ const board = @import("board");
 const linux = std.os.linux;
 
 const ack = @import("ack.zig");
+/// A hand at a deck's jog, and the tones the cases listen for.
+pub const jog = @import("jog.zig");
+pub const tone = @import("tone.zig");
 
 fn say(comptime format: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;
@@ -61,6 +64,19 @@ pub fn touchUp() void {
 fn port(socket: board.usb.Socket) u8 {
     const name = socket.device();
     return name[name.len - 1] - '0';
+}
+
+/// The power controller's reply with the left TEMPO slider at `left` and the right at
+/// `right`, the power switch on, and nothing else in it.
+pub fn sliders(left: u16, right: u16) [board.links.of(.power).read]u8 {
+    var frame: [board.links.of(.power).read]u8 = @splat(0);
+    std.mem.writeInt(u16, frame[2..4], left, .big);
+    std.mem.writeInt(u16, frame[14..16], right, .big);
+    frame[board.links.power_switch_byte] = 1;
+    // the controller's 01 00 at bytes 28 and 29, as every reply of its carries
+    frame[28] = 0x01;
+    board.links.stamp(&frame);
+    return frame;
 }
 
 /// The start's stick is plugged into a socket: an exFAT volume behind a partition table,
@@ -153,8 +169,8 @@ pub const Tone = struct {
 /// long enough to judge (1,024 frames with no underrun in them), each that tone on both
 /// channels, and the tone there from the first frame of a stretch the take begins with. An
 /// underrun breaks a take into stretches and fails nothing by itself.
-pub fn soundTone(deck: board.Deck, frames: u32, tone: Tone) !void {
-    say("sound tone {d} {d} {d} {d} {d} {d}", .{ soundLink(deck), frames, tone.millihertz, tone.within, tone.low, tone.high });
+pub fn soundTone(deck: board.Deck, frames: u32, want: Tone) !void {
+    say("sound tone {d} {d} {d} {d} {d} {d}", .{ soundLink(deck), frames, want.millihertz, want.within, want.low, want.high });
     try caughtUp();
 }
 

@@ -21,19 +21,6 @@ const rt = deck.core.rt;
 const engine = deck.engine;
 const Controls = deck.threads.Controls;
 
-/// The power controller's reply with the left TEMPO slider at `left` and the right at
-/// `right`, the power switch on, and nothing else in it.
-fn sliders(left: u16, right: u16) [links.of(.power).read]u8 {
-    var frame: [links.of(.power).read]u8 = @splat(0);
-    std.mem.writeInt(u16, frame[2..4], left, .big);
-    std.mem.writeInt(u16, frame[14..16], right, .big);
-    frame[links.power_switch_byte] = 1;
-    // the controller's 01 00 at bytes 28 and 29, as every reply of its carries
-    frame[28] = 0x01;
-    links.stamp(&frame);
-    return frame;
-}
-
 /// A deck's report as its thread publishes it once a block, at `phase`.
 /// A playing deck's lights, which stand still: PLAY, CUE, LOOP IN and LOOP OUT lit.
 const playing_lights = deck.control.jog_view.lightsAt(&(deck.control.jog_view.DeckLights.State{}).seen(&.{ .of = .{ .lane = 0, .load = 1 }, .transport = .playing }, false, 0), 0);
@@ -255,12 +242,12 @@ test "the controls thread: a slider moved at the power controller's far end is w
 
     // The left slider at its top stop (16,354), the right at rest in its centre (7,678):
     // the left deck sent the whole of its travel, slower; the right 0, the track's own speed
-    far.reply(.power, &sliders(16354, 7678));
+    far.reply(.power, &far.sliders(16354, 7678));
     try running.awaitLevels(.left, sliderAt, -1_000_000);
     try running.awaitLevels(.right, sliderAt, 0);
     // The left slider to its bottom stop (17): the whole of its travel, faster, to the left
     // deck alone
-    far.reply(.power, &sliders(17, 7678));
+    far.reply(.power, &far.sliders(17, 7678));
     try running.awaitLevels(.left, sliderAt, 1_000_000);
     far.sleepMs(50);
     // nothing but the levels reached either ring, and the right deck's slider is as it was

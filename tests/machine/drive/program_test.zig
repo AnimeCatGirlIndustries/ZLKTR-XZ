@@ -11,8 +11,7 @@ const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 const bench = @import("bench.zig");
-const jog = @import("jog.zig");
-const tone = @import("tone.zig");
+const tracks = @import("tracks.zig");
 
 const linux = std.os.linux;
 const testing = std.testing;
@@ -61,8 +60,8 @@ const Log = struct {
                 .PIPE => return error.LinesLost,
                 else => return error.NoLog,
             }
-            const said = record[0..rc];
-            const text = said[(std.mem.indexOfScalar(u8, said, ';') orelse continue) + 1 ..];
+            const whole = record[0..rc];
+            const text = whole[(std.mem.indexOfScalar(u8, whole, ';') orelse continue) + 1 ..];
             const line = text[0 .. (std.mem.indexOfScalar(u8, text, '\n') orelse continue) + 1];
             if (self.len + line.len > self.text.len) return error.LogFull;
             @memcpy(self.text[self.len..][0..line.len], line);
@@ -70,25 +69,17 @@ const Log = struct {
         }
     }
 
-    /// Where the `n`th line that holds `what` begins, the first being 1; null when it has not
-    /// been said.
-    fn find(self: *const Log, what: []const u8, n: u32) ?usize {
-        var from: usize = 0;
-        var seen: u32 = 0;
-        while (std.mem.indexOfPos(u8, self.text[0..self.len], from, what)) |at| {
-            seen += 1;
-            if (seen == n) return at;
-            from = at + what.len;
-        }
-        return null;
+    /// Whether `what` has been said in `n` lines or more.
+    fn said(self: *const Log, what: []const u8, n: usize) bool {
+        return std.mem.count(u8, self.text[0..self.len], what) >= n;
     }
 
-    /// The `n`th line that holds `what`, waited for.
-    fn await(self: *Log, what: []const u8, n: u32) !usize {
+    /// Wait until `what` has been said in `n` lines.
+    fn await(self: *Log, what: []const u8, n: usize) !void {
         const until = os.sys.monotonicNs() + patience_ns;
         while (true) {
             try self.look();
-            if (self.find(what, n)) |at| return at;
+            if (self.said(what, n)) return;
             if (os.sys.monotonicNs() > until) {
                 std.debug.print("the program never said \"{s}\" ({d})\n", .{ what, n });
                 return error.TestUnexpectedResult;
@@ -97,7 +88,7 @@ const Log = struct {
         }
     }
 
-    /// The number after `before` in the last line that begins with `line`, or null with no
+    /// The number after `before` in the last line that holds `line`, or null with no
     /// such line.
     fn last(self: *const Log, line: []const u8, before: []const u8) !?u32 {
         const at = std.mem.lastIndexOf(u8, self.text[0..self.len], line) orelse return null;
@@ -155,31 +146,33 @@ fn ended(pid: u32) !os.process.Ended.How {
     return error.TestUnexpectedResult;
 }
 
-/// Thirty seconds: longer than the case plays either for.
-const track_frames = 30 * rate;
-var file_bytes: [tone.fileBytes(track_frames)]u8 = undefined;
+/// The two played, of 7.9 MB each: longer than the case plays either for, and long enough to
+/// be still loading when they are heard. And the one loaded while they play.
+const played_frames = 45 * rate;
+const third_frames = 10 * rate;
+var file_bytes: [tracks.wavBytes(played_frames)]u8 = undefined;
 
 const first_hertz = 1000;
 const second_hertz = 700;
 /// What the stick gives a second of the host's time while both tracks are asked for. The
-/// machine's second may be up to eight of the host's (`bench.slowStick`), so a track of 5.3 MB
-/// takes it six seconds or more to read whole, and the two seconds a deck needs to be ready
-/// a few.
+/// machine's second may be up to eight of the host's (`bench.slowStick`), so the first is ten
+/// of its seconds or more from whole, and the two seconds a deck needs to be ready are a few.
 const loading_bytes_a_second = 100_000;
-/// And while they are played: about three times what two decks play, at the least.
-const playing_bytes_a_second = 1_000_000;
+/// And while they are played: two decks play 353,000 of the machine's seconds. At eight of the
+/// host's a second, what is left of the two takes three.
+const playing_bytes_a_second = 600_000;
 
 /// A tenth of a second of what a deck is heard as, out of half a second listened to: an
 /// emulated machine that stands still underruns, which breaks a take and is no fault.
 const judged_frames = rate / 10;
 const listened_ms = 500;
 
-fn hear(left_hertz: u32, right_hertz: u32) !void {
-    try far.soundTake(.left);
-    try far.soundTake(.right);
+/// Each deck's link listened to and held to its tone; null for one not listened to.
+fn hear(left_hertz: ?u32, right_hertz: ?u32) !void {
+    const wants = [board.decks]?u32{ left_hertz, right_hertz };
+    for (wants, std.enums.values(board.Deck)) |hertz, which| if (hertz != null) try far.soundTake(which);
     far.sleepMs(listened_ms);
-    try far.soundTone(.left, judged_frames, tone.heard(left_hertz, 0));
-    try far.soundTone(.right, judged_frames, tone.heard(right_hertz, 0));
+    for (wants, std.enums.values(board.Deck)) |hertz, which| if (hertz) |of| try far.soundTone(which, judged_frames, far.tone.heard(of, 0));
 }
 
 var log: Log = undefined;
@@ -187,46 +180,56 @@ var log: Log = undefined;
 /// What the line of a deck's counts begins with, the left's and the right's.
 const said_by = [_][]const u8{ "deck-1: cuts:", "deck-2: cuts:" };
 
-test "a stick browsed and LOAD pressed on both decks, PLAY on both: each heard at its own pitch; the second ready before the first is whole; then the left loaded again while the right plays on: nothing either played was missing, and told to stop the program ends with status 0" {
+test "LOAD pressed on both decks, the second ready before the first is whole, and PLAY on both: each heard at its own pitch while they still load; then a third file loaded into the left while the right plays on: nothing either played was missing, and told to stop the program ends with status 0" {
     log = try .open();
     defer log.close();
-    errdefer std.debug.print("the program said:\n{s}", .{log.text[0..log.len]});
     try mixer(null);
+    // both TEMPO sliders at their centres: each track at its own speed
+    const centres = deck.config.control.sliders;
+    far.reply(.power, &far.sliders(centres[0].centre, centres[1].centre));
 
     const argv = [_:null]?[*:0]const u8{program};
     const envp = [_:null]?[*:0]const u8{};
     const pid = os.process.spawn(program, &argv, &envp, null) orelse return error.TestUnexpectedResult;
     errdefer _ = os.process.signal(pid, .KILL);
-    _ = try log.await("started: a beat every", 1);
+    try log.await("started: a beat every", 1);
 
     far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
     const mounted_by = os.sys.monotonicNs() + patience_ns;
     while (!bench.mountedAt("/run/stick/1")) : (far.sleepMs(5)) {
         if (os.sys.monotonicNs() > mounted_by) return error.TestUnexpectedResult;
     }
-    try bench.putFile("/run/stick/1/a first.wav", tone.wav(&file_bytes, first_hertz, track_frames));
-    try bench.putFile("/run/stick/1/b second.wav", tone.wav(&file_bytes, second_hertz, track_frames));
-    try bench.slowStick(.usb_1, "/run/stick/1/a first.wav", loading_bytes_a_second);
+    const first = "/run/stick/1/a first.wav";
+    const second = "/run/stick/1/b second.wav";
+    const third = "/run/stick/1/c third.wav";
+    try bench.putFile(first, tracks.makeTone(&file_bytes, first_hertz, played_frames));
+    try bench.putFile(second, tracks.makeTone(&file_bytes, second_hertz, played_frames));
+    try bench.putFile(third, tracks.makeTone(&file_bytes, first_hertz, third_frames));
 
-    // the browser opened on its sources, the stick entered, and its first file loaded into
-    // the left deck, its second into the right
+    // the browser opened on its sources and the stick entered, its files shown before it is
+    // slowed; then its first file loaded into the left deck and its second into the right
     try press(.browse_open);
     try turnSelector(deck.disk.browser.rowOf(.{ .drive = .usb_1 }));
     try press(.browse_push);
+    try bench.slowStick(.usb_1, first, loading_bytes_a_second);
     try press(.{ .load = .left });
     try turnSelector(1);
     try press(.{ .load = .right });
-    _ = try log.await("lane 0: a first.wav", 1);
-    _ = try log.await("lane 0: ready", 1);
-    _ = try log.await("lane 1: b second.wav", 1);
-    _ = try log.await("lane 1: ready", 1);
+    try log.await("lane 0: a first.wav", 1);
+    try log.await("lane 0: ready", 1);
+    try log.await("lane 1: b second.wav", 1);
+    try log.await("lane 1: ready", 1);
     // the second deck did not wait for the whole of the first's
-    try testing.expectEqual(@as(?usize, null), log.find("lane 0: the whole track", 1));
-    far.stickSlow(.usb_1, playing_bytes_a_second, 0);
+    try testing.expect(!log.said("lane 0: the whole track", 1));
 
-    try jog.pressPlay(.left);
-    try jog.pressPlay(.right);
+    far.stickSlow(.usb_1, playing_bytes_a_second, 0);
+    try far.jog.pressPlay(.left);
+    try far.jog.pressPlay(.right);
     try hear(first_hertz, second_hertz);
+    // what was heard was played with the rest still to come
+    try log.look();
+    try testing.expect(!log.said("lane 1: the whole track", 1));
 
     // what a deck has counted is said at the beat after it. Nothing was missing on either: read
     // before the left's track is replaced, for that one is silence from when the next is taken
@@ -234,13 +237,17 @@ test "a stick browsed and LOAD pressed on both decks, PLAY on both: each heard a
     try log.look();
     for (said_by) |line| try testing.expectEqual(@as(?u32, 0), try log.last(line, "blocks starved "));
 
-    // the right's file loaded into the left, which plays; the right plays on meanwhile
+    // a file not read before loaded into the left, which plays; the right plays on
+    try turnSelector(1);
     try press(.{ .load = .left });
-    _ = try log.await("lane 0: b second.wav", 1);
-    _ = try log.await("lane 0: ready", 2);
+    try log.await("lane 0: c third.wav", 1);
+    try log.await("lane 0: ready", 2);
+    try hear(null, second_hertz);
 
     far.stickSlow(.usb_1, 0, 0);
     far.sleepMs(2 * deck.config.heartbeat.period_ms);
+    // the stick as it was found, for the next binary
+    inline for (.{ first, second, third }) |path| try bench.takeFile(path);
     try testing.expectEqual(linux.E.SUCCESS, os.process.signal(pid, .TERM));
     try testing.expectEqual(os.process.Ended.How{ .exited = 0 }, try ended(pid));
     try log.look();

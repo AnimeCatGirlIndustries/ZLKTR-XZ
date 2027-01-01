@@ -439,6 +439,10 @@ fn expectOther(arena: *Arena, of: deck.arena.Loaded, frames: u32) !void {
     }
 }
 
+/// Twelve seconds, for the case where much is asked beside it: nine reads, so that several are
+/// still to come at each thing the case asks.
+const beside_frames = 12 * 44_100;
+
 test "two decks load side by side from one stick, the navigator used meanwhile: the second is ready while the first is still being made, each of its own file; of files asked one on another the last is loaded; a file refused takes nothing from the track held; the stick pulled, a track held is gone and a file asked is refused" {
     var running: bench.Running = undefined;
     try running.begin();
@@ -454,14 +458,15 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
     try bench.clearRoot("/run/stick/1");
     // the first is compressed: its decoding goes on across the other's pages
     const long = "/run/stick/1/a long tone.flac";
-    try bench.putFile(long, makeFlac(&long_file, long_frames, 0));
+    try bench.putFile(long, makeFlac(&long_file, beside_frames, 0));
     try bench.putFile("/run/stick/1/b other.wav", makeOther(&file_bytes, tone_frames));
     try bench.putFile("/run/stick/1/notes.txt", "not a wave file");
     const view = try bench.browseTo(shared, .{ .drive = .usb_1 });
     try testing.expectEqualStrings("a long tone.flac", view.rows[0].name.slice());
     try testing.expectEqualStrings("b other.wav", view.rows[1].name.slice());
-    // the long tone takes 14 s at this rate, and what is asked beside it a few
+    // the long tone takes 21 s at this rate, and what is asked beside it a few
     const rate = 100_000;
+    const last = (beside_frames - 1) / 4096;
     try bench.slowStick(.usb_1, long, rate);
 
     // three asked of one deck, more than it has places: the last is the one loaded
@@ -475,9 +480,9 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
 
     // the stick's root listed again and a file chosen, with the first's reads still to come
     try bench.loadNamed(shared, .right, 22, .{ .drive = .usb_1 }, "b other.wav");
-    try testing.expect(!resident(arena, first.loaded, 86));
+    try testing.expect(!resident(arena, first.loaded, last));
     const second = (try awaitLane(shared, right, .ready, 22)).held.ready;
-    try testing.expect(!resident(arena, first.loaded, 86));
+    try testing.expect(!resident(arena, first.loaded, last));
 
     // (from the page shown: listing again would wait for the first's reads, until its last)
     const shown = try bench.awaitPage(shared, null);
@@ -485,14 +490,14 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
     try ask(shared, .{ .load = .{ .deck = .left, .request = 23, .choice = .{ .generation = shown.generation, .row = 2 } } });
     _ = try awaitLane(shared, left, .refused, 23);
     try testing.expectEqual(first.loaded, saidOf(shared, left).?.held.ready.loaded);
-    try testing.expect(!resident(arena, first.loaded, 86));
+    try testing.expect(!resident(arena, first.loaded, last));
 
     // both are made to their ends
     try bench.freeStick(.usb_1, long, rate);
     _ = try awaitOverview(shared, left, null);
     _ = try awaitOverview(shared, right, null);
     try testing.expectEqual(first.loaded, saidOf(shared, left).?.held.ready.loaded);
-    try expectToneThenSilence(arena, first.loaded, long_frames, long_frames);
+    try expectToneThenSilence(arena, first.loaded, beside_frames, beside_frames);
     try expectOther(arena, second.loaded, tone_frames);
 
     // the stick pulled with the long tone still being made on the right and asked of the left
@@ -509,7 +514,7 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
         else => return error.TestUnexpectedResult,
     }
     _ = try awaitLane(shared, right, .gone, 24);
-    try expectToneThenSilence(arena, first.loaded, long_frames, long_frames);
+    try expectToneThenSilence(arena, first.loaded, beside_frames, beside_frames);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 
     far.stickSlow(.usb_1, 0, 0);

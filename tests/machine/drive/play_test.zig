@@ -18,8 +18,7 @@ const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 const bench = @import("bench.zig");
-const jog = @import("jog.zig");
-const tone = @import("tone.zig");
+const tracks = @import("tracks.zig");
 
 const linux = std.os.linux;
 const testing = std.testing;
@@ -28,6 +27,9 @@ const lane = deck.disk.lane;
 const Arena = deck.arena.Deck;
 const DeckThread = deck.threads.deck.Of(Arena);
 const rate = deck.config.arena.rate;
+
+const jog = far.jog;
+const tone = far.tone;
 
 const tone_hertz = 1000;
 /// Forty seconds, as the deck's cases have it: longer than this case plays it for on an
@@ -38,10 +40,10 @@ const track_frames = 40 * rate;
 /// Room after the tone for a tag: the marked track's.
 const tag_room = 1024;
 
-var file_bytes: [tone.fileBytes(track_frames) + tag_room]u8 = undefined;
+var file_bytes: [tracks.wavBytes(track_frames) + tag_room]u8 = undefined;
 
 fn makeTone() []const u8 {
-    return tone.wav(&file_bytes, tone_hertz, track_frames);
+    return tracks.makeTone(&file_bytes, tone_hertz, track_frames);
 }
 
 /// The marked track's marks: its fourth hot cue ten seconds in, a stored loop, and a grid

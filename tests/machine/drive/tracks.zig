@@ -2,6 +2,8 @@
 //! AIFF and a FLAC of any length, and an MP3, each written a field at a time, so that no
 //! case needs an encoder or a file kept.
 const std = @import("std");
+const deck = @import("deck");
+const far = @import("far");
 const bench = @import("bench.zig");
 
 /// The left channel's sample of frame `i` of the test's tone, and the right's its
@@ -10,9 +12,8 @@ pub fn sampleOf(i: usize) i16 {
     return @intCast(@as(i32, @intCast(i % 20_000)) - 10_000);
 }
 
-/// A 16-bit stereo WAV at `rate` whose frame i is (sampleOf(i), -sampleOf(i)): its header
-/// made a field at a time, then its frames.
-pub fn makeWav(buf: []u8, rate: u32, frames: u32) []const u8 {
+/// The 44 bytes before a 16-bit stereo WAV's audio, a field at a time.
+fn wavHeader(buf: *[wav_header]u8, rate: u32, frames: u32) void {
     @memcpy(buf[0..4], "RIFF");
     std.mem.writeInt(u32, buf[4..8], 36 + frames * 4, .little);
     @memcpy(buf[8..16], "WAVEfmt ");
@@ -26,11 +27,37 @@ pub fn makeWav(buf: []u8, rate: u32, frames: u32) []const u8 {
     std.mem.writeInt(u16, buf[34..36], 16, .little);
     @memcpy(buf[36..40], "data");
     std.mem.writeInt(u32, buf[40..44], frames * 4, .little);
+}
+
+pub const wav_header = 44;
+
+pub fn wavBytes(frames: u32) usize {
+    return wav_header + frames * 4;
+}
+
+/// A 16-bit stereo WAV at `rate` whose frame i is (sampleOf(i), -sampleOf(i)).
+pub fn makeWav(buf: []u8, rate: u32, frames: u32) []const u8 {
+    wavHeader(buf[0..wav_header], rate, frames);
     for (0..frames) |i| {
-        std.mem.writeInt(i16, buf[44 + i * 4 ..][0..2], sampleOf(i), .little);
-        std.mem.writeInt(i16, buf[46 + i * 4 ..][0..2], -sampleOf(i), .little);
+        std.mem.writeInt(i16, buf[wav_header + i * 4 ..][0..2], sampleOf(i), .little);
+        std.mem.writeInt(i16, buf[wav_header + 2 + i * 4 ..][0..2], -sampleOf(i), .little);
     }
-    return buf[0 .. 44 + frames * 4];
+    return buf[0..wavBytes(frames)];
+}
+
+/// A 16-bit stereo WAV at the arena's rate of the tone `far.tone.heard` is found by: `hertz`,
+/// a whole number of hundreds, so that a hundredth of a second has whole cycles of it.
+pub fn makeTone(buf: []u8, hertz: u32, frames: u32) []const u8 {
+    const rate = deck.config.arena.rate;
+    std.debug.assert(hertz % 100 == 0);
+    wavHeader(buf[0..wav_header], rate, frames);
+    var cycle: [rate / 100]i16 = undefined;
+    for (&cycle, 0..) |*s, n| s.* = @intFromFloat(@round(far.tone.level / 256 * @sin(2 * std.math.pi * @as(f64, @floatFromInt(hertz * n)) / rate)));
+    for (0..frames) |i| {
+        std.mem.writeInt(i16, buf[wav_header + i * 4 ..][0..2], cycle[i % cycle.len], .little);
+        std.mem.writeInt(i16, buf[wav_header + 2 + i * 4 ..][0..2], cycle[i % cycle.len], .little);
+    }
+    return buf[0..wavBytes(frames)];
 }
 
 /// A 16-bit stereo AIFF at `rate` whose frame i is (sampleOf(i), -sampleOf(i)), big endian:

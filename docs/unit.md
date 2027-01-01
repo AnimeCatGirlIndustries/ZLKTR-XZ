@@ -33,8 +33,9 @@ root image, on the kernel's `recovery` variant; and the release's two, its volum
 variant. An area named alone is its own start or starts: `program`, `drive`, `files`, `stream` and
 `stream_desktop` are one binary each, so a change is checked by the one that covers it and
 the five run together only in the whole set. `program` is the deck program itself, used by its
-keys and heard: a stick browsed, a track loaded and played on each deck, one loaded while the
-other plays, and the program told to stop. The recovery's start asks the machine over SSH for what the controller's software
+keys and heard: a stick browsed, a track loaded on each deck at once, the second ready before
+the first is whole, both played while they load, a third loaded while the other deck plays, and
+the program told to stop. The recovery's start asks the machine over SSH for what the controller's software
 relies on in recovery, writes one erase block of the emulator's blank chip with
 `mtd-block-write` and reads it back, has `recovery-reboot` restart the machine, and turns
 it off at its switch once it is back ([recovery](components/recovery/spec/README.md),

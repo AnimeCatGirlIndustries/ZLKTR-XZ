@@ -4,7 +4,7 @@
 //!
 //! Eleven starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
 //! names and an initramfs made here. The tests' start is also given a stick's image when
-//! one of the areas `drive`, `files` and `stream` is run
+//! an area that has one (zbuild/tests.zig, `Area.sticks`) is run
 //! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
 //! it; a start that fails does not keep the next from running, so one round says everything
 //! that is wrong.

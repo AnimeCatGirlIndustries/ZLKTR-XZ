@@ -2,7 +2,7 @@
 const std = @import("std");
 const board = @import("board");
 const deck = @import("deck");
-const far = @import("far");
+const far = @import("far.zig");
 
 /// The jog's link of a deck.
 pub fn linkOf(which: board.Deck) board.links.Id {

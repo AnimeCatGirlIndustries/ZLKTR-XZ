@@ -27,6 +27,7 @@ const engine = deck.engine;
 const arena = deck.arena;
 const words = deck.audio.words;
 const rate = deck.config.arena.rate;
+const jog = far.jog;
 
 /// An arena of 432 pages of 4,096 frames, one lane: a track of forty seconds, longer than
 /// a case plays it for on an emulator that stalls (a case waits up to twenty seconds for
@@ -40,7 +41,6 @@ const track_frames = 432 * page_frames;
 /// The track's tone: 1 kHz at half of full scale, on both channels. Ten of its cycles are
 /// 441 frames exactly, so the track is one stretch of them over and over.
 const tone_hertz = 1000;
-const tone_level = 4_194_304;
 const tone_period = 441;
 
 /// Each deck's arena's memory.
@@ -51,34 +51,6 @@ var memory: [board.decks][Small.memory_bytes]u8 = undefined;
 const patience_ns = 20 * std.time.ns_per_s;
 
 /// A deck's thread with what its starter places for it, and the test at both its ends.
-/// The deck's jog answering at its far end with PLAY down or up, its platter still at one
-/// count and untouched: what a hand on PLAY makes the jog's link say (spec/controls.md, "The
-/// jog's reply"). The deck's thread reads its own jog.
-fn jogPlay(link: board.links.Id, down: bool) void {
-    var frame: [deck.jog.reply.len]u8 = @splat(0);
-    frame[4] = @intFromBool(down);
-    std.mem.writeInt(u16, frame[8..10], 1000, .big);
-    board.links.stamp(&frame);
-    far.reply(link, &frame);
-}
-
-/// PLAY pressed and let go at the deck's jog: up first, so that the press is an edge and not
-/// a key found down at the link's first reply.
-fn pressPlay(link: board.links.Id) !void {
-    for ([_]bool{ false, true, false }) |down| {
-        jogPlay(link, down);
-        try far.replied(link);
-    }
-}
-
-/// The jog's link of a deck.
-fn jogOf(which: board.Deck) board.links.Id {
-    return switch (which) {
-        .left => .jog_l,
-        .right => .jog_r,
-    };
-}
-
 const Running = struct {
     cache: Small = undefined,
     shared: deck.threads.deck.Shared = .{},
@@ -101,8 +73,8 @@ const Running = struct {
         try self.show();
         // the jog's far end from a known reply, untouched at count 1000, before the deck opens
         // it: what an earlier binary left there is not this case's
-        jogPlay(jogOf(which), false);
-        try far.replied(jogOf(which));
+        jog.play(which, false);
+        try far.replied(jog.linkOf(which));
         self.cache.init(&memory[@backingInt(which)]);
         self.thread.init(which, &self.shared, &self.cache, &self.marks);
         try self.thread.start();
@@ -118,7 +90,7 @@ const Running = struct {
     fn place(self: *Running) @FieldType(engine.Command, "load") {
         var cycle: [tone_period][2]i32 = undefined;
         for (&cycle, 0..) |*f, n| {
-            const value: i32 = @intFromFloat(@round(tone_level * @sin(2 * std.math.pi * tone_hertz * @as(f64, @floatFromInt(n)) / rate)));
+            const value: i32 = @intFromFloat(@round(far.tone.level * @sin(2 * std.math.pi * tone_hertz * @as(f64, @floatFromInt(n)) / rate)));
             f.* = .{ value, value };
         }
         var page: u32 = 0;
@@ -136,7 +108,7 @@ const Running = struct {
     /// The jog's display opened and written its first frame with nothing loaded, as the
     /// controls thread does at the start.
     fn show(self: *Running) !void {
-        self.display = deck.links.Link.init(jogOf(self.which), .write);
+        self.display = deck.links.Link.init(jog.linkOf(self.which), .write);
         try testing.expect(self.display.open());
         var shown: [board.links.of(.jog_l).write]u8 = undefined;
         deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, self.which, .simple, deck.control.jog_view.lightsAt(&.{}, 0), false, &shown);
@@ -155,7 +127,7 @@ const Running = struct {
 
     /// PLAY pressed at the deck's jog.
     fn play(self: *Running) !void {
-        try pressPlay(jogOf(self.which));
+        try jog.pressPlay(self.which);
     }
 
     /// The tempo slider read where it asks `ppm` over the range a deck begins at, a tenth,
@@ -264,16 +236,9 @@ fn running(report: *const engine.Report) bool {
 const clean_frames = rate / 10;
 const judged_frames = clean_frames / 2;
 
-/// The track's tone as the far end is to find it at a tempo, in parts a million: its pitch
-/// to within half a hertz, its greatest sample within three hundredths of its level (the
-/// sinc engine's kernel moves a tone's level a little off the track's own speed).
+/// The track's tone as the far end is to find it at a tempo, in parts a million.
 fn heard(tempo_ppm: i32) far.Tone {
-    return .{
-        .millihertz = @intCast(@divTrunc(@as(i64, tone_hertz) * 1000 * (1_000_000 + tempo_ppm), 1_000_000)),
-        .within = 500,
-        .low = tone_level - tone_level * 3 / 100,
-        .high = tone_level + tone_level * 3 / 100,
-    };
+    return far.tone.heard(tone_hertz, tempo_ppm);
 }
 
 test "an empty deck's thread writes its link silence, a block a period, and says where its device is; stopped, it fades and is done" {
