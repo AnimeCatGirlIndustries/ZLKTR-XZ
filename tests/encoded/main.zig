@@ -137,7 +137,7 @@ fn throughLoader(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, 
 /// A FLAC through the loader's decoding: its header as the tone is, and every sample the
 /// tone's at 24-bit scale. False, with the line that says where, when anything is not.
 fn flac(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, tone: tones.Tone) !bool {
-    const header = core.audio.parse(core.audio.decoding.Window{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true }) catch |e| {
+    const header = core.audio.parse(core.audio.decoding.Window{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true }, bytes.len) catch |e| {
         std.debug.print("codec-encoded: {s}: its header is refused ({t})\n", .{ name, e });
         return false;
     };
@@ -172,7 +172,7 @@ fn flac(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, tone: ton
 /// tone's, every sample within `mp3_band` of the tone's, each channel's pitch within
 /// `pitch_band_hz`.
 fn mp3(arena: std.mem.Allocator, name: []const u8, bytes: []const u8, tone: tones.Tone) !bool {
-    const header = core.audio.parse(core.audio.decoding.Window{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true }) catch |e| {
+    const header = core.audio.parse(core.audio.decoding.Window{ .bytes = bytes, .file_bytes = bytes.len, .read_end = true }, bytes.len) catch |e| {
         std.debug.print("codec-encoded: {s}: its header is refused ({t})\n", .{ name, e });
         return false;
     };
