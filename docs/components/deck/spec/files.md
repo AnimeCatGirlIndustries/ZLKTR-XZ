@@ -360,9 +360,9 @@ whole after 16 s, and a second deck's load waits for the whole of the first.
 | A read | of a peer's file, what one message of the session carries (`header.maxRead`): one `Tread`, one reply. Of a drive's, `read_bytes`, as now |
 | How many | `config.load.peer_reads` a peer, 4 as a first value, whichever lanes they are for: 262,100 bytes, 22 ms of a 100 Mbit/s wire, which is over the longest turn and a round trip together. A drive's one, as now |
 | Where they land | each at its own place in the window, one after another from `arrived`. Replies come in any order; `arrived` moves over the first places that are whole, so the parser and the pages read what they read today |
-| The file's end | found by a reply short of its place. `read_end` is said only when `arrived` has reached it: until then bytes are still coming, and a page that waits for them is not lost |
-| A failed read | its place is asked again, and tries are counted a place: `read_tries` at one place is the load's failure, said once the places before it have landed. `gone` is no try: the source's leaving decides, as now |
-| A window that is full | counts the bytes asked as well as those arrived. It moves, and a load ends for want of room, only with no read in flight |
+| The file's end | the length its open gave, or where an earlier reply came short of its place. The last place asked is cut to the length. `read_end` is said when `arrived` has reached the end: until then bytes are still coming, and a page that waits for them is not lost |
+| A failed read | its place is asked again, and tries are counted a place: `read_tries` at one place is the load's failure, said once the places before it have landed. A peer's `gone` is no try: its session's end is told in the same turn, and decides. A drive's counts as any failure, as now: its leaving is told apart from the read, and may come late |
+| A window that is full | counts the bytes asked as well as those arrived. It moves, and a load ends for want of room, only with no read of its own in flight |
 | A load ended | every read in flight is abandoned, and the region stays theirs until each result is back. The region's pages are given back to the furthest place asked, not to `arrived` |
 
 What it needs beside the loader:
@@ -371,7 +371,7 @@ What it needs beside the loader:
 |---|---|
 | `io.Who` | the read's place, since a result carries a count alone. A load holds a set of them where it holds one, and gives each up |
 | Core's `files.Peer` | says what a read of the session carries, when it is opened. The client machine needs nothing: it takes several requests at once and their replies in any order |
-| `config.files` | `peer_in_flight` 6: the four reads, and two for a listing, an open or a close. `in_flight` 10: those, a stick's one each and two first sectors; the ring of 32 entries has room for 11. `peer_files` 6: two loads, a directory, a play's file and two being closed |
+| `config.files` | `peer_in_flight` 6: the four reads, and two for a listing, an open or a close. `in_flight` 10: those, a stick's one each and two first sectors; the ring of 32 entries has room for 11. `peer_files` 6: two loads, a directory, a play's file and two being closed. `open` 10: those, two first sectors, and two for a drive's settings |
 
 The desktop holds 8 requests before it answers `busy`. Reads given up hold their places in both
 tables until their flush is answered, so a load asked just then may find them `full` and asks
@@ -385,8 +385,7 @@ counted. The thread takes at most one message a turn from the socket.
 #### 2. A region for each lane
 
 Each lane has its own of what a load has one of: the region (`window_bytes`, 4 MiB), the decoder
-and its frames (about 400 KiB, and the MP3 decoder's state), a page being made and a picture
-(32 KiB each). That is about 4.5 MiB more. A lane has one load or refill at a time, so none
+and its frames (about 400 KiB, and the MP3 decoder's state) and a picture (32 KiB). That is about 4.5 MiB more. A lane has one load or refill at a time, so none
 waits for a region. What the lanes share is the disk thread's turn and the source's requests, and
 one order gives both:
 
@@ -403,8 +402,12 @@ In one row, the one asked first. A refill keeps the time it was first asked thro
   second asks when the first's window is full or its file is asked to the end. A stick's one
   place goes the same way, and its head turns to the other file only when the order changes or
   the first lane wants nothing. Requests already sent are not called back: at most 22 ms of them.
+- **Row 1 and requests.** A lane in row 1 goes first for a request only while its window lacks the
+  next page's bytes; with them there, the request is the next lane's in the order. So a deck that
+  plays from the moment it is ready, at the edge of `ready_pages` at every page, does not send a
+  stick back and forth.
 - **Pages.** The first lane that has a page's bytes makes it. A page begun is finished before
-  another lane's is, so a converted page is never left half made for the other.
+  another lane's is, so one page being made serves both.
 - **Ready.** A lane that has just become ready goes to row 3, behind a load asked before it.
 - **A jump** past what a first pass has made is not row 1: what is heard there is silence until
   the pass arrives, as now, and it holds back no other deck.
@@ -426,16 +429,18 @@ What it should give: the second deck ready about as soon after it is asked as th
 | Test | Kind |
 |---|---|
 | Four replies in every order: the same bytes in the window, `arrived` never past a gap, the end said only once it is reached | pure |
-| A short, a failed and a `gone` reply at each place: tries a place, and nothing ended by one cause that failed four reads | pure |
+| A short, a failed and a `gone` reply at each place: tries a place, and nothing ended by one cause that failed four reads; a drive that answers `gone` and never leaves ends its load after `read_tries` | pure |
 | The order: a table of two lanes' states to which goes first, each row and each tie, a jump past what is made and a deck that has just become ready among them | pure |
 | Two FLACs made a page at a time in turn, and a converted page with the order changed in the middle of it: each track's pages the same as alone | pure |
 | A load ended with four replies already sent: none of it reaches the next load's region | the area `drive` |
 | A peer that leaves with four reads in flight before the header is whole: `no_stick`, and the track held stays | the area `drive` |
-| The second lane is ready while the far end goes on answering the first: from the second's file opened to its `ready`, the far end is asked for none of the first's file while the second's window has room. Then both are whole. No time is asserted | the area `drive` |
-| A listing asked during two loads is never refused | the area `drive` |
+| The second lane is ready while the far end goes on answering the first: from the second's open answered to its `ready`, the far end is asked for at most `peer_reads` more reads of the first's, those given places while the second had none to ask; the second needs about nine. Then both are whole. No time is asserted | the area `drive` |
+| A listing asked during two loads, neither replaced, is never refused | the area `drive` |
 
 The far end these cases use holds one reply at a time and stops the connection while it does; it
-is to answer `pending` and complete later, in an order the case gives.
+is to answer `pending` and complete later, in an order the case gives. For the load ended, it sends
+its four replies when it sees the first flush and before it takes it, since a reply to a flushed
+request is not sent after.
 
 ### Formats and conversion
 
