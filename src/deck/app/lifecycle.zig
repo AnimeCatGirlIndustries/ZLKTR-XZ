@@ -576,23 +576,19 @@ fn sayDrawn(last: *Draw.Said) void {
     });
 }
 
-/// Say what a deck has counted, when a cut, a count of trouble or its longest turn has
-/// moved since it was last said: the cuts it made in what is heard, by kind (cuts stay
-/// exact, counted and logged where they happen), what went wrong at its device and in its turns, with its turns' mean. Said at the beat, so a cut is placed in
-/// the log to the second it was made in. A deck at work counts every turn, so the counts move
-/// every turn; the log is quiet while nothing is cut and nothing goes wrong. The deck's thread
-/// says nothing itself.
-fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, said: *engine.report.Counts) void {
+/// Say what a deck has counted: its line when a cut, a count of trouble or its longest turn
+/// has moved since it was last said (`Counts.movedSince`), with its turns' mean; and the line
+/// of its jog's link when one of its reader's totals has (`Counts.linkMoved`). Said at the
+/// beat, so a cut is placed in the log to the second it was made in. A deck at work counts
+/// every turn; the log is quiet while nothing is cut and nothing goes wrong. The deck's
+/// thread says nothing itself.
+fn sayCounts(which: board.Deck, of_deck: *deck_thread.Shared, last: *engine.report.Counts) void {
     var c: engine.report.Counts = undefined;
     _ = of_deck.counts.read(&c) orelse return;
-    const cut = c.starts != said.starts or c.stops != said.stops or c.replaced != said.replaced or c.jumps != said.jumps or c.ended != said.ended or c.moved != said.moved or
-        c.cues != said.cues or c.reloops != said.reloops or c.hot_cues != said.hot_cues or c.slips != said.slips or c.refused != said.refused or c.seams != said.seams;
-    const trouble = c.underruns != said.underruns or c.suspensions != said.suspensions or c.no_room != said.no_room or
-        c.over_budget != said.over_budget or c.turn_us_most != said.turn_us_most or c.clipped != said.clipped or c.starved != said.starved or c.missing != said.missing or c.at_greatest != said.at_greatest or c.jog_lost != said.jog_lost or c.trace_dropped != said.trace_dropped;
-    const platter = c.holds_by_motion != said.holds_by_motion or c.holds_unconfirmed != said.holds_unconfirmed or
-        c.letgos_taken_back != said.letgos_taken_back or c.given_up != said.given_up or c.episodes_dropped != said.episodes_dropped;
-    if (!cut and !trouble and !platter) return;
-    said.* = c;
+    const said = last.*;
+    last.* = c;
+    if (c.linkMoved(&said)) log.info("{s}: jog's link: replies lost {d}, reads that were no record {d}, records of a kind not known {d}", .{ deck_thread.name(which), c.jog_replies_lost, c.jog_malformed, c.jog_unknown });
+    if (!c.movedSince(&said)) return;
     const mean = if (c.turns == 0) 0 else c.turn_us_total / c.turns;
     log.info("{s}: cuts: starts {d}, stops {d}, tracks replaced {d}, jumps {d}, cues {d}, reloops {d}, hot cues {d}, slips {d}, cue and loop keys refused {d}, blocks across a loop's seam {d}, ends {d}, moved onto a frame {d}; underruns {d}, suspensions {d}, blocks with no room {d}, turns over budget {d} (the mean {d} us, the longest {d} us), clipped {d}, blocks starved {d} (frames missing {d}), blocks at the greatest step {d}; jog: link lost {d}, holds by motion {d}, unconfirmed {d}, let-gos taken back {d}, frames given up {d}, past the newest reply {d}, episodes not said {d}, trace lines lost {d}", .{ deck_thread.name(which), c.starts, c.stops, c.replaced, c.jumps, c.cues, c.reloops, c.hot_cues, c.slips, c.refused, c.seams, c.ended, c.moved, c.underruns, c.suspensions, c.no_room, c.over_budget, mean, c.turn_us_most, c.clipped, c.starved, c.missing, c.at_greatest, c.jog_lost, c.holds_by_motion, c.holds_unconfirmed, c.letgos_taken_back, c.given_up, c.jog_past_newest, c.episodes_dropped, c.trace_dropped });
 }

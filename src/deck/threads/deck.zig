@@ -261,6 +261,7 @@ pub fn Of(comptime A: type) type {
                     trace(self.shared, &counts, .{ .command = .of(woke, sent.command) });
                     applied(&deck, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = sent.command }, woke));
                 }
+                jog.counted(&counts);
                 // a key the deck holds for its time: the wake alone, and what it made of it
                 if (phase.holdTold(deck.holds.waiting(), self.shared.commands.len())) {
                     const was = deck.holds;
@@ -567,6 +568,13 @@ const Jog = struct {
         }
     }
 
+    /// The reader's totals of what went wrong at the link, as the deck's counts have them.
+    fn counted(self: *const Jog, counts: *engine.report.Counts) void {
+        counts.jog_replies_lost = self.reader.lost;
+        counts.jog_malformed = self.reader.malformed;
+        counts.jog_unknown = self.reader.unknown;
+    }
+
     /// The node opened for reading at once, before the thread's first turn: counted.
     fn open(self: *Jog, now: u64, counts: *engine.report.Counts) void {
         self.retry_ns = now + config.deck.jog.reopen_ms * std.time.ns_per_ms;
@@ -709,6 +717,13 @@ test "a deck's track's marks: a point the deck set before its file's marks came 
     track.file.of = second;
     track.fill(&deck, &counts, &idle, limits, 0);
     try testing.expectEqual(@as(?u64, 1_000), track.marks.marks.points.hotCue(0));
+}
+
+test "a deck's counts have its jog's reader's totals, each in its own place" {
+    const jog: Jog = .{ .reader = .{ .link = .jog_l, .lost = 3, .malformed = 2, .unknown = 1 } };
+    var counts: engine.report.Counts = .{};
+    jog.counted(&counts);
+    try std.testing.expectEqual(engine.report.Counts{ .jog_replies_lost = 3, .jog_malformed = 2, .jog_unknown = 1 }, counts);
 }
 
 test "the thread's phase is traced once at its first turn and at each change, with the turn's wake; a turn in the same phase says nothing" {

@@ -102,7 +102,7 @@ the driver wakes the thread or suspends the stream.
 
 `engine.report.Counts`: each from the thread's start, wrapping. At its beat the main
 thread says one line a deck, `deck-N: cuts: ...`, when a count marked "brings the line"
-has changed since the line was last said.
+has changed since the line was last said (`Counts.movedSince`).
 
 | Count | Counted | In the log line |
 |---|---|---|
@@ -118,7 +118,8 @@ has changed since the line was last said.
 | `turns`, `turn_us_total` | every turn, and its time | said as their mean |
 | `jog_replies`, `jog_gaps`, `jog_opens` | replies read, gaps in their numbers, opens of the node | not said; the screen's INFO shows replies a second, gaps and opens |
 | `jog_lost` | a transfer of the jog's link failed, or its node went | said; brings the line |
-| `jog_past_newest` | blocks whose time on the platter fell past the newest reply while it moved | said |
+| `jog_replies_lost`, `jog_malformed`, `jog_unknown` | the jog's reader's totals: replies the driver dropped unread, reads that were no record, records of a kind not known | said on a line of their own, `deck-N: jog's link: replies lost ...`, when one moves |
+| `jog_past_newest` | blocks whose time on the platter fell past the newest reply while it moved | said; does not bring the line: a slowly turning platter makes them, and a held or spinning platter's episode says its own |
 | `holds_by_motion`, `holds_unconfirmed`, `letgos_taken_back`, `given_up` | what the platter's state machine noted; frames of a held platter's place given up | said; brings the line |
 | `episodes_dropped`, `trace_dropped` | an episode, or a trace line, that found its ring full | said; brings the line |
 
@@ -195,7 +196,7 @@ device, the jog's node). What of its turn's work is core's is said file by file 
 |---|---|
 | An open in flight at the thread's end | the ring is torn down with it; a node opened then is the process's until it exits |
 | The counts are published every turn | `turns` moves every turn, so the counts always differ from the last published |
-| Counts said but not brought | `jog_past_newest` is said but does not bring the line; `Made.still` is in no count, only an episode's `stilled` |
+| A still block is in no count | `Made.still` is only in an episode's `stilled` |
 | The turn's cost | the readings above are of an earlier turn; today's, with the jog read and the trace, is not measured. Nor is a turn at the wheel's faster steps (to 8) or with stems |
 | `src/measure/turn.zig` at twice the tempo | the track holds the reading's turns at twice the speed and eight pages more, counted from when both decks play; a deck whose PLAY was pressed more than a third of a second before the other's runs off its track, and the reading is still reported, its mean taken over a stopped deck's turns too, with the track's end counted in its line |
 | Two periods with the whole program | not shown on the unit with the draw thread, the controls and a drive read running and both decks playing |

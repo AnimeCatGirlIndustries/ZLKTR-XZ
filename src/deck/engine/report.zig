@@ -224,10 +224,17 @@ pub const Counts = struct {
     /// The jog's replies read by the deck's thread from its own link, a running count: the
     /// screen's INFO shows their rate, the difference between two looks.
     jog_replies: u32 = 0,
-    /// Replies the jog's link missed between two read: gaps in their numbers.
+    /// Gaps in the numbers of the replies read, one however many replies it is:
+    /// `jog_replies_lost` has the replies.
     jog_gaps: u32 = 0,
     /// Times the jog's link was found not answering, its node gone or unreadable.
     jog_lost: u32 = 0,
+    /// What went wrong at the jog's link, by its reader's running totals: replies the driver
+    /// dropped because they were not read in time, reads that were no record of the link, and
+    /// records of a kind this program does not know.
+    jog_replies_lost: u32 = 0,
+    jog_malformed: u32 = 0,
+    jog_unknown: u32 = 0,
     /// Times the deck's thread opened its jog's node: at its start, and again after it went.
     jog_opens: u32 = 0,
     /// Blocks whose time on the platter fell past the newest reply while it moved: what the
@@ -245,6 +252,26 @@ pub const Counts = struct {
     /// Lines of the trace that found its ring full, and were lost.
     trace_dropped: u32 = 0,
 
+    /// The counts whose moving is no reason to say the deck's line: those that move while the
+    /// deck is well, a slowly turning platter's blocks past the newest reply among them (a held
+    /// or spinning platter's `Episode` says its own); the gaps and opens INFO shows; and the link's, which have
+    /// their own line.
+    const quiet = .{ "turns", "turn_us_total", "jog_replies", "jog_gaps", "jog_opens", "jog_past_newest", "jog_replies_lost", "jog_malformed", "jog_unknown" };
+
+    /// Whether the deck's line is to be said: a cut, a count of trouble or the longest turn
+    /// has moved since `last`; any count but the `quiet`.
+    pub fn movedSince(now: *const Counts, last: *const Counts) bool {
+        var was = last.*;
+        inline for (quiet) |name| @field(was, name) = @field(now, name);
+        return !std.meta.eql(now.*, was);
+    }
+
+    /// Whether the line of the jog's link is to be said: one of its reader's totals has moved
+    /// since `last`.
+    pub fn linkMoved(now: *const Counts, last: *const Counts) bool {
+        return now.jog_replies_lost != last.jog_replies_lost or now.jog_malformed != last.jog_malformed or now.jog_unknown != last.jog_unknown;
+    }
+
     /// A cut a command made.
     pub fn cut(self: *Counts, made: deck.Cut) void {
         switch (made) {
@@ -259,7 +286,6 @@ pub const Counts = struct {
         }
     }
 
-    /// What a block found.
     /// What the platter's state machine did that is counted.
     pub fn noted(self: *Counts, what: platter.Noted) void {
         switch (what) {
@@ -269,6 +295,7 @@ pub const Counts = struct {
         }
     }
 
+    /// What a block found.
     pub fn rendered(self: *Counts, r: *const deck.Rendered) void {
         if (r.jumped) self.cut(.jump);
         if (r.taken) |made| self.cut(made);
@@ -736,6 +763,22 @@ test "a deck that missed frames says so; the counts take each cut by its kind an
     const over = sent(sent(paused.deck, play).deck, .{ .command = .{ .load = .{ .of = a.loaded(0), .frames = 9 } } });
     counts.cut(over.cut.?);
     try testing.expectEqual(Counts{ .starts = 2, .stops = 1, .replaced = 1, .ended = 1, .moved = 0, .at_greatest = 0, .starved = 2, .missing = 200 }, counts);
+}
+
+test "a deck's line is said when a cut or trouble moved, and not for a deck at work; its jog's link has its own line" {
+    const last: Counts = .{ .starts = 1, .jog_lost = 2 };
+    const working: Counts = .{ .starts = 1, .jog_lost = 2, .turns = 9, .turn_us_total = 9, .jog_replies = 9, .jog_gaps = 1, .jog_opens = 1, .jog_past_newest = 1 };
+    try testing.expect(!working.movedSince(&last) and !working.linkMoved(&last));
+    for ([_]Counts{
+        .{ .starts = 2, .jog_lost = 2 },
+        .{ .starts = 1, .jog_lost = 3 },
+        .{ .starts = 1, .jog_lost = 2, .turn_us_most = 1 },
+    }) |now| try testing.expect(now.movedSince(&last) and !now.linkMoved(&last));
+    for ([_]Counts{
+        .{ .starts = 1, .jog_lost = 2, .jog_replies_lost = 1 },
+        .{ .starts = 1, .jog_lost = 2, .jog_malformed = 1 },
+        .{ .starts = 1, .jog_lost = 2, .jog_unknown = 1 },
+    }) |now| try testing.expect(!now.movedSince(&last) and now.linkMoved(&last));
 }
 
 test "the report says the deck's own SLIP, QUANTIZE and pad mode; a trace's state says the deck's levels, and a deck set to them says them back" {

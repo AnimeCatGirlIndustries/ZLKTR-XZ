@@ -379,8 +379,8 @@ mixer: replies lost 3, reads that were no record 0, records of a kind not known 
 count here is a running total from the program's start, kept when a link is opened again,
 and wraps at 2^32. A jog's replies
 are read by its deck's thread, which counts the gaps in their numbers (`jog_gaps`); its
-reader's lost, malformed and unknown are counted and not published
-([deck-thread.md](deck-thread.md)).
+reader's lost, malformed and unknown are in the deck's counts and said on a line of the
+deck's own ([deck-thread.md](deck-thread.md)).
 
 ## The lights and the mixer's settings
 

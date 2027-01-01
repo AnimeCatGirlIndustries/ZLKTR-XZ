@@ -346,7 +346,7 @@ main thread at its beat (`app/lifecycle.zig`):
 | `seams` | blocks that read the track on both sides of a loop's seam |
 | `clipped`, `underruns`, `suspensions`, `no_room` | the device |
 | `over_budget`, `turn_us_most`, `turns`, `turn_us_total` | the turn's cost |
-| `jog_replies`, `jog_gaps`, `jog_lost`, `jog_opens`, `jog_past_newest` | the jog's link and the look-back |
+| `jog_replies`, `jog_gaps`, `jog_lost`, `jog_opens`, `jog_replies_lost`, `jog_malformed`, `jog_unknown`, `jog_past_newest` | the jog's link and the look-back |
 | `holds_by_motion`, `holds_unconfirmed`, `letgos_taken_back`, `given_up` | the platter's state machine |
 | `episodes_dropped`, `trace_dropped` | diagnostics that found their ring full |
 
