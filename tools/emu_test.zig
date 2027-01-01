@@ -386,8 +386,12 @@ const Leavings = struct {
         std.posix.raise(signal) catch {};
     }
 
+    /// A signal the run was started to ignore (nohup's) stays ignored.
     fn watch() void {
         for ([_]std.posix.SIG{ .INT, .TERM, .HUP }) |signal| {
+            var was: std.posix.Sigaction = undefined;
+            std.posix.sigaction(signal, null, &was);
+            if (was.handler.handler == std.posix.SIG.IGN) continue;
             std.posix.sigaction(signal, &.{ .handler = .{ .handler = ended }, .mask = std.posix.sigemptyset(), .flags = 0 }, null);
         }
     }
