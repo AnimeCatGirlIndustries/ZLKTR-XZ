@@ -16,6 +16,9 @@ pub const heartbeat = struct {
     /// unit, one every 10 to 90 s, which alone is no line. A fault that misses every frame
     /// is said within about two seconds: 64 frames, then the beat.
     pub const draw_missed_said = 64;
+    /// Where the outputs' and the screen's counts are written at each beat
+    /// (src/deck/app/counts.zig), for `tools/health`.
+    pub const counts_path = "/run/deck.counts";
 };
 
 /// The panel: its pixels (the stock device tree's LDB-WVGA mode).

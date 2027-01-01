@@ -43,6 +43,7 @@ const build_version = @import("build_version");
 const info = @import("info.zig");
 const Thread = @import("Thread.zig");
 const trace = @import("trace.zig");
+const counts_file = @import("counts.zig");
 const rt = @import("zlktr_core").rt;
 
 const linux = std.os.linux;
@@ -448,6 +449,7 @@ pub fn run() Exit {
             sayDrawn(&drawn);
             sayControls(&controls_said);
             gather(&gathered);
+            counts_file.write(&decks_shared, &draw_shared);
             // the decks' traces kept, and written when asked
             trace.gather(&decks_shared);
             trace.dumpIfAsked();

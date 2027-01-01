@@ -120,8 +120,8 @@ The root images are separate steps, since they fetch pinned packages and need Do
     xs unit ssh < tools/health
 
 Run it after every load. It reads for 2 s and changes nothing: the kernel's and the programs' faults in
-the log, each microcontroller link's counters and both streams of the deck's sound card moving on, the
-deck program's counts of late frames and underruns, and the network. A line an item, then `WELL` (exit
+the log, each microcontroller link's counters moving on, both decks' outputs playing on and the counts of
+late frames and underruns, as the deck program writes them to `/run/deck.counts`, and the network. A line an item, then `WELL` (exit
 0), `NOT WELL` (1), or `NOT KNOWN` (2) when none is bad but one could not be read. The log is a ring:
 after long playing its start is gone, and the answer is `NOT KNOWN`. A service that failed since the
 start counts as a fault though the supervisor started it again. On an emulated machine the

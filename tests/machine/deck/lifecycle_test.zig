@@ -116,6 +116,48 @@ fn there(path: [*:0]const u8) bool {
     return !os.sys.failed(linux.faccessat(linux.AT.FDCWD, path, linux.F_OK, 0));
 }
 
+/// The frames deck `which`'s line of the counts file says its device has taken, its stream
+/// running; null for no such line.
+fn writtenOf(comptime which: []const u8) ?u64 {
+    var buf: [1024]u8 = undefined;
+    const text = switch (os.sys.readFile(deck.config.heartbeat.counts_path, &buf)) {
+        .whole => |whole| whole,
+        .too_long, .err => return null,
+    };
+    const begins = which ++ " phase running written ";
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| if (std.mem.startsWith(u8, line, begins)) {
+        const end = std.mem.indexOfScalarPos(u8, line, begins.len, ' ') orelse return null;
+        return std.fmt.parseInt(u64, line[begins.len..end], 10) catch null;
+    };
+    return null;
+}
+
+test "the running program says both outputs running in its counts file, and the frames each has taken go up" {
+    _ = linux.unlink(os.heartbeat.beat_path);
+    _ = linux.unlink(deck.config.heartbeat.counts_path);
+    const pid = try started();
+    errdefer _ = os.process.signal(pid, .KILL);
+    inline for (.{ "deck-1", "deck-2" }) |which| {
+        const until = os.sys.monotonicNs() + limit_ns;
+        var first: ?u64 = null;
+        while (true) {
+            if (writtenOf(which)) |now| {
+                if (first) |was| if (now > was) break;
+                first = now;
+            }
+            if (os.sys.monotonicNs() >= until) {
+                std.debug.print("{s}'s output did not play on: {?d} frames\n", .{ which, first });
+                return error.TestUnexpectedResult;
+            }
+            const nap: linux.timespec = .{ .sec = 0, .nsec = 20 * std.time.ns_per_ms };
+            _ = linux.nanosleep(&nap, null);
+        }
+    }
+    try testing.expectEqual(linux.E.SUCCESS, os.process.signal(pid, .TERM));
+    try testing.expectEqual(os.process.Ended.How{ .exited = 0 }, (try ended(pid)).how);
+}
+
 test "asked by its file, the running program writes each deck's trace into /run and takes the ask away" {
     _ = linux.unlink(os.heartbeat.beat_path);
     _ = linux.unlink("/run/deck-1.trace");
