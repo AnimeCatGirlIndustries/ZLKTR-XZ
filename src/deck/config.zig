@@ -550,11 +550,6 @@ pub const arena = struct {
     /// card"). A file at another rate is converted once on load (spec/files.md).
     pub const rate = 44_100;
 
-    /// The rates of the files it takes, in hertz: core's list, which the desktop's
-    /// converter is held to as well. Each is converted to `rate` by the same arithmetic,
-    /// under the kernel's narrowing; a file at any other rate is refused at its load, by name.
-    pub const file_rates = core.constants.audio.file_rates_hz;
-
     /// A choice: its memory, in bytes, half the unit's 1 GB
     /// of RAM. A first value, measured against
     /// one stick.
@@ -733,10 +728,9 @@ pub const load = struct {
     pub const artwork_most = 32 * 1024;
 };
 
-/// The server's file navigator (src/deck/disk/browser.zig).
+/// The file navigator (src/deck/disk/browser.zig). A page's rows and a path's length are
+/// core's (`constants.browser.rows_most`, `constants.files.path_bytes`).
 pub const browser = struct {
-    /// The rows of a page, Core's. More are reached through NEXT and PREVIOUS.
-    pub const entries = core.constants.browser.rows_most;
     /// Choices: what is kept of the folder shown (Core's `listing.Window`), 327 KiB. The
     /// names, and the bytes they share: 4,096 names of 64 bytes. A batch is more than the
     /// 327 entries of a one-byte name that fill `load.listing_bytes`, and the slack that
@@ -749,9 +743,6 @@ pub const browser = struct {
         .slack = load.listing_bytes,
         .name_bytes = core.files.op.name_bytes,
     };
-    /// A volume-relative path, including nested directories: the one cap every device
-    /// holds, Core's (`constants.files`). Names retain Files' limit, which is Core's too.
-    pub const path_bytes = core.constants.files.path_bytes;
 };
 
 /// A DJ's settings kept on a drive's `deck.conf` (src/deck/disk/preferences.zig).
@@ -778,12 +769,9 @@ pub const preferences = struct {
 };
 
 /// The deck's own 9P server (src/deck/net/, src/deck/threads/Net.zig;
-/// docs/components/deck/spec/net.md).
+/// docs/components/deck/spec/net.md). The port it serves its tree on is core's
+/// (`constants.ninep.port`); what a client connects to is the port announced.
 pub const net = struct {
-    /// The port the deck serves its tree on: zlktr-core's `constants.ninep.port`. What a
-    /// client connects to is the port announced, never this.
-    pub const port = core.constants.ninep.port;
-
     /// Where the supervisor records the unit's identity at the start, which the deck's uid
     /// is made from (src/supervisor/plan.zig, its `identity.record`).
     pub const identity_record = "/run/deck.identity";

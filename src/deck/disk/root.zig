@@ -51,7 +51,7 @@ test {
 }
 
 test "a page of the deepest file at the highest rate that loads needs no more of its frames than the decoding holds for one" {
-    for (config.arena.file_rates) |r| {
+    for (core.constants.audio.file_rates_hz) |r| {
         const needs = Convert.needs(1, r, std.math.maxInt(u32));
         try std.testing.expect(needs.count <= config.load.source_frames);
     }

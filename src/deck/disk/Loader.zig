@@ -153,7 +153,7 @@ const Run = struct { first: u32, end: u32 };
 
 comptime {
     // every rate taken is one the conversion makes without folding
-    for (config.arena.file_rates) |r| std.debug.assert(Convert.fits(r, 0));
+    for (core.constants.audio.file_rates_hz) |r| std.debug.assert(Convert.fits(r, 0));
 }
 
 /// A resume point of none: the page's frames are had from the file's start.

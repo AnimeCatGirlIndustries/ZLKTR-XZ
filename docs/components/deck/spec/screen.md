@@ -466,7 +466,7 @@ since the source was last read, as a second's worth (`info.perSecond`).
 
 In the menu's place (core's `src/scene/browser.zig`). Its first page is the sources: `USB 1`, `USB 2`
 and `DESKTOP`. Entered, a source's folders are listed from its root (a stick's own root, the
-desktop's `lib`), a page of `config.browser.entries` (32) names sorted by their bytes, a name
+desktop's `lib`), a page of core's `constants.browser.rows_most` (32) names sorted by their bytes, a name
 beginning `.` never shown (`disk/browser.zig`).
 
 | Part | Place |

@@ -76,7 +76,7 @@ comptime {
     // a connection
     std.debug.assert(ring_entries >= std.enums.values(Tag).len + 2 * config.net.connections);
     // what `init` gives discovery is a name and a port it takes
-    std.debug.assert(core.discovery.nameOk(config.net.name) and config.net.port != 0);
+    std.debug.assert(core.discovery.nameOk(config.net.name) and core.constants.ninep.port != 0);
     // a connection waits for a code a person types for as long as the code stands
     std.debug.assert(config.net.prove_within_ms * std.time.ns_per_ms >= core.constants.ninep.pairing.code_life_ns);
 }
@@ -134,7 +134,7 @@ wait_for: linux.kernel_timespec = .{ .sec = 0, .nsec = 0 },
 /// Make the thread's value, in place: `uid` is the deck's (`net/identity.zig`), `program`
 /// the build `device` names. Nothing runs until `start`.
 pub fn init(self: *Net, shared: *Shared, uid: core.ids.Uid, program: []const u8) void {
-    self.* = .{ .shared = shared, .host = .init(uid, program), .port = config.net.port, .discovery = Discovery.init(.{ .uid = uid, .kind = .deck, .name = config.net.name, .host_prefix = "deck", .port = config.net.port }) catch unreachable }; // config's name and port, checked below
+    self.* = .{ .shared = shared, .host = .init(uid, program), .port = core.constants.ninep.port, .discovery = Discovery.init(.{ .uid = uid, .kind = .deck, .name = config.net.name, .host_prefix = "deck", .port = core.constants.ninep.port }) catch unreachable }; // the name and the port, checked above
 }
 
 /// Make the thread's value again after it ended by itself, to be started again: as

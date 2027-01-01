@@ -101,16 +101,13 @@ pub const Points = struct {
     /// The load they are of; absent when the deck is empty.
     of: ?Loaded = null,
     /// Each hot cue's place, a whole frame of the load; null where none is set.
-    hot: [hot_cues]?u32 = @splat(null),
+    hot: [core.model.points.hot_cues]?u32 = @splat(null),
     /// Each stored loop's two ends, whole frames of the load; null where none is kept.
-    loops: [stored_loops]?sinc.position.Loop = @splat(null),
+    loops: [core.model.points.loops]?sinc.position.Loop = @splat(null),
     /// While the deck loops a loop two to a power beats long by its track's grid, that
     /// power (-2 a quarter of a beat, 2 four beats); null for any other loop, with no grid,
     /// and while it does not loop.
     loop_beats: ?i8 = null,
-
-    pub const hot_cues = core.model.points.hot_cues;
-    pub const stored_loops = core.model.points.loops;
 
     /// The last loop whose length in beats was looked for, and what was found: the grid is
     /// searched when the loop is another, not once a turn. Whoever holds it begins it again

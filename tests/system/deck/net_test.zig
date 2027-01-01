@@ -31,7 +31,7 @@ fn connect() !i32 {
     const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
     if (linux.errno(rc) != .SUCCESS) return error.TestUnexpectedResult;
     const fd: i32 = @intCast(rc);
-    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, deck.config.net.port), .addr = std.mem.nativeToBig(u32, 0x7F00_0001) };
+    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, core.constants.ninep.port), .addr = std.mem.nativeToBig(u32, 0x7F00_0001) };
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.connect(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.in))));
     return fd;
 }
@@ -176,7 +176,7 @@ fn failedStartup() !void {
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(sock));
     const occupied: i32 = @intCast(sock);
     defer os.sys.close(occupied);
-    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, deck.config.net.port), .addr = 0 };
+    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, core.constants.ninep.port), .addr = 0 };
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.bind(occupied, @ptrCast(&address), @sizeOf(linux.sockaddr.in))));
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(occupied, 1)));
 
@@ -349,7 +349,7 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
         .txt => |t| try testing.expectEqualStrings("deck", t.get("kind").?),
         else => {},
     };
-    try testing.expectEqual(@as(?u16, deck.config.net.port), port);
+    try testing.expectEqual(@as(?u16, core.constants.ninep.port), port);
     try testing.expectEqual(@as(?[4]u8, address), a);
 
     // a desktop announces itself, as one answering a question for the service writes it

@@ -147,7 +147,7 @@ two, one a deck. The sizes are in `src/deck/config.zig`:
 | A lane's share | half the pages: about 17 minutes |
 | A load's window (`load.window_bytes`), one read (`load.read_bytes`) | 4 MiB, 256 KiB |
 | Pages made before a track is ready (`load.ready_pages`) | 22, about two seconds |
-| File rates taken (`arena.file_rates`) | 44,100, 48,000, 88,200 and 96,000 Hz, and MPEG's lower rates: 32,000, 24,000, 22,050, 16,000, 12,000, 11,025 and 8,000 |
+| File rates taken (core's `constants.audio.file_rates_hz`) | 44,100, 48,000, 88,200 and 96,000 Hz, and MPEG's lower rates: 32,000, 24,000, 22,050, 16,000, 12,000, 11,025 and 8,000 |
 
 Loads run on the disk thread (`disk/Loader.zig`, [files.md](components/deck/spec/files.md)),
 side by side, each with a window of its own. LOAD pressed is a request on the disk thread's ring. The loader finds a file,

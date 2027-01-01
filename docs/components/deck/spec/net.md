@@ -40,7 +40,7 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 
 | Entry | Value | Is |
 |---|---|---|
-| `net.port` | 5640 | the TCP port served, on every address: zlktr-core's `constants.ninep.port` |
+| core `constants.ninep.port` | 5640 | the TCP port served, on every address |
 | `net.identity_record` | `/run/deck.identity` | the supervisor's record the uid is made from |
 | `net.connections` | 2 | connections served at once |
 | `net.backlog` | 4 | connections waiting to be accepted |
@@ -64,7 +64,7 @@ All in `src/deck/config.zig`; core's are in its `src/constants.zig`.
 | `files.peer_files`, `files.peer_in_flight` | 8, 6 | files open and requests in flight on the outgoing session |
 | `load.read_within_ms` | 10,000 | the deadline of a navigator's op, and of the flush of a request given up |
 | `load.listing_bytes` | 16,384 | the buffer a directory is listed into, as many times as its entries take: the navigator's and plain LOAD's |
-| `browser.entries`, `browser.path_bytes` | 32, 4,096 | rows a page, and the longest path from a volume's root, a peer's beginning `lib`: Core's `constants.files.path_bytes`, not the deck's own number |
+| core `constants.browser.rows_most`, `constants.files.path_bytes` | 32, 4,096 | rows a page, and the longest path from a volume's root, a peer's beginning `lib` |
 | core `ninep.pairing.code_digits`, `code_life_ns`, `code_tries` | 6, 60 s, 3 | the code |
 | core `constants.mdns.group`, `constants.mdns.port`, `constants.mdns.datagram_bytes` | 224.0.0.251, 5353, 9,000 | the mDNS group and the datagram buffers |
 
@@ -77,7 +77,7 @@ receive, the kernel's word that the network changed, and one timer.
 | When | What happens |
 |---|---|
 | The program starts | `lifecycle.run` reads `net.identity_record` and makes the uid. With no uid (the record unreadable, `missing <why>`, or with no `mac` line; its `serial` line is not read: the uid is from the address alone) the thread is not started and nothing is served, announced or connected to: `the unit has no uid (...): the deck serves nothing` |
-| The thread starts | after the disk thread, before the decks. It binds `net.port`, opens the mDNS socket, publishes an idle `Pairing`, and only then says it is in place: `serving 9P on port 5640`. The program waits 5 s for that |
+| The thread starts | after the disk thread, before the decks. It binds core's `constants.ninep.port`, opens the mDNS socket, publishes an idle `Pairing`, and only then says it is in place: `serving 9P on port 5640`. The program waits 5 s for that |
 | The start fails | a port or a socket that cannot be had ends the thread; nothing is published, so the screen says PAIR NOT SERVING and the controls ask nothing. The program plays on |
 | The thread ends by itself | the program's beat sees it ended, joins it and starts it again at once, keeping the session keys it kept (a desktop that paired comes back with its key; a code that was shown is gone). A PAIR asked meanwhile waits on the thread's ring for the thread that comes back. One that cannot be started again leaves the deck serving nothing, and PAIR looking live (Open). The log says the first three times and every sixtieth after |
 | The program stops | after the draw thread, before the disk thread: one goodbye is sent, every socket is shut down, and what is in flight is waited for |
@@ -183,7 +183,7 @@ are opened, read and closed. One file is written: the holder's `ctl`, with a pla
 
 | Reader | Reads |
 |---|---|
-| The file navigator (`disk/browser.zig`) | directories from `lib` down, never above it. One directory is listed to its end (the op `list`), `load.listing_bytes` at a time; a window of its names in order is kept, and a page of `browser.entries` rows is read from it: NEXT and PREVIOUS read the directory again only past the window's edge ([files](files.md#the-navigator)). A row is named by the page's generation, so a stale row names nothing |
+| The file navigator (`disk/browser.zig`) | directories from `lib` down, never above it. One directory is listed to its end (the op `list`), `load.listing_bytes` at a time; a window of its names in order is kept, and a page of core's `constants.browser.rows_most` rows is read from it: NEXT and PREVIOUS read the directory again only past the window's edge ([files](files.md#the-navigator)). A row is named by the page's generation, so a stale row names nothing |
 | LOAD with a row chosen | that file, by its full path under `lib`. A failure never falls through to another file |
 | LOAD with no navigator open | nothing: it opens the navigator on the source last used ([library.md](library.md)) |
 

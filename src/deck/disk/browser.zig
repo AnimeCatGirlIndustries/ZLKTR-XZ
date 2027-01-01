@@ -85,7 +85,7 @@ pub const View = struct {
     before: bool = false,
     after: bool = false,
     count: u8 = 0,
-    rows: [config.browser.entries]Row = undefined,
+    rows: [core.constants.browser.rows_most]Row = undefined,
     /// None for a folder with more names than the window holds: those before the page are
     /// not counted.
     stands: ?core.browser.Stands = null,
@@ -134,7 +134,7 @@ pub fn root(source: Source) []const u8 {
 }
 
 pub const Path = struct {
-    bytes: [config.browser.path_bytes:0]u8 = undefined,
+    bytes: [core.constants.files.path_bytes:0]u8 = undefined,
     len: u16 = 0,
 
     pub fn of(text: []const u8) ?Path {
@@ -152,7 +152,7 @@ pub const Path = struct {
 
     fn child(self: *const Path, name: []const u8) ?Path {
         const slash: u16 = if (self.len == 0) 0 else 1;
-        if (!core.files.op.isName(name) or self.len + slash + name.len > config.browser.path_bytes) return null;
+        if (!core.files.op.isName(name) or self.len + slash + name.len > core.constants.files.path_bytes) return null;
         var out = self.*;
         if (slash != 0) out.bytes[out.len] = '/';
         @memcpy(out.bytes[out.len + slash ..][0..name.len], name);
@@ -265,16 +265,16 @@ pub const Browser = struct {
             .previous => {
                 if (self.view.state != .ready or !self.view.before) return self.again();
                 // a page the window's start would cut short is listed for, where names were left out
-                if (self.first >= config.browser.entries or !self.window.before(0)) {
+                if (self.first >= core.constants.browser.rows_most or !self.window.before(0)) {
                     const end = self.first;
-                    return self.turnTo(end -| config.browser.entries, end);
+                    return self.turnTo(end -| core.constants.browser.rows_most, end);
                 }
                 return self.list(self.window.row(self.first).name, true);
             },
             .next => {
                 if (self.view.state != .ready or !self.view.after) return self.again();
                 const from = self.first + self.view.count;
-                const end = from + config.browser.entries;
+                const end = from + core.constants.browser.rows_most;
                 if (end <= self.window.count or !self.window.after(self.window.count))
                     return self.turnTo(from, @min(end, self.window.count));
                 return self.list(self.window.row(from - 1).name, false);
@@ -406,7 +406,7 @@ pub const Browser = struct {
                     self.view.state = .ready;
                     // the page nearest the boundary
                     const names = self.window.count;
-                    if (self.window.backwards) self.show(names -| config.browser.entries, names) else self.show(0, @min(config.browser.entries, names));
+                    if (self.window.backwards) self.show(names -| core.constants.browser.rows_most, names) else self.show(0, @min(core.constants.browser.rows_most, names));
                 } else self.listed(self.buffer[0..n]) catch self.fail(.refused);
             } else self.fail(if (result == .failed) result.failed else .failing),
             .close => unreachable,
@@ -626,11 +626,11 @@ test "the page drawn is the view's: no path on the first page, a folder's with w
 }
 
 test "a path is held to the one cap: one of exactly its length is taken, a byte more is not" {
-    var text: [config.browser.path_bytes + 1]u8 = undefined;
+    var text: [core.constants.files.path_bytes + 1]u8 = undefined;
     for (&text, 0..) |*c, i| c.* = if (i % 5 == 4 and i != text.len - 1) '/' else 'a';
     try testing.expect(Path.of(&text) == null);
-    const most = Path.of(text[0..config.browser.path_bytes]).?;
-    try testing.expectEqual(config.browser.path_bytes, most.len);
+    const most = Path.of(text[0..core.constants.files.path_bytes]).?;
+    try testing.expectEqual(core.constants.files.path_bytes, most.len);
     // a child that would pass the cap is refused: the parent is at it already
     try testing.expect(most.child("a") == null);
 }
@@ -699,7 +699,7 @@ fn giveNumbered(browser: *Browser, n: Numbered, from: usize, total: usize) !void
 /// The view's rows are the folder's names from `first`.
 fn expectNumbered(browser: *const Browser, n: Numbered, first: usize, total: usize) !void {
     try testing.expectEqual(.ready, std.meta.activeTag(browser.view.state));
-    try testing.expectEqual(@min(config.browser.entries, total - first), browser.view.count);
+    try testing.expectEqual(@min(core.constants.browser.rows_most, total - first), browser.view.count);
     for (browser.view.rows[0..browser.view.count], first..) |*row, i| {
         var buf: [128]u8 = undefined;
         try testing.expectEqualStrings(lane.Name.cut(n.name(&buf, i)).slice(), row.name.slice());
@@ -710,7 +710,7 @@ fn expectNumbered(browser: *const Browser, n: Numbered, first: usize, total: usi
 
 test "a folder is listed once however it is paged: each turn a new generation, its place in the folder said, a choice the row shown" {
     var b = enteredAt(.peer);
-    const total = 2 * config.browser.entries + 3;
+    const total = 2 * core.constants.browser.rows_most + 3;
     try giveNumbered(&b, .{}, 0, total);
     try expectNumbered(&b, .{}, 0, total);
     const firsts = [_]u16{ 32, 64, 64, 32, 0, 0 };
@@ -741,13 +741,13 @@ test "a folder larger than the window is listed again at the window's edge and n
         const n, const total, const listings_most = case;
         var b = enteredAt(.peer);
         try giveNumbered(&b, n, 0, total);
-        try testing.expect(b.window.count == names or b.window.count % config.browser.entries != 0);
+        try testing.expect(b.window.count == names or b.window.count % core.constants.browser.rows_most != 0);
         var listings: usize = 1;
         var first: usize = 0;
         while (b.view.after) {
             try expectNumbered(&b, n, first, total);
             try testing.expectEqual(@as(?core.browser.Stands, null), b.view.stands);
-            first += config.browser.entries;
+            first += core.constants.browser.rows_most;
             press(&b, .next);
             if (b.waiting()) {
                 listings += 1;
@@ -759,7 +759,7 @@ test "a folder larger than the window is listed again at the window's edge and n
         }
         try expectNumbered(&b, n, first, total);
         while (b.view.before) {
-            first -= config.browser.entries;
+            first -= core.constants.browser.rows_most;
             press(&b, .previous);
             if (b.waiting()) {
                 listings += 1;
@@ -901,12 +901,12 @@ test "an ask is answered by a page of a new generation, one there is nothing to 
     }
     // two asks made on one page: the second finds the first's answer
     b.ask(.{ .enter = .{ .generation = b.view.generation, .row = rowOf(.peer) } });
-    try giveNumbered(&b, .{}, 0, 3 * config.browser.entries);
+    try giveNumbered(&b, .{}, 0, 3 * core.constants.browser.rows_most);
     const on = b.view.generation;
     for (0..2) |_| {
         b.ask(.{ .next = on });
         try testing.expectEqual(on +% 1, b.view.generation);
-        try testing.expectEqual(@as(u32, config.browser.entries), b.view.stands.?.first);
+        try testing.expectEqual(@as(u32, core.constants.browser.rows_most), b.view.stands.?.first);
     }
     for ([_]Action{ .{ .up = on }, .{ .refresh = on }, .{ .previous = on }, .{ .enter = .{ .generation = on, .row = 0 } } }) |action| {
         b.ask(action);

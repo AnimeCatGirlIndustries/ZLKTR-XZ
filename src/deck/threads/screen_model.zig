@@ -418,7 +418,7 @@ test "a deck's hot cues, its stored loops and the beats of the loop it plays are
     points.of = next;
     for ([_]*const engine.report.Points{ &points, &.{} }) |other| {
         const without = deckView(&report, &said, other, &.{}, null, null, 0);
-        try testing.expectEqual(@as([engine.report.Points.hot_cues]?u32, @splat(null)), without.hot);
+        try testing.expectEqual(@as([core.model.points.hot_cues]?u32, @splat(null)), without.hot);
         try testing.expectEqual(@as([scene.decks.stored_loops]?core.sinc.Loop, @splat(null)), without.loops);
         try testing.expectEqual(core.deck.model.LoopView{ .state = .looping, .in = 100, .out = 88_300 }, without.loop);
     }
