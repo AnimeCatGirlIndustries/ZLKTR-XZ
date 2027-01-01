@@ -5,15 +5,9 @@
 //! counts give; a let-go spins and comes to rest; the jog's link is lost under a hold and under
 //! CUE; the controls thread writes the jog's display to the same node while the deck reads it.
 //!
-//! A jog takes its far end's inputs only with a frame that passes its check, and its link
-//! sends zeros until a frame is written (xz-linux jog.md, "The transfer"): in the program the
-//! controls thread writes the jog's display, so each case writes its first frame, as that
-//! thread does, before the deck reads. A reply then comes two transfers after the frame it
-//! answers: where a case needs one gone before the next, it waits for that (`far.replied`).
-//!
-//! The emulator's machine stands still for tens of milliseconds, and a reply reaches the far
-//! end when the runner has read the console: no case waits a time for either, each waits for
-//! the replies to have gone and for what the deck says of itself.
+//! A reply comes two transfers after the frame it answers: where a case needs one gone before
+//! the next, it waits for that (`far.replied`). How a case starts a deck and waits for it:
+//! tests/emulator/seat.zig.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -33,49 +27,37 @@ const jog_config = deck.config.deck.jog;
 const page_frames = 4096;
 const pages = 64;
 const Small = arena.Arena(.{ .pages = pages, .page_bytes = page_frames * arena.sample.frame_bytes, .lanes = 1, .max_track_pages = pages, .filling = 1 });
-const DeckThread = deck.threads.deck.Of(Small);
+const Seat = far.seat.Seat(Small);
 const track_frames = pages * page_frames;
 
 var memory: [Small.memory_bytes]u8 = undefined;
 
-/// How long a deck is given to say something: only what a machine that stalls under a busy
-/// host needs.
-const patience_ns = 20 * std.time.ns_per_s;
+const patience_ns = far.seat.patience_ns;
 
 /// The left deck's thread, its track loaded from frame 0 and stopped.
 const Running = struct {
     cache: Small = undefined,
     shared: deck.threads.deck.Shared = .{},
-    thread: DeckThread = undefined,
-    report: engine.Report = undefined,
-    counts: engine.report.Counts = .{},
-    /// The platter's state after the deck's last block, as its trace says it.
-    platter: engine.platter.Tag = .free,
-    /// A count the case waits for the deck to have read a reply at, and whether it has.
-    awaited: ?u16 = null,
-    reached: bool = false,
-    going: bool = false,
-    /// The jog's display, written once as the controls thread first writes it.
-    display: deck.links.Link = deck.links.Link.init(.jog_l, .write),
     /// What the disk thread would say of the deck's lane.
-    lane: deck.core.rt.Published(deck.disk.lane.Said) = .{},
+    lane: rt.Published(deck.disk.lane.Said) = .{},
     /// The track's marks as the loader would publish them: none is, so the deck's are empty.
-    marks: deck.core.rt.Published(deck.disk.lane.Marks) = .{},
+    marks: rt.Published(deck.disk.lane.Marks) = .{},
+    seat: Seat = undefined,
 
     /// The deck's thread started, its jog's far end first given its platter at rest and
     /// untouched at `count`, the count the case's platter starts at: what an earlier binary or
-    /// case left there is not this case's, and the case's first reply moves nothing.
-    fn begin(self: *Running, brake_ms: u16, count: u16) !void {
+    /// case left there is not this case's, and the case's first reply moves nothing. `self`
+    /// stays where it is from here: the seat has its `shared`.
+    fn begin(self: *Running, brake_ms: u16, count: u16) !*Seat {
+        self.* = .{};
         self.cache.init(&memory);
-        self.thread.init(.left, &self.shared, &self.cache, &self.lane, &self.marks);
-        std.debug.assert(self.shared.commands.push(&.at(os.sys.monotonicNs(), .{ .brake_ms = brake_ms })));
-        try self.show();
+        const seat = &self.seat;
+        seat.* = .init(.left, &self.shared);
+        errdefer seat.end();
+        try seat.send(.{ .brake_ms = brake_ms });
+        try seat.show();
         (jog_far.Platter{ .count = count }).send(.jog_l);
-        try self.thread.start();
-        self.going = true;
-        try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
-        // its stream begun, as the owner of the machine's state begins it in the program
-        self.shared.told.start();
+        try seat.begin(&self.cache, &self.lane, &self.marks);
         // every page placed, silence: what the disk thread does for a track
         const silence: [page_frames][2]i32 = @splat(.{ 0, 0 });
         try testing.expectEqual(arena.Deck.Reserved.reserved, self.cache.reserve(0, pages));
@@ -84,131 +66,55 @@ const Running = struct {
             arena.sample.store(self.cache.bytes(ticket).?, &silence);
             std.debug.assert(self.cache.publish(ticket) == .done);
         }
-        try self.readAt(count);
+        // a jog takes its far end's replies one a frame, at its link's own pace, and answers two
+        // transfers later, so the deck can read what an earlier case left before this case's.
+        // The load waits for it: a load anchors the platter where the tracker's count is
+        try seat.until(readAt, .{count}, "that it read its jog's reply at count");
         self.lane.publish(&.{ .held = .{ .ready = .{ .loaded = self.cache.loaded(0), .frames = track_frames, .name = .cut("silence") } } });
-        try self.until(loaded, "its track loaded");
-    }
-
-    /// Until the deck has read a reply of its jog at `count`, the case's first platter, as its
-    /// trace says: a jog takes its far end's replies one a frame, at its link's own pace, and
-    /// answers two transfers later, so the deck can read what an earlier case left before
-    /// it. The load waits for it: a load anchors the platter where the tracker's count is.
-    fn readAt(self: *Running, count: u16) !void {
-        const limit = os.sys.monotonicNs() + patience_ns;
-        self.awaited = count;
-        self.reached = false;
-        defer self.awaited = null;
-        while (true) {
-            self.look();
-            if (self.reached) return;
-            if (os.sys.monotonicNs() > limit) {
-                std.debug.print("the deck never read its jog's reply at count {d}\n", .{count});
-                return error.TestUnexpectedResult;
-            }
-            far.sleepMs(2);
-        }
-    }
-
-    /// The jog's display opened, if it is not, and written its first frame with nothing
-    /// loaded, as the controls thread does at the start and when the node comes back. The
-    /// open is tried again until the node is there, as that thread tries at its tick: a
-    /// driver told to bind adds its node when it gets to it.
-    fn show(self: *Running) !void {
-        const limit = os.sys.monotonicNs() + patience_ns;
-        while (!self.display.open()) {
-            if (os.sys.monotonicNs() > limit) {
-                std.debug.print("the jog's display never opened\n", .{});
-                return error.TestUnexpectedResult;
-            }
-            far.sleepMs(10);
-        }
-        var shown: [board.links.of(.jog_l).write]u8 = undefined;
-        deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, (deck.lights.Lights{}).jogAt(.left, 0), false, &shown);
-        // refused as busy where a display's frame written before still waits: the emulator's
-        // locked model clocks a jog only when its far end has a reply for it. That frame is
-        // a display's too, and goes first
-        switch (self.display.write(&shown)) {
-            .wrote, .busy => {},
-            .failed => return error.TestUnexpectedResult,
-        }
-    }
-
-    /// What the deck says: its report and its counts, and from its trace the platter's state
-    /// after each block, in the order the deck's thread pushed them.
-    fn look(self: *Running) void {
-        var line: engine.report.Trace = undefined;
-        while (self.shared.trace.pop(&line)) switch (line) {
-            .reply => |reply| if (self.awaited) |count| if (reply.count == count) {
-                self.reached = true;
-            },
-            .block => |block| self.platter = block.state,
-            else => {},
-        };
-        var report: engine.Report = undefined;
-        if (self.shared.report.read(&report) != null) self.report = report;
-        var counts: engine.report.Counts = undefined;
-        if (self.shared.counts.read(&counts) != null) self.counts = counts;
-    }
-
-    fn until(self: *Running, comptime is: fn (*const Running) bool, what: []const u8) !void {
-        const limit = os.sys.monotonicNs() + patience_ns;
-        while (true) {
-            self.look();
-            if (self.shared.report.generation() != 0 and is(self)) return;
-            if (os.sys.monotonicNs() > limit) {
-                std.debug.print("the deck never said {s}: the platter {t}, its report {any}, its counts {any}\n", .{ what, self.platter, self.report, self.counts });
-                return error.TestUnexpectedResult;
-            }
-            far.sleepMs(2);
-        }
-    }
-
-    /// Until the deck has taken in its jog's `replies`th reply since its start: a case's
-    /// replies reach the deck when the machine gets to them, and what the deck says before it
-    /// has the last is not what the case asks of it.
-    fn taken(self: *Running, replies: u32) !void {
-        const limit = os.sys.monotonicNs() + patience_ns;
-        while (true) {
-            self.look();
-            if (@as(i32, @bitCast(self.counts.jog_replies -% replies)) >= 0) return;
-            if (os.sys.monotonicNs() > limit) {
-                std.debug.print("the deck never took in its jog's reply {d}: its counts {any}\n", .{ replies, self.counts });
-                return error.TestUnexpectedResult;
-            }
-            far.sleepMs(2);
-        }
-    }
-
-    /// The deck's playhead, in whole frames.
-    fn at(self: *Running) i64 {
-        self.look();
-        return self.report.view.at.frame;
-    }
-
-    fn stop(self: *Running) void {
-        if (self.going) self.thread.stop();
-        self.going = false;
-        self.display.close();
+        try seat.until(loaded, .{}, "its track loaded");
+        return seat;
     }
 };
 
-fn loaded(r: *const Running) bool {
+fn readAt(d: *const Seat, count: u16) bool {
+    return d.jog_count == count;
+}
+
+/// The deck has taken in its jog's `replies`th reply since its start: a case's replies reach
+/// the deck when the machine gets to them, and what the deck says before it has the last is
+/// not what the case asks of it.
+fn taken(d: *const Seat, replies: u32) bool {
+    return @as(i32, @bitCast(d.counts.jog_replies -% replies)) >= 0;
+}
+
+/// The deck has opened its jog again since it had opened it `opens` times: tried every second.
+fn openedSince(d: *const Seat, opens: u32) bool {
+    return d.counts.jog_opens != opens;
+}
+
+/// The deck's playhead, in whole frames.
+fn placeNow(d: *Seat) i64 {
+    d.look();
+    return d.report.view.at.frame;
+}
+
+fn loaded(r: *const Seat) bool {
     return r.report.view.of != null and r.platter == .free and r.report.view.transport == .stopped;
 }
 
-fn held(r: *const Running) bool {
-    return r.platter == .held and r.report.touch;
+fn held(r: *const Seat) bool {
+    return r.platter == .held and r.touch;
 }
 
-fn heldStill(r: *const Running) bool {
+fn heldStill(r: *const Seat) bool {
     return held(r) and r.report.step == 0;
 }
 
-fn untouched(r: *const Running) bool {
-    return !r.report.touch;
+fn untouched(r: *const Seat) bool {
+    return !r.touch;
 }
 
-fn atRest(r: *const Running) bool {
+fn atRest(r: *const Seat) bool {
     return r.platter == .free and r.report.step == 0;
 }
 
@@ -221,10 +127,10 @@ fn framesOf(counts: i64) i64 {
 const count_frames: u64 = @intCast(framesOf(1) + 1);
 
 test "a platter turned under a hand, through its count's wrap, is held where the counts put the track; a gap changes nothing; let go on a stopped deck, the turning jog is followed until it is still, one of its replies late" {
-    var running: Running = .{};
+    var running_deck: Running = undefined;
     // a long brake, which a let-go on a stopped deck does not use: the platter is followed
-    try running.begin(2000, 0xff00);
-    defer running.stop();
+    const d = try running_deck.begin(2000, 0xff00);
+    defer d.end();
 
     // the platter at rest and untouched, its count just short of the wrap: the link's first
     // reply, whose touch is a level and not an edge; then a hand on it
@@ -233,9 +139,9 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     try far.replied(.jog_l);
     platter.touched = true;
     platter.send(.jog_l);
-    try running.until(held, "the platter held");
-    const anchor = running.at();
-    const anchor_place = placeOf(&running.report);
+    try d.until(held, .{}, "the platter held");
+    const anchor = placeNow(d);
+    const anchor_place = placeOf(&d.report);
 
     // turned forwards, 1,600 counts in replies 10 ms apart: six at 5.6 times the record's
     // speed, then the hand slowing to a stop, through the count's wrap at 0x10000; then still
@@ -256,9 +162,9 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     // spec/controls.md, "Still, and the band")
     const want = anchor + framesOf(1600);
     const limit = os.sys.monotonicNs() + patience_ns;
-    while (@abs(running.at() - want) > count_frames or !held(&running)) {
+    while (@abs(placeNow(d) - want) > count_frames or !held(d)) {
         if (os.sys.monotonicNs() > limit) {
-            std.debug.print("the held platter's place: the deck at {d}, the counts at {d}; its report {any}\n", .{ running.report.view.at.frame, want, running.report });
+            std.debug.print("the held platter's place: the deck at {d}, the counts at {d}; its report {any}\n", .{ d.report.view.at.frame, want, d.report });
             return error.TestUnexpectedResult;
         }
         far.sleepMs(2);
@@ -266,16 +172,16 @@ test "a platter turned under a hand, through its count's wrap, is held where the
 
     // a gap in the replies, the hand still on it: the place stands
     jog_far.gap(100);
-    try running.until(heldStill, "the platter held still");
-    try testing.expect(@abs(running.at() - want) <= count_frames);
+    try d.until(heldStill, .{}, "the platter held still");
+    try testing.expect(@abs(placeNow(d) - want) <= count_frames);
 
     // let go while turning: on a stopped deck the record is the platter's still, the hand's
     // spin carried on: the deck follows the turning jog, untouched, place and speed
     platter.touched = false;
     var counted: i64 = 1600;
     // the deck has every reply before these: its held place was reached
-    running.look();
-    var sent = running.counts.jog_replies;
+    d.look();
+    var sent = d.counts.jog_replies;
     // 4 counts a millisecond, 1.11 of the record's speed, its period so: a reply every 5 ms,
     // but for one that comes 40 ms after the one before it with all its counts
     for (0..20) |i| {
@@ -288,19 +194,19 @@ test "a platter turned under a hand, through its count's wrap, is held where the
     }
     // the let-go taken in, whenever the machine gets to it: that the deck followed the jog
     // is said by where it comes to rest, 540 counts on, below
-    try running.until(untouched, "the hand let go");
+    try d.until(untouched, .{}, "the hand let go");
     // the jog still: Free and stopped, where every count, the let-go's included, put the track
     platter.rest();
     platter.send(.jog_l);
     sent +%= 1;
-    try running.taken(sent);
-    try running.until(atRest, "the platter at rest after its let-go");
-    const followed = anchor_place + deck.jog.Platter.framesOfPlace(counted * deck.jog.tracker.one);
-    if (@abs(placeOf(&running.report) - followed) > deck.jog.Platter.count_frames) {
-        std.debug.print("at rest after the let-go, the deck at {d}, the counts at {d}: its report {any}\n", .{ running.report.view.at.frame, followed >> 32, running.report });
+    try d.until(taken, .{sent}, "that it took in its jog's reply");
+    try d.until(atRest, .{}, "the platter at rest after its let-go");
+    const followed = anchor_place + deck.jog.Platter.framesOfPlace(counted * deck.core.jog.tracker.one);
+    if (@abs(placeOf(&d.report) - followed) > deck.jog.Platter.count_frames) {
+        std.debug.print("at rest after the let-go, the deck at {d}, the counts at {d}: its report {any}\n", .{ d.report.view.at.frame, followed >> 32, d.report });
         return error.TestUnexpectedResult;
     }
-    try testing.expect(running.counts.jog_replies >= 11);
+    try testing.expect(d.counts.jog_replies >= 11);
 }
 
 /// Where the deck is, in 2^-32 of a frame.
@@ -309,104 +215,84 @@ fn placeOf(r: *const engine.Report) i64 {
 }
 
 test "a hold whose jog's link drops and comes back with the hand still on the platter is held again at once, where the deck is" {
-    var running: Running = .{};
-    try running.begin(0, 2000);
-    defer running.stop();
+    var running_deck: Running = undefined;
+    const d = try running_deck.begin(0, 2000);
+    defer d.end();
     var platter: jog_far.Platter = .{ .count = 2000 };
     platter.send(.jog_l);
     try far.replied(.jog_l);
     platter.touched = true;
     platter.send(.jog_l);
-    try running.until(held, "the platter held");
-    const opens = running.counts.jog_opens;
+    try d.until(held, .{}, "the platter held");
+    const opens = d.counts.jog_opens;
     // the link's driver unbound under the deck: its node gone, and the touch taken as off
     try far.unbind(.jog_l);
-    try running.until(untouched, "the jog's link gone, the touch taken as off");
+    try d.until(untouched, .{}, "the jog's link gone, the touch taken as off");
+    // the hold let go by it: what is held below is held by the reply that comes back
+    try d.until(atRest, .{}, "the hold let go, the link gone");
     try far.bind(.jog_l);
     // the display's node gone with it: opened again and written, as the controls thread does
     // (the driver sends zeros again until a frame is written)
-    running.display.close();
-    try running.show();
-    // the deck opens the node again, tried every second
-    const limit = os.sys.monotonicNs() + patience_ns;
-    while (running.counts.jog_opens == opens) {
-        if (os.sys.monotonicNs() > limit) {
-            std.debug.print("the deck never opened its jog again: its counts {any}\n", .{running.counts});
-            return error.TestUnexpectedResult;
-        }
-        far.sleepMs(10);
-        running.look();
-    }
+    try d.show();
+    try d.until(openedSince, .{opens}, "that it opened its jog again, opened before");
     // the link answers again with the hand still on: its first reply holds at once
-    const at = running.at();
+    const at = placeNow(d);
     platter.send(.jog_l);
-    try running.until(held, "held again at once, the hand still on");
-    try testing.expect(@abs(running.at() - at) <= count_frames);
+    try d.until(held, .{}, "held again at once, the hand still on");
+    try testing.expect(@abs(placeNow(d) - at) <= count_frames);
 }
 
 /// Sounding from its cue point while CUE is held: the deck's transport plays, as the model
 /// has it while the key is down, with CUE's cut counted and no start; well short of the
 /// track's end, so that it is the sound that is seen and not where it ran out.
-fn soundingFromCue(r: *const Running) bool {
+fn soundingFromCue(r: *const Seat) bool {
     return r.report.view.transport == .playing and r.report.step != 0 and r.report.view.at.frame > r.report.view.cue and r.report.view.at.frame < track_frames / 2 and r.counts.cues == 1 and r.counts.starts == 0;
 }
 
-fn onCue(r: *const Running) bool {
+fn onCue(r: *const Seat) bool {
     return r.report.view.on_cue and r.report.step == 0;
 }
 
-fn onCueFirstFrame(r: *const Running) bool {
+fn onCueFirstFrame(r: *const Seat) bool {
     return onCue(r) and r.report.view.cue == 0;
 }
 
 test "the jog's link lost while CUE is held is CUE let go: the deck is back on its cue point, stopped, and stays there when the link answers again with CUE up" {
-    var running: Running = .{};
-    try running.begin(0, 1000);
-    defer running.stop();
+    var running_deck: Running = undefined;
+    const d = try running_deck.begin(0, 1000);
+    defer d.end();
     var platter: jog_far.Platter = .{ .count = 1000 };
-    try running.until(onCueFirstFrame, "on its cue point, the first frame, at a load");
+    try d.until(onCueFirstFrame, .{}, "on its cue point, the first frame, at a load");
     for ([_]bool{ false, true }) |down| {
         platter.cue = down;
         platter.send(.jog_l);
         try far.replied(.jog_l);
     }
-    try running.until(soundingFromCue, "sounding from its cue point while CUE is held");
-    const opens = running.counts.jog_opens;
+    try d.until(soundingFromCue, .{}, "sounding from its cue point while CUE is held");
+    const opens = d.counts.jog_opens;
     // the link's driver unbound under the deck with CUE still down: its node gone
     try far.unbind(.jog_l);
-    try running.until(onCueFirstFrame, "back on its cue point, its jog's link gone with CUE down");
-    try testing.expectEqual(@as(u32, 0), running.counts.ended);
+    try d.until(onCueFirstFrame, .{}, "back on its cue point, its jog's link gone with CUE down");
+    try testing.expectEqual(@as(u32, 0), d.counts.ended);
     // the link back, its reply CUE up: the deck opens the node again and stays on its cue
     platter.cue = false;
     try far.bind(.jog_l);
-    running.display.close();
-    try running.show();
-    const limit = os.sys.monotonicNs() + patience_ns;
-    while (running.counts.jog_opens == opens) {
-        if (os.sys.monotonicNs() > limit) {
-            std.debug.print("the deck never opened its jog again: its counts {any}\n", .{running.counts});
-            return error.TestUnexpectedResult;
-        }
-        far.sleepMs(10);
-        running.look();
-    }
-    const replies = running.counts.jog_replies;
+    try d.show();
+    try d.until(openedSince, .{opens}, "that it opened its jog again, opened before");
+    const replies = d.counts.jog_replies;
     platter.send(.jog_l);
-    try running.taken(replies +% 1);
-    try running.until(onCueFirstFrame, "still on its cue point, the link back with CUE up");
+    try d.until(taken, .{replies +% 1}, "that it took in its jog's reply");
+    try d.until(onCueFirstFrame, .{}, "still on its cue point, the link back with CUE up");
     // two cuts of CUE's, its press and its let-go by the link's loss, and none since
-    try testing.expectEqual(@as(u32, 2), running.counts.cues);
-    try testing.expectEqual(@as(u32, 0), running.counts.starts);
+    try testing.expectEqual(@as(u32, 2), d.counts.cues);
+    try testing.expectEqual(@as(u32, 0), d.counts.starts);
 }
 
 /// The power controller's far end stood at a reply with nothing held, its switch on and its
 /// `01 00` at 28 and 29 (the kernel's power-controller.md), and read back through the link
 /// until it stands: no other opener holds the node while it is read.
 fn erpAtRest() !void {
-    var rest: [board.links.of(.erp).read]u8 = @splat(0);
-    rest[board.links.power_switch_byte] = 1;
-    rest[28] = 0x01;
-    board.links.stamp(&rest);
+    const rest = far.sliders(0, 0);
     far.reply(.erp, &rest);
     var link = deck.links.Link.init(.erp, .read_write);
     try testing.expect(link.open());
@@ -430,9 +316,9 @@ fn erpAtRest() !void {
 }
 
 test "the deck reads its jog while the controls thread writes the jog's display to the same node" {
-    var running: Running = .{};
-    try running.begin(0, 500);
-    defer running.stop();
+    var running_deck: Running = undefined;
+    const d = try running_deck.begin(0, 500);
+    defer d.end();
     // the controls thread with the deck's own ring and report, the disk's as stubs
     const Disk = struct {
         requests: deck.disk.request.Ring = .{},
@@ -457,7 +343,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     try erpAtRest();
     var controls: Controls = undefined;
     controls.init(&shared, .{
-        .{ .commands = &running.shared.commands, .told = &running.shared.told, .report = &running.shared.report, .points = &running.shared.points },
+        .{ .commands = &running_deck.shared.commands, .told = &running_deck.shared.told, .report = &running_deck.shared.report, .points = &running_deck.shared.points },
         .{ .commands = &other.commands, .told = &other.told, .report = &other.report, .points = &other.points },
     }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .marks = &disk.marks, .browser = &disk.browser }, &screen);
     try controls.start();
@@ -465,8 +351,8 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     try testing.expectEqual(deck.Thread.Placed.in_place, controls.thread.awaitInPlace(5 * std.time.ns_per_s));
 
     // the deck's replies read, and the display written, while both hold the node
-    running.look();
-    const replies_before = running.counts.jog_replies;
+    d.look();
+    const replies_before = d.counts.jog_replies;
     var said: Controls.Said = undefined;
     while (shared.said.read(&said) == null) far.sleepMs(1);
     const written_before = said.written[@backingInt(board.links.Id.jog_l)];
@@ -480,14 +366,14 @@ test "the deck reads its jog while the controls thread writes the jog's display 
         platter.send(.jog_l);
         far.sleepMs(20);
     }
-    try running.until(held, "the platter held, read by the deck beside the display's writes");
+    try d.until(held, .{}, "the platter held, read by the deck beside the display's writes");
     const limit = os.sys.monotonicNs() + patience_ns;
     while (true) {
-        running.look();
+        d.look();
         const now = if (shared.said.read(&said) != null) said.written[@backingInt(board.links.Id.jog_l)] else written_before;
-        if (running.counts.jog_replies > replies_before and now > written_before) break;
+        if (d.counts.jog_replies > replies_before and now > written_before) break;
         if (os.sys.monotonicNs() > limit) {
-            std.debug.print("the deck read {d} replies (were {d}); the display was written {d} frames (were {d})\n", .{ running.counts.jog_replies, replies_before, now, written_before });
+            std.debug.print("the deck read {d} replies (were {d}); the display was written {d} frames (were {d})\n", .{ d.counts.jog_replies, replies_before, now, written_before });
             return error.TestUnexpectedResult;
         }
         far.sleepMs(5);

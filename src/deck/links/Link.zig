@@ -12,7 +12,6 @@ const board = @import("board");
 const Reader = @import("Reader.zig");
 
 const Link = @This();
-const log = std.log.scoped(.links);
 
 reader: Reader,
 /// What this opener does with the node.

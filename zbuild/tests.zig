@@ -151,13 +151,13 @@ pub const specs = [_]Spec{
     // binary that hangs, on the slowest host the tests run on, and that is one of origin's
     // runners, not the development machine: there os-system took four
     // times its time here (587 ms), and this one was still running at 6 s there. So about twice its time there
-    .{ .name = "deck-system", .kind = .system, .on_deck = .{ .area = .deck, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck } } } },
+    .{ .name = "deck-system", .kind = .system, .on_deck = .{ .area = .deck, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     .{ .name = "os-machine", .kind = .machine, .on_deck = .{ .area = .os, .budget_s = 2 }, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     // its turn cases start the deck program four times, and the program starts its
     // threads whole (its memory locked, both decks' devices prepared, the controls' links
     // opened) and stops them with a fade: 5,040 to 6,533 ms at the host's load 11 to 17,
     // over 8 s at 19
-    .{ .name = "supervisor-machine", .kind = .machine, .on_deck = .{ .area = .supervisor, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor } } } },
+    .{ .name = "supervisor-machine", .kind = .machine, .on_deck = .{ .area = .supervisor, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor, .far } } } },
     .{ .name = "links-machine", .kind = .machine, .on_deck = .{ .area = .links, .budget_s = 3 }, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // after links-machine, whose cases are of links nothing has answered on before them. Its
     // budget holds the charting probe's case (1.3 s of waits on the runner and the probe). The

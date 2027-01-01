@@ -4,15 +4,14 @@
 //! takes about a minute and a half on the emulator's machine.
 const std = @import("std");
 const os = @import("os");
-const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 const bench = @import("bench.zig");
 const lanes = @import("lanes.zig");
 const streaming = @import("streaming.zig");
+const tracks = @import("tracks.zig");
 
 const testing = std.testing;
-const Disk = deck.threads.Disk;
 const lane = deck.disk.lane;
 const Arena = deck.arena.Deck;
 const reportAt = streaming.reportAt;
@@ -33,50 +32,15 @@ comptime {
 /// that sounds different.
 fn makeConstantFlac(buf: []u8, pages: u32, other: u32) []const u8 {
     const block = 4096;
-    const frames = pages * block;
-    @memcpy(buf[0..4], "fLaC");
-    buf[4] = 0x80;
-    std.mem.writeInt(u24, buf[5..8], 34, .big);
-    std.mem.writeInt(u16, buf[8..10], block, .big);
-    std.mem.writeInt(u16, buf[10..12], block, .big);
-    std.mem.writeInt(u24, buf[12..15], 0, .big);
-    std.mem.writeInt(u24, buf[15..18], 0, .big);
-    std.mem.writeInt(u64, buf[18..26], (@as(u64, 44_100) << 44) | (@as(u64, 1) << 41) | (@as(u64, 15) << 36) | frames, .big);
-    @memset(buf[26..42], 0);
-    var at: usize = 42;
+    var flac: tracks.Flac = .begin(buf, block, pages * block, 0);
     for (0..pages) |p| {
-        const number: u32 = @intCast(p);
-        const start = at;
-        // the sync code and a fixed block size; the size given at the header's end (7), the
-        // rate the stream's (0); independent channels (1), 16 bits (4)
-        buf[at..][0..4].* = .{ 0xFF, 0xF8, 0x70, 0x18 };
-        at += 4;
-        // the frame's number, as UTF-8 writes a character
-        if (number < 0x80) {
-            buf[at] = @intCast(number);
-            at += 1;
-        } else if (number < 0x800) {
-            buf[at..][0..2].* = .{ @intCast(0xC0 | (number >> 6)), @intCast(0x80 | (number & 0x3F)) };
-            at += 2;
-        } else {
-            buf[at..][0..3].* = .{ @intCast(0xE0 | (number >> 12)), @intCast(0x80 | (number >> 6 & 0x3F)), @intCast(0x80 | (number & 0x3F)) };
-            at += 3;
-        }
-        std.mem.writeInt(u16, buf[at..][0..2], block - 1, .big);
-        at += 2;
-        buf[at] = bench.crc8(buf[start..at]);
-        at += 1;
-        // two constant subframes, no wasted bits: the value, 16 bits
-        const v = pageValue(p + other);
-        buf[at] = 0x00;
-        std.mem.writeInt(i16, buf[at + 1 ..][0..2], v, .big);
-        buf[at + 3] = 0x00;
-        std.mem.writeInt(i16, buf[at + 4 ..][0..2], -v, .big);
-        at += 6;
-        std.mem.writeInt(u16, buf[at..][0..2], bench.crc16(buf[start..at]), .big);
-        at += 2;
+        const value = pageValue(p + other);
+        flac.frame(block);
+        flac.constant(value);
+        flac.constant(-value);
+        flac.end();
     }
-    return buf[0..at];
+    return flac.out.slice();
 }
 
 var stream_file: [42 + stream_pages * 20]u8 = undefined;
@@ -103,10 +67,8 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     const behind = deck.config.load.stream_behind_pages;
     const wait = 60 * std.time.ns_per_s;
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.clearRoot("/run/stick/1");
     try bench.putFile(path, makeConstantFlac(&stream_file, stream_pages, 0));
     try bench.putFile("/run/stick/1/notes.txt", "not a wave file");
     try bench.forgetFiles();
@@ -120,7 +82,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     const overview = try lanes.awaitOverview(shared, left, ready.loaded);
     std.debug.print("the streamed track's first pass: {d} ms\n", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
     // the last column holds the last page's value: the pages past the share were made for it
-    try testing.expect(overview.columns[deck.waveform.overview.columns - 1].peak != 0);
+    try testing.expect(overview.columns[deck.core.constants.waveform.overview_columns - 1].peak != 0);
     for ([_]u32{ 0, cue_pages, Arena.share - 1 }) |p| try testing.expect(try pageIs(arena, ready.loaded, p));
     try testing.expect(!try pageIs(arena, ready.loaded, Arena.share));
     try testing.expect(!try pageIs(arena, ready.loaded, stream_pages - 1));
@@ -221,6 +183,5 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
 
     try bench.takeFile(path);
     try bench.takeFile("/run/stick/1/notes.txt");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }

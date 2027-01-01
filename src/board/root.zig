@@ -3,7 +3,7 @@
 //! and by the supervisor; a number that only one program reads stays in that program.
 //!
 //! A number that is in this file is read from it, never written a second time in the deck's
-//! own configuration: the deck threads' and the timing thread's priorities are such.
+//! own configuration: the deck threads' priorities are such.
 const std = @import("std");
 
 pub const cores = struct {

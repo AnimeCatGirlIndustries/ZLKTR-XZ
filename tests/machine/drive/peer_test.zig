@@ -10,16 +10,15 @@ const far = @import("far");
 const bench = @import("bench.zig");
 const desktop = @import("desktop.zig");
 const lanes = @import("lanes.zig");
-const sampleOf = @import("tracks.zig").sampleOf;
+const tracks = @import("tracks.zig");
 
 const linux = std.os.linux;
 const testing = std.testing;
 const core = deck.core;
-const Disk = deck.threads.Disk;
 const lane = deck.disk.lane;
 const Arena = deck.arena.Deck;
-const Peer = deck.net.Found;
 const mdns = core.mdns;
+const constants = core.constants;
 
 const port = desktop.port;
 const ours = desktop.ours;
@@ -27,41 +26,15 @@ const theirs = desktop.theirs;
 const key = desktop.key;
 const library = desktop.library;
 const FarEnd = desktop.FarEnd;
-const loopbackUp = desktop.loopbackUp;
-const loopbackDown = desktop.loopbackDown;
-const bindPeer = desktop.bindPort;
 const awaitPeer = desktop.awaitPeer;
 const awaitLane = lanes.awaitLane;
 const browse = bench.browse;
 const enterDesktop = desktop.enter;
 
-/// The tone: two seconds at 44,100 Hz, 16 bits, stereo; the left channel a saw that says
-/// where it is, the right its negative.
+/// Two seconds of the tone at 44,100 Hz, and another as long.
 const tone_frames = 2 * 44_100;
-var tone: [44 + tone_frames * 4]u8 = undefined;
-var chosen_tone: [44 + tone_frames * 4]u8 = undefined;
-
-/// A WAV of the tone, its frames the saw's from its frame `from`: its RIFF header (a `fmt `
-/// chunk of PCM, 2 channels, 44,100 Hz, 16 bits) and its frames.
-fn makeTone(wav: *[44 + tone_frames * 4]u8, from: usize) void {
-    const h = wav[0..44];
-    @memcpy(h[0..4], "RIFF");
-    std.mem.writeInt(u32, h[4..8], @intCast(wav.len - 8), .little);
-    @memcpy(h[8..16], "WAVEfmt ");
-    std.mem.writeInt(u32, h[16..20], 16, .little);
-    std.mem.writeInt(u16, h[20..22], 1, .little);
-    std.mem.writeInt(u16, h[22..24], 2, .little);
-    std.mem.writeInt(u32, h[24..28], 44_100, .little);
-    std.mem.writeInt(u32, h[28..32], 44_100 * 4, .little);
-    std.mem.writeInt(u16, h[32..34], 4, .little);
-    std.mem.writeInt(u16, h[34..36], 16, .little);
-    @memcpy(h[36..40], "data");
-    std.mem.writeInt(u32, h[40..44], tone_frames * 4, .little);
-    for (0..tone_frames) |i| {
-        std.mem.writeInt(i16, wav[44 + i * 4 ..][0..2], sampleOf(from + i), .little);
-        std.mem.writeInt(i16, wav[44 + i * 4 + 2 ..][0..2], -sampleOf(from + i), .little);
-    }
-}
+var tone: [tracks.wavBytes(tone_frames)]u8 = undefined;
+var chosen_tone: [tracks.wavBytes(tone_frames)]u8 = undefined;
 
 /// What the far end serves: the chosen tone, the tone, whose reads a case may hold, and a file
 /// that is no audio.
@@ -73,8 +46,8 @@ var files = [_]desktop.File{
 var far_end: FarEnd = undefined;
 
 /// A far end that has accepted nothing yet.
-fn farEnd(listener: i32) FarEnd {
-    return .{ .listener = listener, .far = .{ .files = &files, .held_file = 1 } };
+fn farEnd() FarEnd {
+    return .{ .far = .{ .files = &files, .held_file = 1 } };
 }
 
 var heard: [4096][2]f32 = undefined;
@@ -83,29 +56,19 @@ var notifying_net: deck.threads.Net = undefined;
 var notifying_shared: deck.threads.Net.Shared = undefined;
 
 test "a desktop found with a key is reached; the navigator's chosen file reaches the deck cache; stale and unsupported choices never load another file; the far end going leaves the track gone" {
-    makeTone(&tone, 0);
-    makeTone(&chosen_tone, 2_000);
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-
-    // the far end, listening on the loopback
-    const listener = try bindPeer();
-    defer os.sys.close(listener);
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
-    far_end = farEnd(listener);
-    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
-    // on every way out: a far end still waiting to accept is woken, and joined
-    defer {
-        _ = linux.shutdown(listener, linux.SHUT.RDWR);
-        thread.join();
-    }
+    _ = tracks.makeWav(&tone, 44_100, tone_frames);
+    _ = tracks.makeOther(&chosen_tone, tone_frames);
+    const at: desktop.Port = try .begin(.alone);
+    defer at.end();
+    far_end = farEnd();
+    try far_end.start(at);
+    defer far_end.stop();
 
     // the desktop as the network thread publishes it: found, with the key a pairing gave
-    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    var announced_peer: Peer = desktop.found;
+    var announced_peer = desktop.found;
     @memcpy(announced_peer.peer.name[0..6], "Studio");
     announced_peer.peer.name_len = 6;
-    try testing.expect(peers.publish(&.{announced_peer}));
+    var peers = try desktop.peersOf(announced_peer);
 
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
@@ -146,7 +109,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     const arena = running.arena();
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
     for (heard[0..4096], 0..) |frame, i| {
-        const want: f32 = @as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale;
+        const want: f32 = tracks.levelOf(tracks.other_from + i);
         try testing.expectEqual(want, frame[0]);
         try testing.expectEqual(-want, frame[1]);
     }
@@ -206,7 +169,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     far_end.far.hold.store(false, .release);
     try testing.expectEqualStrings("b chosen.wav", second.name.slice());
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, second.loaded, 0, &heard));
-    for (heard[0..4096], 0..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
+    for (heard[0..4096], 0..) |frame, i| try testing.expectEqual(tracks.levelOf(tracks.other_from + i), frame[0]);
 
     // the cable cut: the far end's connection ends; the peer goes, and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
@@ -215,21 +178,14 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
 }
 
 test "a peer that proves the saved key but names another server UID is closed before browsing" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const listener = try bindPeer();
-    defer os.sys.close(listener);
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
-    far_end = farEnd(listener);
-    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
-    defer {
-        _ = linux.shutdown(listener, linux.SHUT.RDWR);
-        thread.join();
-    }
-    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    var wrong: Peer = desktop.found;
+    const at: desktop.Port = try .begin(.alone);
+    defer at.end();
+    far_end = farEnd();
+    try far_end.start(at);
+    defer far_end.stop();
+    var wrong = desktop.found;
     wrong.peer.uid = .from(0x1111_2222_3333_4444);
-    try testing.expect(peers.publish(&.{wrong}));
+    var peers = try desktop.peersOf(wrong);
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
     defer running.end();
@@ -267,17 +223,11 @@ fn desktopAnnounces(out: []u8) ![]const u8 {
 }
 
 test "idle peer discovery publication wakes the disk without a UI request or loaded track" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const listener = try bindPeer();
-    defer os.sys.close(listener);
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
-    far_end = farEnd(listener);
-    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
-    defer {
-        _ = linux.shutdown(listener, linux.SHUT.RDWR);
-        thread.join();
-    }
+    const at: desktop.Port = try .begin(.alone);
+    defer at.end();
+    far_end = farEnd();
+    try far_end.start(at);
+    defer far_end.stop();
 
     try notifying_shared.init();
     defer notifying_shared.deinit();
@@ -306,36 +256,17 @@ test "idle peer discovery publication wakes the disk without a UI request or loa
 }
 
 test "idle peer connection retries its failed first connect without unrelated activity" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const listener = try bindPeer();
-    defer os.sys.close(listener);
-    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    const announced_peer: Peer = desktop.found;
-    try testing.expect(peers.publish(&.{announced_peer}));
+    const at: desktop.Port = try .begin(.alone);
+    defer at.end();
+    var peers = try desktop.peersOf(desktop.found);
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
-    // A successful peer is closed before joining its far end, also on failure.
-    var running_ended = false;
-    defer if (!running_ended) running.end();
+    defer running.end();
     _ = try awaitPeer(&running.shared, .none, 3 * std.time.ns_per_s);
 
     // The same endpoint becomes available after the refused attempt. There is
     // no new discovery publication, request, loaded track, or eventfd signal.
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
-    far_end = farEnd(listener);
-    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
-    defer {
-        if (!running_ended) {
-            running.end();
-            running_ended = true;
-        }
-        _ = linux.shutdown(listener, linux.SHUT.RDWR);
-        thread.join();
-    }
-    const retry_ns = deck.config.net.reconnect_ms * std.time.ns_per_ms;
-    _ = try awaitPeer(&running.shared, .present, retry_ns + 3 * std.time.ns_per_s);
-    try testing.expect(far_end.far.attached.load(.acquire));
+    try expectReachedNext(&running, at);
 }
 
 /// A far end that accepts the connection and says nothing until the case lets it go.
@@ -354,16 +285,16 @@ const Silent = struct {
     }
 };
 
-/// The desktop's server on `listener` from now, and the deck reaching it at its next try.
-fn expectReachedNext(running: *bench.Running, listener: i32) !void {
-    far_end = farEnd(listener);
-    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
+/// The desktop's server at the port from now, and the deck reaching it at its next try.
+fn expectReachedNext(running: *bench.Running, at: desktop.Port) !void {
+    far_end = farEnd();
+    try far_end.start(at);
     defer {
         _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
-        _ = linux.shutdown(listener, linux.SHUT.RDWR);
-        thread.join();
+        far_end.stop();
     }
     _ = try awaitPeer(&running.shared, .present, (deck.config.net.reconnect_ms + 5_000) * std.time.ns_per_ms);
+    try testing.expect(far_end.far.attached.load(.acquire));
 }
 
 /// The peer is reached for no longer than its connect and opening may take, and no less.
@@ -379,22 +310,18 @@ fn expectGivenUp(running: *bench.Running) !void {
 }
 
 test "a desktop that accepts and says nothing is given up at the opening's deadline, and reached at the next try once it answers" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const listener = try bindPeer();
-    defer os.sys.close(listener);
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
-    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    const announced_peer: Peer = desktop.found;
-    try testing.expect(peers.publish(&.{announced_peer}));
+    const at: desktop.Port = try .begin(.alone);
+    defer at.end();
+    try at.listen(1);
+    var peers = try desktop.peersOf(desktop.found);
     var running: bench.Running = undefined;
     {
-        var silent: Silent = .{ .listener = listener };
+        var silent: Silent = .{ .listener = at.fd };
         const thread = try std.Thread.spawn(.{}, Silent.run, .{&silent});
         var joined = false;
         defer if (!joined) {
             silent.let_go.store(true, .release);
-            _ = linux.shutdown(listener, linux.SHUT.RDWR);
+            _ = linux.shutdown(at.fd, linux.SHUT.RDWR);
             thread.join();
         };
         try running.beginWith(.{ .peers = &peers, .ours = ours });
@@ -406,20 +333,16 @@ test "a desktop that accepts and says nothing is given up at the opening's deadl
         joined = true;
     }
     defer running.end();
-    try expectReachedNext(&running, listener);
+    try expectReachedNext(&running, at);
 }
 
 test "a desktop whose connect is not answered is given up at the same deadline, and reached at the next try once it is" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const listener = try bindPeer();
-    defer os.sys.close(listener);
-    const fillers = try fillBacklog(listener);
+    const at: desktop.Port = try .begin(.alone);
+    defer at.end();
+    const fillers = try fillBacklog(at);
     var filled = true;
     defer if (filled) for (fillers) |f| os.sys.close(f);
-    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    const announced_peer: Peer = desktop.found;
-    try testing.expect(peers.publish(&.{announced_peer}));
+    var peers = try desktop.peersOf(desktop.found);
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
     defer running.end();
@@ -427,20 +350,20 @@ test "a desktop whose connect is not answered is given up at the same deadline, 
     // the case's own connections taken away: the deck's next is the only one that waits
     for (fillers) |f| os.sys.close(f);
     filled = false;
-    var wait: [1]linux.pollfd = .{.{ .fd = listener, .events = linux.POLL.IN, .revents = 0 }};
+    var wait: [1]linux.pollfd = .{.{ .fd = at.fd, .events = linux.POLL.IN, .revents = 0 }};
     while (linux.poll(&wait, 1, 100) == 1) {
-        const rc = linux.accept4(listener, null, null, linux.SOCK.CLOEXEC);
+        const rc = linux.accept4(at.fd, null, null, linux.SOCK.CLOEXEC);
         try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
         os.sys.close(@intCast(rc));
     }
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
-    try expectReachedNext(&running, listener);
+    try at.listen(1);
+    try expectReachedNext(&running, at);
 }
 
-/// `listener` with a backlog of one, filled by the case's own connections and never
+/// The port with a backlog of one, filled by the case's own connections and never
 /// accepted: another's connect is not answered. The connections, the caller's to close.
-fn fillBacklog(listener: i32) ![3]i32 {
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 0)));
+fn fillBacklog(at: desktop.Port) ![3]i32 {
+    try at.listen(0);
     var fillers: [3]i32 = undefined;
     for (&fillers) |*f| {
         const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
@@ -454,21 +377,17 @@ fn fillBacklog(listener: i32) ![3]i32 {
 }
 
 test "a stop while a desktop that accepted says nothing lets the drives and the peer go at once, not at the stop's limit" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const listener = try bindPeer();
-    defer os.sys.close(listener);
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
-    var silent: Silent = .{ .listener = listener };
+    const at: desktop.Port = try .begin(.alone);
+    defer at.end();
+    try at.listen(1);
+    var silent: Silent = .{ .listener = at.fd };
     const thread = try std.Thread.spawn(.{}, Silent.run, .{&silent});
     defer {
         silent.let_go.store(true, .release);
-        _ = linux.shutdown(listener, linux.SHUT.RDWR);
+        _ = linux.shutdown(at.fd, linux.SHUT.RDWR);
         thread.join();
     }
-    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    const announced_peer: Peer = desktop.found;
-    try testing.expect(peers.publish(&.{announced_peer}));
+    var peers = try desktop.peersOf(desktop.found);
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
     // connected, and the session's opening waiting on a far end that says nothing
@@ -485,15 +404,11 @@ test "a stop while a desktop that accepted says nothing lets the drives and the 
 }
 
 test "a stop while the desktop's connect is not answered gives the connect up at once, not at the stop's limit" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const listener = try bindPeer();
-    defer os.sys.close(listener);
-    const fillers = try fillBacklog(listener);
+    const at: desktop.Port = try .begin(.alone);
+    defer at.end();
+    const fillers = try fillBacklog(at);
     defer for (fillers) |f| os.sys.close(f);
-    var peers: core.rt.PublishedList(Peer, deck.config.net.peers) = .{};
-    const announced_peer: Peer = desktop.found;
-    try testing.expect(peers.publish(&.{announced_peer}));
+    var peers = try desktop.peersOf(desktop.found);
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
     _ = try awaitPeer(&running.shared, .reaching, 5 * std.time.ns_per_s);
@@ -508,62 +423,6 @@ test "a stop while the desktop's connect is not answered gives the connect up at
 // The network thread and the disk thread run together, as the program starts them.
 var joined_net: deck.threads.Net = undefined;
 var joined_shared: deck.threads.Net.Shared = undefined;
-
-/// What `ip route add 224.0.0.0/4 dev lo src 127.0.0.1` asks, or its `del`: one netlink
-/// request, and the kernel's answer to it (0, or its error negated). The network thread
-/// finds its interface by the route to the mDNS group; the emulator's test machine has none.
-fn groupRoute(how: enum { add, delete }) i32 {
-    const Attribute = extern struct { len: u16, type: u16, value: [4]u8 };
-    const Request = extern struct {
-        len: u32,
-        type: u16,
-        flags: u16,
-        seq: u32 = 1,
-        pid: u32 = 0,
-        family: u8 = linux.AF.INET,
-        dst_len: u8 = 4,
-        src_len: u8 = 0,
-        tos: u8 = 0,
-        table: u8 = 254, // RT_TABLE_MAIN
-        protocol: u8 = 3, // RTPROT_BOOT
-        scope: u8 = 253, // RT_SCOPE_LINK
-        kind: u8 = 1, // RTN_UNICAST
-        rt_flags: u32 = 0,
-        dst: Attribute,
-        oif: Attribute,
-        prefsrc: Attribute,
-    };
-    var index_text: [16]u8 = undefined;
-    const index = std.fmt.parseInt(u32, std.mem.trimEnd(u8, os.sys.readFile("/sys/class/net/lo/ifindex", &index_text).whole, "\n"), 10) catch return -1;
-    const request: Request = .{
-        .len = @sizeOf(Request),
-        .type = if (how == .add) 24 else 25, // RTM_NEWROUTE, RTM_DELROUTE
-        .flags = if (how == .add) 0x1 | 0x4 | 0x400 | 0x200 else 0x1 | 0x4,
-        .dst = .{ .len = 8, .type = 1, .value = .{ 224, 0, 0, 0 } }, // RTA_DST
-        .oif = .{ .len = 8, .type = 4, .value = @bitCast(index) }, // RTA_OIF
-        .prefsrc = .{ .len = 8, .type = 7, .value = .{ 127, 0, 0, 1 } }, // RTA_PREFSRC
-    };
-    const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.RAW | linux.SOCK.CLOEXEC, 0);
-    if (linux.errno(rc) != .SUCCESS) return -1;
-    const fd: i32 = @intCast(rc);
-    defer os.sys.close(fd);
-    const kernel: linux.sockaddr.nl = .{ .pid = 0, .groups = 0 };
-    if (linux.errno(linux.sendto(fd, std.mem.asBytes(&request), @sizeOf(Request), 0, @ptrCast(&kernel), @sizeOf(linux.sockaddr.nl))) != .SUCCESS) return -1;
-    var answer: [64]u8 align(4) = undefined;
-    const got = linux.recvfrom(fd, &answer, answer.len, 0, null, null);
-    if (linux.errno(got) != .SUCCESS or got < 20) return -1;
-    return std.mem.readInt(i32, answer[16..20], .native);
-}
-
-/// Whether the kernel has a route to the mDNS group: the address it would send from.
-fn groupRouted() bool {
-    const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
-    if (linux.errno(rc) != .SUCCESS) return false;
-    const fd: i32 = @intCast(rc);
-    defer os.sys.close(fd);
-    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
-    return linux.errno(linux.connect(fd, @ptrCast(&to), @sizeOf(linux.sockaddr.in))) == .SUCCESS;
-}
 
 /// The desktop's socket on the mDNS group, over the loopback, to announce itself from.
 fn desktopOnGroup() !i32 {
@@ -580,26 +439,13 @@ fn desktopOnGroup() !i32 {
 }
 
 test "the network thread and the disk thread together: a desktop announcing itself on the mDNS group is found by the running network thread, and the running disk thread reaches it with the key the deck holds, browses it and loads its chosen file" {
-    makeTone(&tone, 0);
-    makeTone(&chosen_tone, 2_000);
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const routed = !groupRouted();
-    if (routed) try testing.expectEqual(@as(i32, 0), groupRoute(.add));
-    defer if (routed) {
-        _ = groupRoute(.delete);
-    };
-
-    // the desktop's server, listening on the loopback
-    const listener = try bindPeer();
-    defer os.sys.close(listener);
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(listener, 1)));
-    far_end = farEnd(listener);
-    const thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
-    defer {
-        _ = linux.shutdown(listener, linux.SHUT.RDWR);
-        thread.join();
-    }
+    _ = tracks.makeWav(&tone, 44_100, tone_frames);
+    _ = tracks.makeOther(&chosen_tone, tone_frames);
+    const at: desktop.Port = try .begin(.groups);
+    defer at.end();
+    far_end = farEnd();
+    try far_end.start(at);
+    defer far_end.stop();
 
     // the disk thread, reading the peers the network thread publishes, woken when it does
     try joined_shared.init();
@@ -625,7 +471,7 @@ test "the network thread and the disk thread together: a desktop announcing itse
     defer os.sys.close(group);
     var announced: [512]u8 = undefined;
     const announcement = try desktopAnnounces(&announced);
-    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
+    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, constants.mdns.port), .addr = @bitCast(constants.mdns.group) };
     const shared = &running.shared;
     const until = os.sys.monotonicNs() + 20 * std.time.ns_per_s;
     var is: deck.net.Outgoing = undefined;
@@ -648,7 +494,7 @@ test "the network thread and the disk thread together: a desktop announcing itse
     const ready = (try awaitLane(shared, left, .ready)).held.ready;
     try testing.expectEqualStrings("b chosen.wav", ready.name.slice());
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, 0, &heard));
-    for (heard[0..4096], 0..) |frame, i| try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(2_000 + i)) * 256)) * deck.arena.sample.scale, frame[0]);
+    for (heard[0..4096], 0..) |frame, i| try testing.expectEqual(tracks.levelOf(tracks.other_from + i), frame[0]);
 
     // the far end's connection ends: the peer goes and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);

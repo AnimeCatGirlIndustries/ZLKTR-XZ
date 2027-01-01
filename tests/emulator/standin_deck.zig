@@ -10,17 +10,11 @@
 //! That second is what it is for: the restart's far end moves the power switch back on
 //! while the program is being stopped, and needs the stop to last longer than its look at
 //! the console.
-const std = @import("std");
 const os = @import("os");
+const standin = @import("standin.zig");
+const say = standin.say;
 
-const linux = std.os.linux;
-
-const beat_ms = 500;
 const stop_ms = 1000;
-
-fn say(comptime text: []const u8) void {
-    _ = os.sys.write(1, "standin: " ++ text ++ "\n");
-}
 
 pub fn main() u8 {
     const told = os.signals.open(&.{.TERM}) catch return 1;
@@ -28,12 +22,9 @@ pub fn main() u8 {
     while (true) {
         if (os.signals.next(told)) |_| {
             say("told to stop");
-            const putting_away: linux.timespec = .{ .sec = stop_ms / 1000, .nsec = (stop_ms % 1000) * std.time.ns_per_ms };
-            _ = linux.nanosleep(&putting_away, null);
+            standin.sleepMs(stop_ms);
             return 0;
         }
-        os.heartbeat.touch();
-        const nap: linux.timespec = .{ .sec = 0, .nsec = beat_ms * std.time.ns_per_ms };
-        _ = linux.nanosleep(&nap, null);
+        standin.beat();
     }
 }

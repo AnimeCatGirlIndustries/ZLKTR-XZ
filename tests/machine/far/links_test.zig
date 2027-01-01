@@ -16,7 +16,6 @@ const far = @import("far");
 const testing = std.testing;
 const links = board.links;
 const Link = deck.links.Link;
-const Reader = deck.links.Reader;
 const record = deck.links.record;
 const control_map = deck.links.control_map;
 

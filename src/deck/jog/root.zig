@@ -6,7 +6,7 @@
 const core = @import("zlktr_core");
 const config = @import("config");
 pub const reply = @import("reply.zig");
-pub const tracker = core.jog.tracker;
+const tracker = core.jog.tracker;
 
 /// The deck's jog as its tracker reads it: the numbers of `config.deck.jog`.
 pub const jog: tracker.Jog = .{

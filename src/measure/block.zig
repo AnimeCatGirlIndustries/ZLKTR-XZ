@@ -88,7 +88,7 @@ const Case = struct {
 };
 
 /// The noise's bound either way: a quarter of full scale.
-const noise_most: i32 = @intFromFloat(0.25 / deck.arena.sample.scale);
+const noise_most: i32 = @intFromFloat(0.25 / deck.core.audio.sample.scale);
 
 /// A semitone up as a step: 2^(1/12) of the track's own speed.
 const semitone: Step = @intFromFloat(@round(@as(f64, @floatFromInt(unit)) * std.math.pow(f64, 2.0, 1.0 / 12.0)));

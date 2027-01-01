@@ -118,7 +118,7 @@ meets a write gives nothing, so the reader tries again at its next turn. A **rin
 |---|---|---|---|
 | a jog's link | its deck | each reply the driver hands over, with its time and number | the deck's own non-blocking read, up to 16 records a turn |
 | controls | a deck | events, applied in the order sent: the keys' and the pads', and each change of SHIFT, the brake, start and lift times, where the slider stands, the tempo's range, SLIP and QUANTIZE | the deck's ring of 64; up to 16 taken a turn. An event a full ring refuses is dropped and counted, and each after it until the ring has room for the deck to be told: `released`, then its levels as they stand |
-| a deck | any thread | its report: transport, tempo, playhead, its jog's touch, device clock, phase | published once a turn |
+| a deck | any thread | its report: transport, tempo, playhead, device clock, phase | published once a turn |
 | a deck | main | its counts; platter episodes; the trace | published; a ring of 16; a ring of 2,048. Read and drained at the beat |
 | controls | disk | `load`, `browse` | a ring of 8, then the disk thread's eventfd |
 | disk | a deck | what its lane holds (`lane.Said`) and the track's marks as its file had them (`lane.Marks`) | two published values a lane; the deck's thread looks at each one's generation once a turn. The deck's track is the one its lane holds |
@@ -408,7 +408,7 @@ names the commit of ZLKTR-Core this tree builds with, and `kernel.lock` is the k
 ZLKTR-Linux build the emulator's test machine boots. Every Alpine package an image, the stick
 or the reference encoders take is pinned by version and SHA-256 (`zbuild/apk.zig`), and its
 file, once fetched, is kept by SHA-256 in a store on the build machine (`build/apk` beside the
-projects' directory, or `-Dapk-store=PATH`; on `origin`, the workflow's cache), where the
+projects' directory; on `origin`, the workflow's cache), where the
 build looks before Alpine's mirror: a pin goes on working after the mirror drops its file.
 
 | Step | Does |
@@ -423,7 +423,7 @@ build looks before Alpine's mirror: a pin goes on working after the mirror drops
 | `zig build root`, `system-volume`, `recovery-root` | make an image and its manifest; each has a `-publish` twin that copies it to a store under its SHA-256 |
 | `zig build stick` | a stick's image for the drive tests |
 
-Each test suite has a `-compile` twin. The host suites run in a container and need Docker.
+`zig build check` compiles every test suite, `test-deck-compile` the deck's alone. The host suites run in a container and need Docker.
 The image steps need Docker, the network and the keys' file, and are run only when asked.
 
 A test is one of three kinds, decided by where its file is. A pure test sits beside its code

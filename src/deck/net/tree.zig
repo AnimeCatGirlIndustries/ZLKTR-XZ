@@ -19,7 +19,7 @@ const server = ninep.server;
 const Device = core.model.device.Device;
 const Place = ninep.tree.Place;
 
-pub const Uid = core.ids.Uid;
+const Uid = core.ids.Uid;
 
 /// The places served: the root, and `device` in it.
 const places: ninep.tree.Tree = .{};
@@ -52,13 +52,6 @@ pub const Host = struct {
             .kind = .xdj_xz,
             .name = config.net.name,
             .program = self.program,
-            // the tree is `device` alone and versions nothing yet; the deck reads no library,
-            // and takes no rows
-            .tree_version = 0,
-            .schema_version = 0,
-            .batch_rows = 0,
-            .changes_rows = 0,
-            .write_ahead_ms = 0,
             .connections_free = self.connections_free,
         };
         return d.encode(buffer) catch unreachable; // `device_most` holds the name and the program, asserted at init

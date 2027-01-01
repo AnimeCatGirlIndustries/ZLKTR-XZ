@@ -27,18 +27,6 @@ fn awaitAnswer(mounter: *Mounter) !Mounter.Answer {
     return error.TestUnexpectedResult;
 }
 
-/// Whether the kernel lists something mounted at `dir`.
-fn mountedAt(dir: []const u8) bool {
-    var text: [8192]u8 = undefined;
-    var lines = std.mem.splitScalar(u8, os.sys.readFile("/proc/mounts", &text).whole, '\n');
-    while (lines.next()) |line| {
-        var words = std.mem.splitScalar(u8, line, ' ');
-        _ = words.next();
-        if (std.mem.eql(u8, words.next() orelse continue, dir)) return true;
-    }
-    return false;
-}
-
 test "the helper mounts a stick for its socket and hands over its root; an unmount with a file held is refused to the end of its tries, and made once it is closed; a gone stick's still held is detached" {
     const socket: Socket = .usb_1;
     const events = try os.uevent.open(null);
@@ -54,7 +42,7 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
     const mounted = (try awaitAnswer(&mounter)).mounted;
     try testing.expectEqual(socket, mounted.socket);
     const root = mounted.root.?;
-    try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expect(far.mounted("/run/stick/1"));
 
     // the root handed over is the drive's: a file made under it is on the stick
     const made = linux.openat(root, "by-the-helper", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644);
@@ -69,7 +57,7 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
     const took_ms = (os.sys.monotonicNs() - asked) / std.time.ns_per_ms;
     try testing.expect(!refused.made);
     try testing.expect(took_ms >= deck.config.disk.unmount_within_ms);
-    try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expect(far.mounted("/run/stick/1"));
 
     // with the file and the root closed it is unmounted
     os.sys.close(held);
@@ -78,7 +66,7 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
     const unmounted = (try awaitAnswer(&mounter)).unmounted;
     try testing.expectEqual(socket, unmounted.socket);
     try testing.expect(unmounted.made);
-    try testing.expect(!mountedAt("/run/stick/1"));
+    try testing.expect(!far.mounted("/run/stick/1"));
     // asked again with nothing mounted there: the same end, said as made
     try testing.expect(mounter.ask(.{ .unmount = .{ .socket = socket, .gone = false } }));
     try testing.expect((try awaitAnswer(&mounter)).unmounted.made);
@@ -95,7 +83,7 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
     try testing.expect(mounter.ask(.{ .unmount = .{ .socket = socket, .gone = true } }));
     const detached = (try awaitAnswer(&mounter)).unmounted;
     try testing.expect(detached.made);
-    try testing.expect(!mountedAt("/run/stick/1"));
+    try testing.expect(!far.mounted("/run/stick/1"));
     try testing.expect(!os.sys.failed(linux.write(still_held, "held", 4)));
     os.sys.close(still_held);
     os.sys.close(again_root);
@@ -122,7 +110,7 @@ test "what a program before left mounted under the sticks' directory is swept; a
     defer mounter.stop();
     try testing.expect(mounter.ask(.sweep));
     try testing.expectEqual(@as(u8, 0), (try awaitAnswer(&mounter)).swept);
-    try testing.expect(!mountedAt("/run/stick/2"));
+    try testing.expect(!far.mounted("/run/stick/2"));
 
     // the disk itself holds a partition table, not a file system: the kernel will not
     // mount it, and the answer has no root
@@ -130,7 +118,7 @@ test "what a program before left mounted under the sticks' directory is swept; a
     try testing.expect(mounter.ask(.{ .mount = .{ .socket = socket, .name = disk } }));
     const not_mounted = (try awaitAnswer(&mounter)).mounted;
     try testing.expectEqual(@as(?i32, null), not_mounted.root);
-    try testing.expect(!mountedAt("/run/stick/2"));
+    try testing.expect(!far.mounted("/run/stick/2"));
 
     try bench.pulled(events, socket, &name);
 }

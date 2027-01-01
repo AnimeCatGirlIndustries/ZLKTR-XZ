@@ -25,7 +25,7 @@ const Controls = deck.threads.Controls;
 const playing_lights: deck.lights.Jog = .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{});
 
 fn reportAt(phase: engine.report.Phase) engine.Report {
-    return .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .step = 0, .starved = 0, .phase = phase };
+    return .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .step = 0, .phase = phase };
 }
 
 /// The levels a deck was last sent as events, null where none was.
@@ -606,8 +606,8 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     held.view.transport = .playing;
     running.reports[@backingInt(board.Deck.left)].publish(&held);
     const Overview = deck.waveform.overview.Overview;
-    var overview: Overview = .{ .of = load, .filled = deck.waveform.overview.columns };
-    for (&overview.columns, 0..) |*c, i| c.peak = @intCast(i * 255 / (deck.waveform.overview.columns - 1));
+    var overview: Overview = .{ .of = load, .filled = deck.core.constants.waveform.overview_columns };
+    for (&overview.columns, 0..) |*c, i| c.peak = @intCast(i * 255 / (deck.core.constants.waveform.overview_columns - 1));
     running.overviews[deck.disk.lane.of(.left)].publish(&overview);
     try running.begin();
     defer {
@@ -804,18 +804,6 @@ test "MENU and BROWSE at the mixer open their screens; selector and pressure-bea
     }
 }
 
-/// The erp controller's frame as the driver makes it of these light blocks: its own level for
-/// the key lights, the mute's release as given, and its check.
-fn erpFrame(blocks: [board.decks][deck.lights.deck_block.len]u8, release: bool) [links.of(.erp).write]u8 {
-    var frame: [links.of(.erp).write]u8 = @splat(0);
-    frame[0..52].* = blocks[0];
-    frame[52..104].* = blocks[1];
-    frame[105] = 0x80;
-    frame[109] = @intFromBool(release);
-    links.stamp(&frame);
-    return frame;
-}
-
 /// The lights on the SoC's lines that the kernel says are lit.
 fn linesLit() !deck.lights.Lines.Set {
     var lit: deck.lights.Lines.Set = .{};
@@ -912,7 +900,7 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     block.setKey(r, .reverse, true);
     // the state stands, so the driver sends it at every transfer
     far.sleepMs(50);
-    far.sent(.erp, &erpFrame(blocks, true));
+    far.sent(.erp, &far.erpFrame(&blocks, 0, true));
     // and the thread gives it no more while nothing changes
     const given = try erpGiven(&running);
     far.sleepMs(100);
@@ -956,7 +944,7 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     running.stop();
     stopped = true;
     try testing.expectEqual(deck.lights.Lines.Set{}, try linesLit());
-    far.sent(.erp, &erpFrame(@splat(block.dark), true));
+    far.sent(.erp, &far.erpFrame(&@splat(block.dark), 0, true));
     running.shared.deinit();
     os.sys.close(running.disk_wake);
 }

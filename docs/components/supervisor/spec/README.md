@@ -95,7 +95,7 @@ identity: `/run/deck.identity` is written as a `mac` line and a `serial` line, a
 Ethernet interface's address is checked against it, a difference said. The address is
 never set here: it is the kernel's, from the tree's `local-mac-address`, which the loader
 writes at every start through it and the controller writes into a kexec'd kernel's tree,
-so the permanent address the kernel's stable IPv6 addresses are hashed from is the unit's.
+so the interface's permanent address is the unit's.
 With no identity the record is one line, `missing <why>`, the
 first sector's reason:
 
@@ -386,7 +386,7 @@ what the supervisor and the program open:
 | evdev (`/dev/input/event*`, their names in sysfs) | the touch screen and the power switch |
 | the misc attribute `mcu-erp/switch` and the `/dev/mcu-*` nodes | the switch's level and the links |
 | USB host, mass storage, the uevent netlink socket | the sticks |
-| `fec`, IPv4 with multicast, TCP and UDP, `/sys/class/net/*`; IPv6, built into the release and utility kernels, its addresses unmanaged here until the stable secret is written ([net.md](../../deck/spec/net.md), "Proposed: IPv6") | the network and discovery |
+| `fec`, IPv4 with multicast, TCP and UDP, `/sys/class/net/*`; IPv6, built into the release and utility kernels, which no program here uses | the network and discovery |
 | `/sys/class/thermal/thermal_zone0` | INFO's temperature |
 | the backlight class | the screen lit at the start when it was left dark, and put out at the stop |
 

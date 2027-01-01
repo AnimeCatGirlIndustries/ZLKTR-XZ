@@ -16,7 +16,7 @@ const testing = std.testing;
 const files = deck.files;
 const drive = deck.disk.drive;
 const Socket = board.usb.Socket;
-const Done = files.Done;
+const Done = deck.core.files.op.Done;
 
 /// The kernel's name for the hub both sockets are behind: a directory of
 /// /sys/bus/usb/devices, and the element before a socket's in a device's path.
@@ -28,10 +28,13 @@ const hub = "1-1";
 const high_speed = "480";
 
 const Files = files.Files(u8, .{ .flights = 4, .volumes = 1, .open = 4, .peer = .{ .files = 1, .requests = 1, .msize = deck.config.net.msize, .flush_within_ns = std.time.ns_per_s } });
-const volume = files.Volume.of(0);
+const volume = Volume.of(0);
 const never = std.math.maxInt(u64);
 
 const bench = @import("bench.zig");
+const Op = deck.core.files.op.Op;
+const Volume = deck.core.files.op.Volume;
+const Path = deck.core.files.op.Path;
 const Name = bench.Name;
 const plugged = bench.plugged;
 const pulled = bench.pulled;
@@ -86,28 +89,25 @@ const Mounted = struct {
         return unmounted;
     }
 
-    fn do(self: *Mounted, op: files.Op) !Done {
+    fn do(self: *Mounted, op: Op) !Done {
         try testing.expectEqual(Files.Submit.flying, try self.all.submit(op, 0, never));
         while (true) {
             var cqes: [8]linux.io_uring_cqe = undefined;
             const n = try os.uring.wait(&self.io, cqes[0..1]);
-            for (cqes[0..n]) |cqe| switch (try self.all.completed(cqe)) {
-                .other => return error.TestUnexpectedResult,
-                .nothing => {},
-                .done => |d| return d.done,
-            };
+            for (cqes[0..n]) |cqe| try testing.expect(try self.all.completed(cqe));
+            if (self.all.take()) |t| return t.done.done;
         }
     }
 
-    fn open(self: *Mounted, path: files.Path, access: files.op.Access) !Done {
+    fn open(self: *Mounted, path: Path, access: deck.core.files.op.Access) !Done {
         return self.do(.{ .open = .{ .volume = volume, .path = path, .access = access } });
     }
 
     /// A file written whole, as the program writes a drive's files (`deck.disk.whole`).
     fn put(self: *Mounted, comptime path: []const u8, bytes: []const u8) !void {
-        var w: deck.files.whole.Write = .init(volume, path, bytes);
+        var w: deck.core.files.whole.Write = .init(volume, path, bytes);
         while (w.next()) |op| w.done(try self.do(op));
-        try testing.expectEqual(deck.files.whole.Outcome.done, w.outcome);
+        try testing.expectEqual(deck.core.files.whole.Outcome.done, w.outcome);
     }
 };
 

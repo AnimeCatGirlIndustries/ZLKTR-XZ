@@ -13,7 +13,6 @@ const root = @import("root.zig");
 const stick = @import("stick.zig");
 const apk = @import("apk.zig");
 const container = @import("container.zig");
-const program = @import("program.zig");
 const tones = @import("../tools/tones.zig");
 
 /// The reference FLAC and MP3 encoders and what they need beyond the container's own C

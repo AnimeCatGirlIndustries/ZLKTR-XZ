@@ -5,7 +5,9 @@ const os = @import("os");
 const deck = @import("deck");
 
 const linux = std.os.linux;
-const files = deck.files;
+const Op = deck.core.files.op.Op;
+const Done = deck.core.files.op.Done;
+const Volume = deck.core.files.op.Volume;
 
 /// `who` is whoever asks, in the words of `Files`: every op of `do` is its.
 pub fn Session(comptime Files: type, comptime who: anytype) type {
@@ -16,11 +18,11 @@ pub fn Session(comptime Files: type, comptime who: anytype) type {
         all: Files,
         /// The caller's, placed for as long as the session is.
         link: *Files.Link,
-        volume: files.Volume,
+        volume: Volume,
         fd: i32 = -1,
 
         /// In place: `all` keeps the ring's address.
-        pub fn init(self: *Self, link: *Files.Link, volume: files.Volume) !void {
+        pub fn init(self: *Self, link: *Files.Link, volume: Volume) !void {
             self.* = .{ .io = try .init(16, 0), .all = undefined, .link = link, .volume = volume };
             self.all = .init(&self.io);
         }
@@ -52,12 +54,7 @@ pub fn Session(comptime Files: type, comptime who: anytype) type {
             try self.all.pump();
             var cqes: [16]linux.io_uring_cqe = undefined;
             const n = try os.uring.wait(&self.io, cqes[0..1]);
-            for (cqes[0..n]) |cqe| switch (try self.all.completed(cqe)) {
-                .other => return error.NotAFilesCompletion,
-                .nothing => {},
-                // a peer's results are taken, never given here
-                .done => return error.TestUnexpectedResult,
-            };
+            for (cqes[0..n]) |cqe| if (!try self.all.completed(cqe)) return error.NotAFilesCompletion;
             return self.all.take();
         }
 
@@ -68,7 +65,7 @@ pub fn Session(comptime Files: type, comptime who: anytype) type {
             };
         }
 
-        pub fn result(self: *Self) !files.Done {
+        pub fn result(self: *Self) !Done {
             while (true) if (try self.turn()) |t| switch (t) {
                 .done => |d| return d.done,
                 .told => |news| switch (news) {
@@ -79,7 +76,7 @@ pub fn Session(comptime Files: type, comptime who: anytype) type {
         }
 
         /// An op with no deadline.
-        pub fn do(self: *Self, op: files.Op) !files.Done {
+        pub fn do(self: *Self, op: Op) !Done {
             switch (try self.all.submit(op, who, std.math.maxInt(u64))) {
                 .flying => {},
                 .refused => |fault| return .{ .failed = fault },

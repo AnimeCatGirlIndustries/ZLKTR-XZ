@@ -331,8 +331,6 @@ on its cue point is `view.on_cue`, the deck's own rule.
 | `clock` | `audio.clock.Clock`: the device's stream, and its last period's end in frames and in time |
 | `written` | frames written to the device in this stream, the last block included |
 | `step` | the signed step the last block ended at, 0 after a turn that made none |
-| `touch` | the jog's touch as its latest reply had it: read by the controls thread, which a touch wakes from standby |
-| `starved` | a bit a stem that missed frames in the last block |
 | `phase` | what the thread is at with its device: `running`, `suspended`, `trying`, `fading`, `done`, `failed` |
 
 `report.Counts`, published in `Shared.counts` when one has moved and said in the log by the

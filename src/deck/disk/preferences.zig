@@ -31,9 +31,8 @@ const std = @import("std");
 const board = @import("board");
 const core = @import("zlktr_core");
 const config = @import("config");
-const files = @import("../files/root.zig");
 const io = @import("io.zig");
-const whole = files.whole;
+const whole = core.files.whole;
 const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
 
@@ -46,7 +45,11 @@ pub const Table = core.settings.Settings(board.decks);
 const Codec = core.config_file.Codec(Table);
 
 /// The file's name in a drive's root.
-pub const file_name = core.config_file.name;
+const file_name = core.config_file.name;
+const Op = core.files.op.Op;
+const Done = core.files.op.Done;
+const Fault = core.files.op.Fault;
+const File = core.files.op.File;
 
 /// What the controller holds of the settings: each deck's four (core's `control.vinyl.Kept`),
 /// and the jogs' display, the mixer's settings and QUANTIZE, one for the machine. Plain, no
@@ -67,21 +70,9 @@ pub const Preferences = struct {
     pub fn values(self: *const Preferences) Table.Values {
         var out: Table.Values = .defaults();
         for (self.deck, 0..) |d, i| d.into(Table, &out, i);
-        out.set(row.jog_display, null, switch (self.jog_display) {
-            .info => 0,
-            .simple => 1,
-            .artwork => 2,
-        });
-        // each mixer setting's option index is its enum's value (checked below)
-        const m = self.mixer;
-        out.set(row.channel_fader_curve, null, @backingInt(m.channel_fader_curve));
-        out.set(row.crossfader_curve, null, @backingInt(m.crossfader_curve));
-        out.set(row.master_attenuator, null, @backingInt(m.master_attenuator));
-        out.set(row.booth_attenuator, null, @backingInt(m.booth_attenuator));
-        out.set(row.eq_curve, null, @backingInt(m.eq_curve));
-        out.set(row.master_eq, null, @backingInt(m.master_eq));
-        out.set(row.peak_limiter, null, @intFromBool(m.peak_limiter));
-        out.set(row.quantize, null, @intFromBool(self.quantize));
+        out.set(row.jog_display, null, stored(self.jog_display));
+        out.set(row.quantize, null, stored(self.quantize));
+        inline for (mixer_settings) |name| out.set(mixerRow(name), null, stored(@field(self.mixer, name)));
         for (self.tempo_range, 0..) |range, i| out.set(row.tempo_range, i, range);
         return out;
     }
@@ -90,80 +81,65 @@ pub const Preferences = struct {
     pub fn of(from: *const Table.Values) Preferences {
         var out: Preferences = .{};
         for (&out.deck, 0..) |*d, i| d.* = .of(Table, from, i);
-        // the table's option by its index, as core stores it; the table takes no other value
-        out.jog_display = switch (from.v[row.jog_display][0]) {
-            0 => .info,
-            1 => .simple,
-            else => .artwork,
-        };
-        // the table takes no index past its options, which are the enums' values
-        out.mixer = .{
-            .channel_fader_curve = @fromBackingInt(@intCast(from.v[row.channel_fader_curve][0])),
-            .crossfader_curve = @fromBackingInt(@intCast(from.v[row.crossfader_curve][0])),
-            .master_attenuator = @fromBackingInt(@intCast(from.v[row.master_attenuator][0])),
-            .booth_attenuator = @fromBackingInt(@intCast(from.v[row.booth_attenuator][0])),
-            .eq_curve = @fromBackingInt(@intCast(from.v[row.eq_curve][0])),
-            .master_eq = @fromBackingInt(@intCast(from.v[row.master_eq][0])),
-            .peak_limiter = from.v[row.peak_limiter][0] != 0,
-        };
-        out.quantize = from.v[row.quantize][0] != 0;
+        out.jog_display = held(jog_display.Mode, from.v[row.jog_display][0]);
+        out.quantize = held(bool, from.v[row.quantize][0]);
+        inline for (mixer_settings) |name| @field(out.mixer, name) = held(@FieldType(mixer_frame.Settings, name), from.v[mixerRow(name)][0]);
         // the table takes no index past its options, which are core's ranges
         for (&out.tempo_range, 0..) |*range, i| range.* = @intCast(from.v[row.tempo_range][i]);
         return out;
     }
 };
 
-/// Each field's row in the table.
+/// The fields' rows in the table. A mixer setting's is `mixer.` and its field's name.
 const row = struct {
     const jog_display = Table.find("jog.display").?;
-    const channel_fader_curve = Table.find("mixer.channel_fader_curve").?;
-    const crossfader_curve = Table.find("mixer.crossfader_curve").?;
-    const master_attenuator = Table.find("mixer.master_attenuator").?;
-    const booth_attenuator = Table.find("mixer.booth_attenuator").?;
-    const eq_curve = Table.find("mixer.eq_curve").?;
-    const master_eq = Table.find("mixer.master_eq").?;
-    const peak_limiter = Table.find("mixer.peak_limiter").?;
     const quantize = Table.find("quantize").?;
     const tempo_range = Table.find(core.control.tempo.range_name).?;
 };
 
-/// A mixer setting's row is one for the machine, a choice whose options are `E`'s values in
-/// order (by name, or by `values` where the option stands for a number), its default the
-/// field's.
-fn mixerChoice(comptime r: usize, comptime E: type, comptime default: E, comptime values: ?[]const i32) void {
-    const options = Table.rows[r].kind.choice;
-    std.debug.assert(Table.rows[r].scope == .one);
-    std.debug.assert(options.len == std.enums.values(E).len);
-    for (options, std.enums.values(E), 0..) |o, e, i| {
-        std.debug.assert(@backingInt(e) == i);
-        if (values) |v| std.debug.assert(o.value.? == v[i]) else std.debug.assert(std.mem.eql(u8, o.name, @tagName(e)));
-    }
-    std.debug.assert(Table.rows[r].default == @backingInt(default));
+const mixer_settings = std.meta.fieldNames(mixer_frame.Settings);
+
+fn mixerRow(comptime field: []const u8) usize {
+    return comptime Table.find("mixer." ++ field).?;
+}
+
+/// A setting as the table stores it: a choice's place among its options, which is its enum's
+/// value (held below), and on or off as 1 or 0.
+fn stored(v: anytype) u32 {
+    return if (@TypeOf(v) == bool) @intFromBool(v) else @backingInt(v);
+}
+
+/// The setting the table stores as `v`: the table takes no value past a row's options.
+fn held(comptime T: type, v: u32) T {
+    return if (T == bool) v != 0 else @fromBackingInt(@intCast(v));
 }
 
 comptime {
-    // the jogs' display: one for the machine, its options the mode's, in its order, its default
-    // the field's
-    const options = Table.rows[row.jog_display].kind.choice;
-    std.debug.assert(Table.rows[row.jog_display].scope == .one);
-    std.debug.assert(options.len == std.enums.values(jog_display.Mode).len);
-    for (options, std.enums.values(jog_display.Mode)) |o, m| std.debug.assert(std.mem.eql(u8, o.name, @tagName(m)));
-    std.debug.assert(std.mem.eql(u8, options[Table.rows[row.jog_display].default].name, @tagName((Preferences{}).jog_display)));
-    // the mixer's settings: core's options are the frame's enums, in order
-    const m: mixer_frame.Settings = .{};
-    mixerChoice(row.channel_fader_curve, mixer_frame.Curve, m.channel_fader_curve, null);
-    mixerChoice(row.crossfader_curve, mixer_frame.Curve, m.crossfader_curve, null);
-    mixerChoice(row.master_attenuator, mixer_frame.Attenuation, m.master_attenuator, &.{ 0, -6, -12 });
-    mixerChoice(row.booth_attenuator, mixer_frame.Attenuation, m.booth_attenuator, &.{ 0, -6, -12 });
-    mixerChoice(row.eq_curve, mixer_frame.EqCurve, m.eq_curve, null);
-    mixerChoice(row.master_eq, mixer_frame.MasterEq, m.master_eq, null);
-    std.debug.assert(Table.rows[row.peak_limiter].kind == .boolean and Table.rows[row.peak_limiter].scope == .one);
-    std.debug.assert(Table.rows[row.peak_limiter].default == @intFromBool(m.peak_limiter));
-    // QUANTIZE: one for the machine, on or off, its default the field's
-    std.debug.assert(Table.rows[row.quantize].kind == .boolean and Table.rows[row.quantize].scope == .one);
-    std.debug.assert(Table.rows[row.quantize].default == @intFromBool((Preferences{}).quantize));
+    const defaults: Preferences = .{};
+    one(row.jog_display, defaults.jog_display);
+    one(row.quantize, defaults.quantize);
+    // every mixer setting of the table is a field of the frame's, and each field has its row
+    for (mixer_settings) |name| one(mixerRow(name), @field(defaults.mixer, name));
+    var mixer_rows: usize = 0;
+    for (Table.rows) |r| mixer_rows += @intFromBool(std.mem.startsWith(u8, r.name, "mixer."));
+    std.debug.assert(mixer_rows == mixer_settings.len);
     // a deck's tempo range: each deck's own, a choice of core's ranges
     std.debug.assert(Table.rows[row.tempo_range].scope == .deck and Table.rows[row.tempo_range].kind.choice.len == core.control.tempo.ranges_ppm.len);
+}
+
+/// Holds a row to its field: one for the machine, its default the field's; on or off, or a
+/// choice whose options are the enum's in order, by name or, where an option stands for a
+/// number of decibels, by `decibels`.
+fn one(comptime r: usize, comptime default: anytype) void {
+    const T = @TypeOf(default);
+    std.debug.assert(Table.rows[r].scope == .one and Table.rows[r].default == stored(default));
+    if (T == bool) return std.debug.assert(Table.rows[r].kind == .boolean);
+    const options = Table.rows[r].kind.choice;
+    std.debug.assert(options.len == std.enums.values(T).len);
+    for (options, std.enums.values(T), 0..) |o, e, i| {
+        std.debug.assert(@backingInt(e) == i);
+        if (T == mixer_frame.Attenuation) std.debug.assert(o.value.? == e.decibels()) else std.debug.assert(std.mem.eql(u8, o.name, @tagName(e)));
+    }
 }
 
 /// What came of a job, for the log; a file read is also for the controller.
@@ -177,12 +153,12 @@ pub const Ended = union(enum) {
     /// next change where the drive takes writes.
     too_long: Socket,
     /// A drive's file that could not be read: not tried again while the drive is present.
-    unreadable: struct { socket: Socket, why: files.Fault },
+    unreadable: struct { socket: Socket, why: Fault },
     /// The settings written.
     kept: struct { socket: Socket, bytes: usize },
     /// The settings not written, and until when they are not tried again on that drive: the
     /// next change, or its next mount where a sync failed.
-    failed: struct { socket: Socket, why: files.Fault, until: enum { change, mounted } },
+    failed: struct { socket: Socket, why: Fault, until: enum { change, mounted } },
 };
 
 /// How many lines of a file are wrong, and the first of them.
@@ -235,7 +211,7 @@ pub const Keeper = struct {
     /// (core's drive.md).
     unsynced: [sockets]bool = @splat(false),
     /// Why the last save to each present drive failed: until one is made, or the drive goes.
-    unsaved: [sockets]?files.Fault = @splat(null),
+    unsaved: [sockets]?Fault = @splat(null),
     /// Each present drive whose device takes no writes: read as any, and never written.
     read_only: [sockets]bool = @splat(false),
     /// The read or the write in hand: one at a time.
@@ -262,7 +238,7 @@ pub const Keeper = struct {
             writing: struct { machine: whole.Write, of: ?Preferences },
         },
 
-        fn next(self: *const Job) ?files.Op {
+        fn next(self: *const Job) ?Op {
             return switch (self.work) {
                 .reading => |*r| r.next(),
                 .writing => |*w| w.machine.next(),
@@ -320,7 +296,7 @@ pub const Keeper = struct {
 
     /// The op to ask now, if any: `present` is each socket's drive being present, `reading`
     /// its being read for a load.
-    pub fn next(self: *Keeper, now_ns: u64, present: [sockets]bool, reading: [sockets]bool) ?files.Op {
+    pub fn next(self: *Keeper, now_ns: u64, present: [sockets]bool, reading: [sockets]bool) ?Op {
         self.held_back = false;
         for (present, &self.looked, &self.unsynced, &self.unsaved, &self.hurried, &self.read_only) |there, *looked, *unsynced, *unsaved, *hurried, *read_only| {
             if (there) continue;
@@ -404,7 +380,7 @@ pub const Keeper = struct {
     }
 
     /// The result of the op `next` named: what came of the job, when it has ended.
-    pub fn done(self: *Keeper, result: files.Done) ?Ended {
+    pub fn done(self: *Keeper, result: Done) ?Ended {
         const j = if (self.job) |*j| j else return null;
         j.flying = false;
         // an op answered: looked at again, for a job that ends here may leave a write to
@@ -476,10 +452,10 @@ const usb_2_only: [sockets]bool = .{ false, true };
 const both: [sockets]bool = .{ true, true };
 const sec = std.time.ns_per_s;
 
-const a_file: files.File = .{ .slot = 1, .generation = 1 };
+const a_file: File = .{ .slot = 1, .generation = 1 };
 
 /// A drive with no deck.conf, which takes every write.
-fn noFile(op: files.Op) files.Done {
+fn noFile(op: Op) Done {
     return switch (op) {
         .open => |o| if (o.access == .read) .{ .failed = .not_found } else .{ .opened = .{ .file = a_file, .bytes = 0, .version = 0 } },
         .write => .wrote,
@@ -489,7 +465,7 @@ fn noFile(op: files.Op) files.Done {
 
 /// A drive whose deck.conf says `says`, taken whole by a read.
 var says: []const u8 = "";
-fn hasFile(op: files.Op) files.Done {
+fn hasFile(op: Op) Done {
     return switch (op) {
         .open => |o| if (std.mem.eql(u8, o.path, file_name)) .{ .opened = .{ .file = a_file, .bytes = says.len, .version = 0 } } else noFile(op),
         .read => |r| read: {
@@ -500,7 +476,7 @@ fn hasFile(op: files.Op) files.Done {
     };
 }
 
-fn full(op: files.Op) files.Done {
+fn full(op: Op) Done {
     return switch (op) {
         .write => .{ .failed = .no_space },
         else => noFile(op),
@@ -508,12 +484,12 @@ fn full(op: files.Op) files.Done {
 }
 
 /// A job from its first op, each answered by `answer`, to its end: what came of it.
-fn through(k: *Keeper, first: files.Op, now_ns: u64, present: [sockets]bool, answer: *const fn (files.Op) files.Done) !Ended {
+fn through(k: *Keeper, first: Op, now_ns: u64, present: [sockets]bool, answer: *const fn (Op) Done) !Ended {
     var op = first;
     while (true) {
         k.asked();
         // nothing more is asked while an op is in flight
-        try testing.expectEqual(@as(?files.Op, null), k.next(now_ns, present, none));
+        try testing.expectEqual(@as(?Op, null), k.next(now_ns, present, none));
         if (k.done(answer(op))) |ended| return ended;
         op = k.next(now_ns, present, none).?;
     }
@@ -615,13 +591,13 @@ test "the start's value writes nothing; a change is written whole to USB 1 the w
     var k: Keeper = .{};
     k.heard(&brake(700), 1, 0);
     try noneHaveFiles(&k, 0, both);
-    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(60 * sec, both, none));
     try testing.expect(!k.waiting());
 
     // the wait is ticked out: held back a nanosecond short of it, the thread looks again
     // whatever its clock reads after, and the look at the wait's end begins the write
     k.heard(&brake(1500), 2, 70 * sec);
-    try testing.expectEqual(@as(?files.Op, null), k.next(75 * sec - 1, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(75 * sec - 1, both, none));
     try testing.expect(k.waiting());
     const op = k.next(75 * sec, both, none).?;
     try testing.expectEqualStrings("deck.conf.ready", op.open.path);
@@ -630,7 +606,7 @@ test "the start's value writes nothing; a change is written whole to USB 1 the w
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 28 } }, try through(&k, op, 75 * sec, both, &noFile));
     // the write done: one more look, which finds nothing owed, and no tick after it
     try testing.expect(k.waiting());
-    try testing.expectEqual(@as(?files.Op, null), k.next(120 * sec, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(120 * sec, both, none));
     try testing.expect(!k.waiting());
 }
 
@@ -640,14 +616,14 @@ test "a change in the wait starts it again; settings changed back to what the dr
     try noneHaveFiles(&k, 0, both);
     k.heard(&brake(100), 2, 10 * sec);
     k.heard(&brake(200), 3, 13 * sec);
-    try testing.expectEqual(@as(?files.Op, null), k.next(15 * sec, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(15 * sec, both, none));
     const op = k.next(18 * sec, both, none).?;
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 200\n", k.job.?.work.writing.machine.bytes);
     _ = try through(&k, op, 18 * sec, both, &noFile);
     // turned away and back: the drive holds it already
     k.heard(&brake(300), 4, 20 * sec);
     k.heard(&brake(200), 5, 21 * sec);
-    try testing.expectEqual(@as(?files.Op, null), k.next(30 * sec, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(30 * sec, both, none));
     try testing.expect(!k.waiting());
 }
 
@@ -655,7 +631,7 @@ test "with no drive nothing is written; a drive that comes later is looked at, t
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
     k.heard(&brake(700), 2, 10 * sec);
-    try testing.expectEqual(@as(?files.Op, null), k.next(20 * sec, none, none));
+    try testing.expectEqual(@as(?Op, null), k.next(20 * sec, none, none));
     // the wait is not ticked out with nowhere to write: the drive's coming wakes the thread
     try testing.expect(!k.waiting());
     try noneHaveFiles(&k, 30 * sec, usb_2_only);
@@ -663,7 +639,7 @@ test "with no drive nothing is written; a drive that comes later is looked at, t
     try testing.expectEqual(io.volumeOf(.usb_2), op.open.volume);
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_2, .bytes = 27 } }, try through(&k, op, 30 * sec, usb_2_only, &noFile));
     // USB 1 plugged beside it: the drive kept on stays USB 2, and USB 1 is not looked at
-    try testing.expectEqual(@as(?files.Op, null), k.next(31 * sec, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(31 * sec, both, none));
     // USB 2 pulled: USB 1 is looked at, and written
     try noneHaveFiles(&k, 32 * sec, usb_1_only);
     const again = k.next(32 * sec, usb_1_only, none).?;
@@ -675,12 +651,12 @@ test "a write is not begun while its drive is read for a load; one that fails is
     k.heard(&.{}, 1, 0);
     try noneHaveFiles(&k, 0, usb_1_only);
     k.heard(&brake(700), 2, 10 * sec);
-    try testing.expectEqual(@as(?files.Op, null), k.next(15 * sec, usb_1_only, .{ true, false }));
+    try testing.expectEqual(@as(?Op, null), k.next(15 * sec, usb_1_only, .{ true, false }));
     // held back by the load's read, which ends with no word to this: looked at on the tick
     try testing.expect(k.waiting());
     const op = k.next(16 * sec, usb_1_only, none).?;
     try testing.expectEqual(Ended{ .failed = .{ .socket = .usb_1, .why = .no_space, .until = .change } }, try through(&k, op, 16 * sec, usb_1_only, &full));
-    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), k.next(60 * sec, usb_1_only, none));
     // a write that failed waits for the next change, which wakes the thread: no tick
     try testing.expect(!k.waiting());
     try testing.expectEqual(Saving.full, k.saving(.usb_1));
@@ -703,7 +679,7 @@ test "a write is not begun while its drive is read for a load; one that fails is
 }
 
 /// A drive with no deck.conf on which a sync fails.
-fn noSync(op: files.Op) files.Done {
+fn noSync(op: Op) Done {
     return switch (op) {
         .sync => .{ .failed = .late },
         else => noFile(op),
@@ -718,15 +694,15 @@ test "a drive a sync failed on is not written again while it is in: not at a cha
     const op = k.next(15 * sec, usb_1_only, none).?;
     try testing.expectEqual(Ended{ .failed = .{ .socket = .usb_1, .why = .late, .until = .mounted } }, try through(&k, op, 15 * sec, usb_1_only, &noSync));
     k.heard(&brake(800), 3, 20 * sec);
-    try testing.expectEqual(@as(?files.Op, null), k.next(30 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), k.next(30 * sec, usb_1_only, none));
     try testing.expect(!k.waiting());
     try testing.expect(!k.holds(.usb_1, usb_1_only));
     try testing.expectEqual(Saving.failed, k.saving(.usb_1));
     var stopped = k;
     stopped.stop();
-    try testing.expectEqual(@as(?files.Op, null), stopped.next(30 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), stopped.next(30 * sec, usb_1_only, none));
     // pulled and in again: looked at, and what is owed written
-    try testing.expectEqual(@as(?files.Op, null), k.next(31 * sec, none, none));
+    try testing.expectEqual(@as(?Op, null), k.next(31 * sec, none, none));
     try testing.expectEqual(Saving.yes, k.saving(.usb_1));
     try noneHaveFiles(&k, 32 * sec, usb_1_only);
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&k, k.next(32 * sec, usb_1_only, none).?, 32 * sec, usb_1_only, &noFile));
@@ -734,19 +710,19 @@ test "a drive a sync failed on is not written again while it is in: not at a cha
 
 test "a drive that takes no writes: its settings are read, nothing is asked of it at a change, the stop or an eject, nor for a cut save; with no file, a change goes to the drive beside it" {
     says = "deck2.vinyl.brake_ms = 700\n";
-    for ([_]*const fn (files.Op) files.Done{ &hasFile, &cutSave }) |answer| {
+    for ([_]*const fn (Op) Done{ &hasFile, &cutSave }) |answer| {
         var k: Keeper = .{ .read_only = usb_1_only };
         k.heard(&.{}, 1, 0);
         const read = try through(&k, k.next(1 * sec, both, none).?, 1 * sec, both, answer);
         try testing.expectEqual(brake(700), read.read.preferences);
-        try testing.expectEqual(@as(?files.Op, null), k.next(2 * sec, both, none));
+        try testing.expectEqual(@as(?Op, null), k.next(2 * sec, both, none));
         k.heard(&brake(800), 2, 3 * sec);
-        try testing.expectEqual(@as(?files.Op, null), k.next(30 * sec, both, none));
+        try testing.expectEqual(@as(?Op, null), k.next(30 * sec, both, none));
         try testing.expect(!k.waiting() and !k.holds(.usb_1, both));
         k.hurry(.usb_1);
-        try testing.expectEqual(@as(?files.Op, null), k.next(31 * sec, both, none));
+        try testing.expectEqual(@as(?Op, null), k.next(31 * sec, both, none));
         k.stop();
-        try testing.expectEqual(@as(?files.Op, null), k.next(32 * sec, both, none));
+        try testing.expectEqual(@as(?Op, null), k.next(32 * sec, both, none));
     }
     var k: Keeper = .{ .read_only = usb_1_only };
     k.heard(&.{}, 1, 0);
@@ -762,13 +738,13 @@ test "a drive that takes no writes: its settings are read, nothing is asked of i
     next.heard(&.{}, 1, 0);
     next.heard(&brake(800), 2, 3 * sec);
     try noneHaveFiles(&next, 4 * sec, usb_1_only);
-    try testing.expectEqual(@as(?files.Op, null), next.next(20 * sec, none, none));
+    try testing.expectEqual(@as(?Op, null), next.next(20 * sec, none, none));
     try noneHaveFiles(&next, 21 * sec, usb_1_only);
     try testing.expect(next.next(21 * sec, usb_1_only, none) != null);
 }
 
 /// A drive a save was pulled on: its copy, whole, says `says`.
-fn cutSave(op: files.Op) files.Done {
+fn cutSave(op: Op) Done {
     return switch (op) {
         .open => |o| if (std.mem.eql(u8, o.path, file_name)) noFile(op) else .{ .opened = .{ .file = a_file, .bytes = says.len, .version = 0 } },
         else => hasFile(op),
@@ -782,18 +758,18 @@ test "a save a pull cut, read from its copy, is finished at once with the bytes 
     const op = k.next(1 * sec, usb_1_only, none).?;
     const read = try through(&k, op, 1 * sec, usb_1_only, &cutSave);
     try testing.expectEqual(brake(700), read.read.preferences);
-    try testing.expectEqual(@as(?files.Op, null), k.next(2 * sec, usb_1_only, .{ true, false }));
+    try testing.expectEqual(@as(?Op, null), k.next(2 * sec, usb_1_only, .{ true, false }));
     try testing.expect(k.waiting());
     // an eject does not wait for it, nor begins it
     try testing.expect(!k.holds(.usb_1, usb_1_only));
     var ejected = k;
     ejected.hurry(.usb_1);
-    try testing.expectEqual(@as(?files.Op, null), ejected.next(3 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), ejected.next(3 * sec, usb_1_only, none));
     try testing.expect(!ejected.waiting());
     const write = k.next(3 * sec, usb_1_only, none).?;
     try testing.expectEqualStrings(says, k.job.?.work.writing.machine.bytes);
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&k, write, 3 * sec, usb_1_only, &cutSave));
-    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), k.next(60 * sec, usb_1_only, none));
     try testing.expect(!k.waiting() and !k.holds(.usb_1, usb_1_only));
 
     // a drive that takes no write is asked once
@@ -801,7 +777,7 @@ test "a save a pull cut, read from its copy, is finished at once with the bytes 
     f.heard(&.{}, 1, 0);
     _ = try through(&f, f.next(1 * sec, usb_1_only, none).?, 1 * sec, usb_1_only, &cutSave);
     try testing.expect(try through(&f, f.next(2 * sec, usb_1_only, none).?, 2 * sec, usb_1_only, &readOnly) == .failed);
-    try testing.expectEqual(@as(?files.Op, null), f.next(60 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), f.next(60 * sec, usb_1_only, none));
     // its copy holds the settings whole: not said to have failed until a hand changes one
     try testing.expectEqual(Saving.yes, f.saving(.usb_1));
     f.heard(&brake(800), 2, 61 * sec);
@@ -810,12 +786,12 @@ test "a save a pull cut, read from its copy, is finished at once with the bytes 
     var g: Keeper = .{};
     g.heard(&.{}, 1, 0);
     _ = try through(&g, g.next(1 * sec, usb_1_only, none).?, 1 * sec, usb_1_only, &cutSave);
-    try testing.expectEqual(@as(?files.Op, null), g.next(2 * sec, none, none));
+    try testing.expectEqual(@as(?Op, null), g.next(2 * sec, none, none));
     try testing.expect(g.next(3 * sec, usb_2_only, none) != null);
     try testing.expect(g.job.?.work == .reading);
 }
 
-fn readOnly(op: files.Op) files.Done {
+fn readOnly(op: Op) Done {
     return switch (op) {
         .remove, .write, .sync => .{ .failed = .read_only },
         else => cutSave(op),
@@ -826,13 +802,13 @@ test "at the stop what is owed is written at once, neither its wait nor a load w
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
     k.stop();
-    try testing.expectEqual(@as(?files.Op, null), k.next(1 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), k.next(1 * sec, usb_1_only, none));
 
     var owing: Keeper = .{};
     owing.heard(&.{}, 1, 0);
     try noneHaveFiles(&owing, 1 * sec, usb_1_only);
     owing.heard(&brake(700), 2, 10 * sec);
-    try testing.expectEqual(@as(?files.Op, null), owing.next(11 * sec, usb_1_only, .{ true, false }));
+    try testing.expectEqual(@as(?Op, null), owing.next(11 * sec, usb_1_only, .{ true, false }));
     owing.stop();
     const op = owing.next(11 * sec, usb_1_only, .{ true, false }).?;
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, try through(&owing, op, 11 * sec, usb_1_only, &noFile));
@@ -853,16 +829,16 @@ test "changes made while a save is under way are one more save, of the last, the
         now += 6 * sec;
         k.heard(&brake(@intCast(100 + generation)), generation, now);
         generation += 1;
-        try testing.expectEqual(@as(?files.Op, null), k.next(now, usb_1_only, none));
+        try testing.expectEqual(@as(?Op, null), k.next(now, usb_1_only, none));
         if (k.done(noFile(op))) |ended| break ended;
         op = k.next(now, usb_1_only, none).?;
     };
     try testing.expectEqual(Ended{ .kept = .{ .socket = .usb_1, .bytes = 27 } }, kept);
-    try testing.expectEqual(@as(?files.Op, null), k.next(now + 5 * sec - 1, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), k.next(now + 5 * sec - 1, usb_1_only, none));
     now += 5 * sec;
     _ = try through(&k, k.next(now, usb_1_only, none).?, now, usb_1_only, &noFile);
     try testing.expectEqual(brake(@intCast(100 + generation - 1)), k.on_drive.?);
-    try testing.expectEqual(@as(?files.Op, null), k.next(now + 60 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), k.next(now + 60 * sec, usb_1_only, none));
 }
 
 test "an eject hurries what is owed: written at once, not after the wait; the drive it goes to is held until it is written, another is not" {
@@ -874,12 +850,12 @@ test "an eject hurries what is owed: written at once, not after the wait; the dr
     // owed, and in its wait: USB 1, the first present, is the drive it goes to
     try testing.expect(k.holds(.usb_1, both));
     try testing.expect(!k.holds(.usb_2, both));
-    try testing.expectEqual(@as(?files.Op, null), k.next(11 * sec, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(11 * sec, both, none));
     // the other's eject hurries nothing of this one's; its own waits for no load either
     try testing.expect(!k.pressed());
     k.hurry(.usb_2);
     try testing.expect(k.pressed());
-    try testing.expectEqual(@as(?files.Op, null), k.next(11 * sec, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(11 * sec, both, none));
     k.hurry(.usb_1);
     const op = k.next(11 * sec, both, .{ true, false }).?;
     try testing.expect(k.holds(.usb_1, both));
@@ -893,12 +869,12 @@ test "an eject with nothing owed hurries no later save: the next drive's change 
     k.heard(&.{}, 1, 0);
     try noneHaveFiles(&k, 1 * sec, usb_1_only);
     k.hurry(.usb_1);
-    try testing.expectEqual(@as(?files.Op, null), k.next(2 * sec, usb_1_only, none));
-    try testing.expectEqual(@as(?files.Op, null), k.next(3 * sec, none, none));
+    try testing.expectEqual(@as(?Op, null), k.next(2 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), k.next(3 * sec, none, none));
     try testing.expect(!k.pressed());
     try noneHaveFiles(&k, 4 * sec, usb_1_only);
     k.heard(&brake(700), 2, 5 * sec);
-    try testing.expectEqual(@as(?files.Op, null), k.next(6 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), k.next(6 * sec, usb_1_only, none));
     try testing.expect(k.waiting());
 }
 
@@ -914,7 +890,7 @@ test "a drive's file is read at the start for the controller, and its drive kept
     want.deck[1].locked = true;
     try testing.expectEqual(Ended{ .read = .{ .socket = .usb_1, .preferences = want, .lines = 2 } }, try through(&k, op, 1 * sec, both, &hasFile));
     // USB 2 is not looked at, and nothing is written
-    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(60 * sec, both, none));
     // a change: the whole held value written to the drive kept on
     var changed = want;
     changed.deck[0].times.start_ms = 300;
@@ -953,14 +929,14 @@ test "a wrong line costs only itself: it is said, the rest is applied, and nothi
     try testing.expectEqualSlices(core.config_file.Wrong, &.{.{ .line = 3, .why = .wrong_value }}, read.wrong.named());
     try testing.expectEqual(@as(u16, 700), read.preferences.deck[0].times.brake_ms);
     try testing.expect(read.preferences.deck[1].locked);
-    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), k.next(60 * sec, usb_1_only, none));
     // three changes, the first not saved and the others saved: each is made in the file as it was read
-    var held = read.preferences;
+    var values = read.preferences;
     for ([_]struct { u16, []const u8 }{ .{ 200, "jog.display = info\n" }, .{ 300, "" }, .{ 400, "" } }, 2..) |change, generation| {
         const at = 60 * sec * @as(u64, generation);
-        held.deck[1].times.start_ms = change[0];
-        held.jog_display = if (change[1].len > 0) .info else .simple;
-        k.heard(&held, @intCast(generation), at);
+        values.deck[1].times.start_ms = change[0];
+        values.jog_display = if (change[1].len > 0) .info else .simple;
+        k.heard(&values, @intCast(generation), at);
         const write = k.next(at + 5 * sec, usb_1_only, none).?;
         var text: [256]u8 = undefined;
         const want = try std.fmt.bufPrint(&text, "# the DJ's\nvinyl.brake_ms = 700 # slow\n# vinyl.start_ms = fast\nvinyl.locked = on\ndeck2.vinyl.start_ms = {d}\n{s}", change);
@@ -995,13 +971,13 @@ test "a file that cannot be read is not tried again while its drive is in" {
     u.heard(&.{}, 1, 0);
     const look = u.next(1 * sec, usb_1_only, none).?;
     try testing.expect(try through(&u, look, 1 * sec, usb_1_only, &unreadable) == .unreadable);
-    try testing.expectEqual(@as(?files.Op, null), u.next(2 * sec, usb_1_only, none));
+    try testing.expectEqual(@as(?Op, null), u.next(2 * sec, usb_1_only, none));
     // pulled and plugged again: looked at again
     _ = u.next(3 * sec, none, none);
     try testing.expect(u.next(4 * sec, usb_1_only, none).? == .open);
 }
 
-fn unreadable(op: files.Op) files.Done {
+fn unreadable(op: Op) Done {
     return switch (op) {
         .read => .{ .failed = .failing },
         else => hasFile(op),
@@ -1015,7 +991,7 @@ test "a file longer than core's codec reads is said, not applied, and written ov
     says = &long;
     try testing.expectEqual(Ended{ .absent = .usb_1 }, try through(&k, k.next(1 * sec, both, none).?, 1 * sec, both, &noFile));
     try testing.expectEqual(Ended{ .too_long = .usb_2 }, try through(&k, k.next(1 * sec, both, none).?, 1 * sec, both, &hasFile));
-    try testing.expectEqual(@as(?files.Op, null), k.next(60 * sec, both, none));
+    try testing.expectEqual(@as(?Op, null), k.next(60 * sec, both, none));
     k.heard(&brake(10), 2, 61 * sec);
     _ = k.next(66 * sec, both, none).?;
     try testing.expectEqual(Socket.usb_2, k.job.?.socket);

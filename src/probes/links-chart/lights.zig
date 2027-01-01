@@ -33,7 +33,6 @@ const mixer_frame = deck.links.mixer_frame;
 const layout = deck.lights.deck_block;
 pub const State = layout.State;
 const lights_len = layout.len;
-const dark = layout.dark;
 pub const rest = layout.rest;
 const Colour = layout.Colour;
 const Keys = deck.lights.jog.Keys;

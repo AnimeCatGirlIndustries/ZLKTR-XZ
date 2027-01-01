@@ -92,11 +92,11 @@ pub fn hotCuesOf(points: *const engine.report.Points) jog_display.HotCues {
 /// while the overview is of no load or not whole.
 pub fn stripOf(made: *const overview.Overview, out: *jog_display.Strip) bool {
     const load = made.of orelse return false;
-    if (made.filled < overview.columns) return false;
+    if (made.filled < core.constants.waveform.overview_columns) return false;
     var heights: [jog_display.strip_columns]u8 = undefined;
     for (&heights, 0..) |*h, i| {
-        const first = i * overview.columns / jog_display.strip_columns;
-        const end = (i + 1) * overview.columns / jog_display.strip_columns;
+        const first = i * core.constants.waveform.overview_columns / jog_display.strip_columns;
+        const end = (i + 1) * core.constants.waveform.overview_columns / jog_display.strip_columns;
         var peak: u8 = 0;
         for (made.columns[first..end]) |c| peak = @max(peak, c.peak);
         h.* = @intCast((@as(u32, peak) * jog_display.strip_height_most + peak_most / 2) / peak_most);
@@ -107,8 +107,8 @@ pub fn stripOf(made: *const overview.Overview, out: *jog_display.Strip) bool {
 
 const testing = std.testing;
 
-fn reportOf(of_load: ?Loaded, at: u32, frames: u32, tempo: i32, transport: engine.deck.Transport) engine.Report {
-    return .{ .view = .{ .at = .{ .frame = at }, .of = of_load, .frames = frames, .tempo = tempo, .transport = transport }, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
+fn reportOf(of_load: ?Loaded, at: u32, frames: u32, tempo: i32, transport: core.deck.model.Transport) engine.Report {
+    return .{ .view = .{ .at = .{ .frame = at }, .of = of_load, .frames = frames, .tempo = tempo, .transport = transport }, .clock = .{}, .written = 0, .step = 0, .phase = .running };
 }
 
 test "an empty deck: no track, its tempo still shown, in hundredths of a percent" {
@@ -190,7 +190,7 @@ test "a deck's loop in milliseconds once it has both ends, set or looping; a sta
 test "a playing deck's playhead is where it is heard: behind its next block by what is queued and not yet played" {
     const load: Loaded = .{ .lane = 0, .load = 1 };
     var r = reportOf(load, 44_100, 44_100 * 60, 0, .playing);
-    r.step = @import("zlktr_core").sinc.position.unit;
+    r.step = core.sinc.position.unit;
     // 4,608 frames of the stream written, 4,096 of them taken at the fifth second: at that
     // second 512 frames are queued, so the deck is heard 512 frames, 11 ms, behind its block
     r.written = 4_608;
@@ -209,10 +209,10 @@ test "a playhead run off either end is shown at that end" {
 }
 
 test "a strip from a whole overview: each column the largest peak it covers, a full peak the tallest column; none from one not whole or of no load" {
-    var o: overview.Overview = .{ .of = .{ .lane = 1, .load = 3 }, .filled = overview.columns };
+    var o: overview.Overview = .{ .of = .{ .lane = 1, .load = 3 }, .filled = core.constants.waveform.overview_columns };
     o.columns[0].peak = 255;
     o.columns[1].peak = 10;
-    o.columns[overview.columns - 1].peak = 128;
+    o.columns[core.constants.waveform.overview_columns - 1].peak = 128;
     var strip: jog_display.Strip = undefined;
     try testing.expect(stripOf(&o, &strip));
     try testing.expectEqual(@as(u32, @bitCast(Loaded{ .lane = 1, .load = 3 })), strip.of);
@@ -222,12 +222,12 @@ test "a strip from a whole overview: each column the largest peak it covers, a f
     try testing.expectEqual(@as(u8, 20), strip.bytes[1 + 7 * 599 + 4]);
     // every overview column is in exactly one strip column
     var covered: usize = 0;
-    for (0..jog_display.strip_columns) |i| covered += (i + 1) * overview.columns / jog_display.strip_columns - i * overview.columns / jog_display.strip_columns;
-    try testing.expectEqual(@as(usize, overview.columns), covered);
+    for (0..jog_display.strip_columns) |i| covered += (i + 1) * core.constants.waveform.overview_columns / jog_display.strip_columns - i * core.constants.waveform.overview_columns / jog_display.strip_columns;
+    try testing.expectEqual(@as(usize, core.constants.waveform.overview_columns), covered);
 
     o.filled -= 1;
     try testing.expect(!stripOf(&o, &strip));
-    o.filled = overview.columns;
+    o.filled = core.constants.waveform.overview_columns;
     o.of = null;
     try testing.expect(!stripOf(&o, &strip));
 }
@@ -256,12 +256,12 @@ test "a deck's own word reaches the jog: loaded and stopped on its cue point it 
     const limits = &@import("../jog/root.zig").limits;
     const idle: @import("../jog/root.zig").Tracker = .{};
     const device: engine.report.Device = .{ .clock = .{}, .written = 0, .phase = .running };
-    var marks: engine.deck.TrackMarks = .{};
+    var marks: core.deck.model.TrackMarks = .{};
     var d = engine.deck.next(.{}, &marks, &idle, limits, .{ .command = .{ .load = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 44_100 } } }, 0).deck;
-    try testing.expectEqual(jog_display.Transport.cued, of(engine.report.of(&d, .{}, device, false), null, 0).track.loaded.transport);
+    try testing.expectEqual(jog_display.Transport.cued, of(engine.report.of(&d, 0, device), null, 0).track.loaded.transport);
     var off = d;
     off.track.loaded.at.part = 1;
-    try testing.expectEqual(jog_display.Transport.paused, of(engine.report.of(&off, .{}, device, false), null, 0).track.loaded.transport);
+    try testing.expectEqual(jog_display.Transport.paused, of(engine.report.of(&off, 0, device), null, 0).track.loaded.transport);
     d = engine.deck.next(d, &marks, &idle, limits, .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } }, 0).deck;
-    try testing.expectEqual(jog_display.Transport.playing, of(engine.report.of(&d, .{}, device, false), null, 0).track.loaded.transport);
+    try testing.expectEqual(jog_display.Transport.playing, of(engine.report.of(&d, 0, device), null, 0).track.loaded.transport);
 }

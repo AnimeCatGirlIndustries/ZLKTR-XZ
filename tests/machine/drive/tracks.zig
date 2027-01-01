@@ -12,6 +12,11 @@ pub fn sampleOf(i: usize) i16 {
     return @intCast(@as(i32, @intCast(i % 20_000)) - 10_000);
 }
 
+/// The left channel's frame `i` of the tone as the arena holds it, and the right's its negative.
+pub fn levelOf(i: usize) f32 {
+    return @as(f32, @floatFromInt(@as(i32, sampleOf(i)) * 256)) * deck.core.audio.sample.scale;
+}
+
 /// The 44 bytes before a 16-bit stereo WAV's audio, a field at a time.
 fn wavHeader(buf: *[wav_header]u8, rate: u32, frames: u32) void {
     @memcpy(buf[0..4], "RIFF");
@@ -37,12 +42,35 @@ pub fn wavBytes(frames: u32) usize {
 
 /// A 16-bit stereo WAV at `rate` whose frame i is (sampleOf(i), -sampleOf(i)).
 pub fn makeWav(buf: []u8, rate: u32, frames: u32) []const u8 {
+    return wavFrom(buf, rate, frames, 0);
+}
+
+/// How far into the tone `makeOther`'s file begins: another sample at every frame.
+pub const other_from = 5_000;
+
+/// A 16-bit stereo WAV at 44,100 Hz as `makeWav`'s, whose frame i is the tone's `other_from`
+/// later.
+pub fn makeOther(buf: []u8, frames: u32) []const u8 {
+    return wavFrom(buf, 44_100, frames, other_from);
+}
+
+fn wavFrom(buf: []u8, rate: u32, frames: u32, from: u32) []const u8 {
     wavHeader(buf[0..wav_header], rate, frames);
     for (0..frames) |i| {
-        std.mem.writeInt(i16, buf[wav_header + i * 4 ..][0..2], sampleOf(i), .little);
-        std.mem.writeInt(i16, buf[wav_header + 2 + i * 4 ..][0..2], -sampleOf(i), .little);
+        std.mem.writeInt(i16, buf[wav_header + i * 4 ..][0..2], sampleOf(from + i), .little);
+        std.mem.writeInt(i16, buf[wav_header + 2 + i * 4 ..][0..2], -sampleOf(from + i), .little);
     }
     return buf[0..wavBytes(frames)];
+}
+
+/// A chunk added at the end of `file`, a WAV: its name, its length, its bytes and the zero
+/// that makes them even; and the file's own length in its header put right.
+pub fn addChunk(file: *bench.Made, name: *const [4]u8, bytes: []const u8) void {
+    file.add(name);
+    file.word(@intCast(bytes.len), .little);
+    file.add(bytes);
+    if (bytes.len & 1 == 1) file.add(&.{0});
+    std.mem.writeInt(u32, file.buf[4..8], @intCast(file.len - 8), .little);
 }
 
 /// A 16-bit stereo WAV at the arena's rate of the tone `far.tone.heard` is found by: `hertz`,
@@ -85,122 +113,123 @@ pub fn makeAiff(buf: []u8, rate: u32, frames: u32) []const u8 {
     return buf[0 .. 54 + frames * 4];
 }
 
-/// A 16-bit stereo FLAC at 44,100 Hz whose frame i is (sampleOf(i), -sampleOf(i)): the
-/// "fLaC" mark and its stream's facts, then, when `padding` is not 0, a padding block of
-/// that many bytes as the last before the audio; then frames of 4,000 samples each channel
-/// written as they are (FLAC's verbatim subframes), each frame with its header's check and
-/// its own. 4,000 and not the page's 4,096, so a page's frames lie across two of the file's
-/// and what was decoded past one page is kept for the next. Written here so the case is
-/// about the loader's way through a compressed file, not about an encoder; the decoder's
-/// reading of the reference encoder's output is `codec-encoded`'s.
+/// A 16-bit stereo FLAC at 44,100 Hz, written a field at a time.
+pub const Flac = struct {
+    out: bench.Made,
+    /// Where the frame under way begins.
+    frame_at: usize = 0,
+    number: u32 = 0,
+
+    /// The "fLaC" mark and the stream's facts: blocks of `block` samples, `frames` in all.
+    /// Then, when `padding` is not 0, a padding block of that many bytes, all 0, as the last
+    /// before the audio.
+    pub fn begin(buf: []u8, block: u16, frames: u32, padding: u24) Flac {
+        var self: Flac = .{ .out = .{ .buf = buf } };
+        self.out.add("fLaC");
+        // the facts, 34 bytes: the last metadata block unless padding follows
+        self.out.add(&.{ if (padding == 0) 0x80 else 0x00, 0, 0, 34 });
+        self.half(block);
+        self.half(block);
+        self.out.add(&@as([6]u8, @splat(0)));
+        // the rate (20 bits), the channels less one (3), the bits less one (5), the frames (36)
+        const facts = (@as(u64, 44_100) << 44) | (@as(u64, 1) << 41) | (@as(u64, 15) << 36) | frames;
+        self.out.word(@intCast(facts >> 32), .big);
+        self.out.word(@truncate(facts), .big);
+        self.out.add(&@as([16]u8, @splat(0)));
+        if (padding != 0) {
+            self.out.word(0x81 << 24 | @as(u32, padding), .big);
+            @memset(buf[self.out.len..][0..padding], 0);
+            self.out.len += padding;
+        }
+        return self;
+    }
+
+    fn half(self: *Flac, value: u16) void {
+        self.out.add(&std.mem.toBytes(std.mem.nativeToBig(u16, value)));
+    }
+
+    /// The next frame's header, of `n` samples each channel: the sync code and a fixed block
+    /// size; the size given at the header's end (7), the rate the stream's (0); independent
+    /// channels (1), 16 bits (4); the frame's number, as UTF-8 writes a character; its check.
+    pub fn frame(self: *Flac, n: usize) void {
+        self.frame_at = self.out.len;
+        self.out.add(&.{ 0xFF, 0xF8, 0x70, 0x18 });
+        self.out.len += std.unicode.utf8Encode(@intCast(self.number), self.out.buf[self.out.len..]) catch unreachable;
+        self.half(@intCast(n - 1));
+        self.out.add(&.{bench.crc8(self.out.buf[self.frame_at..self.out.len])});
+        self.number += 1;
+    }
+
+    /// A subframe of one value all through, no wasted bits.
+    pub fn constant(self: *Flac, value: i16) void {
+        self.out.add(&.{0x00});
+        self.half(@bitCast(value));
+    }
+
+    /// A subframe of the tone's samples from `first`, as they are, no wasted bits; `sign` 1,
+    /// or -1 for the right channel's.
+    fn verbatim(self: *Flac, first: usize, n: usize, sign: i16) void {
+        self.out.add(&.{0x02});
+        for (first..first + n) |i| self.half(@bitCast(sign * sampleOf(i)));
+    }
+
+    /// The frame's end: its check.
+    pub fn end(self: *Flac) void {
+        self.half(bench.crc16(self.out.buf[self.frame_at..self.out.len]));
+    }
+};
+
+/// A 16-bit stereo FLAC at 44,100 Hz whose frame i is (sampleOf(i), -sampleOf(i)), with
+/// `padding` bytes of padding before the audio (`Flac.begin`): frames of 4,000 samples each
+/// channel written as they are. 4,000 and not the page's 4,096, so a page's frames lie across
+/// two of the file's and what was decoded past one page is kept for the next. Written here so
+/// the case is about the loader's way through a compressed file, not about an encoder; the
+/// decoder's reading of the reference encoder's output is `codec-encoded`'s.
 pub fn makeFlac(buf: []u8, frames: u32, padding: u24) []const u8 {
     const block = 4000;
-    @memcpy(buf[0..4], "fLaC");
-    // the stream's facts, 34 bytes: the last metadata block unless padding follows
-    buf[4] = if (padding == 0) 0x80 else 0x00;
-    std.mem.writeInt(u24, buf[5..8], 34, .big);
-    std.mem.writeInt(u16, buf[8..10], block, .big);
-    std.mem.writeInt(u16, buf[10..12], block, .big);
-    std.mem.writeInt(u24, buf[12..15], 0, .big);
-    std.mem.writeInt(u24, buf[15..18], 0, .big);
-    // the rate (20 bits), the channels less one (3), the bits less one (5), the frames (36)
-    std.mem.writeInt(u64, buf[18..26], (@as(u64, 44_100) << 44) | (@as(u64, 1) << 41) | (@as(u64, 15) << 36) | frames, .big);
-    @memset(buf[26..42], 0);
-    var at: usize = 42;
-    if (padding != 0) {
-        // the last metadata block: padding (1), its bytes all 0
-        buf[at] = 0x81;
-        std.mem.writeInt(u24, buf[at + 1 ..][0..3], padding, .big);
-        @memset(buf[at + 4 ..][0..padding], 0);
-        at += 4 + @as(usize, padding);
-    }
+    var flac: Flac = .begin(buf, block, frames, padding);
     var first: u32 = 0;
-    var number: u32 = 0;
-    while (first < frames) : ({
-        first += block;
-        number += 1;
-    }) {
+    while (first < frames) : (first += block) {
         const n = @min(block, frames - first);
-        const start = at;
-        // the sync code and a fixed block size; the size given at the header's end (7), the
-        // rate the stream's (0); independent channels (1), 16 bits (4)
-        buf[at] = 0xFF;
-        buf[at + 1] = 0xF8;
-        buf[at + 2] = 0x70;
-        buf[at + 3] = 0x18;
-        at += 4;
-        // the frame's number, as UTF-8 writes a character
-        if (number < 0x80) {
-            buf[at] = @intCast(number);
-            at += 1;
-        } else {
-            buf[at] = @intCast(0xC0 | (number >> 6));
-            buf[at + 1] = @intCast(0x80 | (number & 0x3F));
-            at += 2;
-        }
-        std.mem.writeInt(u16, buf[at..][0..2], @intCast(n - 1), .big);
-        at += 2;
-        buf[at] = bench.crc8(buf[start..at]);
-        at += 1;
-        for (0..2) |ch| {
-            // a verbatim subframe, no wasted bits
-            buf[at] = 0x02;
-            at += 1;
-            for (0..n) |i| {
-                const s = sampleOf(first + i);
-                std.mem.writeInt(i16, buf[at..][0..2], if (ch == 0) s else -s, .big);
-                at += 2;
-            }
-        }
-        std.mem.writeInt(u16, buf[at..][0..2], bench.crc16(buf[start..at]), .big);
-        at += 2;
+        flac.frame(n);
+        flac.verbatim(first, n, 1);
+        flac.verbatim(first, n, -1);
+        flac.end();
     }
-    return buf[0..at];
+    return flac.out.slice();
 }
 
 /// An MP3 of `count` silent frames (MPEG-1 Layer III, 44,100 Hz, 128 kbit/s, stereo, 417
-/// bytes each: side information and data all zero) after the encoder's frame, whose Info
-/// tag says how many follow and whose LAME tag the delay and padding given. Written here, as
-/// the FLAC is, for the loader's way through one; the decoding of the reference encoder's is
-/// `codec-encoded`'s.
+/// bytes each, 32 of them side information) after the encoder's frame, as `silentMp3` writes
+/// it. Written here, as the FLAC is, for the loader's way through one; the decoding of the
+/// reference encoder's is `codec-encoded`'s.
 pub fn makeMp3(buf: []u8, count: u32, delay: u12, padding: u12) []const u8 {
-    const frame_bytes = 417;
-    for (0..count + 1) |f| {
-        const frame = buf[f * frame_bytes ..][0..frame_bytes];
-        @memset(frame, 0);
-        frame[0..4].* = .{ 0xFF, 0xFB, 0x90, 0x00 };
-    }
-    // the encoder's frame: after its header (4) and side information (32), "Info", the flag
-    // that the frames' count follows, the count; then the LAME tag, 21 bytes into which are
-    // the delay and the padding in twelve bits each
-    @memcpy(buf[36..40], "Info");
-    std.mem.writeInt(u32, buf[40..44], 1, .big);
-    std.mem.writeInt(u32, buf[44..48], count, .big);
-    @memcpy(buf[48..57], "LAME3.100");
-    buf[48 + 21] = @intCast(delay >> 4);
-    buf[48 + 22] = @intCast((@as(u16, delay) & 0x0F) << 4 | padding >> 8);
-    buf[48 + 23] = @intCast(padding & 0xFF);
-    return buf[0 .. (count + 1) * frame_bytes];
+    return silentMp3(buf, .{ 0xFF, 0xFB, 0x90, 0x00 }, 417, 32, count, delay, padding);
 }
 
-/// An MP3 of MPEG-2 at 22,050 Hz and 64 kbit/s, two channels, `count` silent frames after
-/// the encoder's tag frame, as `makeMp3`: 576 samples a frame, 208 bytes, 17 of side
-/// information.
+/// An MP3 of MPEG-2 at 22,050 Hz and 64 kbit/s, two channels, as `makeMp3`: 576 samples a
+/// frame, 208 bytes, 17 of side information.
 pub fn makeMpeg2(buf: []u8, count: u32, delay: u12, padding: u12) []const u8 {
-    const frame_bytes = 208;
+    return silentMp3(buf, .{ 0xFF, 0xF3, 0x80, 0x00 }, 208, 17, count, delay, padding);
+}
+
+/// `count` frames of `frame_bytes` bytes after one like them that is the encoder's: each its
+/// header, then `side_bytes` of side information and its data, all zero. The encoder's holds
+/// an Info tag that says how many follow and a LAME tag with the delay and the padding given.
+fn silentMp3(buf: []u8, header: [4]u8, comptime frame_bytes: usize, side_bytes: usize, count: u32, delay: u12, padding: u12) []const u8 {
     for (0..count + 1) |f| {
         const frame = buf[f * frame_bytes ..][0..frame_bytes];
         @memset(frame, 0);
-        frame[0..4].* = .{ 0xFF, 0xF3, 0x80, 0x00 };
+        frame[0..4].* = header;
     }
-    const tag = 4 + 17;
-    @memcpy(buf[tag..][0..4], "Info");
-    std.mem.writeInt(u32, buf[tag + 4 ..][0..4], 1, .big);
-    std.mem.writeInt(u32, buf[tag + 8 ..][0..4], count, .big);
-    @memcpy(buf[tag + 12 ..][0..9], "LAME3.100");
-    buf[tag + 12 + 21] = @intCast(delay >> 4);
-    buf[tag + 12 + 22] = @intCast((@as(u16, delay) & 0x0F) << 4 | padding >> 8);
-    buf[tag + 12 + 23] = @intCast(padding & 0xFF);
+    // "Info", the flag that the frames' count follows, the count; then the LAME tag, 21
+    // bytes into which are the delay and the padding in twelve bits each
+    const tag = buf[4 + side_bytes ..];
+    @memcpy(tag[0..4], "Info");
+    std.mem.writeInt(u32, tag[4..8], 1, .big);
+    std.mem.writeInt(u32, tag[8..12], count, .big);
+    @memcpy(tag[12..21], "LAME3.100");
+    std.mem.writeInt(u24, tag[12 + 21 ..][0..3], @as(u24, delay) << 12 | padding, .big);
     return buf[0 .. (count + 1) * frame_bytes];
 }
 
@@ -236,17 +265,4 @@ fn putBits(bytes: []u8, at: usize, count: u5, value: u32) void {
         const bit: u8 = @intCast(value >> @intCast(count - 1 - i) & 1);
         bytes[(at + i) / 8] |= bit << @intCast(7 - (at + i) % 8);
     }
-}
-
-/// How far into the tone `makeOther`'s file begins: another sample at every frame.
-pub const other_from = 5_000;
-
-/// A 16-bit stereo WAV as `makeWav`'s, whose frame i is the tone's `other_from` later.
-pub fn makeOther(buf: []u8, frames: u32) []const u8 {
-    const made = makeWav(buf, 44_100, frames);
-    for (0..frames) |i| {
-        std.mem.writeInt(i16, buf[wav_header + i * 4 ..][0..2], sampleOf(i + other_from), .little);
-        std.mem.writeInt(i16, buf[wav_header + 2 + i * 4 ..][0..2], -sampleOf(i + other_from), .little);
-    }
-    return made;
 }

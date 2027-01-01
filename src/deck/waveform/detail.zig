@@ -7,9 +7,8 @@ const std = @import("std");
 const core = @import("zlktr_core");
 const config = @import("config");
 const arena = @import("../arena/root.zig");
-const overview = @import("overview.zig");
 
-pub const Column = overview.Column;
+const Column = core.model.waveform.Column;
 
 /// Frames of the arena in a row: a hundredth of a second at its rate, whatever the file's.
 pub const row_frames: u32 = core.model.waveform.detailRowFrames(config.arena.rate).?;

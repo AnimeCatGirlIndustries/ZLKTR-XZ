@@ -2,6 +2,7 @@
 //! what it did is read back from the kernel.
 const std = @import("std");
 const os = @import("os");
+const far = @import("far");
 const supervisor = @import("supervisor");
 const start = supervisor.start;
 const kernel = supervisor.kernel;
@@ -10,26 +11,13 @@ const plan = supervisor.plan;
 const linux = std.os.linux;
 const testing = std.testing;
 
-fn mounted(target: []const u8, fstype: []const u8) bool {
-    const Text = struct {
-        var mounts: [8192]u8 = undefined;
-    };
-    var lines = std.mem.splitScalar(u8, kernel.readText("/proc/mounts", &Text.mounts), '\n');
-    while (lines.next()) |line| {
-        var words = std.mem.splitScalar(u8, line, ' ');
-        _ = words.next();
-        if (!std.mem.eql(u8, words.next() orelse continue, target)) continue;
-        if (std.mem.eql(u8, words.next() orelse continue, fstype)) return true;
-    }
-    return false;
-}
-
 test "a mount of a plan is made, its directory with it; one that cannot be made is said and the start goes on" {
     const m: plan.Mount = .{ .source = "tmpfs", .target = "/tmp/start/a/b", .fstype = "tmpfs", .flags = .{ .nosuid = true, .nodev = true }, .data = "size=64k,mode=0755" };
     start.mount(m);
-    try testing.expect(mounted("/tmp/start/a/b", "tmpfs"));
+    var mounts: [os.mount.list_max]u8 = undefined;
+    try testing.expect(std.mem.indexOf(u8, os.mount.list(&mounts).?, " /tmp/start/a/b tmpfs ") != null);
     start.mount(.{ .source = "none", .target = "/tmp/start/c", .fstype = "no-such-filesystem" });
-    try testing.expect(!mounted("/tmp/start/c", "no-such-filesystem"));
+    try testing.expect(!far.mounted("/tmp/start/c"));
     // its directory is made all the same
     try testing.expect(os.sys.exists("/tmp/start/c"));
 }

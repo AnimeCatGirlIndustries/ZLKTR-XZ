@@ -10,7 +10,6 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
-const draw = @import("zlktr_core").draw;
 const far = @import("far");
 const rt = deck.core.rt;
 
@@ -41,8 +40,8 @@ var shared: Draw.Shared = undefined;
 var thread: Draw = undefined;
 
 /// A deck's report with this load, transport and tempo: what the case says a deck is.
-fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engine.Report {
-    return .{ .view = .{ .at = .{ .frame = 0 }, .of = loaded, .frames = 44_100, .tempo = tempo, .transport = transport }, .clock = std.mem.zeroes(@FieldType(engine.Report, "clock")), .written = 0, .step = 0, .starved = 0, .phase = .running };
+fn reported(loaded: ?Loaded, transport: deck.core.deck.model.Transport, tempo: i32) engine.Report {
+    return .{ .view = .{ .at = .{ .frame = 0 }, .of = loaded, .frames = 44_100, .tempo = tempo, .transport = transport }, .clock = std.mem.zeroes(@FieldType(engine.Report, "clock")), .written = 0, .step = 0, .phase = .running };
 }
 
 /// The draw thread's frames given to the display since `from`, waited for until there are
@@ -120,7 +119,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     reports[0].publish(&reported(first, .stopped, 0));
     lanes[left].publish(&.{ .held = .{ .ready = .{ .loaded = first, .frames = 44_100, .name = .cut("TONE.WAV") } } });
     // and its overview, every column made and loud: a full bar the strip's whole height
-    var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.waveform.overview.columns };
+    var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.core.constants.waveform.overview_columns };
     for (&overview.columns) |*c| c.* = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
     overviews[left].publish(&overview);
     // and its rows about the playhead: a window from the track's start, the first 300 rows

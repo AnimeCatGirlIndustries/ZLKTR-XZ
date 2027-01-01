@@ -1,7 +1,6 @@
 const std = @import("std");
 const sys = @import("os").sys;
 
-const linux = std.os.linux;
 const testing = std.testing;
 
 test "a file that fits is given whole; one that does not is not given in part" {

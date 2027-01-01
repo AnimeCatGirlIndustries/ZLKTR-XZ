@@ -382,7 +382,7 @@ test "QUANTIZE and a range from a drive's file are no press: a hand's change in 
 
 /// A deck's report with its tempo range as given, and nothing else of note.
 fn reportOf(range: u8) engine.Report {
-    var report: engine.Report = .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
+    var report: engine.Report = .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .phase = .running };
     report.view.range = range;
     return report;
 }

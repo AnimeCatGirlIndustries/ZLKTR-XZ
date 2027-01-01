@@ -197,7 +197,7 @@ test "LOAD pressed on both decks, the second ready before the first is whole, an
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
     const mounted_by = os.sys.monotonicNs() + patience_ns;
-    while (!bench.mountedAt("/run/stick/1")) : (far.sleepMs(5)) {
+    while (!far.mounted("/run/stick/1")) : (far.sleepMs(5)) {
         if (os.sys.monotonicNs() > mounted_by) return error.TestUnexpectedResult;
     }
     const first = "/run/stick/1/a first.wav";

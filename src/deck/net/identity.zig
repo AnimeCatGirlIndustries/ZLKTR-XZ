@@ -7,7 +7,7 @@ const std = @import("std");
 const os = @import("os");
 const core = @import("zlktr_core");
 
-pub const Uid = core.ids.Uid;
+const Uid = core.ids.Uid;
 
 /// What the record gives: the uid, or why there is none, in the record's own words.
 pub const Identity = union(enum) {

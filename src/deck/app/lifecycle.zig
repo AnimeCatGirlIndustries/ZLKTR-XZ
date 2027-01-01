@@ -27,6 +27,7 @@
 //! drives let go. Where the controls thread never started, the decks are asked to end
 //! themselves, and a deck that is heard fades as it does.
 const std = @import("std");
+const core = @import("zlktr_core");
 const os = @import("os");
 const board = @import("board");
 const config = @import("config");
@@ -44,7 +45,7 @@ const info = @import("info.zig");
 const Thread = @import("Thread.zig");
 const trace = @import("trace.zig");
 const counts_file = @import("counts.zig");
-const rt = @import("zlktr_core").rt;
+const rt = core.rt;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.deck);
@@ -221,7 +222,7 @@ pub fn run() Exit {
 
     // the unit's uid, which the deck serves and connects under; and what the network thread
     // shares, made before the disk thread, which reads the devices it finds from its start
-    const uid: ?identity.Uid = known: {
+    const uid: ?core.ids.Uid = known: {
         var record_bytes: [256]u8 = undefined;
         const record = switch (os.sys.readFile(config.net.identity_record, &record_bytes)) {
             .whole => |whole| whole,

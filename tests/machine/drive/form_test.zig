@@ -99,7 +99,7 @@ test "a desktop's MP3, FLAC, AIFF and WAV, converted, each loaded: its length is
             for (&heard, &heard_other, first..) |frame, as_made, f| {
                 for (frame, 0..) |sample, channel| {
                     const word: i24 = if (f < ready.frames) std.mem.readInt(i24, data[f * form.frame_bytes + channel * 3 ..][0..3], .little) else 0;
-                    try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.arena.sample.scale, sample);
+                    try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.core.audio.sample.scale, sample);
                     loudest = @max(loudest, @abs(sample));
                 }
                 // past the length the deck's own page may hold what a length rounded down leaves
@@ -186,7 +186,7 @@ test "a file whose mark is not true of it is loaded as the plain WAV it also is:
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, session.running.arena(), held, 0, &heard));
         for (&heard, 0..) |frame, f| for (frame, 0..) |sample, channel| {
             const word = std.mem.readInt(i24, whole[@intCast(mark.audio_offset + f * form.frame_bytes + channel * 3)..][0..3], .little);
-            try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.arena.sample.scale, sample);
+            try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.core.audio.sample.scale, sample);
         };
     }
     try desktop.load(shared, .left, &page, try rowOf(&page, "long.wav"));
@@ -208,11 +208,7 @@ test "a page-form file's marks are placed at its source's rate, as they are in t
     var tag: bench.Made = .{ .buf = &tag_bytes };
     bench.id3Tag(&tag, frames.slice());
     var file: bench.Made = .{ .buf = &source_bytes[0], .len = tracks.makeWav(&source_bytes[0], 22_050, 2 * 22_050).len };
-    file.add("id3 ");
-    file.word(@intCast(tag.len), .little);
-    file.add(tag.slice());
-    if (tag.len & 1 == 1) file.add(&.{0});
-    std.mem.writeInt(u32, source_bytes[0][4..8], @intCast(file.len - 8), .little);
+    tracks.addChunk(&file, "id3 ", tag.slice());
 
     const files = [_]desktop.File{
         .{ .name = "converted.wav", .bytes = .{ .held = try converted(file.slice(), &form_bytes[0]) } },
@@ -255,7 +251,7 @@ test "a page-form file whose bytes end inside a page, short of the length it was
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, session.running.arena(), gone.loaded, @intCast(p * page_frames), &heard));
         for (&heard, p * page_frames..) |frame, f| for (frame, 0..) |sample, channel| {
             const word = std.mem.readInt(i24, data[f * form.frame_bytes + channel * 3 ..][0..3], .little);
-            try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.arena.sample.scale, sample);
+            try testing.expectEqual(@as(f32, @floatFromInt(word)) * deck.core.audio.sample.scale, sample);
         };
     }
     try testing.expectEqual(@as(u32, page_frames), deck.arena.read.run(Arena, session.running.arena(), gone.loaded, cut_page * page_frames, &heard));

@@ -28,7 +28,7 @@ pub const library = "aaaabbbbccccdddd";
 
 /// The desktop as the network thread publishes it: found, with the key a pairing gave.
 pub const found: deck.net.Found = .{
-    .peer = .{ .uid = theirs, .kind = .desktop, .address4 = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) },
+    .peer = .{ .uid = theirs, .kind = .desktop, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = std.math.maxInt(u64) },
     .key = key,
 };
 
@@ -266,13 +266,28 @@ const FarLink = ninep.link.Server(Far, .{ .fids = 16, .pending = deck.config.fil
 /// The far end: one connection accepted on the loopback and answered until it ends. Its value
 /// is large: it belongs in placed memory.
 pub const FarEnd = struct {
-    listener: i32,
+    listener: i32 = -1,
+    thread: std.Thread = undefined,
     connection: std.atomic.Value(i32) = .init(-1),
     finished: std.atomic.Value(bool) = .init(false),
     far: Far,
     link: FarLink = undefined,
 
-    pub fn run(self: *FarEnd) void {
+    /// The far end on a thread of its own, the port listening from now.
+    pub fn start(self: *FarEnd, at: Port) !void {
+        try at.listen(1);
+        self.listener = at.fd;
+        self.thread = try std.Thread.spawn(.{}, run, .{self});
+    }
+
+    /// The thread joined, once the connection it holds has ended; one still waiting to accept
+    /// is woken.
+    pub fn stop(self: *FarEnd) void {
+        _ = linux.shutdown(self.listener, linux.SHUT.RDWR);
+        self.thread.join();
+    }
+
+    fn run(self: *FarEnd) void {
         defer self.finished.store(true, .release);
         const rc = linux.accept4(self.listener, null, null, linux.SOCK.CLOEXEC);
         if (linux.errno(rc) != .SUCCESS) return;
@@ -335,39 +350,43 @@ pub const FarEnd = struct {
     }
 };
 
-/// The loopback up for the case where it is down, as on the emulator's test machine, and
-/// down again after: whether it was brought up here.
-pub fn loopbackUp() !bool {
-    var flags: [16]u8 = undefined;
-    const text = std.mem.trimEnd(u8, os.sys.readFile("/sys/class/net/lo/flags", &flags).whole, "\n");
-    if (try std.fmt.parseInt(u32, text[2..], 16) & 1 == 1) return false;
-    try testing.expectEqual(linux.E.SUCCESS, os.net.bringUp("lo"));
-    return true;
-}
+/// The desktop's port on the loopback, bound and not listening, so that a case may first see
+/// it refuse.
+pub const Port = struct {
+    network: far.network.Loopback,
+    fd: i32,
 
-pub fn loopbackDown() void {
-    var request: extern struct { name: [16]u8, flags: u16, pad: [22]u8 } = undefined;
-    @memset(std.mem.asBytes(&request), 0);
-    @memcpy(request.name[0..2], "lo");
-    const sock = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
-    if (linux.errno(sock) != .SUCCESS) return;
-    defer os.sys.close(@intCast(sock));
-    if (os.sys.ioctl(@intCast(sock), 0x8913, @intFromPtr(&request)) != .SUCCESS) return;
-    request.flags &= ~@as(u16, 1);
-    _ = os.sys.ioctl(@intCast(sock), 0x8914, @intFromPtr(&request));
-}
+    pub fn begin(needs: far.network.Loopback.Needs) !Port {
+        const network: far.network.Loopback = try .begin(needs);
+        errdefer network.end();
+        const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
+        const fd: i32 = @intCast(rc);
+        errdefer os.sys.close(fd);
+        const one: c_int = 1;
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int))));
+        const address = os.net.endpoint(far.network.Loopback.address, port);
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.in))));
+        return .{ .network = network, .fd = fd };
+    }
 
-/// The desktop's port bound and not listening, so that a case may first see it refuse.
-pub fn bindPort() !i32 {
-    const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
-    const fd: i32 = @intCast(rc);
-    errdefer os.sys.close(fd);
-    const one: c_int = 1;
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int))));
-    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7F00_0001) };
-    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.in))));
-    return fd;
+    pub fn listen(self: Port, backlog: u31) !void {
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(self.fd, backlog)));
+    }
+
+    pub fn end(self: Port) void {
+        os.sys.close(self.fd);
+        self.network.end();
+    }
+};
+
+/// The peers the network thread publishes, one of them `peer`.
+pub const Peers = core.rt.PublishedList(deck.net.Found, deck.config.net.peers);
+
+pub fn peersOf(peer: deck.net.Found) !Peers {
+    var peers: Peers = .{};
+    try testing.expect(peers.publish(&.{peer}));
+    return peers;
 }
 
 /// Wait until the disk thread says the desktop is in this state.
@@ -401,39 +420,26 @@ pub fn load(shared: *Disk.Shared, deck_of: @import("board").Deck, page: *const V
 /// The desktop serving, reached, and the disk thread running: what every case of a file it
 /// serves begins with and ends with. A value in placed memory, begun once a case.
 pub const Session = struct {
-    brought: bool,
-    listener: i32,
-    thread: std.Thread,
-    peers: core.rt.PublishedList(deck.net.Found, deck.config.net.peers),
+    at: Port,
+    peers: Peers,
     end: FarEnd,
     running: bench.Running,
 
     pub fn begin(self: *Session, files: []const File) !void {
-        self.brought = try loopbackUp();
-        errdefer if (self.brought) loopbackDown();
-        self.listener = try bindPort();
-        errdefer os.sys.close(self.listener);
-        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.listen(self.listener, 1)));
-        self.end = .{ .listener = self.listener, .far = .{ .files = files } };
-        self.thread = try std.Thread.spawn(.{}, FarEnd.run, .{&self.end});
-        errdefer self.join();
-        self.peers = .{};
-        try testing.expect(self.peers.publish(&.{found}));
+        self.at = try .begin(.alone);
+        errdefer self.at.end();
+        self.end = .{ .far = .{ .files = files } };
+        try self.end.start(self.at);
+        errdefer self.end.stop();
+        self.peers = try peersOf(found);
         try self.running.beginWith(.{ .peers = &self.peers, .ours = ours });
         errdefer self.running.end();
         _ = try awaitPeer(&self.running.shared, .present, 15 * std.time.ns_per_s);
     }
 
-    /// On every way out: a far end still waiting to accept is woken, and joined.
-    fn join(self: *Session) void {
-        _ = linux.shutdown(self.listener, linux.SHUT.RDWR);
-        self.thread.join();
-    }
-
     pub fn finish(self: *Session) void {
         self.running.end();
-        self.join();
-        os.sys.close(self.listener);
-        if (self.brought) loopbackDown();
+        self.end.stop();
+        self.at.end();
     }
 };

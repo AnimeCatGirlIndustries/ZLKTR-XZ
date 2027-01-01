@@ -1,12 +1,14 @@
 //! The disk thread's files: who asks an op, which volume is which, and the one `Files` the
 //! thread has. In a file of its own because the thread and the loader both ask ops.
 const std = @import("std");
+const core = @import("zlktr_core");
 const board = @import("board");
 const config = @import("config");
 const files = @import("../files/root.zig");
 
 const Socket = board.usb.Socket;
 const sockets = board.usb.sockets;
+const Volume = core.files.op.Volume;
 
 /// Who asked an op of `files`: a result is routed by it.
 pub const Who = union(enum) {
@@ -33,7 +35,7 @@ pub const Source = union(enum) {
     drive: Socket,
     peer,
 
-    pub fn volume(self: Source) files.Volume {
+    pub fn volume(self: Source) Volume {
         return switch (self) {
             .drive => |socket| volumeOf(socket),
             .peer => peer,
@@ -53,13 +55,13 @@ pub const Source = union(enum) {
 pub const Files = files.Files(Who, .{ .flights = config.files.in_flight, .volumes = sockets + 2, .open = config.files.open, .peer = .{ .files = config.files.peer_files, .requests = config.files.peer_in_flight, .msize = config.net.msize, .flush_within_ns = config.load.read_within_ms * std.time.ns_per_ms } });
 
 /// A socket's drive as `files` knows it.
-pub fn volumeOf(socket: Socket) files.Volume {
+pub fn volumeOf(socket: Socket) Volume {
     return .of(@backingInt(socket));
 }
 
 /// The directory the kernel keeps its devices' nodes in, as a volume of its own: a first
 /// sector is asked for as any file's bytes are.
-pub const nodes: files.Volume = .of(sockets);
+pub const nodes: Volume = .of(sockets);
 
 /// Another device's files, over a 9P session the disk thread opened: a volume of its own.
-pub const peer: files.Volume = .of(sockets + 1);
+pub const peer: Volume = .of(sockets + 1);

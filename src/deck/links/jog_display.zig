@@ -140,7 +140,7 @@ pub const Strip = struct {
 pub const Body = union(enum) {
     status: View,
     /// The cue points' list (kind `2d`): a reference time, a count, entries of five bytes. Sent
-    /// empty, all zeros: the program has no cue points. A count above ten would overrun the
+    /// empty, all zeros: the hot cues go in kind `3f`. A count above ten would overrun the
     /// jog's own storage: never sent.
     cue_points,
     /// The memory's hot cues (kind `30`): the track's whole time, then eight entries of six

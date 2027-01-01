@@ -37,9 +37,10 @@
 //! The arena's type is a parameter: the program's decks read the deck's arena, and the
 //! thread's tests one of a few pages.
 const std = @import("std");
+const core = @import("zlktr_core");
 const os = @import("os");
 const board = @import("board");
-const rt = @import("zlktr_core").rt;
+const rt = core.rt;
 const config = @import("config");
 const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");
@@ -276,7 +277,8 @@ pub fn Of(comptime A: type) type {
                 episodeEnded(self.shared, &counts, watch.saw(deck.platter, woke, jog.tracker.at(.from(t)).speed));
 
                 // 4 and 5: the block made and written, or what else the turn is
-                var last: engine.report.Last = .{};
+                // the step its block was made at: 0 for a turn that made none
+                var step: core.sinc.position.Step = 0;
                 const said: Output.Said = switch (does) {
                     .block => |level| block: {
                         var made: [words.block_frames][2]f32 = undefined;
@@ -290,7 +292,7 @@ pub fn Of(comptime A: type) type {
                             counts.clipped +%= clipped;
                             deck = rendered.deck;
                             counts.rendered(&rendered);
-                            last = .of(&rendered);
+                            step = rendered.step;
                             watch.block(&rendered, jog.tracker.at(.from(t)).speed);
                             trace(self.shared, &counts, engine.report.traced(woke, &rendered));
                             stateTraced(self.shared, &counts, &said_state, woke, &deck);
@@ -303,7 +305,7 @@ pub fn Of(comptime A: type) type {
                     // nothing written: the stream not begun
                     .learn => .done,
                     .end => {
-                        self.shared.report.publish(&engine.report.of(&deck, .{}, .{ .clock = clock, .written = out.written, .phase = state }, jog.tracker.touch));
+                        self.shared.report.publish(&engine.report.of(&deck, 0, .{ .clock = clock, .written = out.written, .phase = state }));
                         return if (state == .done) .requested else .failed;
                     },
                 };
@@ -322,7 +324,7 @@ pub fn Of(comptime A: type) type {
                 phaseTraced(self.shared, &counts, &said_phase, woke, state);
 
                 // 7: what the deck says
-                self.shared.report.publish(&engine.report.of(&deck, last, .{ .clock = clock, .written = out.written, .phase = state }, jog.tracker.touch));
+                self.shared.report.publish(&engine.report.of(&deck, step, .{ .clock = clock, .written = out.written, .phase = state }));
                 self.track.say(&deck, &self.shared.points);
 
                 // 8: what the turn cost
@@ -382,7 +384,7 @@ fn episodeEnded(shared: *Shared, counts: *engine.report.Counts, ended: ?engine.r
 /// taken once and leave what the deck has set or cleared by then (core's `TrackMarks.fill`).
 /// They go with the track: nothing keeps a point set here past its unloading.
 const Track = struct {
-    marks: engine.deck.TrackMarks = .{},
+    marks: core.deck.model.TrackMarks = .{},
     /// The generation of the lane's word last read.
     lane_seen: u32 = 0,
     /// The lane's marks as last read, and the generation they were read at.
@@ -424,7 +426,7 @@ const Track = struct {
     /// The file's marks sent the deck, once, when they are of the load it holds: the deck
     /// takes from them what it has neither set nor cleared. The event is counted as any is
     /// and is not traced: a trace holds no marks, so its replay could not make it again.
-    fn fill(self: *Track, deck: *engine.Deck, counts: *engine.report.Counts, tracker: *const Tracker, platter_limits: *const engine.platter.Limits, woke: u64) void {
+    fn fill(self: *Track, deck: *engine.Deck, counts: *engine.report.Counts, tracker: *const Tracker, platter_limits: *const core.jog.platter.Limits, woke: u64) void {
         const of = switch (deck.track) {
             .empty => return,
             .loaded => |playing| playing.of,
@@ -538,7 +540,7 @@ const Jog = struct {
 
     /// The record `peek` found, learnt: a reply into the tracker and its edges applied to
     /// the deck at `woke`; the link not answering, as `lost` has it.
-    fn take(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.TrackMarks, woke: u64, counts: *engine.report.Counts) void {
+    fn take(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *core.deck.model.TrackMarks, woke: u64, counts: *engine.report.Counts) void {
         const record = self.next.?;
         self.next = null;
         switch (record) {
@@ -596,7 +598,7 @@ const Jog = struct {
     const flags: linux.O = .{ .ACCMODE = .RDONLY, .NONBLOCK = true };
 
     /// The link not answering: the speed 0 and the touch let go, applied to the deck.
-    fn lost(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *engine.deck.TrackMarks, woke: u64, counts: *engine.report.Counts) void {
+    fn lost(self: *Jog, shared: *Shared, deck: *engine.Deck, marks: *core.deck.model.TrackMarks, woke: u64, counts: *engine.report.Counts) void {
         counts.jog_lost +%= 1;
         trace(shared, counts, .{ .lost = woke });
         const edges = self.tracker.lost(.from(woke));
@@ -698,7 +700,7 @@ test "a deck's track's marks: a point the deck set before its file's marks came 
     applied(&deck, &counts, engine.deck.next(deck, &track.marks, &idle, limits, .{ .command = .{ .load = .{ .of = second, .frames = frames } } }, 0));
     track.begin();
     track.fill(&deck, &counts, &idle, limits, 0);
-    try testing.expectEqual(engine.deck.TrackMarks{}, track.marks);
+    try testing.expectEqual(core.deck.model.TrackMarks{}, track.marks);
     try testing.expect(!track.marks.filled);
     // its own file's, when they come, are taken whole
     track.file.of = second;

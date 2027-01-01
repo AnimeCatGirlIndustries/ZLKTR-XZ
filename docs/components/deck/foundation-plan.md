@@ -25,7 +25,7 @@ the jog replay and by each side's test render.
    keeps the device's part of a report.
 3. Take PLAY and CUE as commands beside the jog's keys, and make the jog
    optional in a deck's description, so that a target without a jog can play.
-4. Delete this program's aliases of Core types and both test renders. The jog
+4. Delete both test renders. The jog
    replay calls the same turn.
 
 | Rule | Contract |

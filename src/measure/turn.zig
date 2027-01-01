@@ -50,7 +50,7 @@ const DeckThread = deck.threads.deck.Of(Cache);
 const tone_hz = 1000;
 const tone_cycles = 10;
 const tone_period = config.arena.rate * tone_cycles / tone_hz;
-const tone_level: f64 = 0.5 / arena.sample.scale;
+const tone_level: f64 = 0.5 / deck.core.audio.sample.scale;
 
 comptime {
     std.debug.assert(config.arena.rate * tone_cycles % tone_hz == 0);

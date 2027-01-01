@@ -8,8 +8,7 @@
 //! A command is small and holds no pointer: a load is a handle and a number, never the
 //! track.
 const std = @import("std");
-const rt = @import("zlktr_core").rt;
-const sent = @import("zlktr_core").deck.sent;
+const core = @import("zlktr_core");
 const config = @import("config");
 const Loaded = @import("../arena/arena.zig").Loaded;
 
@@ -20,16 +19,7 @@ const Loaded = @import("../arena/arena.zig").Loaded;
 /// reply; the slider, the brake, start and lift, SHIFT, SLIP and QUANTIZE are events. What
 /// begins and ends the deck's thread's stream is no event: the thread is told it apart
 /// (`threads/deck_phase.zig`, `Told`).
-pub const Command = sent.Of(Loaded).Command;
-
-/// The loop's end the jog moves while its key is held (spec/deck.md, "IN and OUT ADJUST").
-pub const Adjust = sent.Adjust;
-/// What a deck's pads do, the deck's own (core's `sent.PadMode`).
-pub const PadMode = sent.PadMode;
-/// The way a SEARCH key takes a deck (core's `sent.Search`).
-pub const Search = sent.Search;
-/// A deck's pads.
-pub const pads = sent.pads;
+pub const Command = core.deck.sent.Of(Loaded).Command;
 
 /// An event as it crosses to its deck: the command, and when what it says happened, in ns
 /// on the monotonic clock, the one a jog reply's time is on. A control's change has the
@@ -47,7 +37,7 @@ pub const Sent = struct {
 
 /// The ring a deck's events come by: pushed by the one thread that sends, popped by the
 /// deck's thread. A push it has no room for is refused, and counting it is the sender's.
-pub const Ring = rt.Ring(Sent, .{ .capacity = config.deck.command_ring, .element_bytes = @sizeOf(Sent) });
+pub const Ring = core.rt.Ring(Sent, .{ .capacity = config.deck.command_ring, .element_bytes = @sizeOf(Sent) });
 
 comptime {
     std.debug.assert(@sizeOf(Command) <= 16);

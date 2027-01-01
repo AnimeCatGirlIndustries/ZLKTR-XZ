@@ -36,7 +36,6 @@ const Controls = @import("Controls.zig");
 const screen_model = @import("screen_model.zig");
 const menus = @import("../control/menu.zig");
 const info = @import("../app/info.zig");
-const links = @import("../links/root.zig");
 const Outgoing = @import("../net/outgoing.zig").Outgoing;
 
 const linux = std.os.linux;
@@ -349,22 +348,12 @@ fn run(self: *Draw, thread: *Thread) !void {
     log.info("stopped: {d} frames, {d} refreshes repeated, {d} periods late", .{ display.frames, display.repeated(), self.pace.late });
 }
 
-/// The ring lets go of the card before it is closed: a poll that still waits on it keeps it
-/// open, and the display with it, until the ring is gone, which the kernel sees to in its own
-/// time (`Controls.letGo`). The poll is taken back and its end waited for, within a limit.
+/// The ring lets go of the card before it is closed (`os.uring.takeBack`): a poll that still
+/// waits on it keeps it open, and the display with it.
 fn letGo(io: *linux.IoUring) void {
-    const limit: linux.kernel_timespec = .{ .sec = 0, .nsec = config.control.let_go_within_ms * std.time.ns_per_ms };
-    _ = io.poll_remove(let_go_tag, card_tag) catch return;
-    _ = io.timeout(let_go_limit_tag, &limit, 0, 0) catch return;
-    while (true) {
-        var cqes: [ring_entries]linux.io_uring_cqe = undefined;
-        const n = os.uring.wait(io, &cqes) catch return;
-        for (cqes[0..n]) |cqe| switch (cqe.user_data) {
-            card_tag => return,
-            let_go_limit_tag => return log.warn("the wait on the display's card was not taken back within {d} ms: it may not open again at once", .{config.control.let_go_within_ms}),
-            else => {},
-        };
-    }
+    var words = [_]u64{card_tag};
+    const left = os.uring.takeBack(io, &words, .{ let_go_tag, let_go_limit_tag }, config.control.let_go_within_ms * std.time.ns_per_ms) catch return;
+    if (left != 0) log.warn("the wait on the display's card was not taken back within {d} ms: it may not open again at once", .{config.control.let_go_within_ms});
 }
 
 /// The frame as things stand: each deck's report, its lane's state and its overview read

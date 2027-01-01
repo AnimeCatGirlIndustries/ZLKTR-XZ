@@ -281,14 +281,12 @@ pub fn owner(b: *std.Build) Owner {
     const tool = b.addExecutable(.{ .name = "root_image", .root_module = toolModule(b) });
     const keys_file = b.option([]const u8, "root-keys", "The SSH public keys a root image lets in as root (default: .env/authorized_keys in the main checkout)") orelse
         b.pathJoin(&.{ sibling.mainCheckout(b), ".env", "authorized_keys" });
-    const store = b.option([]const u8, "root-store", "Where a root's publishing step puts an image (default: the store `root`, zbuild/sibling.zig)") orelse
-        sibling.store(b, "root");
 
     // the keys, looked at every time: the file is outside what Zig watches, and may be gone
     const keys = b.addRunArtifact(tool);
     keys.has_side_effects = true;
     keys.addArgs(&.{ "keys", keys_file });
-    return .{ .tool = tool, .keys = keys.addOutputFileArg("authorized_keys"), .store = store };
+    return .{ .tool = tool, .keys = keys.addOutputFileArg("authorized_keys"), .store = sibling.store(b, "root") };
 }
 
 /// An image with the owner's keys, as its steps made it: what the system volume is made

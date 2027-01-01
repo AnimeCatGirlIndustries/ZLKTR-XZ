@@ -4,7 +4,6 @@
 //! closes the node is never a question the reader answers.
 //!
 //! The descriptor is non-blocking: `next` returns when nothing waits.
-const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const record = @import("record.zig");

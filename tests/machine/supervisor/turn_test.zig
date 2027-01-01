@@ -9,6 +9,7 @@
 //! a limit sized for its whole start and stop on a busy emulator, never for a fixed time.
 const std = @import("std");
 const os = @import("os");
+const far = @import("far");
 const supervisor = @import("supervisor");
 const start = supervisor.start;
 const kernel = supervisor.kernel;
@@ -203,33 +204,17 @@ test "the power switch reads off only when its level says off; on this machine, 
 }
 
 test "everything mounted under the sticks' directory is unmounted, and nothing else" {
-    const Mounts = struct {
-        var text: [8192]u8 = undefined;
-        fn has(target: []const u8) bool {
-            var lines = std.mem.splitScalar(u8, kernel.readText("/proc/mounts", &text), '\n');
-            while (lines.next()) |line| {
-                var words = std.mem.splitScalar(u8, line, ' ');
-                _ = words.next();
-                if (std.mem.eql(u8, words.next() orelse continue, target)) return true;
-            }
-            return false;
-        }
-    };
     for ([_][:0]const u8{ "/run/stick/a", "/run/stick/b", "/run/sticky" }) |target| {
         start.mount(.{ .source = "tmpfs", .target = target, .fstype = "tmpfs", .data = "size=64k" });
-        try testing.expect(Mounts.has(target));
+        try testing.expect(far.mounted(target));
     }
     turn.unmountUnder("/run/stick/");
-    try testing.expect(!Mounts.has("/run/stick/a") and !Mounts.has("/run/stick/b"));
-    try testing.expect(Mounts.has("/run/sticky"));
+    try testing.expect(!far.mounted("/run/stick/a") and !far.mounted("/run/stick/b"));
+    try testing.expect(far.mounted("/run/sticky"));
 }
 
 test "the NAND's volumes are let go of at the stop: one unmounted, one held by a reader made read-only, one held by a writer left mounted, a place with nothing mounted passed over" {
-    const Mounts = struct {
-        var text: [8192]u8 = undefined;
-        fn has(target: []const u8) bool {
-            return os.mount.mounted(kernel.readText("/proc/mounts", &text), target);
-        }
+    const Volume = struct {
         fn writable(dir: []const u8) bool {
             var buf: [96]u8 = undefined;
             const path = std.fmt.bufPrintSentinel(&buf, "{s}/new", .{dir}, 0) catch unreachable;
@@ -242,7 +227,7 @@ test "the NAND's volumes are let go of at the stop: one unmounted, one held by a
     // tmpfs stands in for UBIFS: what is checked is the order and the fall-back, not the type
     for ([_][:0]const u8{ "/run/volumes/data", "/run/volumes/read", "/run/volumes/write" }) |target| {
         start.mount(.{ .source = "tmpfs", .target = target, .fstype = "tmpfs", .data = "size=64k" });
-        try testing.expect(Mounts.has(target));
+        try testing.expect(far.mounted(target));
     }
     // a file made, then held open for reading on one, and one held open for writing on the
     // other, as a service still running would
@@ -263,11 +248,11 @@ test "the NAND's volumes are let go of at the stop: one unmounted, one held by a
         }
     }.at;
     turn.letGoVolumes(&.{ volume("/run/volumes/none"), volume("/run/volumes/write"), volume("/run/volumes/read"), volume("/run/volumes/data") });
-    try testing.expect(!Mounts.has("/run/volumes/data"));
+    try testing.expect(!far.mounted("/run/volumes/data"));
     // held by a reader: still there, and read-only
-    try testing.expect(Mounts.has("/run/volumes/read") and !Mounts.writable("/run/volumes/read"));
+    try testing.expect(far.mounted("/run/volumes/read") and !Volume.writable("/run/volumes/read"));
     // held by a writer: the kernel refuses read-only, and it is left as it was
-    try testing.expect(Mounts.has("/run/volumes/write") and Mounts.writable("/run/volumes/write"));
+    try testing.expect(far.mounted("/run/volumes/write") and Volume.writable("/run/volumes/write"));
 }
 
 test "the loop's sleep ends at its deadline, or at once when a child has ended" {

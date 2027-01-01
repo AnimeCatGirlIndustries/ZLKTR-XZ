@@ -27,9 +27,7 @@
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
-const rt = @import("zlktr_core").rt;
-const MonoNs = @import("zlktr_core").units.MonoNs;
-const Grid = @import("zlktr_core").model.grid.Grid;
+const core = @import("zlktr_core");
 const config = @import("config");
 /// The arena's lanes, one a deck.
 const lanes = @import("../arena/root.zig").Deck.lanes;
@@ -71,8 +69,8 @@ pub const Deck = struct {
     commands: *engine.command.Ring,
     /// Its thread told to begin its stream and to fade it out.
     told: *deck_phase.Told,
-    report: *rt.Published(engine.Report),
-    points: *rt.Published(engine.report.Points),
+    report: *core.rt.Published(engine.Report),
+    points: *core.rt.Published(engine.report.Points),
 };
 
 /// What the thread is handed of the disk thread: the ring its requests go on and the
@@ -81,21 +79,21 @@ pub const Deck = struct {
 pub const Disk = struct {
     requests: *loader.request.Ring,
     wake: i32,
-    lanes: *[lanes]rt.Published(loader.lane.Said),
-    read: *rt.Published(loader.preferences.Preferences),
+    lanes: *[lanes]core.rt.Published(loader.lane.Said),
+    read: *core.rt.Published(loader.preferences.Preferences),
     /// Each lane's overview as the loader makes it: what a jog's strip is made from.
-    overviews: *[lanes]rt.Published(waveform.Overview),
+    overviews: *[lanes]core.rt.Published(waveform.Overview),
     /// Each lane's embedded picture as the loader found it: what a jog's artwork is.
-    artworks: *[lanes]rt.Published(loader.lane.Artwork),
+    artworks: *[lanes]core.rt.Published(loader.lane.Artwork),
     /// Each lane's marks as the loader read them: their grid gives a jog its track's tempo.
-    marks: *[lanes]rt.Published(loader.lane.Marks),
-    browser: *rt.Published(loader.browser.View),
+    marks: *[lanes]core.rt.Published(loader.lane.Marks),
+    browser: *core.rt.Published(loader.browser.View),
 };
 
 pub const Net = struct {
     requests: *network.request.Ring,
     wake: i32,
-    pairing: *rt.Published(network.pairing.Pairing),
+    pairing: *core.rt.Published(network.pairing.Pairing),
 };
 
 /// What the thread says of itself, published at each tick.
@@ -181,10 +179,10 @@ pub const Said = struct {
 
 /// What every other thread reaches of this one. Placed once, by whoever starts it.
 pub const Shared = struct {
-    said: rt.Published(Said) = .{},
+    said: core.rt.Published(Said) = .{},
     /// What the controller holds of the settings kept on a drive, which the disk thread
     /// writes there: published at the thread's start, and after each change a hand makes.
-    preferences: rt.Published(loader.preferences.Preferences) = .{},
+    preferences: core.rt.Published(loader.preferences.Preferences) = .{},
     /// The counter the thread's ring wakes on: added to when it is asked to stop.
     wake: i32,
     /// The process asked for the machine's power-off when standby is asked: the supervisor,
@@ -248,7 +246,7 @@ const JogDisplay = struct {
     art_seen: u32 = 0,
     /// The grid of the track the deck's lane holds and the load it is of, taken when the
     /// lane's marks were last published; their generation last read.
-    grid: Grid = .{ .none = .no_source },
+    grid: core.model.grid.Grid = .{ .none = .no_source },
     grid_of: ?Loaded = null,
     marks_seen: u32 = 0,
     /// The deck's hot cues and the load they are of, as the deck last published its points;
@@ -281,7 +279,7 @@ state: step.State = .{},
 /// The owner of the machine's state, which this thread runs.
 owner: machine.Machine = .{},
 /// The draw thread's published state, for the screen's step.
-screen: *rt.Published(Draw.Said),
+screen: *core.rt.Published(Draw.Said),
 /// What it last said whole: whether it has shown a frame, and whether the panel is dark. One
 /// that cannot be read whole this time leaves it as it was, but that a frame was shown.
 screen_seen: struct { shown: bool = false, dark: bool = false } = .{},
@@ -337,7 +335,7 @@ browser_seen: u32 = 0,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
 /// `screen` is the draw thread's published state, read for the machine's screen step.
-pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk, screen: *rt.Published(Draw.Said)) void {
+pub fn init(self: *Controls, shared: *Shared, decks: [board.decks]Deck, of_disk: Disk, screen: *core.rt.Published(Draw.Said)) void {
     self.* = .{ .shared = shared, .decks = decks, .disk = of_disk, .screen = screen };
     for (&self.links, board.links.table) |*link, of| link.* = .init(of.id, useOf(of.id));
 }
@@ -447,47 +445,18 @@ fn run(self: *Controls, thread: *Thread) !void {
 }
 
 /// The ring lets go of every link, its reading and its writing, and the touch screen's
-/// device, before they are closed. A poll that still waits on
-/// a link's node keeps the node open in the kernel after this thread has closed it, until
-/// the ring itself is gone, which the kernel sees to in its own time; and the driver gives
-/// a node to one opener. So a node closed with its poll still waiting cannot be opened
-/// again at once: by a thread it is lent to, or by whoever opens it after this thread has
-/// stopped. Each poll is taken back here and its completion waited for, which is when the
-/// ring holds the node no longer.
-fn letGo(io: *linux.IoUring, armed: *[polls]bool) !void {
-    var waiting: u32 = 0;
-    for (armed, 0..) |is, i| {
-        if (!is) continue;
-        _ = try io.poll_remove(let_go_tag, i);
-        waiting += 1;
-    }
-    if (waiting == 0) return;
-    // each poll answers once, taken back or with a record that came meanwhile; and the
-    // waiting has a limit of its own, so that a poll whose answer never comes is said and
-    // left and the stop goes on, where an unbounded wait here has held a stop until the
-    // supervisor killed the program
-    const limit: linux.kernel_timespec = .{ .sec = 0, .nsec = config.control.let_go_within_ms * std.time.ns_per_ms };
-    _ = try io.timeout(let_go_limit_tag, &limit, 0, 0);
-    var limit_met = false;
-    while (waiting != 0 and !limit_met) {
-        var cqes: [ring_entries]linux.io_uring_cqe = undefined;
-        const n = try os.uring.wait(io, &cqes);
-        for (cqes[0..n]) |cqe| {
-            if (cqe.user_data == let_go_limit_tag) {
-                limit_met = true;
-                continue;
-            }
-            if (cqe.user_data >= polls) continue;
-            const i: usize = @intCast(cqe.user_data);
-            if (!armed[i]) continue;
-            armed[i] = false;
-            waiting -= 1;
-        }
-    }
-    if (waiting == 0) return;
-    for (armed, 0..) |is, i| {
-        if (is) log.warn("the poll of {s} was not taken back within {d} ms: its node may not open again at once", .{ pollName(i), config.control.let_go_within_ms });
-    }
+/// device, before they are closed (`os.uring.takeBack`): the driver gives a node to one
+/// opener, so a node closed with its poll still waiting cannot be opened again at once, by a
+/// thread it is lent to or by whoever opens it after this thread has stopped.
+fn letGo(io: *linux.IoUring, armed: *const [polls]bool) !void {
+    var words: [polls]u64 = undefined;
+    var n: usize = 0;
+    for (armed, 0..) |is, i| if (is) {
+        words[n] = i;
+        n += 1;
+    };
+    const left = try os.uring.takeBack(io, words[0..n], .{ let_go_tag, let_go_limit_tag }, config.control.let_go_within_ms * std.time.ns_per_ms);
+    for (words[0..left]) |i| log.warn("the poll of {s} was not taken back within {d} ms: its node may not open again at once", .{ pollName(@intCast(i)), config.control.let_go_within_ms });
 }
 
 /// What a poll of the ring waits on, by its place: a link's node, the touch screen's device,
@@ -1016,7 +985,7 @@ pub fn publish(self: *Controls) void {
         const reader = &self.links[@backingInt(id)].reader;
         trouble.* = .{ .lost = reader.lost, .malformed = reader.malformed, .unknown = reader.unknown };
     }
-    const now: MonoNs = .from(os.sys.monotonicNs());
+    const now: core.units.MonoNs = .from(os.sys.monotonicNs());
     for (&said.overlays, self.state.controls) |*o, d| o.* = .{ .vinyl = d.vinyl, .overlay = d.overlay, .knob = d.knob(now) };
     self.shared.said.publish(&said);
 }

@@ -195,7 +195,7 @@ fn whole(l: u8) ?u64 {
     const until = os.sys.monotonicNs() + whole_within_ns;
     var overview: waveform.Overview = undefined;
     while (os.sys.monotonicNs() < until) : (os.sys.sleepNs(look_ns)) {
-        if (shared.overview[l].read(&overview) != null and overview.filled == waveform.overview.columns) return os.sys.monotonicNs();
+        if (shared.overview[l].read(&overview) != null and overview.filled == deck.core.constants.waveform.overview_columns) return os.sys.monotonicNs();
         var said: lane.Said = undefined;
         if (shared.lane[l].read(&said) != null and said.held == .gone) {
             log.err("the drive was not read from before the track was whole", .{});

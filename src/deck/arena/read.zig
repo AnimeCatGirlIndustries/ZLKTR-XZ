@@ -18,6 +18,7 @@
 //! Where this ends: it gives one lane's frames. Which lanes a deck sums and at what level,
 //! which frames a block asks for and what is made of them are the deck's.
 const std = @import("std");
+const core = @import("zlktr_core");
 const sample = @import("sample.zig");
 const Loaded = @import("arena.zig").Loaded;
 
@@ -108,7 +109,7 @@ fn load(a: *Small, l: u8, track_page: u32) void {
 
 fn expectFrames(l: u8, first: u32, out: []const [2]f32) !void {
     for (out, 0..) |frame, i| {
-        const want: f32 = @as(f32, @floatFromInt(stamp(l, first + @as(u32, @intCast(i))))) * sample.scale;
+        const want: f32 = @as(f32, @floatFromInt(stamp(l, first + @as(u32, @intCast(i))))) * core.audio.sample.scale;
         try testing.expectEqual([2]f32{ want, -want }, frame);
     }
 }
@@ -176,7 +177,7 @@ test "a page being filled is not read, and is read once it is published" {
     try expectSilence(&out);
     _ = a.publish(ticket);
     try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(0), 2, &out));
-    for (out) |frame| try testing.expectEqual([2]f32{ 7 * sample.scale, -7 * sample.scale }, frame);
+    for (out) |frame| try testing.expectEqual([2]f32{ 7 * core.audio.sample.scale, -7 * core.audio.sample.scale }, frame);
 }
 
 test "a lane reads its own track: the same frames of another lane's are that lane's" {
@@ -233,7 +234,7 @@ test "a deck reads by the load it was given: once its lane is unloaded it is giv
     try expectSilence(&out);
     // the deck given the second load reads the second track
     try testing.expectEqual(@as(u32, 0), run(Small, &a, second, 8, &out));
-    for (out) |frame| try testing.expectEqual([2]f32{ 5 * sample.scale, -5 * sample.scale }, frame);
+    for (out) |frame| try testing.expectEqual([2]f32{ 5 * core.audio.sample.scale, -5 * core.audio.sample.scale }, frame);
     // a handle is 32 bits
     try testing.expectEqual(4, @sizeOf(Loaded));
 }

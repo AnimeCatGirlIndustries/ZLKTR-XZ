@@ -7,20 +7,9 @@
 //!
 //!   Files    the files in hand and the ring: an op queued, a completion as its result
 //!   dir      a drive's directory listed, by the thread that may wait on the drive
-const core = @import("zlktr_core");
-
-pub const op = core.files.op;
-pub const flights = core.files.flights;
-pub const whole = core.files.whole;
 pub const files = @import("Files.zig");
 pub const dir = @import("dir.zig");
 
-pub const Op = op.Op;
-pub const Done = op.Done;
-pub const Fault = op.Fault;
-pub const Volume = op.Volume;
-pub const File = op.File;
-pub const Path = op.Path;
 pub const Files = files.Files;
 
 test {

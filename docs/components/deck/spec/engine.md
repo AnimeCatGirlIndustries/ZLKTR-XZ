@@ -80,7 +80,7 @@ but `out`.
 | `at` | the deck's position. `Position.before_start` becomes frame 0: a deck run back off its start rests on its first frame, its transport kept |
 | `ended` | `Rendered.ended`, when the walk ran off the track's last frame and the deck was playing or its step was not 0: the deck is stopped there, its motor and step 0 |
 | `held` | with the platter held: the frames between the platter's place and where the deck got to are given up, the hold's anchor moved by them (`Rendered.given_up`) |
-| `moved`, `held`, `seam`, `missing` | counted (`Counts.rendered`); the report's `starved` is 1 when `missing` is not 0 |
+| `moved`, `held`, `seam`, `missing` | counted (`Counts.rendered`) |
 | `still`, `made` | `still` is counted only in a platter episode ([deck-thread.md](deck-thread.md#what-it-says)); `made` is not read |
 
 ## Limits and budgets

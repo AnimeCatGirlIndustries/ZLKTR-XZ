@@ -4,8 +4,7 @@
 //! evidence is the spec's). Pure.
 const std = @import("std");
 const board = @import("board");
-const Sample = @import("zlktr_core").jog.tracker.Sample;
-const Pressed = @import("zlktr_core").deck.sent.Pressed;
+const core = @import("zlktr_core");
 
 /// The bytes of a reply.
 pub const len = board.links.of(.jog_l).read;
@@ -43,7 +42,7 @@ pub const Reply = struct {
     period: ?u16,
 
     /// The reply as the tracker takes it.
-    pub fn sample(self: Reply) Sample {
+    pub fn sample(self: Reply) core.jog.tracker.Sample {
         return .{ .count = self.count, .period = self.period, .down = self.down, .touch = self.touch };
     }
 };
@@ -56,7 +55,7 @@ pub const Keys = struct {
     cue: bool = false,
 
     /// What a reply's keys did.
-    pub fn feed(self: *Keys, reply: Reply) Pressed {
+    pub fn feed(self: *Keys, reply: Reply) core.deck.sent.Pressed {
         const was = self.*;
         self.* = .{ .answering = true, .play = reply.play, .cue = reply.cue };
         if (!was.answering) return .{};
@@ -64,7 +63,7 @@ pub const Keys = struct {
     }
 
     /// The link not answering: CUE let go when it was down; the next reply is a first.
-    pub fn lost(self: *Keys) Pressed {
+    pub fn lost(self: *Keys) core.deck.sent.Pressed {
         const cued = self.answering and self.cue;
         self.* = .{};
         return .{ .cue_up = cued };
@@ -117,12 +116,12 @@ test "the first reply's keys are levels, not edges: PLAY still down at the next 
     var keys: Keys = .{};
     var r = read(&quiet());
     r.play = true;
-    try testing.expectEqual(Pressed{}, keys.feed(r));
-    try testing.expectEqual(Pressed{}, keys.feed(r));
+    try testing.expectEqual(core.deck.sent.Pressed{}, keys.feed(r));
+    try testing.expectEqual(core.deck.sent.Pressed{}, keys.feed(r));
     r.play = false;
     _ = keys.feed(r);
     r.play = true;
-    try testing.expectEqual(Pressed{ .play = true }, keys.feed(r));
+    try testing.expectEqual(core.deck.sent.Pressed{ .play = true }, keys.feed(r));
 }
 
 test "CUE's edges, down and up; the link lost while CUE is down lets it go, and the next reply is a first" {
@@ -130,14 +129,14 @@ test "CUE's edges, down and up; the link lost while CUE is down lets it go, and 
     var r = read(&quiet());
     _ = keys.feed(r);
     r.cue = true;
-    try testing.expectEqual(Pressed{ .cue = true }, keys.feed(r));
+    try testing.expectEqual(core.deck.sent.Pressed{ .cue = true }, keys.feed(r));
     r.cue = false;
-    try testing.expectEqual(Pressed{ .cue_up = true }, keys.feed(r));
+    try testing.expectEqual(core.deck.sent.Pressed{ .cue_up = true }, keys.feed(r));
     r.cue = true;
     _ = keys.feed(r);
-    try testing.expectEqual(Pressed{ .cue_up = true }, keys.lost());
-    try testing.expectEqual(Pressed{}, keys.lost());
-    try testing.expectEqual(Pressed{}, keys.feed(r));
+    try testing.expectEqual(core.deck.sent.Pressed{ .cue_up = true }, keys.lost());
+    try testing.expectEqual(core.deck.sent.Pressed{}, keys.lost());
+    try testing.expectEqual(core.deck.sent.Pressed{}, keys.feed(r));
 }
 
 test "a reply's sample is its count, period, direction and touch" {
@@ -146,5 +145,5 @@ test "a reply's sample is its count, period, direction and touch" {
     bytes[7] = 1;
     bytes[9] = 7;
     bytes[11] = 200;
-    try testing.expectEqual(Sample{ .count = 7, .period = 200, .down = true, .touch = true }, read(&bytes).sample());
+    try testing.expectEqual(core.jog.tracker.Sample{ .count = 7, .period = 200, .down = true, .touch = true }, read(&bytes).sample());
 }

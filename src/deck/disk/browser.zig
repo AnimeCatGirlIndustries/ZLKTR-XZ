@@ -1,7 +1,7 @@
 //! The file navigator. Its first page is the sources (each socket's drive, then the peer);
 //! entered, a source's folders are listed from its root: a drive's own root, the peer's
 //! `lib`. The disk thread asks its ops on the same Files as a load, and of a volume as of
-//! any other: a directory is opened and listed (`files.Op.list`), whatever holds it. One
+//! any other: a directory is opened and listed (`Op.list`), whatever holds it. One
 //! directory is listed a buffer at a time, to its end, into a window of its names in order
 //! (`core.listing.Window`), and its pages are read from there: it is listed again only for
 //! names the window had no room for. A name beginning `.` is not kept (a Mac's `._name`
@@ -11,18 +11,16 @@ const std = @import("std");
 const board = @import("board");
 const core = @import("zlktr_core");
 const config = @import("config");
-const files = @import("../files/root.zig");
 const lane = @import("lane.zig");
 const io = @import("io.zig");
 
-const Socket = board.usb.Socket;
 const sockets = board.usb.sockets;
 pub const Source = io.Source;
 
 pub const Selection = struct { generation: u32, row: u8 };
 /// What is asked of the browser, each with the generation of the page it was asked on.
 pub const Action = union(enum) { up: u32, refresh: u32, previous: u32, next: u32, enter: Selection };
-pub const Row = core.browser.Row;
+const Row = core.browser.Row;
 
 /// The first page's row of a source.
 pub fn rowOf(source: Source) u8 {
@@ -32,6 +30,11 @@ pub fn rowOf(source: Source) u8 {
 }
 
 const Standing = core.browser.Standing;
+const Op = core.files.op.Op;
+const Done = core.files.op.Done;
+const Fault = core.files.op.Fault;
+const Volume = core.files.op.Volume;
+const File = core.files.op.File;
 
 /// How the sources stand: each socket's drive, and whether the peer is reached.
 pub const Sources = struct {
@@ -125,7 +128,7 @@ pub fn label(source: Source) []const u8 {
 /// The folder a source is listed from.
 pub fn root(source: Source) []const u8 {
     return switch (source) {
-        .drive => files.op.root,
+        .drive => core.files.op.root,
         .peer => core.ninep.tree.names.lib,
     };
 }
@@ -136,20 +139,20 @@ pub const Path = struct {
 
     pub fn of(text: []const u8) ?Path {
         // the rule holds a path to Core's cap, which is the buffer's length
-        if (!files.op.wellFormed(text)) return null;
+        if (!core.files.op.wellFormed(text)) return null;
         var out: Path = .{ .len = @intCast(text.len) };
         @memcpy(out.bytes[0..text.len], text);
         out.bytes[text.len] = 0;
         return out;
     }
 
-    pub fn slice(self: *const Path) files.op.Path {
+    pub fn slice(self: *const Path) core.files.op.Path {
         return self.bytes[0..self.len :0];
     }
 
     fn child(self: *const Path, name: []const u8) ?Path {
         const slash: u16 = if (self.len == 0) 0 else 1;
-        if (!files.op.isName(name) or self.len + slash + name.len > config.browser.path_bytes) return null;
+        if (!core.files.op.isName(name) or self.len + slash + name.len > config.browser.path_bytes) return null;
         var out = self.*;
         if (slash != 0) out.bytes[out.len] = '/';
         @memcpy(out.bytes[out.len + slash ..][0..name.len], name);
@@ -182,10 +185,10 @@ pub const Browser = struct {
     // it asked. Navigating changes the desired path, never the one an outstanding open borrowed.
     job: ?struct {
         generation: u32,
-        volume: files.Volume,
+        volume: Volume,
         stage: enum { open, list, close },
         flying: bool = false,
-        file: ?files.File = null,
+        file: ?File = null,
     },
     job_path: Path,
     buffer: [config.load.listing_bytes]u8,
@@ -355,7 +358,7 @@ pub const Browser = struct {
         return self.view.state == .reading or self.job != null;
     }
 
-    pub fn next(self: *Browser) ?files.Op {
+    pub fn next(self: *Browser) ?Op {
         if (self.job) |*job| {
             if (job.flying) return null;
             if (job.generation != self.view.generation) {
@@ -380,7 +383,7 @@ pub const Browser = struct {
         self.job.?.flying = true;
     }
 
-    pub fn done(self: *Browser, result: files.Done) void {
+    pub fn done(self: *Browser, result: Done) void {
         const job = &self.job.?;
         job.flying = false;
         if (job.stage == .close) {
@@ -410,7 +413,7 @@ pub const Browser = struct {
         }
     }
 
-    fn fail(self: *Browser, why: files.Fault) void {
+    fn fail(self: *Browser, why: Fault) void {
         self.view.state = .{ .failed = why };
         if (self.job.?.file != null) self.job.?.stage = .close else self.job = null;
     }
@@ -420,7 +423,7 @@ pub const Browser = struct {
         while (try core.listing.next(bytes, &at)) |stat| {
             // hidden: a Mac's `._name` files, `.Trashes`, `.zlktr` and the like
             if (core.listing.hidden(stat.name)) continue;
-            if (!files.op.isName(stat.name)) {
+            if (!core.files.op.isName(stat.name)) {
                 self.passed_over +|= 1;
                 continue;
             }
@@ -432,7 +435,7 @@ pub const Browser = struct {
 };
 
 const testing = std.testing;
-const fake_file: files.File = .{ .slot = 1, .generation = 2 };
+const fake_file: File = .{ .slot = 1, .generation = 2 };
 
 /// A page asked for on the page shown.
 fn press(b: *Browser, what: enum { up, refresh, previous, next }) void {

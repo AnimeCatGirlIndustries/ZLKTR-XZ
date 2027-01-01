@@ -25,12 +25,11 @@
 //! called only once the frame before has been shown, which was after the core had drawn
 //! it, so nothing it writes is being read.
 const std = @import("std");
-const draw = @import("zlktr_core").draw;
+const draw = core.draw;
 const core = @import("zlktr_core");
 const Stream = @import("vivante/Stream.zig");
 
 const Colour = core.units.Colour;
-const Painter = @This();
 
 /// The most commands and glyphs of a frame's list, and the largest page (the display's
 /// limits are made from these). The commands: the decks' bands with eight hot cues, eight

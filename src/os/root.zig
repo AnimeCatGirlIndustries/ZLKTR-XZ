@@ -9,7 +9,8 @@
 //!               a file removed, a wait for a descriptor, what was written put on its device,
 //!               a shared mapping, random bytes, a sleep, the monotonic clock
 //!   ioctl       request numbers in the encoding ARM uses
-//!   uring       the one wait of a thread's io_uring
+//!   uring       a thread's io_uring: its one wait, its polls taken back, an open under a
+//!               directory
 //!   dir         a directory's entries, one name at a time
 //!   cmdline     the kernel's command line: a word on it, a key's value
 //!   mount       a file system put in its place and taken out; what is mounted where

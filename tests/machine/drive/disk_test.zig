@@ -17,7 +17,6 @@ const State = std.meta.Tag(volume.State);
 const bench = @import("bench.zig");
 const said = bench.said;
 const awaitState = bench.awaitState;
-const mountedAt = bench.mountedAt;
 const Running = bench.Running;
 
 test "a stick plugged while the thread runs is found, mounted and said to be present; pulled, it is let go and its socket is empty" {
@@ -39,13 +38,13 @@ test "a stick plugged while the thread runs is found, mounted and said to be pre
     try testing.expect(running.shared.browser.generation() -% published >= 2 * 3);
     // the drive is the stick's partition, not its disk: a name one longer than the disk's
     try testing.expect(present.present.slice().len > 3);
-    try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expect(far.mounted("/run/stick/1"));
     // the other socket is untouched
     try testing.expectEqual(State.absent, std.meta.activeTag(said(&running.shared, .usb_2).?));
 
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);
-    try testing.expect(!mountedAt("/run/stick/1"));
+    try testing.expect(!far.mounted("/run/stick/1"));
     far.stickClean(.usb_1);
     try testing.expectEqual(deck.Thread.State.in_place, running.disk.thread.current());
 }
@@ -60,11 +59,11 @@ test "a stick already in when the thread starts is met as one plugged later; at 
     try running.begin();
     const present = try awaitState(&running.shared, .usb_2, .present);
     try testing.expectEqualStrings(name.slice(), present.present.slice());
-    try testing.expect(mountedAt("/run/stick/2"));
+    try testing.expect(far.mounted("/run/stick/2"));
 
     // the program stopping: the drive is let go, and the thread ends as one asked to
     running.end();
-    try testing.expect(!mountedAt("/run/stick/2"));
+    try testing.expect(!far.mounted("/run/stick/2"));
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, running.disk.thread.current());
     try bench.pulled(events, .usb_2, &name);
     far.stickClean(.usb_2);
@@ -247,7 +246,7 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     const still = (try awaitState(shared, .usb_1, .present)).present;
     try testing.expectEqualStrings(before.slice(), still.slice());
     try testing.expectEqual(before.plug, still.plug);
-    try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expect(far.mounted("/run/stick/1"));
     try testing.expectEqual(told, shared.events_made_up.load(.monotonic));
 
     // pulled unheard
@@ -258,7 +257,7 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     told = shared.events_made_up.load(.monotonic);
     Held.release();
     _ = try awaitState(shared, .usb_1, .absent);
-    try testing.expect(!mountedAt("/run/stick/1"));
+    try testing.expect(!far.mounted("/run/stick/1"));
     try testing.expect(shared.events_made_up.load(.monotonic) != told);
 
     // plugged unheard
@@ -269,7 +268,7 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     told = shared.events_made_up.load(.monotonic);
     Held.release();
     const old = (try awaitState(shared, .usb_1, .present)).present;
-    try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expect(far.mounted("/run/stick/1"));
     try testing.expect(shared.events_made_up.load(.monotonic) != told);
 
     // pulled and plugged unheard: the plugging is another, so the old mount is let go and
@@ -284,7 +283,7 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     Held.release();
     const new = try awaitAnotherPlug(shared, .usb_1, old.plug);
     try testing.expect(new.plug != 0);
-    try testing.expect(mountedAt("/run/stick/1"));
+    try testing.expect(far.mounted("/run/stick/1"));
     try testing.expect(shared.events_made_up.load(.monotonic) != told);
 
     in = false;
@@ -303,17 +302,17 @@ test "two sticks, one a socket: each is its own drive, and pulling one leaves th
     const one = try awaitState(&running.shared, .usb_1, .present);
     const two = try awaitState(&running.shared, .usb_2, .present);
     try testing.expect(!one.present.eql(two.present));
-    try testing.expect(mountedAt("/run/stick/1") and mountedAt("/run/stick/2"));
+    try testing.expect(far.mounted("/run/stick/1") and far.mounted("/run/stick/2"));
 
     far.stickPull(.usb_1);
     _ = try awaitState(&running.shared, .usb_1, .absent);
-    try testing.expect(!mountedAt("/run/stick/1"));
+    try testing.expect(!far.mounted("/run/stick/1"));
     try testing.expectEqual(State.present, std.meta.activeTag(said(&running.shared, .usb_2).?));
-    try testing.expect(mountedAt("/run/stick/2"));
+    try testing.expect(far.mounted("/run/stick/2"));
 
     far.stickPull(.usb_2);
     _ = try awaitState(&running.shared, .usb_2, .absent);
-    try testing.expect(!mountedAt("/run/stick/2"));
+    try testing.expect(!far.mounted("/run/stick/2"));
 }
 
 const Preferences = deck.disk.preferences.Preferences;
@@ -440,7 +439,7 @@ test "settings changed just before the stop are written at the stop, the wait no
     const at = os.sys.monotonicNs();
     running.end();
     try testing.expect(os.sys.monotonicNs() - at < wait_ms * std.time.ns_per_ms);
-    try testing.expect(!mountedAt("/run/stick/1"));
+    try testing.expect(!far.mounted("/run/stick/1"));
 
     // the stick still in: met at the next start, its file read as the program's own
     try running.begin();
@@ -498,7 +497,7 @@ test "while a slow save holds the stop, a drive still present is a row that is l
     far.stickSlow(.usb_1, 0, 0);
     running.end();
     going = false;
-    try testing.expect(!mountedAt("/run/stick/1"));
+    try testing.expect(!far.mounted("/run/stick/1"));
     in = false;
     try bench.pulled(events, .usb_1, &name);
     far.stickClean(.usb_1);

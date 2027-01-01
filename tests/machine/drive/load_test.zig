@@ -3,7 +3,6 @@
 //! ready; its frames read back from the arena as a deck reads them.
 const std = @import("std");
 const os = @import("os");
-const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
 const bench = @import("bench.zig");
@@ -22,7 +21,6 @@ const awaitLane = lanes.awaitLane;
 const awaitOverview = lanes.awaitOverview;
 const awaitMarks = lanes.awaitMarks;
 const within_ns = lanes.within_ns;
-const sampleOf = tracks.sampleOf;
 const makeWav = tracks.makeWav;
 const makeAiff = tracks.makeAiff;
 const makeFlac = tracks.makeFlac;
@@ -42,7 +40,7 @@ fn resident(arena: *Arena, of: deck.arena.Loaded, page: u32) bool {
 
 /// A deck's report as its thread publishes it: playing `of`, its playhead at `frame`.
 fn reportAt(of: deck.arena.Loaded, frames: u32, frame: u32) deck.engine.Report {
-    return .{ .view = .{ .at = .{ .frame = frame }, .of = of, .frames = frames, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
+    return .{ .view = .{ .at = .{ .frame = frame }, .of = of, .frames = frames, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .phase = .running };
 }
 
 const Rows = struct {
@@ -76,7 +74,7 @@ fn expectRows(view: *const Rows.View, track_rows: u32) !void {
         const row: u32 = view.first + @as(u32, @intCast(i));
         var peak: f32 = 0;
         if (row < track_rows) for (row * Rows.row_frames..(row + 1) * Rows.row_frames) |f| {
-            peak = @max(peak, @abs(@as(f32, @floatFromInt(@as(i32, sampleOf(f)) * 256)) * deck.arena.sample.scale));
+            peak = @max(peak, @abs(tracks.levelOf(f)));
         };
         const level: u8 = @intFromFloat(@min(255.0, peak * 256.0));
         try testing.expectEqual(level, view.columns[i].peak);
@@ -98,10 +96,8 @@ test "LOAD of a WAV chosen on the stick: exactly that file is loaded and ready; 
     const left = lane.of(.left);
 
     try testing.expectEqual(Said.empty, stateOf(saidOf(shared, left).?));
-    far.stickPlug(.usb_1);
-    // a case that fails leaves no stick in for the next
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
     // the drive's root, made in the other order than its names': the tone; a file that is
     // no audio, whose name comes before it; and a directory whose name comes before both.
     // The tone is chosen: nothing else of the root is tried
@@ -120,7 +116,7 @@ test "LOAD of a WAV chosen on the stick: exactly that file is loaded and ready; 
     const arena = running.arena();
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 0, &heard));
     for (heard[0..4096], 0..) |frame, i| {
-        const want: f32 = @as(f32, @floatFromInt(@as(i32, sampleOf(i)) * 256)) * deck.arena.sample.scale;
+        const want: f32 = tracks.levelOf(i);
         try testing.expectEqual(want, frame[0]);
         try testing.expectEqual(-want, frame[1]);
     }
@@ -132,12 +128,12 @@ test "LOAD of a WAV chosen on the stick: exactly that file is loaded and ready; 
     // at the saw's bottom, -10,000 of 32,768; the middle one at frame 66,150, where the saw
     // is at -3,850
     try testing.expectEqual(@as(u8, 78), overview.columns[0].peak);
-    try testing.expectEqual(@as(u8, 30), overview.columns[deck.waveform.overview.columns / 2].peak);
+    try testing.expectEqual(@as(u8, 30), overview.columns[deck.core.constants.waveform.overview_columns / 2].peak);
     // every frame of it is resident now, to its last
     const last_page = (tone_frames - 1) / 4096 * 4096;
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, last_page, heard[0 .. tone_frames - last_page]));
     const last = tone_frames - 1;
-    try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(last)) * 256)) * deck.arena.sample.scale, heard[last - last_page][0]);
+    try testing.expectEqual(tracks.levelOf(last), heard[last - last_page][0]);
 
     // the stick is left as it was found
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.rmdir("/run/stick/1/+ folder.wav")));
@@ -148,13 +144,12 @@ test "LOAD of a WAV chosen on the stick: exactly that file is loaded and ready; 
     // saying so; then pulled
     try ask(shared, .{ .eject = .{ .socket = .usb_1 } });
     _ = try bench.awaitState(shared, .usb_1, .ejected);
-    try testing.expect(!bench.mountedAt("/run/stick/1"));
+    try testing.expect(!far.mounted("/run/stick/1"));
     const said_by = os.sys.monotonicNs() + within_ns;
     var first = try bench.awaitPage(shared, null);
     while ((first.place != null or first.rows[0].what.drive != .ejected) and os.sys.monotonicNs() < said_by) : (far.sleepMs(5)) first = try bench.awaitPage(shared, null);
     try testing.expect(first.place == null and first.rows[0].what.drive == .ejected);
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 test "a file at 48,000 Hz is converted as it is loaded: its length is in the arena's frames; a file that is no audio is refused with why; a drive pulled under a loaded track leaves it gone" {
@@ -164,10 +159,8 @@ test "a file at 48,000 Hz is converted as it is loaded: its length is in the are
     const shared = &running.shared;
     const right = lane.of(.right);
 
-    far.stickPlug(.usb_2);
+    try bench.stickIn(shared, .usb_2);
     errdefer far.stickPull(.usb_2);
-    _ = try bench.awaitState(shared, .usb_2, .present);
-    try bench.clearRoot("/run/stick/2");
 
     // a file that is no container the loader takes, chosen: nothing is loaded, and why is said
     try bench.putFile("/run/stick/2/readme.txt", "no audio here");
@@ -212,9 +205,8 @@ test "a drive ejected with a change owed it while a slow load reads it: the chan
     const shared = &running.shared;
     const left = lane.of(.left);
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a long tone.wav", makeWav(&file_bytes, 44_100, long_frames));
     try bench.slowStick(.usb_1, "/run/stick/1/a long tone.wav", 200_000);
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a long tone.wav");
@@ -230,16 +222,14 @@ test "a drive ejected with a change owed it while a slow load reads it: the chan
 
     // in again: the change is on it
     far.stickSlow(.usb_1, 0, 0);
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
     far.stickPlug(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
     try bench.takeFile("/run/stick/1/a long tone.wav");
     try bench.takeFile("/run/stick/1/deck.conf");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 test "a stick that is write-protected is a drive: its settings are read, a track on it loads whole, a setting changed is not written to it, and an eject lets it go" {
@@ -253,13 +243,11 @@ test "a stick that is write-protected is a drive: its settings are read, a track
     const left = lane.of(.left);
 
     // a track and settings put on it while it could be written
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a tone.wav", makeWav(&file_bytes, 44_100, tone_frames));
     try bench.putFile("/run/stick/1/deck.conf", "deck2.vinyl.brake_ms = 700\n");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
     const before = shared.read.generation();
 
     far.stickPlugProtected(.usb_1);
@@ -282,8 +270,7 @@ test "a stick that is write-protected is a drive: its settings are read, a track
     held.publish(&changed);
     try ask(shared, .{ .eject = .{ .socket = .usb_1 } });
     _ = try bench.awaitState(shared, .usb_1, .ejected);
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 
     // writable again, met by a program with nothing owed: what it said it says still
     running.end();
@@ -296,8 +283,7 @@ test "a stick that is write-protected is a drive: its settings are read, a track
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
     try bench.takeFile("/run/stick/1/a tone.wav");
     try bench.takeFile("/run/stick/1/deck.conf");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 test "a setting changed with a write-protected stick in USB 1 and one that takes writes in USB 2, no settings on either: saved to USB 2" {
@@ -309,20 +295,14 @@ test "a setting changed with a write-protected stick in USB 1 and one that takes
     const shared = &running.shared;
 
     // neither holds settings, whatever a case before left
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.clearRoot("/run/stick/1");
     linux.sync();
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
-    far.stickPlug(.usb_2);
+    try bench.stickOut(shared, .usb_1);
+    try bench.stickIn(shared, .usb_2);
     errdefer far.stickPull(.usb_2);
-    _ = try bench.awaitState(shared, .usb_2, .present);
-    try bench.clearRoot("/run/stick/2");
     linux.sync();
-    far.stickPull(.usb_2);
-    _ = try bench.awaitState(shared, .usb_2, .absent);
+    try bench.stickOut(shared, .usb_2);
 
     far.stickPlugProtected(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
@@ -346,10 +326,8 @@ test "a setting changed with a write-protected stick in USB 1 and one that takes
     // let go once the save is over
     try ask(shared, .{ .eject = .{ .socket = .usb_2 } });
     _ = try bench.awaitState(shared, .usb_2, .ejected);
-    far.stickPull(.usb_2);
-    _ = try bench.awaitState(shared, .usb_2, .absent);
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_2);
+    try bench.stickOut(shared, .usb_1);
 }
 
 test "a track is made from its start whatever its deck's playhead: moved far into a track a slow stick is still giving, the pages before it are made first; the detail rows follow the playhead" {
@@ -360,9 +338,8 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     const left = lane.of(.left);
     const arena = running.arena();
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a long tone.wav", makeWav(&file_bytes, 44_100, long_frames));
     // read from the stick, not from what the kernel kept of the writing; and the stick slow:
     // 200,000 bytes a second, 12 of this file's pages
@@ -384,7 +361,7 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     for (0..70) |page| try testing.expect(resident(arena, ready.loaded, @intCast(page)));
     // what is there is the file's: the page's first frame is the tone's at its place
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 70 * 4096, &heard));
-    try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(70 * 4096)) * 256)) * deck.arena.sample.scale, heard[0][0]);
+    try testing.expectEqual(tracks.levelOf(70 * 4096), heard[0][0]);
 
     // the stick at its own rate again: on to the track's end, until every column of the
     // overview is finished
@@ -409,8 +386,7 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     try expectRows(&rows, 800);
 
     try bench.takeFile("/run/stick/1/a long tone.wav");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 /// Twelve seconds, for the case where much is asked beside it: nine reads, so that several are
@@ -426,10 +402,8 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
     const right = lane.of(.right);
     const arena = running.arena();
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.clearRoot("/run/stick/1");
     // the first is compressed: its decoding goes on across the other's pages
     const long = "/run/stick/1/a long tone.flac";
     try bench.putFile(long, makeFlac(&long_file, beside_frames, 0));
@@ -495,8 +469,7 @@ test "two decks load side by side from one stick, the navigator used meanwhile: 
     far.stickPlug(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.clearRoot("/run/stick/1");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 /// The sector of a mounted drive's disk, from the disk's start, that holds a file's byte at
@@ -570,7 +543,7 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
     try testing.expectEqual(Said.ready, stateOf(saidOf(shared, right).?));
     for (0..87) |page| {
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, @intCast(page * 4096), heard[0..1]));
-        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(page * 4096)) * 256)) * deck.arena.sample.scale, heard[0][0]);
+        try testing.expectEqual(tracks.levelOf(page * 4096), heard[0][0]);
     }
     // and every failure asked for was met: by the measure above, one of the loader's reads
     // and no more
@@ -585,7 +558,7 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
     // the reads before the one that holds page 70 were whole, and their pages are the track's
     for (0..failing_from) |page| {
         try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, gone.loaded, @intCast(page * 4096), heard[0..1]));
-        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(page * 4096)) * 256)) * deck.arena.sample.scale, heard[0][0]);
+        try testing.expectEqual(tracks.levelOf(page * 4096), heard[0][0]);
     }
     try testing.expect(!resident(arena, gone.loaded, 70));
     // the drive itself is still there: it is the track that is not read from
@@ -593,8 +566,7 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
 
     // the stick put back as it was: pulled, which takes its failing reads with it, plugged
     // again, the file taken away
-    far.stickPull(.usb_2);
-    _ = try bench.awaitState(shared, .usb_2, .absent);
+    try bench.stickOut(shared, .usb_2);
     far.stickPlug(.usb_2);
     const again = (try bench.awaitState(shared, .usb_2, .present)).present;
 
@@ -610,8 +582,7 @@ test "a page's read that fails is asked again, and the load goes on; reads that 
     try testing.expectEqual(lane.Held.none, refused.held);
 
     try bench.takeFile(path);
-    far.stickPull(.usb_2);
-    _ = try bench.awaitState(shared, .usb_2, .absent);
+    try bench.stickOut(shared, .usb_2);
 }
 
 /// Thirty-two seconds: 5.6 MB, more than the load window holds, so the bytes a page still
@@ -621,105 +592,37 @@ const window_frames = 32 * 44_100;
 /// few kB, beyond the samples.
 var long_file: [64 * 1024 + window_frames * 4]u8 = undefined;
 
-test "a file bigger than the load window is read through it: every page of its track is the file's, at its place" {
-    comptime std.debug.assert(long_file.len > deck.config.load.window_bytes);
+test "a WAV and a FLAC bigger than the load window, and an AIFF: each read through the window to its end, every page of its track its file's, at its place" {
+    comptime std.debug.assert(window_frames * 4 > deck.config.load.window_bytes);
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
     const shared = &running.shared;
     const left = lane.of(.left);
-    const path = "/run/stick/1/a window's tone.wav";
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.putFile(path, makeWav(&long_file, 44_100, window_frames));
-    try bench.forgetFiles();
-    try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
-    const ready = (try awaitLane(shared, left, .ready)).held.ready;
-    try testing.expectEqual(@as(u32, window_frames), ready.frames);
-    // whole: every column of its overview finished
-    _ = try awaitOverview(shared, left, null);
-    // each page's first frame and its last are the file's, at their places
-    const pages = (window_frames + 4095) / 4096;
-    for (0..pages) |page| {
-        const first = page * 4096;
-        const last = @min(first + 4095, window_frames - 1);
-        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, @intCast(first), heard[0 .. last - first + 1]));
-        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(first)) * 256)) * deck.arena.sample.scale, heard[0][0]);
-        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, -sampleOf(last)) * 256)) * deck.arena.sample.scale, heard[last - first][1]);
+    inline for (.{ "a window's tone.wav", "a flac tone.flac", "an aiff tone.aif" }, .{ .wav, .flac, .aiff }, .{ window_frames, window_frames, tone_frames }) |name, kind, frames| {
+        const path = "/run/stick/1/" ++ name;
+        const bytes = switch (kind) {
+            .wav => makeWav(&long_file, 44_100, frames),
+            .flac => makeFlac(&long_file, frames, 0),
+            .aiff => makeAiff(&file_bytes, 44_100, frames),
+            else => comptime unreachable,
+        };
+        try testing.expect(kind == .aiff or bytes.len > deck.config.load.window_bytes);
+        try bench.putFile(path, bytes);
+        try bench.forgetFiles();
+        try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, name);
+        const ready = (try awaitLane(shared, left, .ready)).held.ready;
+        try testing.expectEqual(@as(u32, frames), ready.frames);
+        try testing.expectEqualStrings(name, ready.name.slice());
+        // whole: every column of its overview finished
+        _ = try awaitOverview(shared, left, ready.loaded);
+        try lanes.expectTone(running.arena(), ready.loaded, 0, frames, frames);
+        try bench.takeFile(path);
     }
-
-    try bench.takeFile(path);
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
-}
-
-test "an AIFF on the stick is loaded as a WAV is: its big-endian frames are the arena's, at their places, and its track whole" {
-    var running: bench.Running = undefined;
-    try running.begin();
-    defer running.end();
-    const shared = &running.shared;
-    const left = lane.of(.left);
-    const path = "/run/stick/1/an aiff tone.aif";
-
-    far.stickPlug(.usb_1);
-    errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.clearRoot("/run/stick/1");
-    try bench.putFile(path, makeAiff(&file_bytes, 44_100, tone_frames));
-    try bench.forgetFiles();
-    try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
-    const ready = (try awaitLane(shared, left, .ready)).held.ready;
-    try testing.expectEqual(@as(u32, tone_frames), ready.frames);
-    try testing.expectEqualStrings("an aiff tone.aif", ready.name.slice());
-    _ = try awaitOverview(shared, left, null);
-    const pages = (tone_frames + 4095) / 4096;
-    for (0..pages) |page| {
-        const first = page * 4096;
-        const last = @min(first + 4095, tone_frames - 1);
-        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, @intCast(first), heard[0 .. last - first + 1]));
-        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(first)) * 256)) * deck.arena.sample.scale, heard[0][0]);
-        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, -sampleOf(last)) * 256)) * deck.arena.sample.scale, heard[last - first][1]);
-    }
-
-    try bench.takeFile(path);
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
-}
-
-test "a FLAC on the stick, bigger than the load window, is decoded as it is read: every page of its track is the file's, at its place" {
-    var running: bench.Running = undefined;
-    try running.begin();
-    defer running.end();
-    const shared = &running.shared;
-    const left = lane.of(.left);
-    const path = "/run/stick/1/a flac tone.flac";
-
-    far.stickPlug(.usb_1);
-    errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.clearRoot("/run/stick/1");
-    const flac = makeFlac(&long_file, window_frames, 0);
-    try testing.expect(flac.len > deck.config.load.window_bytes);
-    try bench.putFile(path, flac);
-    try bench.forgetFiles();
-    try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
-    const ready = (try awaitLane(shared, left, .ready)).held.ready;
-    try testing.expectEqual(@as(u32, window_frames), ready.frames);
-    _ = try awaitOverview(shared, left, null);
-    const pages = (window_frames + 4095) / 4096;
-    for (0..pages) |page| {
-        const first = page * 4096;
-        const last = @min(first + 4095, window_frames - 1);
-        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, @intCast(first), heard[0 .. last - first + 1]));
-        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(first)) * 256)) * deck.arena.sample.scale, heard[0][0]);
-        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, -sampleOf(last)) * 256)) * deck.arena.sample.scale, heard[last - first][1]);
-    }
-
-    try bench.takeFile(path);
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 test "an MP3 on the stick is decoded as it is read: its length is what its tags say less the encoder's delay and padding, and every page of it is made; one of MPEG-2 at 22,050 Hz is converted" {
@@ -732,10 +635,8 @@ test "an MP3 on the stick is decoded as it is read: its length is what its tags 
     const count = 100;
     const frames = count * 1152 - 576 - 1000;
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.clearRoot("/run/stick/1");
     try bench.putFile(path, makeMp3(&file_bytes, count, 576, 1000));
     try bench.forgetFiles();
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
@@ -766,8 +667,7 @@ test "an MP3 on the stick is decoded as it is read: its length is what its tags 
     for (heard) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try bench.takeFile(half_path);
 
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 test "files whose bytes end where the loader did not look for them: an empty file is refused at once and the other deck's load goes on; audio that begins past the first read is read to; a WAV that holds less audio than its header says is refused, and the track held stays" {
@@ -780,10 +680,8 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     const arena = running.arena();
     const first_read = deck.config.load.read_bytes;
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.clearRoot("/run/stick/1");
 
     // an empty file and the tone, both decks asked at once: the empty file is refused with
     // nothing to read, and the tone loads
@@ -844,57 +742,32 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     try testing.expectEqual(tagged.loaded, cut.held.ready.loaded);
     try bench.takeFile("/run/stick/1/a cut wav.wav");
 
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 /// A picture's bytes that say they are this one: never decoded, only compared.
 const cover = "\xFF\xD8a front cover\xFF\xD9";
 
-/// The tone's WAV with an `id3 ` chunk after its audio: an ID3v2.3 tag of one `APIC` frame,
-/// a front cover, its MIME image/jpeg.
-fn wavWithCover(buf: []u8, frames: u32, junk: u32) []const u8 {
-    const wav = makeWav(buf, 44_100, frames);
-    var n = wav.len;
-    // a padding chunk of `junk` bytes between the audio and the tag, when not 0
-    if (junk != 0) {
-        @memcpy(buf[n..][0..4], "JUNK");
-        std.mem.writeInt(u32, buf[n + 4 ..][0..4], junk, .little);
-        @memset(buf[n + 8 ..][0..junk], 0);
-        n += 8 + junk;
-    }
-    const frame_len: u32 = @intCast(1 + "image/jpeg".len + 1 + 1 + 1 + cover.len);
-    const tag_len: u32 = 10 + 10 + frame_len;
-    @memcpy(buf[n..][0..4], "id3 ");
-    std.mem.writeInt(u32, buf[n + 4 ..][0..4], tag_len, .little);
-    n += 8;
-    @memcpy(buf[n..][0..6], "ID3\x03\x00\x00");
-    const body: u32 = 10 + frame_len;
-    buf[n + 6] = @intCast(body >> 21 & 0x7F);
-    buf[n + 7] = @intCast(body >> 14 & 0x7F);
-    buf[n + 8] = @intCast(body >> 7 & 0x7F);
-    buf[n + 9] = @intCast(body & 0x7F);
-    n += 10;
-    @memcpy(buf[n..][0..4], "APIC");
-    std.mem.writeInt(u32, buf[n + 4 ..][0..4], frame_len, .big);
-    buf[n + 8] = 0;
-    buf[n + 9] = 0;
-    n += 10;
-    buf[n] = 0;
-    @memcpy(buf[n + 1 ..][0.."image/jpeg".len], "image/jpeg");
-    n += 1 + "image/jpeg".len;
-    buf[n] = 0; // the MIME's end
-    buf[n + 1] = 3; // a front cover
-    buf[n + 2] = 0; // an empty description
-    n += 3;
-    @memcpy(buf[n..][0..cover.len], cover);
-    n += cover.len;
-    if (tag_len & 1 == 1) {
-        buf[n] = 0;
-        n += 1;
-    }
-    std.mem.writeInt(u32, buf[4..8], @intCast(n - 8), .little);
-    return buf[0..n];
+/// The tone's WAV with an `id3 ` chunk after its audio: a tag of one `APIC` frame, a front
+/// cover with no description, its MIME image/jpeg. Between the two, when `junk` is not 0, a
+/// chunk of that many bytes.
+fn wavWithCover(buf: []u8, frames: u32, comptime junk: u32) []const u8 {
+    const picture = "\x00image/jpeg\x00\x03\x00" ++ cover;
+    var apic_bytes: [64]u8 = undefined;
+    var apic: bench.Made = .{ .buf = &apic_bytes };
+    apic.add("APIC");
+    apic.word(picture.len, .big);
+    apic.add(&.{ 0, 0 });
+    apic.add(picture);
+    var tag_of: [96]u8 = undefined;
+    var tag: bench.Made = .{ .buf = &tag_of };
+    bench.id3Tag(&tag, apic.slice());
+    var file: bench.Made = .{ .buf = buf, .len = makeWav(buf, 44_100, frames).len };
+    if (junk != 0) tracks.addChunk(&file, "JUNK", &struct {
+        var bytes: [junk]u8 = @splat(0);
+    }.bytes);
+    tracks.addChunk(&file, "id3 ", tag.slice());
+    return file.slice();
 }
 
 test "a picture in a chunk after a WAV's audio: found as the file's end arrives, and published as the picture of the lane's load, the cover's bytes as they lie; a WAV with none publishes none for its load" {
@@ -903,10 +776,8 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     defer running.end();
     const shared = &running.shared;
     const left = lane.of(.left);
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.clearRoot("/run/stick/1");
     try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes, tone_frames, 0));
 
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a tone.wav");
@@ -951,8 +822,7 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     try testing.expectEqual(@as(u16, 0), art.len);
 
     try bench.takeFile("/run/stick/1/a tone.wav");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 const Made = bench.Made;
@@ -992,10 +862,8 @@ test "a track's marks at a load: Serato's hot cue, loop and grid read from the t
     const left = lane.of(.left);
     const units = deck.core.units;
     const Loop = deck.core.model.points.Loop;
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
-    try bench.clearRoot("/run/stick/1");
 
     // hot cue 2 at one second, loop 0 from half a second to a second and a half, and a grid
     // whose first beat is at half a second, at 120 beats a minute
@@ -1017,11 +885,7 @@ test "a track's marks at a load: Serato's hot cue, loop and grid read from the t
     // end has arrived, in the arena's frames
     const wav = makeWav(&file_bytes, 48_000, 3 * 48_000);
     var file: Made = .{ .buf = &file_bytes, .len = wav.len };
-    file.add("id3 ");
-    file.word(@intCast(tag.len), .little);
-    file.add(tag.slice());
-    if (tag.len & 1 == 1) file.add(&.{0});
-    std.mem.writeInt(u32, file_bytes[4..8], @intCast(file.len - 8), .little);
+    tracks.addChunk(&file, "id3 ", tag.slice());
     try bench.putFile("/run/stick/1/marked.wav", file.slice());
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "marked.wav");
     const wav_ready = (try awaitLane(shared, left, .ready)).held.ready;
@@ -1085,6 +949,5 @@ test "a track's marks at a load: Serato's hot cue, loop and grid read from the t
     try testing.expectEqual(deck.core.model.grid.Grid{ .none = .no_source }, marks.grid);
 
     try bench.takeFile("/run/stick/1/a tone.wav");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }

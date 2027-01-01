@@ -28,7 +28,6 @@ const core = @import("zlktr_core");
 const rt = core.rt;
 const form = core.audio.form;
 const config = @import("config");
-const files = @import("../files/root.zig");
 const arena_module = @import("../arena/root.zig");
 const waveform = @import("../waveform/overview.zig");
 const detail = @import("../waveform/detail.zig");
@@ -54,8 +53,10 @@ pub const lanes = Arena.lanes;
 const page_frames = arena_module.read.pageFrames(Arena);
 
 /// A lane's overview and its detail window as they are made, a page at a time: zlktr-core's.
-const Overview = core.audio.waveform.Overview(waveform.columns, Arena.max_track_pages, page_frames);
+const Overview = core.audio.waveform.Overview(core.constants.waveform.overview_columns, Arena.max_track_pages, page_frames);
 const Rows = core.audio.waveform.Detail(config.waveform.detail_rows, page_frames);
+const Op = core.files.op.Op;
+const Done = core.files.op.Done;
 
 /// Where a lane's track is read from: a socket's drive, or the peer.
 pub const Source = io.Source;
@@ -190,7 +191,7 @@ const Load = struct {
     /// A streamed track's refill, not a load: its file opened again and read from the
     /// resume point of its first page; nothing of it can refuse or commit the lane.
     refill: bool = false,
-    file: ?files.File = null,
+    file: ?core.files.op.File = null,
     /// The file's length as it was opened; the file's byte at the region's start, and the
     /// reads that fill the region after it.
     file_bytes: u64 = 0,
@@ -313,7 +314,7 @@ peer_present: bool = false,
 peer_uid: ?core.ids.Uid = null,
 peer_epoch: u32 = 0,
 /// Files to be let go of when the files' table has room for the op.
-closes: [2 * works]?files.File = @splat(null),
+closes: [2 * works]?core.files.op.File = @splat(null),
 /// A page's own frames, for its overview and rows. Used within one call.
 pcm: [page_frames][2]f32 = undefined,
 /// A block as the conversion makes it, before its frames go to the arena's 24 bits. Used
@@ -557,7 +558,7 @@ pub fn peerPresent(self: *Loader, present: bool) void {
 
 /// The result of an op of the load at `at`, which keeps its place until every one it has in
 /// flight is back.
-pub fn done(self: *Loader, at: u8, what: io.Who.What, result: files.Done) void {
+pub fn done(self: *Loader, at: u8, what: io.Who.What, result: Done) void {
     const w = &self.work[at];
     const load = &w.load.?;
     const l = load.lane;
@@ -639,7 +640,7 @@ fn cameToEnd(self: *Loader, w: *Work) void {
 
 /// The file did not open: a load is refused, and a refill leaves the track what it holds. The
 /// drive's condition or the far end's, not the program's: a warning.
-fn notOpened(self: *Loader, w: *Work, why: files.op.Fault) void {
+fn notOpened(self: *Loader, w: *Work, why: core.files.op.Fault) void {
     const l = w.load.?.lane;
     if (w.load.?.refill) {
         log.warn("lane {d}: its file did not open again for a refill ({t}): what is held plays on", .{ l, why });
@@ -652,7 +653,7 @@ fn notOpened(self: *Loader, w: *Work, why: files.op.Fault) void {
 /// A read of the file failed: its bytes are asked again, until they have failed
 /// `config.load.read_tries` times (`Reads.lost`). The drive's condition, not the program's: a
 /// warning.
-fn readFailed(self: *Loader, w: *Work, place: u8, why: files.op.Fault) void {
+fn readFailed(self: *Loader, w: *Work, place: u8, why: core.files.op.Fault) void {
     const load = &w.load.?;
     // a peer that is gone is its session's end, told in the same turn, and what becomes of the
     // load is decided there: no try of these bytes
@@ -1482,7 +1483,7 @@ fn whoOf(w: *const Work, what: io.Who.What) io.Who {
 }
 
 /// Hand an op of a load over; a refusal is its result now. Whether it is in flight.
-fn ask(self: *Loader, w: *Work, what: io.Who.What, asked: files.Op, read: ?Reads.Ask) !bool {
+fn ask(self: *Loader, w: *Work, what: io.Who.What, asked: Op, read: ?Reads.Ask) !bool {
     const answer = try self.all.submit(asked, whoOf(w, what), deadline());
     // no room now: asked again next turn
     if (answer == .full) return false;
@@ -1516,7 +1517,7 @@ fn deadline() u64 {
     return os.sys.monotonicNs() + config.load.read_within_ms * std.time.ns_per_ms;
 }
 
-fn close(self: *Loader, file: files.File) void {
+fn close(self: *Loader, file: core.files.op.File) void {
     for (&self.closes) |*pending| if (pending.* == null) {
         pending.* = file;
         return;

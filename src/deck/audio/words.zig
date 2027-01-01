@@ -9,7 +9,7 @@
 //! A hot path: one pass over a block, no allocation, no call.
 const std = @import("std");
 const config = @import("config");
-const sample = @import("../arena/sample.zig");
+const sample = @import("zlktr_core").audio.sample;
 
 /// The frames of a block.
 pub const block_frames = config.audio.block_frames;
@@ -57,10 +57,11 @@ test "a sample read from the arena goes to the device as the file's own 24 bits"
     for (&file) |*f| f.* = .{ r.intRangeAtMost(i32, lowest, highest), r.intRangeAtMost(i32, lowest, highest) };
     file[0] = .{ lowest, highest };
     file[1] = .{ 0, -1 };
-    var page: [block_frames * sample.frame_bytes]u8 = undefined;
-    sample.store(&page, &file);
+    const stored = @import("../arena/sample.zig");
+    var page: [block_frames * stored.frame_bytes]u8 = undefined;
+    stored.store(&page, &file);
     var block: [block_frames][2]f32 = undefined;
-    sample.load(&block, &page, 0);
+    stored.load(&block, &page, 0);
 
     var out: [block_frames]Frame = undefined;
     try testing.expectEqual(@as(u32, 0), make(&out, &block, 1, 1));

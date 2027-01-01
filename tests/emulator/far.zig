@@ -10,9 +10,12 @@ const board = @import("board");
 const linux = std.os.linux;
 
 const ack = @import("ack.zig");
-/// A hand at a deck's jog, and the tones the cases listen for.
+/// A hand at a deck's jog, the tones the cases listen for, the seat at a deck's thread, and
+/// the network as a case changes it.
 pub const jog = @import("jog.zig");
 pub const tone = @import("tone.zig");
+pub const seat = @import("seat.zig");
+pub const network = @import("network.zig");
 
 fn say(comptime format: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;
@@ -77,6 +80,26 @@ pub fn sliders(left: u16, right: u16) [board.links.of(.erp).read]u8 {
     frame[28] = 0x01;
     board.links.stamp(&frame);
     return frame;
+}
+
+/// The power controller's frame as the driver makes it of these light blocks, one a deck: its
+/// own level for the lights, the standby light and the mute's release as given, its check.
+pub fn erpFrame(blocks: *const [2][52]u8, standby_light: u8, release: bool) [board.links.of(.erp).write]u8 {
+    var frame: [board.links.of(.erp).write]u8 = @splat(0);
+    frame[0..52].* = blocks[0];
+    frame[52..104].* = blocks[1];
+    frame[104] = standby_light;
+    frame[105] = 0x80;
+    frame[109] = @intFromBool(release);
+    board.links.stamp(&frame);
+    return frame;
+}
+
+/// Whether the kernel lists a file system mounted at `dir`. A list that cannot be read is no
+/// answer, and ends the run.
+pub fn mounted(dir: []const u8) bool {
+    var text: [os.mount.list_max]u8 = undefined;
+    return os.mount.mounted(os.mount.list(&text) orelse @panic("the kernel's list of mounts was not read"), dir);
 }
 
 /// The start's stick is plugged into a socket: an exFAT volume behind a partition table,

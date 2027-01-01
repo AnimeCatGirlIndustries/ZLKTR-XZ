@@ -10,8 +10,9 @@
 //! stack: two spans of `f32` frames and the block's 128 places, 19 KiB at the deck's
 //! numbers, whatever the step.
 const std = @import("std");
+const core = @import("zlktr_core");
 const config = @import("config");
-const sinc = @import("zlktr_core").sinc;
+const sinc = core.sinc;
 const read = @import("../arena/read.zig");
 const Loaded = @import("../arena/arena.zig").Loaded;
 
@@ -145,7 +146,7 @@ fn place(a: *Small, lane: u8, track: []const [2]i32, first: u32, end: u32) void 
 /// A track as a deck reads it out of the arena: each sample over full scale.
 fn floats(track: []const [2]i32) [track_frames][2]f32 {
     var out: [track_frames][2]f32 = undefined;
-    for (&out, track) |*o, t| o.* = .{ @as(f32, @floatFromInt(t[0])) * sample.scale, @as(f32, @floatFromInt(t[1])) * sample.scale };
+    for (&out, track) |*o, t| o.* = .{ @as(f32, @floatFromInt(t[0])) * core.audio.sample.scale, @as(f32, @floatFromInt(t[1])) * core.audio.sample.scale };
     return out;
 }
 

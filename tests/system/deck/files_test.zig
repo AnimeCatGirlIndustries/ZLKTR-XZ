@@ -8,13 +8,16 @@ const deck = @import("deck");
 const linux = std.os.linux;
 const testing = std.testing;
 const files = deck.files;
-const Op = files.Op;
-const Done = files.Done;
+const Op = deck.core.files.op.Op;
+const Done = deck.core.files.op.Done;
+const Volume = deck.core.files.op.Volume;
+const File = deck.core.files.op.File;
+const Path = deck.core.files.op.Path;
 
 /// Who asked, in these tests: a number.
 const Files = files.Files(u8, .{ .flights = 8, .volumes = 2, .open = 4, .peer = .{ .files = 1, .requests = 1, .msize = deck.config.net.msize, .flush_within_ns = std.time.ns_per_s } });
-const drive = files.Volume.of(0);
-const other = files.Volume.of(1);
+const drive = Volume.of(0);
+const other = Volume.of(1);
 
 /// Long after any test: an op with this deadline is never late.
 const never = std.math.maxInt(u64);
@@ -63,13 +66,10 @@ const Bench = struct {
     /// The next result, whoever asked.
     fn next(self: *Bench) !struct { who: u8, done: Done } {
         while (true) {
+            if (self.all.take()) |t| return .{ .who = t.done.who, .done = t.done.done };
             var cqes: [16]linux.io_uring_cqe = undefined;
             const n = try os.uring.wait(&self.io, cqes[0..1]);
-            for (cqes[0..n]) |cqe| switch (try self.all.completed(cqe)) {
-                .other => return error.NotAFilesCompletion,
-                .nothing => {},
-                .done => |d| return .{ .who = d.who, .done = d.done },
-            };
+            for (cqes[0..n]) |cqe| if (!try self.all.completed(cqe)) return error.NotAFilesCompletion;
         }
     }
 
@@ -79,7 +79,7 @@ const Bench = struct {
         return (try self.next()).done;
     }
 
-    fn open(self: *Bench, path: files.Path, access: files.op.Access) !Done {
+    fn open(self: *Bench, path: Path, access: deck.core.files.op.Access) !Done {
         return self.do(.{ .open = .{ .volume = drive, .path = path, .access = access } });
     }
 };
@@ -164,16 +164,16 @@ test "what is not there, a directory for a file, a file for a directory, a link 
     // a link is not followed, wherever it points
     try testing.expectEqual(Done{ .failed = .refused }, try bench.open("link", .read));
     // a path that is not one of ours never reaches the kernel
-    for ([_]files.Path{ "../file", "/etc/hostname", "sub/../file", "sub//inner" }) |path| {
+    for ([_]Path{ "../file", "/etc/hostname", "sub/../file", "sub//inner" }) |path| {
         try testing.expectEqual(Files.Submit{ .refused = .refused }, try bench.all.submit(.{ .open = .{ .volume = drive, .path = path, .access = .read } }, 0, never));
     }
     // nothing of a refusal is left held: every entry of the files' table is free again
-    var held: [4]files.File = undefined;
+    var held: [4]File = undefined;
     for (&held) |*f| f.* = (try bench.open("sub/inner", .read)).opened.file;
     for (held) |f| try testing.expectEqual(Done.ok, try bench.do(.{ .close = f }));
 
     // the root itself is a directory, and a file under one is reached by its names
-    const root = (try bench.open(files.op.root, .directory)).opened;
+    const root = (try bench.open(deck.core.files.op.root, .directory)).opened;
     try testing.expectEqual(Done.ok, try bench.do(.{ .close = root.file }));
 }
 
@@ -208,14 +208,14 @@ test "a file written whole over the old one and read back, each op core's machin
     defer bench.end(&.{ "deck.conf", "deck.conf.copy", "deck.conf.ready" });
     try bench.put("deck.conf", "old");
     const bytes = pattern(70_000);
-    var write: files.whole.Write = .init(drive, "deck.conf", &bytes);
+    var write: deck.core.files.whole.Write = .init(drive, "deck.conf", &bytes);
     while (write.next()) |op| write.done(try bench.do(op));
-    try testing.expectEqual(files.whole.Outcome.done, write.outcome);
+    try testing.expectEqual(deck.core.files.whole.Outcome.done, write.outcome);
 
     var back: [70_001]u8 = undefined;
-    var read: files.whole.Read = .init(drive, "deck.conf", &back);
+    var read: deck.core.files.whole.Read = .init(drive, "deck.conf", &back);
     while (read.next()) |op| read.done(try bench.do(op));
-    try testing.expectEqual(files.whole.Read.Got{ .read = 70_000 }, read.outcome);
+    try testing.expectEqual(deck.core.files.whole.Read.Got{ .read = 70_000 }, read.outcome);
     try testing.expectEqualSlices(u8, &bytes, back[0..70_000]);
     try testing.expectEqual(Done{ .failed = .not_found }, try bench.open("deck.conf.copy", .read));
     try testing.expectEqual(Done{ .failed = .not_found }, try bench.open("deck.conf.ready", .read));
@@ -223,7 +223,7 @@ test "a file written whole over the old one and read back, each op core's machin
     // removed, it is not there; the root is not removed
     try testing.expectEqual(Done.ok, try bench.do(.{ .remove = .{ .volume = drive, .path = "deck.conf" } }));
     try testing.expectEqual(Done{ .failed = .not_found }, try bench.do(.{ .remove = .{ .volume = drive, .path = "deck.conf" } }));
-    try testing.expectEqual(Files.Submit{ .refused = .refused }, try bench.all.submit(.{ .remove = .{ .volume = drive, .path = files.op.root } }, 0, never));
+    try testing.expectEqual(Files.Submit{ .refused = .refused }, try bench.all.submit(.{ .remove = .{ .volume = drive, .path = deck.core.files.op.root } }, 0, never));
 }
 
 test "an op past its deadline is given up, and its result is that it was late" {
@@ -329,9 +329,9 @@ test "a drive's directory is listed a buffer at a time to its end: every file an
         bench.end(&.{});
     }
 
-    const root = (try bench.open(files.op.root, .directory)).opened;
+    const root = (try bench.open(deck.core.files.op.root, .directory)).opened;
     // room for an entry of the longest name and a few short ones: several lists
-    var into: [files.op.list_least + 200]u8 = undefined;
+    var into: [deck.core.files.op.list_least + 200]u8 = undefined;
     var seen: [count]bool = @splat(false);
     var crate = false;
     var nameless: usize = 0;

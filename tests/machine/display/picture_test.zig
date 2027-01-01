@@ -25,7 +25,6 @@ const draw = @import("zlktr_core").draw;
 const far = @import("far");
 
 const linux = std.os.linux;
-const testing = std.testing;
 const Display = deck.display.xdj_xz.Display;
 const Colour = deck.core.units.Colour;
 

@@ -5,8 +5,9 @@
 //! the arena's rate, and the deck's block made from them with the sinc engine as it is
 //! played.
 const std = @import("std");
-const units = @import("zlktr_core").units;
-const sinc = @import("zlktr_core").sinc;
+const core = @import("zlktr_core");
+const units = core.units;
+const sinc = core.sinc;
 /// The resampler at the shape both programs play with (`zlktr_core.constants.sinc`).
 const resample = sinc.Resampler(sinc.shape.shared);
 const Arena = @import("arena.zig").Arena;
@@ -154,7 +155,7 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     }
     // and what its deck reads is its own audio and nothing of the first track's
     try testing.expectEqual(@as(u32, 0), render(&a, second, &out, .{ .frame = 300 }, sinc.position.unit, 16 * page_frames));
-    for (out) |frame| try testing.expectEqual([2]f32{ 1_000_000 * sample.scale, -2_000_000 * sample.scale }, frame);
+    for (out) |frame| try testing.expectEqual([2]f32{ 1_000_000 * core.audio.sample.scale, -2_000_000 * core.audio.sample.scale }, frame);
 
     // AND NEVER THE FIRST DECK'S AGAIN. The first deck's own lane is loaded with a third
     // track, its pages at the places the first track's were. A deck still holding the
@@ -166,5 +167,5 @@ test "the life of a track: loaded, converted and placed in the arena, rendered f
     try testing.expectEqual(@as(u32, block), render(&a, first, &out, .{ .frame = 300 }, sinc.position.unit, track_frames));
     for (out) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
     try testing.expectEqual(@as(u32, 0), render(&a, a.loaded(0), &out, .{ .frame = 300 }, sinc.position.unit, 2 * page_frames));
-    for (out) |frame| try testing.expectEqual([2]f32{ 3_000_000 * sample.scale, 3_000_000 * sample.scale }, frame);
+    for (out) |frame| try testing.expectEqual([2]f32{ 3_000_000 * core.audio.sample.scale, 3_000_000 * core.audio.sample.scale }, frame);
 }

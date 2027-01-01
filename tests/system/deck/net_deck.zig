@@ -224,8 +224,8 @@ fn enter(path: []const u8) Error!void {
 }
 
 /// The row of the folder shown that has a name, its pages turned until one does.
-fn rowOf(name: []const u8, what: std.meta.Tag(@FieldType(browser.Row, "what"))) Error!u8 {
-    const as_shown: @FieldType(browser.Row, "name") = .cut(name);
+fn rowOf(name: []const u8, what: std.meta.Tag(core.browser.What)) Error!u8 {
+    const as_shown: @FieldType(core.browser.Row, "name") = .cut(name);
     while (true) {
         for (view.rows[0..view.count], 0..) |*row, i| if (row.what == what and std.mem.eql(u8, row.name.slice(), as_shown.slice())) return @intCast(i);
         if (!view.after) return error.NoSuchRow;

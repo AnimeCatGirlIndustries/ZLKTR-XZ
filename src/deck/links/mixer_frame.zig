@@ -33,7 +33,15 @@ pub const Curve = enum(u2) { curve1 = 0, curve2 = 1, curve3 = 2 };
 
 /// An attenuation of the master or the booth output: 0, −6 or −12 dB. The master's are the
 /// mixer's own −6 and −12 dB lines, not its converters.
-pub const Attenuation = enum(u2) { db0 = 0, minus6db = 1, minus12db = 2 };
+pub const Attenuation = enum(u2) {
+    db0 = 0,
+    minus6db = 1,
+    minus12db = 2,
+
+    pub fn decibels(self: Attenuation) i32 {
+        return -6 * @as(i32, @backingInt(self));
+    }
+};
 
 /// EQUALIZER or ISOLATOR.
 pub const EqCurve = enum(u1) { equalizer = 0, isolator = 1 };
@@ -41,8 +49,8 @@ pub const EqCurve = enum(u1) { equalizer = 0, isolator = 1 };
 /// Which outputs the master equalizer acts on.
 pub const MasterEq = enum(u1) { master_out = 0, master_out_and_booth = 1 };
 
-/// The mixer's seven validated settings, the deck's to set (core's settings table, rows
-/// `mixer.*`, whose options are in these enums' order). The defaults are the unit's as
+/// The mixer's seven validated settings, the deck's to set: a field for each row `mixer.*` of
+/// core's settings table, under its name, its options in the enum's order. The defaults are the unit's as
 /// recorded.
 pub const Settings = struct {
     channel_fader_curve: Curve = .curve2,

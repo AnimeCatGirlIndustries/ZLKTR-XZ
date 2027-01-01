@@ -10,8 +10,8 @@ const config = @import("config");
 
 const pairs = core.ninep.pairs;
 
-pub const Uid = core.ids.Uid;
-pub const Key = core.ninep.pairing.Key;
+const Uid = core.ids.Uid;
+const Key = core.ninep.pairing.Key;
 
 /// The code shown and the keys kept: core's, with `net.keys` keys.
 pub const Pairs = pairs.Pairs(config.net.keys);

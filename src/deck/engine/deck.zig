@@ -40,21 +40,14 @@ pub const Deck = model.Deck;
 /// What a deck that holds a track is: the load, its length, its place, its transport, its
 /// cue point and its loop.
 pub const Playing = model.Playing;
-/// What a deck that holds a track has been asked to do.
-pub const Transport = core.deck.model.Transport;
-/// A deck's loop: none, its start alone, set, or looping.
-pub const Loop = core.deck.model.Loop;
 /// The deck as it is shown and reported, and its loop there: Core's, the one definition.
 pub const View = model.View;
 pub const view = model.view;
 /// A change that is heard at once, with no slide: counted.
-pub const Cut = core.deck.model.Cut;
-/// A track's marks, its stored points and its beat grid in the arena's frames: what the
-/// deck's thread holds beside its deck and gives `next` to read.
-pub const Marks = core.deck.model.Marks;
+const Cut = core.deck.model.Cut;
 /// A deck's track's marks with what the deck has set or cleared since the load: what the
 /// deck's thread holds beside its deck and gives `next` to change.
-pub const TrackMarks = core.deck.model.TrackMarks;
+const TrackMarks = core.deck.model.TrackMarks;
 /// What a deck is given: an event off its ring, or a reply of its jog.
 pub const Event = model.Event;
 /// The deck after an event, and what the event was that is counted.
@@ -170,7 +163,7 @@ fn place(a: *Small, track: []const [2]i32) void {
 
 /// The frame a sample of the counting track says it is.
 fn frameOf(heard: [2]f32) i32 {
-    return @intFromFloat(@round(heard[0] / sample.scale));
+    return @intFromFloat(@round(heard[0] / core.audio.sample.scale));
 }
 
 fn command_(deck: Deck, sent: command.Command) Next {

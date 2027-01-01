@@ -159,18 +159,6 @@ test "the charting probe: a slider moved at the power controller's far end and a
     }
 }
 
-/// The power controller's frame as the driver makes it of these lights and the REC light:
-/// with its own level for them, the mute's release not asked, and its check.
-fn erpFrame(state: *const lights.State) [links.of(.erp).write]u8 {
-    var frame: [links.of(.erp).write]u8 = @splat(0);
-    frame[0..52].* = state.lights[0];
-    frame[52..104].* = state.lights[1];
-    frame[104] = state.standby_light;
-    frame[105] = 0x80;
-    links.stamp(&frame);
-    return frame;
-}
-
 /// The transfers the link driver has made on a link.
 fn transfers(id: links.Id) !u64 {
     var path: [64]u8 = undefined;
@@ -232,7 +220,7 @@ test "the charting probe's confirmation: each step is what the link is sent, the
                     far.sleepMs(1);
                 }
                 switch (id) {
-                    .erp => far.sent(id, &erpFrame(&held.erp)),
+                    .erp => far.sent(id, &far.erpFrame(&held.erp.lights, held.erp.standby_light, false)),
                     .jog_l => far.sent(id, &held.jogs[0].frame(.left)),
                     else => far.sent(id, &lights.mixerFrame(held.mixer)),
                 }

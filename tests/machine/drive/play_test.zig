@@ -4,14 +4,7 @@
 //! for a load and sends the deck its commands. The runner plugs the stick and listens at
 //! the far end of the deck's link.
 //!
-//! As the deck's own cases, nothing here waits for a time: each step waits for what a
-//! thread says, and a take is judged over a run of blocks the deck's counts say no stall
-//! fell in (tests/machine/deck/thread_test.zig).
-//!
-//! A jog takes its far end's inputs only with a frame that passes its check, and its link
-//! sends zeros until a frame is written (xz-linux jog.md, "The transfer"): in the program the
-//! controls thread writes the jog's display, so the case writes its first frame, as that
-//! thread does, before the deck reads its jog.
+//! How a case starts a deck, waits for it and judges a take: tests/emulator/seat.zig.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -26,10 +19,9 @@ const testing = std.testing;
 const engine = deck.engine;
 const lane = deck.disk.lane;
 const Arena = deck.arena.Deck;
-const DeckThread = deck.threads.deck.Of(Arena);
+const Seat = far.seat.Seat(Arena);
 const rate = deck.config.arena.rate;
 
-const jog = far.jog;
 const tone = far.tone;
 
 const tone_hertz = 1000;
@@ -72,111 +64,14 @@ fn makeMarkedTone() []const u8 {
     var tag: bench.Made = .{ .buf = &tag_bytes };
     bench.id3Tag(&tag, frames.slice());
     var file: bench.Made = .{ .buf = &file_bytes, .len = audio.len };
-    file.add("id3 ");
-    file.word(@intCast(tag.len), .little);
-    file.add(tag.slice());
-    if (tag.len & 1 == 1) file.add(&.{0});
-    std.mem.writeInt(u32, file_bytes[4..8], @intCast(file.len - 8), .little);
+    tracks.addChunk(&file, "id3 ", tag.slice());
     return file.slice();
 }
 
-/// The decks' threads' shared values, and the left deck's thread.
+/// The decks' threads' shared values.
 var decks: [board.decks]deck.threads.deck.Shared = @splat(.{});
-var left: DeckThread = undefined;
 
-/// How long a thread is given to say something: only what a machine that stalls under a
-/// busy host needs.
-const patience_ns = 20 * std.time.ns_per_s;
-
-/// `deck_of`'s jog's display opened, write-only, and written its first frame with nothing
-/// loaded, as the controls thread does at the start. Closed by the caller.
-fn show(deck_of: board.Deck) !deck.links.Link {
-    var display = deck.links.Link.init(board.links.jogOf(deck_of), .write);
-    try testing.expect(display.open());
-    errdefer display.close();
-    var shown: [board.links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, deck_of, .simple, (deck.lights.Lights{}).jogAt(deck_of, 0), false, &shown);
-    // refused as busy where a display's frame written before still waits: the emulator's
-    // locked model clocks a jog only when its far end has a reply for it. That frame is
-    // a display's too, and goes first
-    switch (display.write(&shown)) {
-        .wrote, .busy => {},
-        .failed => return error.TestUnexpectedResult,
-    }
-    return display;
-}
-
-/// The left deck as the case sees it: its report and counts as last read whole.
-const Deck = struct {
-    report: engine.Report = undefined,
-    counts: engine.report.Counts = .{},
-
-    fn look(self: *Deck) void {
-        var report: engine.Report = undefined;
-        if (decks[0].report.read(&report) != null) self.report = report;
-        var counts: engine.report.Counts = undefined;
-        if (decks[0].counts.read(&counts) != null) self.counts = counts;
-    }
-
-    fn send(_: *Deck, command: engine.Command) !void {
-        try testing.expect(decks[0].commands.push(&.at(os.sys.monotonicNs(), command)));
-    }
-
-    /// PLAY pressed at the left deck's jog.
-    fn play(_: *Deck) !void {
-        try jog.pressPlay(.left);
-    }
-
-    /// The tempo slider read where it asks `ppm` over the range a deck begins at, a tenth,
-    /// sent as the controls send it.
-    fn tempo(_: *Deck, ppm: i32) void {
-        std.debug.assert(decks[0].commands.push(&.at(os.sys.monotonicNs(), .{ .slide = ppm * 10 })));
-    }
-
-    fn until(self: *Deck, comptime is: fn (*const engine.Report) bool, what: []const u8) !void {
-        const limit = os.sys.monotonicNs() + patience_ns;
-        while (true) {
-            self.look();
-            if (decks[0].report.generation() != 0 and is(&self.report)) return;
-            if (os.sys.monotonicNs() > limit) {
-                std.debug.print("the deck never said {s}: its report is {any}, its counts {any}\n", .{ what, self.report, self.counts });
-                return error.TestUnexpectedResult;
-            }
-            far.sleepMs(2);
-        }
-    }
-
-    fn stalls(self: *const Deck) u32 {
-        return self.counts.underruns +% self.counts.suspensions +% self.counts.no_room;
-    }
-
-    /// Wait until the device has been written `frames` frames in one stream with no stall,
-    /// the deck running and its transport `transport` throughout.
-    fn cleanRun(self: *Deck, frames: u64, transport: engine.deck.Transport) !void {
-        const limit = os.sys.monotonicNs() + patience_ns;
-        self.look();
-        var stream = self.report.clock.stream;
-        var from = self.report.written;
-        var stalled = self.stalls();
-        while (true) {
-            far.sleepMs(2);
-            self.look();
-            if (self.report.view.of != null and self.report.view.at.frame >= self.report.view.frames) {
-                std.debug.print("the deck's track ran out before a clean run: its report is {any}\n", .{self.report});
-                return error.TestUnexpectedResult;
-            }
-            if (self.report.clock.stream != stream or self.stalls() != stalled or self.report.phase != .running or !std.meta.eql(self.report.view.transport, transport) or self.report.written < from) {
-                stream = self.report.clock.stream;
-                from = self.report.written;
-                stalled = self.stalls();
-            } else if (self.report.written - from >= frames) return;
-            if (os.sys.monotonicNs() > limit) {
-                std.debug.print("the deck never wrote {d} frames with no stall: its report is {any}, its counts {any}\n", .{ frames, self.report, self.counts });
-                return error.TestUnexpectedResult;
-            }
-        }
-    }
-};
+const patience_ns = far.seat.patience_ns;
 
 /// The left deck's points, once they are of the load `of` and `is` holds of them.
 fn awaitPoints(of: deck.arena.Loaded, comptime is: fn (*const engine.report.Points) bool, what: []const u8) !engine.report.Points {
@@ -192,18 +87,10 @@ fn awaitPoints(of: deck.arena.Loaded, comptime is: fn (*const engine.report.Poin
     return error.TestUnexpectedResult;
 }
 
-fn playing(report: *const engine.Report) bool {
-    return report.view.transport == .playing and report.step != 0 and report.phase == .running;
-}
-
-fn stopped(report: *const engine.Report) bool {
-    return report.view.transport == .stopped and report.step == 0;
-}
-
 /// Past the pages a track is ready on: what is played from here was loaded while the deck
 /// played.
-fn pastReady(report: *const engine.Report) bool {
-    return report.view.at.frame > (deck.config.load.ready_pages + 1) * 4096;
+fn pastReady(d: *const Seat) bool {
+    return d.report.view.at.frame > (deck.config.load.ready_pages + 1) * 4096;
 }
 
 /// A tenth of a second with no stall, and the half of it the far end judges.
@@ -217,24 +104,14 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     var running: bench.Running = undefined;
     try running.beginWith(.{ .decks = &decks });
     defer running.end();
-    // the jog's display written, as the controls thread writes it; then the jog's far end
-    // from a known reply, untouched, before the deck opens it
-    var display = try show(.left);
-    defer display.close();
-    jog.play(.left, false);
-    try far.replied(.jog_l);
-    left.init(.left, &decks[0], running.arena(), &running.shared.lane[0], &running.shared.marks[0]);
-    try left.start();
-    var deck_going = true;
-    defer if (deck_going) left.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
+    var d: Seat = .init(.left, &decks[0]);
+    defer d.end();
+    try d.atRest();
+    try d.begin(running.arena(), &running.shared.lane[0], &running.shared.marks[0]);
     const shared = &running.shared;
-    // its stream begun, as the owner of the machine's state begins it in the program
-    decks[0].told.start();
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a tone to play.wav", makeTone());
     // read from the stick at 400,000 bytes a second of the host's time: at least a little
     // over twice what the track plays at, since the machine's clock has not been read
@@ -248,39 +125,35 @@ test "a WAV on a stick, loaded as LOAD asks and played: heard at its pitch past 
     // ready on its first pages, not on all of them
     try testing.expect(deck.arena.read.run(Arena, running.arena(), ready.loaded, 150 * 4096, &frame_of) != 0);
 
-    var d: Deck = .{};
     try d.play();
-    try d.until(playing, "that it was playing");
+    try d.until(Seat.playing, .{}, "that it was playing");
     // past the pages it was ready on: heard at the tone's own pitch
-    try d.until(pastReady, "that it had played past the pages its track was ready on");
+    try d.until(pastReady, .{}, "that it had played past the pages its track was ready on");
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
     try far.soundTone(.left, judged_frames, tone.heard(tone_hertz, 0));
     // the tempo 8% up: 1,080 Hz
-    d.tempo(80_000);
+    try d.tempo(80_000);
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
     try testing.expectEqual(@as(i32, 80_000), d.report.view.tempo);
     try far.soundTone(.left, judged_frames, tone.heard(tone_hertz, 80_000));
     // PLAY again: paused, silent
     try d.play();
-    try d.until(stopped, "that it had stopped");
+    try d.until(Seat.stopped, .{}, "that it had stopped");
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .stopped);
     try far.soundSilence(.left, judged_frames);
 
     // every frame the deck played was in the arena when it was wanted, and none clipped
-    left.stop();
-    deck_going = false;
-    d.look();
+    d.end();
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
     try testing.expectEqual(@as(u32, 0), d.counts.clipped);
 
     far.stickSlow(.usb_1, 0, 0);
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlink("/run/stick/1/a tone to play.wav")));
     linux.sync();
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 /// Bytes a second a stick writes in the case below while a save is to stay under way: a
@@ -313,28 +186,20 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     var running: bench.Running = undefined;
     try running.beginWith(.{ .decks = &decks, .held = &held });
     defer running.end();
-    var display = try show(.left);
-    defer display.close();
-    jog.play(.left, false);
-    try far.replied(.jog_l);
-    left.init(.left, &decks[0], running.arena(), &running.shared.lane[0], &running.shared.marks[0]);
-    try left.start();
-    var deck_going = true;
-    defer if (deck_going) left.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
+    var d: Seat = .init(.left, &decks[0]);
+    defer d.end();
+    try d.atRest();
+    try d.begin(running.arena(), &running.shared.lane[0], &running.shared.marks[0]);
     const shared = &running.shared;
-    decks[0].told.start();
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a tone to play.wav", makeTone());
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a tone to play.wav");
     _ = try lanes.awaitLane(shared, lane.of(.left), .ready);
-    var d: Deck = .{};
 
     try d.play();
-    try d.until(playing, "that it was playing");
+    try d.until(Seat.playing, .{}, "that it was playing");
 
     // a hand's change, its save the wait after it
     far.stickSlow(.usb_1, 0, slow_write);
@@ -364,7 +229,7 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     far.stickSlow(.usb_1, 0, 0);
     try awaitSaving(false);
     d.look();
-    try testing.expect(playing(&d.report));
+    try testing.expect(d.playing());
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
     var buf: [256]u8 = undefined;
     // the wait after the last change over: one more, of the last, too short now to be seen
@@ -378,15 +243,12 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
         std.debug.print("the last of the changes was not saved\n", .{});
         return error.TestUnexpectedResult;
     }
-    left.stop();
-    deck_going = false;
-    d.look();
+    d.end();
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
 
     try bench.takeFile("/run/stick/1/a tone to play.wav");
     try bench.takeFile("/run/stick/1/deck.conf");
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }
 
 var frame_of: [1][2]f32 = undefined;
@@ -419,7 +281,7 @@ fn noBeats(points: *const engine.report.Points) bool {
 }
 
 /// The file's stored loop, in the arena's frames.
-const file_loop: ?engine.report.Points.Span = .{ .in = 20 * 44_100, .out = 22 * 44_100 };
+const file_loop: ?deck.core.sinc.Loop = .{ .in = 20 * 44_100, .out = 22 * 44_100 };
 
 fn loopKept(points: *const engine.report.Points) bool {
     return points.loops[1] != null;
@@ -429,47 +291,47 @@ fn noLoopKept(points: *const engine.report.Points) bool {
     return points.loops[1] == null;
 }
 
-fn atCue(report: *const engine.Report) bool {
-    return playing(report) and report.view.at.frame >= cue_frame and report.view.cue == cue_frame;
+fn atCue(d: *const Seat) bool {
+    return d.playing() and d.report.view.at.frame >= cue_frame and d.report.view.cue == cue_frame;
 }
 
-fn looping(report: *const engine.Report) bool {
-    return report.view.loop.state == .looping;
+fn looping(d: *const Seat) bool {
+    return d.report.view.loop.state == .looping;
 }
 
 /// The BEAT LOOP and SLIP LOOP pads of one beat and of four, from 0.
 const one_beat_pad = 2;
 const four_beats_pad = 4;
 
-fn padsLoops(report: *const engine.Report) bool {
-    return report.view.pads == .beat_loop;
+fn padsLoops(d: *const Seat) bool {
+    return d.report.view.pads == .beat_loop;
 }
 
-fn eightBeats(report: *const engine.Report) bool {
-    return report.view.loop.state == .looping and report.view.loop.out - report.view.loop.in == 8 * beat_frames;
+fn eightBeats(d: *const Seat) bool {
+    return d.report.view.loop.state == .looping and d.report.view.loop.out - d.report.view.loop.in == 8 * beat_frames;
 }
 
-fn loopLeft(report: *const engine.Report) bool {
-    return report.view.loop.state == .set;
+fn loopLeft(d: *const Seat) bool {
+    return d.report.view.loop.state == .set;
 }
 
 /// Looping with slip holding the deck away, its motor's place underneath gone on past the
 /// loop's end while the deck is inside the loop.
-fn slipPastLoop(report: *const engine.Report) bool {
-    const under = report.view.slip orelse return false;
-    return report.view.loop.state == .looping and under >= report.view.loop.out and report.view.at.frame >= report.view.loop.in and report.view.at.frame < report.view.loop.out;
+fn slipPastLoop(d: *const Seat) bool {
+    const under = d.report.view.slip orelse return false;
+    return d.report.view.loop.state == .looping and under >= d.report.view.loop.out and d.report.view.at.frame >= d.report.view.loop.in and d.report.view.at.frame < d.report.view.loop.out;
 }
 
 /// Playing with nothing holding the deck away, its loop left.
-fn slipOver(report: *const engine.Report) bool {
-    return playing(report) and report.view.slip == null and report.view.loop.state != .looping;
+fn slipOver(d: *const Seat) bool {
+    return d.playing() and d.report.view.slip == null and d.report.view.loop.state != .looping;
 }
 
 /// Held at its hot cue's point by slip: playing from there, behind where its motor has gone
 /// on to underneath.
-fn slipAtCue(report: *const engine.Report) bool {
-    const under = report.view.slip orelse return false;
-    return playing(report) and report.view.at.frame >= cue_frame and report.view.at.frame < under;
+fn slipAtCue(d: *const Seat) bool {
+    const under = d.report.view.slip orelse return false;
+    return d.playing() and d.report.view.at.frame >= cue_frame and d.report.view.at.frame < under;
 }
 
 test "a track with marks in its tag, loaded under a deck's thread: the deck says its file's hot cue once the tag is read; the cue's pad takes the playing deck there, heard; a pad with no point sets one where the deck is, and SHIFT with it clears it; 4 BEAT held its time is eight beats by the deck's own count; a loop of four beats is four of the grid's long and said so, and left by its length asked again; a slip loop's pad loops the deck while its motor's place goes on, and let go the deck is there, heard; with SLIP on a hot cue's pad held does the same" {
@@ -477,21 +339,14 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     var running: bench.Running = undefined;
     try running.beginWith(.{ .decks = &decks });
     defer running.end();
-    var display = try show(.left);
-    defer display.close();
-    jog.play(.left, false);
-    try far.replied(.jog_l);
-    left.init(.left, &decks[0], running.arena(), &running.shared.lane[0], &running.shared.marks[0]);
-    try left.start();
-    var deck_going = true;
-    defer if (deck_going) left.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, left.thread.awaitInPlace(5 * std.time.ns_per_s));
+    var d: Seat = .init(.left, &decks[0]);
+    defer d.end();
+    try d.atRest();
+    try d.begin(running.arena(), &running.shared.lane[0], &running.shared.marks[0]);
     const shared = &running.shared;
-    decks[0].told.start();
 
-    far.stickPlug(.usb_1);
+    try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.putFile("/run/stick/1/a marked tone.wav", makeMarkedTone());
 
     // LOAD, and the deck takes its track once its lane is ready: on its first pages, the tag
@@ -500,22 +355,21 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a marked tone.wav");
     const ready = (try lanes.awaitLane(shared, lane.of(.left), .ready)).held.ready;
     try testing.expectEqual(@as(u32, track_frames), ready.frames);
-    var d: Deck = .{};
     // QUANTIZE off, where a deck begins with it on: a point is set where the deck is and a
     // loop begins there, not on the grid's nearest beat
     try d.send(.{ .quantize = false });
     var points = try awaitPoints(ready.loaded, fileCue, "the file's hot cue alone");
     // and the file's stored loop, from 20 s to 22 s, in its place, the first
     try testing.expectEqual(file_loop, points.loops[0]);
-    try testing.expectEqual(@as(?engine.report.Points.Span, null), points.loops[1]);
+    try testing.expectEqual(@as(?deck.core.sinc.Loop, null), points.loops[1]);
 
     // playing from the track's start, the cue's pad pressed: the deck is at the point ten
     // seconds in and plays on from it, the cue point moved there, heard at the tone's pitch
     try d.play();
-    try d.until(playing, "that it was playing");
+    try d.until(Seat.playing, .{}, "that it was playing");
     try testing.expect(d.report.view.at.frame < cue_frame);
     try d.send(.{ .pad = cue_pad });
-    try d.until(atCue, "that it played from its hot cue, the cue point there");
+    try d.until(atCue, .{}, "that it played from its hot cue, the cue point there");
     try d.send(.{ .pad_up = cue_pad });
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
@@ -530,7 +384,7 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.send(.{ .pad_up = set_pad });
     far.sleepMs(20);
     d.look();
-    try testing.expect(playing(&d.report));
+    try testing.expect(d.playing());
     try testing.expect(points.hot[set_pad].? >= before and points.hot[set_pad].? <= d.report.view.at.frame);
     try testing.expectEqual(@as(?u32, cue_frame), points.hot[cue_pad]);
 
@@ -538,59 +392,59 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // the deck's own, timed from its turns' wakes: nothing more is sent it. Let go, the loop
     // stays; RELOOP/EXIT leaves it
     try d.send(.four_beat);
-    try d.until(looping, "that it looped at 4 BEAT");
+    try d.until(looping, .{}, "that it looped at 4 BEAT");
     try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.view.loop.out - d.report.view.loop.in);
-    try d.until(eightBeats, "that 4 BEAT held its time made eight beats");
+    try d.until(eightBeats, .{}, "that 4 BEAT held its time made eight beats");
     try d.send(.four_beat_up);
     far.sleepMs(50);
     d.look();
-    try testing.expect(eightBeats(&d.report));
+    try testing.expect(eightBeats(&d));
     try d.send(.reloop);
-    try d.until(loopLeft, "that it had left 4 BEAT's loop");
+    try d.until(loopLeft, .{}, "that it had left 4 BEAT's loop");
     // let go before its time, 4 BEAT is four beats and no more, long after the time
     try d.send(.four_beat);
     try d.send(.four_beat_up);
-    try d.until(looping, "that it looped at 4 BEAT let go at once");
+    try d.until(looping, .{}, "that it looped at 4 BEAT let go at once");
     far.sleepMs(2 * deck.config.deck.loop_hold_ms);
     d.look();
     try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.view.loop.out - d.report.view.loop.in);
     try d.send(.reloop);
-    try d.until(loopLeft, "that it had left the loop");
+    try d.until(loopLeft, .{}, "that it had left the loop");
     // LOOP IN down and held: a start at the press and, held its time, four beats from it
     try d.send(.loop_in);
-    try d.until(looping, "that LOOP IN held its time made a loop");
+    try d.until(looping, .{}, "that LOOP IN held its time made a loop");
     try testing.expectEqual(@as(u32, 4 * beat_frames), d.report.view.loop.out - d.report.view.loop.in);
     try d.send(.loop_in_up);
     try d.send(.reloop);
-    try d.until(loopLeft, "that it had left LOOP IN's loop");
+    try d.until(loopLeft, .{}, "that it had left LOOP IN's loop");
 
     // a loop of four beats (two to the power 2) from where the deck is: four of the grid's
     // beats long, said in beats, and the deck is inside it after more than its length
     // BEAT LOOP's key, then its pad of four beats, down and up
     try d.send(.{ .pad_mode = .beat_loop });
-    try d.until(padsLoops, "that its report said its pads loops of beats");
+    try d.until(padsLoops, .{}, "that its report said its pads loops of beats");
     try d.send(.{ .pad = four_beats_pad });
     try d.send(.{ .pad_up = four_beats_pad });
-    try d.until(looping, "that it looped");
+    try d.until(looping, .{}, "that it looped");
     const loop = d.report.view.loop;
     try testing.expectEqual(@as(u32, 4 * beat_frames), loop.out - loop.in);
     try testing.expect(loop.in >= points.hot[set_pad].?);
     _ = try awaitPoints(ready.loaded, fourBeats, "a loop of four beats");
     far.sleepMs(2500);
-    try d.until(playing, "that it played on in its loop");
+    try d.until(Seat.playing, .{}, "that it played on in its loop");
     try testing.expect(d.report.view.at.frame >= loop.in and d.report.view.at.frame < loop.out);
     try testing.expectEqual(loop, d.report.view.loop);
     // its length asked again: the loop is left, set still, and no beats are said
     try d.send(.{ .pad = four_beats_pad });
     try d.send(.{ .pad_up = four_beats_pad });
-    try d.until(loopLeft, "that it had left its loop");
+    try d.until(loopLeft, .{}, "that it had left its loop");
     _ = try awaitPoints(ready.loaded, noBeats, "no loop's beats");
 
     // MEMORY: the deck's loop kept in the first place free, the second, and said with its
     // points; DELETE: the place it is kept in cleared, the file's kept
     try d.send(.loop_store);
     points = try awaitPoints(ready.loaded, loopKept, "the deck's loop stored");
-    try testing.expectEqual(@as(?engine.report.Points.Span, .{ .in = loop.in, .out = loop.out }), points.loops[1]);
+    try testing.expectEqual(@as(?deck.core.sinc.Loop, .{ .in = loop.in, .out = loop.out }), points.loops[1]);
     try testing.expectEqual(file_loop, points.loops[0]);
     try d.send(.loop_delete);
     points = try awaitPoints(ready.loaded, noLoopKept, "the deck's stored loop deleted");
@@ -609,13 +463,13 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     // which passes the loop's end while the deck stays inside
     try d.send(.{ .pad_mode = .slip_loop });
     try d.send(.{ .pad = one_beat_pad });
-    try d.until(slipPastLoop, "that it looped with its motor's place gone on past the loop's end");
+    try d.until(slipPastLoop, .{}, "that it looped with its motor's place gone on past the loop's end");
     try testing.expectEqual(@as(u32, beat_frames), d.report.view.loop.out - d.report.view.loop.in);
     var under = d.report.view.slip.?;
     // the pad let go: the deck is where its motor had gone on to, or past it, playing on, its
     // loop left; heard at the tone's pitch
     try d.send(.{ .pad_up = one_beat_pad });
-    try d.until(slipOver, "that slip was over, the loop left");
+    try d.until(slipOver, .{}, "that slip was over, the loop left");
     try testing.expect(d.report.view.at.frame >= under);
     try far.soundTake(.left);
     try d.cleanRun(clean_frames, .playing);
@@ -627,17 +481,15 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
     try d.send(.slip);
     try d.send(.{ .pad_mode = .hot_cue });
     try d.send(.{ .pad = cue_pad });
-    try d.until(slipAtCue, "that it played from its hot cue with slip holding it away");
+    try d.until(slipAtCue, .{}, "that it played from its hot cue with slip holding it away");
     under = d.report.view.slip.?;
     try d.send(.{ .pad_up = cue_pad });
-    try d.until(slipOver, "that slip was over");
+    try d.until(slipOver, .{}, "that slip was over");
     try testing.expect(d.report.view.at.frame >= under);
 
     // two jumps to a hot cue and two returns by slip, nothing refused, and every frame played
     // was in the arena
-    left.stop();
-    deck_going = false;
-    d.look();
+    d.end();
     try testing.expectEqual(@as(u32, 2), d.counts.hot_cues);
     try testing.expectEqual(@as(u32, 2), d.counts.slips);
     try testing.expectEqual(@as(u32, 0), d.counts.refused);
@@ -646,6 +498,5 @@ test "a track with marks in its tag, loaded under a deck's thread: the deck says
 
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.unlink("/run/stick/1/a marked tone.wav")));
     linux.sync();
-    far.stickPull(.usb_1);
-    _ = try bench.awaitState(shared, .usb_1, .absent);
+    try bench.stickOut(shared, .usb_1);
 }

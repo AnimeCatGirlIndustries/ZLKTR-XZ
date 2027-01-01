@@ -6,10 +6,10 @@
 const core = @import("zlktr_core");
 const arena = @import("../arena/root.zig");
 
-pub const Column = core.model.waveform.Column;
+const Column = core.model.waveform.Column;
 
 /// Columns of an overview, whatever the track's length.
-pub const columns = core.constants.waveform.overview_columns;
+const columns = core.constants.waveform.overview_columns;
 
 /// What is published of a lane's overview: one value, so the columns and the load they are
 /// of are never of two loads.

@@ -9,8 +9,8 @@
 //! pin and then kept in the store under it. Alpine's mirror keeps one version of a package in a release, and
 //! the file is gone from it the moment Alpine publishes the next; what the store holds stays,
 //! so the mirror's churn stops no image whose pins were once fetched here. The store is
-//! `apk` in the shared build directory (zbuild/sibling.zig), as the root store is `root`, or
-//! `-Dapk-store=PATH`; each file in it is `<sha256>.apk`. On `origin` the store is kept from
+//! `apk` in the shared build directory (zbuild/sibling.zig), as the root store is `root`;
+//! each file in it is `<sha256>.apk`. On `origin` the store is kept from
 //! run to run by the workflow's cache (.github/workflows/ci.yml). Nothing of it is published.
 //!
 //! Zig keeps a package's file while its pin and the store's place are unchanged, so the
@@ -35,19 +35,8 @@ pub const Package = struct {
     }
 };
 
-/// The store and the tool, asked once a build.
-var store_path: ?[]const u8 = null;
+/// The tool, made once a build.
 var tool: ?*std.Build.Step.Compile = null;
-
-/// The store of pinned files, from the build's options.
-fn store(b: *std.Build) []const u8 {
-    return store_path orelse asked: {
-        const path = b.option([]const u8, "apk-store", "Where the pinned Alpine packages' files are kept, by SHA-256 (default: the store `apk`, zbuild/sibling.zig)") orelse
-            sibling.store(b, "apk");
-        store_path = path;
-        break :asked path;
-    };
-}
 
 /// The package's file for the processor `arch` (Alpine's name for it), from the store or
 /// the mirror, held to its pin.
@@ -60,8 +49,9 @@ pub fn fetch(b: *std.Build, p: Package, arch: []const u8) std.Build.LazyPath {
     const file = p.file(b);
     const run = b.addRunArtifact(t);
     run.setName(b.fmt("the pinned {s} for {s}", .{ file, arch }));
-    sibling.needs(b, &run.step, store(b));
-    run.addArgs(&.{ store(b), p.sha256, b.fmt("{s}/{s}/{t}/{s}/{s}", .{ mirror, release, p.repository, arch, file }) });
+    const store = sibling.store(b, "apk");
+    sibling.needs(b, &run.step, store);
+    run.addArgs(&.{ store, p.sha256, b.fmt("{s}/{s}/{t}/{s}/{s}", .{ mirror, release, p.repository, arch, file }) });
     return run.addOutputFileArg(file);
 }
 

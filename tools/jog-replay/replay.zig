@@ -4,7 +4,7 @@
 //!
 //! usage: replay TRACE [THRESHOLD=VALUE ...] > OUT.trace
 //!
-//! A threshold of the platter's (`engine.platter.Limits`: `hold_band=16`, `release_ms=40`)
+//! A threshold of the platter's (`deck_lib.core.jog.platter.Limits`: `hold_band=16`, `release_ms=40`)
 //! replaces the deck's for the replay, so that one recording tries a value without a
 //! rebuild; the blocks then differ from the trace's where the value changes them.
 //!
@@ -28,6 +28,7 @@
 //! stands at its track's middle.
 const std = @import("std");
 const deck_lib = @import("deck");
+const core = deck_lib.core;
 const engine = deck_lib.engine;
 const report = engine.report;
 const trace_line_max = deck_lib.trace.line_max;
@@ -59,7 +60,7 @@ pub fn main(init: std.process.Init) !u8 {
 
     var r: Replay = .{ .out = out };
     for (args[2..]) |arg| set(&r.limits, arg) catch |e| {
-        std.debug.print("{s}: {t}; the thresholds are engine.platter.Limits' fields\n", .{ arg, e });
+        std.debug.print("{s}: {t}; the thresholds are deck_lib.core.jog.platter.Limits' fields\n", .{ arg, e });
         return 2;
     };
     var lines = std.mem.splitScalar(u8, text, '\n');
@@ -88,7 +89,7 @@ const Replay = struct {
     jog: Tracker = .{},
     keys: deck_lib.jog.reply.Keys = .{},
     /// The platter's thresholds: the deck's, but for those the command line names.
-    limits: engine.platter.Limits = deck_lib.jog.limits,
+    limits: deck_lib.core.jog.platter.Limits = deck_lib.jog.limits,
     seq: u32 = 0,
     wake: u64 = 0,
     /// Following the trace, not yet comparing with it.
@@ -174,14 +175,14 @@ const Replay = struct {
                     .caught = try flag(w),
                     .frames = try num(u32, w),
                     .cue = try num(u32, w),
-                    .loop = try tag(std.meta.Tag(engine.deck.Loop), w),
+                    .loop = try tag(std.meta.Tag(deck_lib.core.deck.model.Loop), w),
                     .in = try num(u32, w),
                     .out = try num(u32, w),
                     .shift = try flag(w),
                     .brake_ms = try num(u16, w),
                     .start_ms = try num(u16, w),
                     .lift_ms = try num(u16, w),
-                    .adjust = try tag(engine.command.Adjust, w),
+                    .adjust = try tag(core.deck.sent.Adjust, w),
                     .slip = try flag(w),
                     .quantize = try flag(w),
                     .range = try num(u32, w),
@@ -210,7 +211,7 @@ const Replay = struct {
                 if (w.peek() != null) {
                     const theirs: report.TraceBlock = .{
                         .wake = self.wake,
-                        .state = try tag(engine.platter.Tag, w),
+                        .state = try tag(deck_lib.core.jog.platter.Tag, w),
                         .past_newest = try flag(w),
                         .place = try num(i64, w),
                         .speed = try num(i64, w),
@@ -245,7 +246,7 @@ const Replay = struct {
 
     fn apply(self: *Replay, event: engine.deck.Event) void {
         // the trace holds no marks and no event that reads them is replayed (`readsMarks`)
-        var no_marks: engine.deck.TrackMarks = .{};
+        var no_marks: deck_lib.core.deck.model.TrackMarks = .{};
         self.deck = engine.deck.next(self.deck, &no_marks, &self.jog, &self.limits, event, self.wake).deck;
     }
 
@@ -311,7 +312,7 @@ fn sent(c: report.TraceCommand) !engine.Command {
     return switch (c.kind) {
         .load => .{ .load = .{ .of = a.loaded(0), .frames = c.frames } },
         inline .pad, .pad_up => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u8, c.value) orelse return error.Overflow),
-        .pad_mode => .{ .pad_mode = std.enums.fromInt(engine.command.PadMode, c.value) orelse return error.Overflow },
+        .pad_mode => .{ .pad_mode = std.enums.fromInt(core.deck.sent.PadMode, c.value) orelse return error.Overflow },
         .shift => .{ .shift = c.flag },
         .quantize => .{ .quantize = c.flag },
         .slide => .{ .slide = c.value },
@@ -329,9 +330,9 @@ fn rangePlace(ppm: i64) !u8 {
 }
 
 /// A threshold set from `NAME=VALUE`.
-fn set(limits: *engine.platter.Limits, arg: []const u8) !void {
+fn set(limits: *deck_lib.core.jog.platter.Limits, arg: []const u8) !void {
     const eq = std.mem.indexOfScalar(u8, arg, '=') orelse return error.NoValue;
-    const info = @typeInfo(engine.platter.Limits).@"struct";
+    const info = @typeInfo(deck_lib.core.jog.platter.Limits).@"struct";
     inline for (info.field_names, info.field_types) |name, T| {
         if (std.mem.eql(u8, arg[0..eq], name)) {
             @field(limits, name) = try std.fmt.parseInt(T, arg[eq + 1 ..], 10);
@@ -403,20 +404,20 @@ test "a history as the program writes it: the loop keys are the deck's from thei
         "c 20 loop_in 0 0 0",
     }, &out);
     try testing.expect(r.deck.holds.on(.loop_in) and r.deck.holds.waiting());
-    try testing.expectEqual(engine.command.Adjust.in, r.deck.holds.adjust());
+    try testing.expectEqual(core.deck.sent.Adjust.in, r.deck.holds.adjust());
     r.following = false;
     try r.take("h 720 0 1", 3);
     try testing.expect(r.following);
     try r.take("c 800 loop_in_up 0 0 0", 4);
     // a mode's key and a pad's let-go are applied; a pad's press reads the marks
     try r.take("c 810 pad_mode 0 0 3", 5);
-    try testing.expectEqual(engine.command.PadMode.beat_jump, r.deck.pads);
+    try testing.expectEqual(core.deck.sent.PadMode.beat_jump, r.deck.pads);
     r.following = false;
     try r.take("c 820 pad_up 0 0 1", 6);
     try testing.expect(!r.following);
     try r.take("c 830 pad 0 0 1", 7);
     try testing.expect(r.following);
-    try testing.expectEqual(engine.command.Adjust.none, r.deck.holds.adjust());
+    try testing.expectEqual(core.deck.sent.Adjust.none, r.deck.holds.adjust());
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 720 0 1\n") != null);
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "c 800 loop_in_up 0 0 0\n") != null);
 }

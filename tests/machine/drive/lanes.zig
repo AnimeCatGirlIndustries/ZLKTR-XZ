@@ -4,7 +4,7 @@ const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
-const sampleOf = @import("tracks.zig").sampleOf;
+const tracks = @import("tracks.zig");
 
 const testing = std.testing;
 const Disk = deck.threads.Disk;
@@ -88,14 +88,14 @@ pub fn awaitOverview(shared: *Disk.Shared, l: u8, of: ?deck.arena.Loaded) !deck.
     var moved = os.sys.monotonicNs();
     while (true) : (far.sleepMs(5)) {
         if (shared.overview[l].read(&overview) != null and (of == null or std.meta.eql(overview.of, of))) {
-            if (overview.filled == deck.waveform.overview.columns) return overview;
+            if (overview.filled == deck.core.constants.waveform.overview_columns) return overview;
             if (overview.filled != filled) {
                 filled = overview.filled;
                 moved = os.sys.monotonicNs();
             }
         }
         if (os.sys.monotonicNs() - moved > still_ns) {
-            std.debug.print("lane {d}: the overview stopped at {d} of {d} columns\n", .{ l, filled, deck.waveform.overview.columns });
+            std.debug.print("lane {d}: the overview stopped at {d} of {d} columns\n", .{ l, filled, deck.core.constants.waveform.overview_columns });
             return error.TestUnexpectedResult;
         }
     }
@@ -112,14 +112,18 @@ pub fn awaitMarks(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded) !*const de
     return error.TestUnexpectedResult;
 }
 
-/// Whether each page of a track before `file_frames` begins with the tone's frame, `from` of
-/// them on, and each page from there to the track's end with silence.
+/// Whether each page of a track before `file_frames` begins on the left and ends on the right
+/// with the tone's frames, `from` of them on, and each page from there to the track's end is
+/// silence at both.
 pub fn expectTone(arena: *deck.arena.Deck, of: deck.arena.Loaded, from: u32, track_frames: u32, file_frames: u32) !void {
     var first: u32 = 0;
     while (first < track_frames) : (first += 4096) {
+        const last = @min(first + 4095, track_frames - 1);
         var frame: [1][2]f32 = undefined;
-        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(deck.arena.Deck, arena, of, first, &frame));
-        const want: f32 = if (first < file_frames) @as(f32, @floatFromInt(@as(i32, sampleOf(from + first)) * 256)) * deck.arena.sample.scale else 0;
-        try testing.expectEqual(want, frame[0][0]);
+        for ([_]u32{ first, last }, 0..) |at, channel| {
+            try testing.expectEqual(@as(u32, 0), deck.arena.read.run(deck.arena.Deck, arena, of, at, &frame));
+            const level: f32 = if (at < file_frames) tracks.levelOf(from + at) else 0;
+            try testing.expectEqual(if (channel == 0) level else -level, frame[0][channel]);
+        }
     }
 }

@@ -13,13 +13,15 @@ const ninep = core.ninep;
 const p = ninep.protocol;
 const server = ninep.server;
 const files = deck.files;
-const Done = files.Done;
+const Done = core.files.op.Done;
+const Op = core.files.op.Op;
+const Volume = core.files.op.Volume;
 
 const msize = 64 * 1024;
 const Files = files.Files(u8, .{ .flights = 8, .volumes = 1, .open = 4, .peer = .{ .files = 4, .requests = 4, .msize = msize, .flush_within_ns = flush_within_ns } });
 /// A flush's deadline, short for the tests.
 const flush_within_ns = 300 * std.time.ns_per_ms;
-const volume = files.Volume.of(0);
+const volume = Volume.of(0);
 const never = std.math.maxInt(u64);
 
 const ours: core.ids.Uid = .from(0x5555_6666_7777_8888);
@@ -443,14 +445,14 @@ test "a session let go with an open, a read, a list and a close in flight: each 
     try bench.begin(null);
     defer bench.end();
     _ = try bench.session.told();
-    const tone: files.Op = .{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } };
+    const tone: Op = .{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } };
     const file = (try bench.session.do(tone)).opened.file;
     const other = (try bench.session.do(tone)).opened.file;
     const folder = (try bench.session.do(.{ .open = .{ .volume = volume, .path = "", .access = .directory } })).opened.file;
     var entries: [core.files.op.list_least]u8 = undefined;
-    const read: files.Op = .{ .read = .{ .file = file, .offset = 0, .into = read_back[0..1024] } };
-    const list: files.Op = .{ .list = .{ .file = folder, .into = &entries } };
-    for ([_]files.Op{ tone, read, list, .{ .close = other } }, 0..) |op, who| try testing.expectEqual(Files.Submit.flying, try bench.session.all.submit(op, @intCast(who), never));
+    const read: Op = .{ .read = .{ .file = file, .offset = 0, .into = read_back[0..1024] } };
+    const list: Op = .{ .list = .{ .file = folder, .into = &entries } };
+    for ([_]Op{ tone, read, list, .{ .close = other } }, 0..) |op, who| try testing.expectEqual(Files.Submit.flying, try bench.session.all.submit(op, @intCast(who), never));
 
     _ = try bench.session.all.detach(volume);
     var failed: [4]bool = @splat(false);
@@ -464,7 +466,7 @@ test "a session let go with an open, a read, a list and a close in flight: each 
     try testing.expectEqual(@as(?Files.Taken, null), bench.session.all.take());
 
     // the write to `ctl` is a play's: refused, it would be forgotten, and gone it is kept
-    for ([_]files.Op{
+    for ([_]Op{
         tone,
         .{ .open = .{ .volume = volume, .path = "ctl", .access = .write } },
         read,

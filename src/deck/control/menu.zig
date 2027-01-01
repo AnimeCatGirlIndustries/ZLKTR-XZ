@@ -4,6 +4,7 @@
 //! (`scene.targets`); what each row says is `threads/screen_model.zig`'s.
 const std = @import("std");
 const config = @import("config");
+const mixer_frame = @import("../links/mixer_frame.zig");
 const targets = @import("../screen.zig").scene.targets;
 
 /// The menu's tabs, left to right.
@@ -49,9 +50,9 @@ pub const InfoRow = enum(u8) {
     peer,
 };
 
-/// MIXER's rows, top to bottom: the mixer's seven settings, one for the machine, each a row
-/// a touch steps to its next value (core's settings table, rows `mixer.*`).
-pub const MixerRow = enum(u8) { channel_fader_curve, crossfader_curve, master_attenuator, booth_attenuator, eq_curve, master_eq, peak_limiter };
+/// MIXER's rows, top to bottom: the mixer's settings in their fields' order, one for the
+/// machine, each a row a touch steps to its next value.
+pub const MixerRow = std.meta.FieldEnum(mixer_frame.Settings);
 
 /// DECK's rows, top to bottom: the jogs' display's mode, one for the machine: a setting of
 /// the menu's, SIMPLE by default.

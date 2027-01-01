@@ -70,7 +70,7 @@ the panel by the display area's (`tests/machine/display/thread_test.zig`).
 
 | Rule | |
 |---|---|
-| The deck moves only by a block the device took | then the deck is the block's, the block is counted and traced, and its step and starved stems go into the report |
+| The deck moves only by a block the device took | then the deck is the block's, the block is counted and traced, and its step goes into the report |
 | A block refused (no room, a stream suspended) | is made again next turn from the same place; what step 3 learnt stays applied, and the report's step is 0 |
 | An empty deck, a stopped one | make their block of silence by the same turn |
 | A jog's reply | traced with the turn's wake, its sample fed to the tracker (core's `jog.tracker`) and its keys to `jog/reply.zig`'s `Keys`, counted, a gap in its number counted; both's edges go to `engine.deck.next`. A frame of another length is passed over |

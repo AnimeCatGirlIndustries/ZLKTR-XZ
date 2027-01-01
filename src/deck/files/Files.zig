@@ -1,8 +1,8 @@
 //! The files a thread has in hand, and the ops in flight on them: where an `Op` becomes a
 //! request on the thread's ring and a completion becomes a `Done`. The one place the
 //! program asks a volume for anything. It never waits: `submit` queues a request and
-//! returns, and the thread hands a completion it took from its ring to `completed`, which
-//! says whose result it is.
+//! returns, the thread hands each completion it took from its ring to `completed`, and takes
+//! every op's result, a drive's or a peer's, from `take`.
 //!
 //! A drive's ops are the kernel's own ring requests, made under the drive's root
 //! directory, which whoever mounted the drive opens and gives here (`attach`). An op is as
@@ -232,8 +232,9 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             }
         }
 
-        /// What waits to be taken after the completions handed over: a peer's results and
-        /// news. The thread takes until null.
+        /// What waits to be taken: each op's result, and a peer's news. The thread takes until
+        /// null after each completion it hands over, and once a turn for what came by none (an
+        /// op given up, a list the helper answered).
         pub fn take(self: *Self) ?Taken {
             if (self.waiting_count == 0) return null;
             const t = self.waiting[self.waiting_from];
@@ -501,30 +502,24 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
             return .flying;
         }
 
-        pub const Completed = union(enum) {
-            /// Not of a file's op: the thread's own.
-            other,
-            /// Of a file's op, with nothing to say: the op goes on, or it was the
-            /// completion of a giving up.
-            nothing,
-            done: struct { who: Who, done: op.Done },
-        };
-
-        /// A completion the thread took from the ring.
-        pub fn completed(self: *Self, cqe: linux.io_uring_cqe) !Completed {
-            if (cqe.user_data & mark_mask != mark) return .other;
+        /// A completion the thread took from the ring. False when it is the thread's own and
+        /// not of a file's op; else what came of it, if anything yet, waits to be taken.
+        pub fn completed(self: *Self, cqe: linux.io_uring_cqe) !bool {
+            if (cqe.user_data & mark_mask != mark) return false;
             const part: Part = @fromBackingInt(@as(u8, @truncate(cqe.user_data >> 32)));
             if (part == .send or part == .receive) {
                 self.linkCompleted(cqe, part);
-                return .nothing;
+                return true;
             }
-            if (@as(u8, @truncate(cqe.user_data >> 32)) != @backingInt(Part.op)) return .nothing;
+            // the completion of a giving up, or an op that goes on, has nothing to say
+            if (@as(u8, @truncate(cqe.user_data >> 32)) != @backingInt(Part.op)) return true;
             const id: flights.Id = @bitCast(@as(u32, @truncate(cqe.user_data)));
-            const flight = self.flying.get(id) orelse return .nothing;
-            const done = (try self.next(id, flight, cqe)) orelse return .nothing;
+            const flight = self.flying.get(id) orelse return true;
+            const done = (try self.next(id, flight, cqe)) orelse return true;
             const who = flight.who;
             _ = self.flying.end(id);
-            return .{ .done = .{ .who = who, .done = done } };
+            self.put(.{ .done = .{ .who = who, .done = done } });
+            return true;
         }
 
         /// Give up every op past its deadline. Its result still comes, as `late` unless

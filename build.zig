@@ -20,8 +20,9 @@
 //!                             pass -- TRACE and any THRESHOLD=VALUE (tools/jog-replay/)
 //!                             on the unit, never part of a root image
 //!
-//! The test suites. Each has a `-compile` twin that builds it and runs nothing, and
-//! `-Dtest-filter=TEXT` narrows any of them to the tests whose names hold TEXT:
+//! The test suites. `zig build check` builds them and runs nothing, `test-deck-compile` the
+//! deck's alone, and `-Dtest-filter=TEXT` narrows any of them to the tests whose names hold
+//! TEXT:
 //!
 //!   zig build test            pure and system, on the host's processor, and the pure tests
 //!                             built for the deck's processor: the everyday check
@@ -182,8 +183,9 @@ pub fn build(b: *std.Build) void {
     const native_library = program.deckLibrary(b, native_core, native_os, native_board, native_config, build_version);
     const jog_replay = program.jogReplay(b, native_library);
     check.dependOn(&jog_replay.step);
-    // the replay's own cases
-    jog_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = jog_replay.root_module, .filters = filters })).step);
+    // the replay's own cases, run here and with the pure tests
+    const replay_tests = b.addTest(.{ .root_module = jog_replay.root_module, .filters = filters });
+    jog_tests.dependOn(&b.addRunArtifact(replay_tests).step);
     const run_replay = b.addRunArtifact(jog_replay);
     run_replay.addPassthruArgs();
     b.step("jog-replay", "Replay a deck's trace on this machine (pass -- the trace and any thresholds)").dependOn(&run_replay.step);
@@ -224,30 +226,26 @@ pub fn build(b: *std.Build) void {
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
     const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = program.far(b, host_os, host_board, host_library), .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
-    const all_compile = b.step("test-compile", "Compile the pure and the system tests for the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
         if (!kind.onHost()) continue;
         const of_kind = ofKind(b, kind, host_tests);
         const suite = b.step(b.fmt("test-{t}", .{kind}), b.fmt("Run the {t} tests on the host's processor", .{kind}));
-        const suite_compile = b.step(b.fmt("test-{t}-compile", .{kind}), b.fmt("Compile the {t} tests for the host's processor", .{kind}));
         suite.dependOn(&container.run(b, host, of_kind).step);
-        for (of_kind) |t| suite_compile.dependOn(&t.step);
+        for (of_kind) |t| check.dependOn(&t.step);
         if (kind == .pure) {
             // and the build's own tools', which run where they do: on this machine
-            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b), system.layoutTests(b), stick.toolTests(b), encoded.toolTests(b), apk.toolTests(b) }) |tool_tests| {
+            for ([_]*std.Build.Step.Compile{ emulator.runnerTests(b), root.toolTests(b), system.layoutTests(b), stick.toolTests(b), encoded.toolTests(b), apk.toolTests(b), replay_tests }) |tool_tests| {
                 suite.dependOn(&b.addRunArtifact(tool_tests).step);
-                suite_compile.dependOn(&tool_tests.step);
+                check.dependOn(&tool_tests.step);
             }
             // and the decoders against the reference encoders' files, which only running
             // makes (zbuild/encoded.zig: Docker, and the network for a pinned package not in the store)
             const checker = encoded.check(b, host, host_core, host_library);
-            suite_compile.dependOn(&checker.step);
+            check.dependOn(&checker.step);
             suite.dependOn(&encoded.run(b, host, checker).step);
         }
         all.dependOn(suite);
-        all_compile.dependOn(suite_compile);
     }
-    check.dependOn(all_compile);
 
     // ---- the deck's network and disk threads as a program (tests/system/deck/net_deck.zig), for a desktop
     // that is a program of its own. In no suite and no image; compiled with everything so that
@@ -307,11 +305,11 @@ pub fn build(b: *std.Build) void {
     b.default_step.dependOn(check);
 }
 
-/// The test binaries of one kind, or of every kind, from one target's.
-fn ofKind(b: *std.Build, kind: ?tests.Kind, compiled: []const tests.Compiled) []const *std.Build.Step.Compile {
+/// The test binaries of one kind, from one target's.
+fn ofKind(b: *std.Build, kind: tests.Kind, compiled: []const tests.Compiled) []const *std.Build.Step.Compile {
     var chosen: std.ArrayList(*std.Build.Step.Compile) = .empty;
     for (compiled) |c| {
-        if (kind == null or c.spec.kind == kind.?) chosen.append(b.allocator, c.binary) catch @panic("OOM");
+        if (c.spec.kind == kind) chosen.append(b.allocator, c.binary) catch @panic("OOM");
     }
     return chosen.items;
 }

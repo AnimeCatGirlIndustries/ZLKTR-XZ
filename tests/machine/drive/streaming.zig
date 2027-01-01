@@ -13,7 +13,7 @@ var heard: [4096][2]f32 = undefined;
 /// A deck's report as its thread publishes it: playing `of`, its playhead at page `page`
 /// and its cue point at page `cue`.
 pub fn reportAt(of: deck.arena.Loaded, frames: u32, page: u32, cue: u32) deck.engine.Report {
-    return .{ .view = .{ .at = .{ .frame = page * 4096 }, .cue = cue * 4096, .of = of, .frames = frames, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
+    return .{ .view = .{ .at = .{ .frame = page * 4096 }, .cue = cue * 4096, .of = of, .frames = frames, .tempo = 0, .transport = .stopped }, .clock = .{}, .written = 0, .step = 0, .phase = .running };
 }
 
 /// The value of every frame of page `p` of a streamed case's track, on the left; the
@@ -27,8 +27,8 @@ pub fn pageValue(p: usize) i16 {
 pub fn pageIs(arena: *Arena, of: deck.arena.Loaded, p: u32) !bool {
     if (deck.arena.read.run(Arena, arena, of, p * 4096, &heard) != 0) return false;
     const v: f32 = @floatFromInt(@as(i32, pageValue(p)) * 256);
-    try testing.expectEqual(v * deck.arena.sample.scale, heard[0][0]);
-    try testing.expectEqual(-v * deck.arena.sample.scale, heard[4095][1]);
+    try testing.expectEqual(v * deck.core.audio.sample.scale, heard[0][0]);
+    try testing.expectEqual(-v * deck.core.audio.sample.scale, heard[4095][1]);
     return true;
 }
 

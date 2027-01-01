@@ -6,7 +6,7 @@
 #
 # TRACE is a deck's trace as the program writes it (capture.py), or one chart_trace.py makes
 # of a links-chart log. A THRESHOLD=VALUE replaces one of the platter's thresholds for the
-# replay (engine.platter.Limits), with no rebuild. Writes the replay's own trace
+# replay (core.jog.platter.Limits), with no rebuild. Writes the replay's own trace
 # in the system's temporary directory and says where, says how it compares with TRACE,
 # and prints trace_summary.py's summary of it. The exit status is 1 when a block or a state
 # differs. When the replay refuses TRACE or a threshold, or is not built, it is nonzero, with

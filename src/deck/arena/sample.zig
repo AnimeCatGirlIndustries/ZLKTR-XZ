@@ -9,21 +9,14 @@
 //!
 //! Pure: no I/O, no allocation.
 const std = @import("std");
-const core = @import("zlktr_core").audio.sample;
 
 /// Bytes in a sample and in a frame of a page.
 pub const sample_bytes = 3;
 pub const frame_bytes = 2 * sample_bytes;
 
-/// The scale of a sample and the rule that makes a float a 24-bit word are zlktr-core's
-/// (`audio.sample`, its docs/spec/convert.md), named here for the deck: full scale is 2^23,
-/// a stored sample times `scale` is in [-1, 1), and `wordOf` gives the nearest word of a
-/// value at full scale and whether it had to be held, which is counted where clips are.
-pub const full_scale = core.full_scale;
-pub const highest = core.highest;
-pub const lowest = core.lowest;
-pub const scale = core.scale;
-pub const wordOf = core.wordOf;
+/// The scale of a sample (`zlktr_core.audio.sample`, its docs/spec/convert.md): full scale is
+/// 2^23, and a stored sample times it is in [-1, 1).
+const scale = @import("zlktr_core").audio.sample.scale;
 
 /// The frames `bytes` of a page hold.
 pub fn framesIn(bytes: usize) usize {

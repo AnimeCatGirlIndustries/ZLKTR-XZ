@@ -12,16 +12,16 @@
 //! A drive is mounted under the sticks' directory (`board.usb.sticks_dir`), in a directory
 //! named for its socket, where the supervisor and the packaging project's tools expect it.
 const std = @import("std");
+const core = @import("zlktr_core");
 const os = @import("os");
 const board = @import("board");
-const rt = @import("zlktr_core").rt;
+const rt = core.rt;
 const config = @import("config");
 const Thread = @import("../app/Thread.zig");
 const files = @import("../files/root.zig");
 const drive = @import("drive.zig");
 const volume = @import("volume.zig");
 
-const linux = std.os.linux;
 const log = std.log.scoped(.disk);
 const Socket = board.usb.Socket;
 
@@ -39,7 +39,7 @@ pub const Request = union(enum) {
     unmount: struct { socket: Socket, gone: bool },
     /// The next entries of a drive's directory, for the list `id` names (`files.Files`,
     /// `listOwed`): into the op's own buffer, which is its asker's until the answer.
-    list: struct { id: files.flights.Id, fd: i32, into: [*]u8, len: u32 },
+    list: struct { id: core.files.flights.Id, fd: i32, into: [*]u8, len: u32 },
 };
 
 pub const Answer = union(enum) {
@@ -51,7 +51,7 @@ pub const Answer = union(enum) {
     /// Whether it is unmounted: false when the kernel refused to the end of the tries.
     unmounted: struct { socket: Socket, made: bool },
     /// What came of a list: the bytes of entries written, or the kernel's error, negated.
-    listed: struct { id: files.flights.Id, result: i32 },
+    listed: struct { id: core.files.flights.Id, result: i32 },
 };
 
 /// What can wait at once: a request a socket, the sweep, and a list or two. One more is
@@ -221,13 +221,10 @@ fn unmount(dir: [*:0]const u8, gone: bool) bool {
 
 fn sweep() Answer {
     var refused: u8 = 0;
-    var text: [4096]u8 = undefined;
-    const mounts = switch (os.sys.readFile("/proc/mounts", &text)) {
-        .whole => |whole| whole,
-        .too_long, .err => {
-            log.warn("the kernel's list of mounts cannot be read: nothing is swept", .{});
-            return .{ .swept = 0 };
-        },
+    var text: [os.mount.list_max]u8 = undefined;
+    const mounts = os.mount.list(&text) orelse {
+        log.warn("the kernel's list of mounts cannot be read: nothing is swept", .{});
+        return .{ .swept = 0 };
     };
     var left = os.mount.under(mounts, board.usb.sticks_dir);
     while (left.next()) |target| {

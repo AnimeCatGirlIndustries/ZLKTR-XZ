@@ -20,7 +20,6 @@ const core = @import("zlktr_core");
 const rt = core.rt;
 const config = @import("config");
 const Thread = @import("../app/Thread.zig");
-const files = @import("../files/root.zig");
 const arena = @import("../arena/root.zig");
 const engine = @import("../engine/root.zig");
 const waveform = @import("../waveform/overview.zig");
@@ -42,6 +41,9 @@ const MonoNs = core.units.MonoNs;
 const Reach = core.ninep.reach.Reach;
 const Socket = board.usb.Socket;
 const sockets = board.usb.sockets;
+const Op = core.files.op.Op;
+const Done = core.files.op.Done;
+const File = core.files.op.File;
 
 const Disk = @This();
 
@@ -143,7 +145,7 @@ const Check = struct {
     device: volume.Name = .{},
     /// The device's name as a path under the nodes' directory.
     path: [volume.Name.max:0]u8 = undefined,
-    file: files.File = undefined,
+    file: File = undefined,
     /// What the sector held, once read: null when it could not be.
     holds: ?drive.Holds = null,
     sector: [drive.sector_bytes]u8 = undefined,
@@ -323,10 +325,12 @@ fn run(self: *Disk, thread: *Thread) !void {
 
         var cqes: [ring_entries]linux.io_uring_cqe = undefined;
         const n = try os.uring.wait(&io, &cqes);
-        for (cqes[0..n]) |cqe| switch (try all.completed(cqe)) {
-            .nothing => {},
-            .done => |d| try self.done(&all, d.who, d.done),
-            .other => switch (@as(Tag, @fromBackingInt(cqe.user_data))) {
+        for (cqes[0..n]) |cqe| {
+            if (try all.completed(cqe)) {
+                try self.taken(&all);
+                continue;
+            }
+            switch (@as(Tag, @fromBackingInt(cqe.user_data))) {
                 .events => {
                     armed.events = false;
                     try self.heard(&all, events);
@@ -348,16 +352,16 @@ fn run(self: *Disk, thread: *Thread) !void {
                 .connect => try self.connected(&all, cqe.res),
                 // the giving up of a connect: the connect's own completion says what came of it
                 .give_up => {},
-            },
-        };
+            }
+        }
         if (self.look.owed) try self.lookAfresh(&all);
         try self.taken(&all);
     }
     log.info("stopped", .{});
 }
 
-/// The results and news that came by no completion of the ring's own: a peer's, which its
-/// socket's completions brought, and a drive's list, which the helper answered.
+/// Every result and a peer's news that waits: after a completion of the files', and at a
+/// turn's end for a drive's list, which the helper answered, and an op given up.
 fn taken(self: *Disk, all: *Files) !void {
     while (all.take()) |t| switch (t) {
         .done => |d| try self.done(all, d.who, d.done),
@@ -573,10 +577,8 @@ fn connect(self: *Disk, all: *Files, now: MonoNs) !void {
     if (self.shared.ours == null) return;
     var found: [config.net.peers]Found = undefined;
     const got = list.read(&found) orelse return;
-    // a paired desktop with an IPv4 address: the deck connects over IPv4 alone today
-    // (docs/components/deck/spec/net.md, Proposed: IPv6)
     const chosen = for (found[0..got.len]) |f| {
-        if (f.peer.kind == .desktop and f.key != null and f.peer.address4 != null) break f;
+        if (f.peer.kind == .desktop and f.key != null) break f;
     } else return;
     const desktop = chosen.peer;
     self.peer.begin(desktop.uid, now, .{
@@ -594,9 +596,9 @@ fn connect(self: *Disk, all: *Files, now: MonoNs) !void {
     };
     self.peer_fd = fd;
     self.peer_key = chosen.key.?;
-    self.peer_address = os.net.endpoint(desktop.address4.?, desktop.port);
+    self.peer_address = os.net.endpoint(desktop.address, desktop.port);
     _ = try all.io.connect(@backingInt(Tag.connect), fd, @ptrCast(&self.peer_address), @sizeOf(linux.sockaddr.in));
-    self.peer_is = .{ .uid = desktop.uid, .name_len = desktop.name_len, .address = desktop.address4.?, .port = desktop.port };
+    self.peer_is = .{ .uid = desktop.uid, .name_len = desktop.name_len, .address = desktop.address, .port = desktop.port };
     @memcpy(self.peer_is.name[0..desktop.name_len], desktop.nameText());
     log.info("connecting to the desktop {s}", .{desktop.nameText()});
 }
@@ -662,15 +664,15 @@ fn kept(self: *Disk, ended: ?preferences.Ended) void {
     switch (ended orelse return) {
         .read => |r| {
             self.shared.read.publish(&r.preferences);
-            log.info("USB {d}: the settings read from {s} ({d} lines)", .{ r.socket.label(), preferences.file_name, r.lines });
-            for (r.wrong.named()) |w| log.warn("USB {d}: {s}: line {d} {s}: passed over", .{ r.socket.label(), preferences.file_name, w.line, w.why.words() });
+            log.info("USB {d}: the settings read from {s} ({d} lines)", .{ r.socket.label(), core.config_file.name, r.lines });
+            for (r.wrong.named()) |w| log.warn("USB {d}: {s}: line {d} {s}: passed over", .{ r.socket.label(), core.config_file.name, w.line, w.why.words() });
             const more = r.wrong.count - r.wrong.named().len;
-            if (more > 0) log.warn("USB {d}: {s}: {d} more wrong lines passed over", .{ r.socket.label(), preferences.file_name, more });
+            if (more > 0) log.warn("USB {d}: {s}: {d} more wrong lines passed over", .{ r.socket.label(), core.config_file.name, more });
         },
-        .absent => |socket| log.info("USB {d}: no {s}", .{ socket.label(), preferences.file_name }),
-        .too_long => |socket| log.warn("USB {d}: {s} is longer than {d} bytes: not applied{s}", .{ socket.label(), preferences.file_name, core.config_file.max_bytes, self.overwritten(socket) }),
-        .unreadable => |u| log.warn("USB {d}: {s} could not be read ({t}): not applied{s}", .{ u.socket.label(), preferences.file_name, u.why, self.overwritten(u.socket) }),
-        .kept => |k| log.info("USB {d}: the settings are kept in {s} ({d} bytes)", .{ k.socket.label(), preferences.file_name, k.bytes }),
+        .absent => |socket| log.info("USB {d}: no {s}", .{ socket.label(), core.config_file.name }),
+        .too_long => |socket| log.warn("USB {d}: {s} is longer than {d} bytes: not applied{s}", .{ socket.label(), core.config_file.name, core.config_file.max_bytes, self.overwritten(socket) }),
+        .unreadable => |u| log.warn("USB {d}: {s} could not be read ({t}): not applied{s}", .{ u.socket.label(), core.config_file.name, u.why, self.overwritten(u.socket) }),
+        .kept => |k| log.info("USB {d}: the settings are kept in {s} ({d} bytes)", .{ k.socket.label(), core.config_file.name, k.bytes }),
         .failed => |f| log.warn("USB {d}: the settings could not be kept ({t}); tried again {s}", .{ f.socket.label(), f.why, switch (f.until) {
             .change => "at the next change",
             .mounted => "once the drive is plugged in again",
@@ -934,7 +936,7 @@ fn begin(self: *Disk, socket: Socket, device: volume.Name) void {
 fn advance(self: *Disk, all: *Files, socket: Socket) !void {
     const check = &self.checks[@backingInt(socket)];
     if (check.step == .idle or check.flying) return;
-    const asked: files.Op = switch (check.step) {
+    const asked: Op = switch (check.step) {
         .idle => unreachable,
         .open => .{ .open = .{ .volume = nodes, .path = check.path[0..check.device.text.len :0], .access = .device } },
         .read => .{ .read = .{ .file = check.file, .offset = 0, .into = &check.sector } },
@@ -952,7 +954,7 @@ fn advance(self: *Disk, all: *Files, socket: Socket) !void {
 const check_within_ns = 10 * std.time.ns_per_s;
 
 /// The result of an op.
-fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
+fn done(self: *Disk, all: *Files, who: Who, result: Done) !void {
     switch (who) {
         .closed => {},
         .preferences => self.kept(self.keeper.done(result)),
@@ -989,7 +991,7 @@ fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
 /// A first sector was not had: why, for the log. Nothing is said for a device that the socket
 /// is known to hold no more. A pull not heard of yet can still come out here, as an op that
 /// failed or as a read of nothing: the line says what the read gave and not what is wrong.
-fn unread(self: *const Disk, socket: Socket, result: files.Done) void {
+fn unread(self: *const Disk, socket: Socket, result: Done) void {
     const check = &self.checks[@backingInt(socket)];
     switch (self.drives[@backingInt(socket)].state) {
         .checking => |held| if (!held.same(check.device)) return,

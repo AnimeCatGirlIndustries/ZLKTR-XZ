@@ -130,16 +130,22 @@ pub fn awaitDrive(shared: *Disk.Shared, socket: Socket, want: State) !Disk.Drive
     return error.TestUnexpectedResult;
 }
 
-/// Whether the kernel lists something mounted at `dir`.
-pub fn mountedAt(dir: []const u8) bool {
-    var text: [8192]u8 = undefined;
-    var lines = std.mem.splitScalar(u8, os.sys.readFile("/proc/mounts", &text).whole, '\n');
-    while (lines.next()) |line| {
-        var words = std.mem.splitScalar(u8, line, ' ');
-        _ = words.next();
-        if (std.mem.eql(u8, words.next() orelse continue, dir)) return true;
-    }
-    return false;
+/// A stick in the socket, its drive present and its root empty: what a case of a stick's
+/// files begins with. The case pulls it (`stickOut`) on its way out, and on a failed one.
+pub fn stickIn(shared: *Disk.Shared, comptime socket: Socket) !void {
+    far.stickPlug(socket);
+    errdefer far.stickPull(socket);
+    _ = try awaitState(shared, socket, .present);
+    try clearRoot(switch (socket) {
+        .usb_1 => "/run/stick/1",
+        .usb_2 => "/run/stick/2",
+    });
+}
+
+/// The socket's stick pulled, and its drive gone.
+pub fn stickOut(shared: *Disk.Shared, socket: Socket) !void {
+    far.stickPull(socket);
+    _ = try awaitState(shared, socket, .absent);
 }
 
 /// The arena's tables: one for every case, made again by each.
@@ -175,7 +181,7 @@ pub const Running = struct {
         decks: ?*[board.decks]deck.threads.deck.Shared = null,
         held: ?*deck.core.rt.Published(deck.disk.preferences.Preferences) = null,
         peers: ?*deck.core.rt.PublishedList(deck.net.Found, deck.config.net.peers) = null,
-        ours: ?deck.net.tree.Uid = null,
+        ours: ?deck.core.ids.Uid = null,
         /// The room asked for waiting device events: little, for a case that wants them dropped.
         events_room: ?u31 = null,
     };

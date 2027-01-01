@@ -8,4 +8,5 @@ test {
     _ = @import("process_test.zig");
     _ = @import("read_file_test.zig");
     _ = @import("mtd_test.zig");
+    _ = @import("uring_test.zig");
 }

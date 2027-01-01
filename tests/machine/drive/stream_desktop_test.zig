@@ -63,7 +63,7 @@ test "a desktop's converted track longer than its lane's share: streamed as any 
     try testing.expectEqual(@as(u32, form_pages * 4096), ready.frames);
     const overview = try lanes.awaitOverview(shared, left, ready.loaded);
     std.debug.print("the desktop's streamed track's first pass: {d} ms\n", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
-    try testing.expect(overview.columns[deck.waveform.overview.columns - 1].peak != 0);
+    try testing.expect(overview.columns[deck.core.constants.waveform.overview_columns - 1].peak != 0);
     try awaitPages(arena, ready.loaded, 0, Arena.share, 0);
     try testing.expect(!try pageIs(arena, ready.loaded, Arena.share));
 

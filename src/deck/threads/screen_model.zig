@@ -22,7 +22,6 @@ const jog_display = @import("../links/jog_display.zig");
 const mixer_frame = @import("../links/mixer_frame.zig");
 const scene = @import("../screen.zig").scene;
 
-const targets = scene.targets;
 const menus = @import("../control/menu.zig");
 const DeckView = scene.decks.DeckView;
 const Row = scene.menu.Row;
@@ -68,28 +67,15 @@ pub fn deckView(report: *const engine.Report, said: *const lane.Said, points: *c
         .at = report.heardFrame(lit_ns),
         .cue = report.view.cue,
         .hot = if (marked) points.hot else @splat(null),
-        .loops = if (marked) kept(&points.loops) else @splat(null),
+        .loops = if (marked) points.loops else @splat(null),
         .grid = if (std.meta.eql(file.of, @as(?Loaded, loaded))) &file.marks.grid else null,
         .pads = report.view.pads,
         .quantize = report.view.quantize,
         .slip = report.view.slip_on,
-        .loop = .{
-            .state = switch (report.view.loop.state) {
-                inline else => |state| @field(scene.decks.Loop.State, @tagName(state)),
-            },
-            .in = report.view.loop.in,
-            .out = report.view.loop.out,
-            .beats = if (marked and report.view.loop.state == .looping) points.loop_beats else null,
-        },
+        .loop = report.view.loop,
+        .loop_beats = if (marked and report.view.loop.state == .looping) points.loop_beats else null,
         .frames = report.view.frames,
     };
-}
-
-/// A deck's stored loops as the scene takes them.
-fn kept(loops: *const [engine.report.Points.stored_loops]?engine.report.Points.Span) [scene.decks.stored_loops]?scene.decks.Span {
-    var out: [scene.decks.stored_loops]?scene.decks.Span = undefined;
-    for (&out, loops) |*span, loop| span.* = if (loop) |l| .{ .in = l.in, .out = l.out } else null;
-    return out;
 }
 
 /// What the menu's rows are made from.
@@ -127,11 +113,7 @@ fn rowOf(tab: menus.Tab, i: usize, from: Sources, buf: []u8) Row {
     return switch (tab) {
         .deck => switch (@as(menus.DeckRow, @fromBackingInt(@intCast(i)))) {
             // JOG DISPLAY, a row to touch: the jogs' display's mode as the controller holds it
-            .jog_display => .{ .label = "JOG DISPLAY", .value = switch (from.jog_display) {
-                .info => "INFO",
-                .simple => "SIMPLE",
-                .artwork => "ARTWORK",
-            }, .touch = true },
+            .jog_display => .{ .label = "JOG DISPLAY", .value = words(from.jog_display), .touch = true },
         },
         // the mixer's settings, each a row to touch: its value as the controller holds it
         .mixer => mixer: {
@@ -180,38 +162,39 @@ comptime {
 
 /// MIXER's row's value, as `m` holds it.
 fn mixerValue(row: menus.MixerRow, m: mixer_frame.Settings) []const u8 {
-    const curve = struct {
-        fn of(c: mixer_frame.Curve) []const u8 {
-            return switch (c) {
-                .curve1 => "CURVE 1",
-                .curve2 => "CURVE 2",
-                .curve3 => "CURVE 3",
-            };
-        }
-    }.of;
-    const attenuation = struct {
-        fn of(a: mixer_frame.Attenuation) []const u8 {
-            return switch (a) {
-                .db0 => "0DB",
-                .minus6db => "-6DB",
-                .minus12db => "-12DB",
-            };
-        }
-    }.of;
     return switch (row) {
-        .channel_fader_curve => curve(m.channel_fader_curve),
-        .crossfader_curve => curve(m.crossfader_curve),
-        .master_attenuator => attenuation(m.master_attenuator),
-        .booth_attenuator => attenuation(m.booth_attenuator),
-        .eq_curve => switch (m.eq_curve) {
+        inline else => |setting| words(@field(m, @tagName(setting))),
+    };
+}
+
+/// A setting's value in the screen's words.
+fn words(v: anytype) []const u8 {
+    return switch (@TypeOf(v)) {
+        bool => if (v) "ON" else "OFF",
+        mixer_frame.Curve => switch (v) {
+            .curve1 => "CURVE 1",
+            .curve2 => "CURVE 2",
+            .curve3 => "CURVE 3",
+        },
+        mixer_frame.Attenuation => switch (v) {
+            .db0 => "0DB",
+            .minus6db => "-6DB",
+            .minus12db => "-12DB",
+        },
+        mixer_frame.EqCurve => switch (v) {
             .equalizer => "EQUALIZER",
             .isolator => "ISOLATOR",
         },
-        .master_eq => switch (m.master_eq) {
+        mixer_frame.MasterEq => switch (v) {
             .master_out => "MASTER",
             .master_out_and_booth => "MASTER+BOOTH",
         },
-        .peak_limiter => if (m.peak_limiter) "ON" else "OFF",
+        jog_display.Mode => switch (v) {
+            .info => "INFO",
+            .simple => "SIMPLE",
+            .artwork => "ARTWORK",
+        },
+        else => @compileError("no words for a setting of " ++ @typeName(@TypeOf(v))),
     };
 }
 
@@ -361,8 +344,8 @@ const testing = std.testing;
 
 /// SLIP and QUANTIZE off.
 /// A deck's report with this load, transport and tempo, and nothing else said: for the tests.
-fn reported(loaded: ?Loaded, transport: engine.deck.Transport, tempo: i32) engine.Report {
-    return .{ .view = .{ .at = .{ .frame = 0 }, .of = loaded, .frames = 0, .tempo = tempo, .transport = transport }, .clock = undefined, .written = 0, .step = 0, .starved = 0, .phase = .running };
+fn reported(loaded: ?Loaded, transport: core.deck.model.Transport, tempo: i32) engine.Report {
+    return .{ .view = .{ .at = .{ .frame = 0 }, .of = loaded, .frames = 0, .tempo = tempo, .transport = transport }, .clock = undefined, .written = 0, .step = 0, .phase = .running };
 }
 
 fn held(loaded: Loaded, name: []const u8) lane.Track {
@@ -423,20 +406,21 @@ test "a deck's hot cues, its stored loops and the beats of the loop it plays are
     report.view.loop = .{ .state = .looping, .in = 100, .out = 88_300 };
     const shown = deckView(&report, &said, &points, &.{}, null, null, 0);
     try testing.expectEqual(points.hot, shown.hot);
-    try testing.expectEqual(@as(?scene.decks.Span, .{ .in = 4_410, .out = 8_820 }), shown.loops[7]);
-    try testing.expectEqual(@as(?scene.decks.Span, null), shown.loops[0]);
-    try testing.expectEqual(scene.decks.Loop{ .state = .looping, .in = 100, .out = 88_300, .beats = 2 }, shown.loop);
+    try testing.expectEqual(@as(?core.sinc.Loop, .{ .in = 4_410, .out = 8_820 }), shown.loops[7]);
+    try testing.expectEqual(@as(?core.sinc.Loop, null), shown.loops[0]);
+    try testing.expectEqual(core.deck.model.LoopView{ .state = .looping, .in = 100, .out = 88_300 }, shown.loop);
+    try testing.expectEqual(@as(?i8, 2), shown.loop_beats);
     // the loop left in the report before the points say so: no beats
     report.view.loop.state = .set;
-    try testing.expectEqual(@as(?i8, null), deckView(&report, &said, &points, &.{}, null, null, 0).loop.beats);
+    try testing.expectEqual(@as(?i8, null), deckView(&report, &said, &points, &.{}, null, null, 0).loop_beats);
     // another load's points, as while a track is replaced, and none: nothing of them shown
     report.view.loop.state = .looping;
     points.of = next;
     for ([_]*const engine.report.Points{ &points, &.{} }) |other| {
         const without = deckView(&report, &said, other, &.{}, null, null, 0);
         try testing.expectEqual(@as([engine.report.Points.hot_cues]?u32, @splat(null)), without.hot);
-        try testing.expectEqual(@as([scene.decks.stored_loops]?scene.decks.Span, @splat(null)), without.loops);
-        try testing.expectEqual(scene.decks.Loop{ .state = .looping, .in = 100, .out = 88_300 }, without.loop);
+        try testing.expectEqual(@as([scene.decks.stored_loops]?core.sinc.Loop, @splat(null)), without.loops);
+        try testing.expectEqual(core.deck.model.LoopView{ .state = .looping, .in = 100, .out = 88_300 }, without.loop);
     }
 }
 
@@ -642,7 +626,7 @@ test "a deck's grid is its lane's file's when the marks are of the report's load
     file.marks.grid = .{ .tempo = core.units.beatFramesFromMicroBpm(44_100, 120_000_000) };
     const shown = deckView(&report, &said, &.{}, &file, null, null, 0);
     try testing.expectEqual(@as(?*const core.model.grid.Grid, &file.marks.grid), shown.grid);
-    try testing.expectEqual(@as(?engine.command.PadMode, .slip_loop), shown.pads);
+    try testing.expectEqual(@as(?core.deck.sent.PadMode, .slip_loop), shown.pads);
     try testing.expect(shown.quantize);
     try testing.expect(shown.slip);
     // another load's marks, as while a track is replaced, and none: no grid
@@ -650,7 +634,7 @@ test "a deck's grid is its lane's file's when the marks are of the report's load
     for ([_]*const lane.Marks{ &file, &.{} }) |other| {
         const without = deckView(&report, &said, &.{}, other, null, null, 0);
         try testing.expectEqual(@as(?*const core.model.grid.Grid, null), without.grid);
-        try testing.expectEqual(@as(?engine.command.PadMode, .slip_loop), without.pads);
+        try testing.expectEqual(@as(?core.deck.sent.PadMode, .slip_loop), without.pads);
         try testing.expect(without.quantize);
         try testing.expect(without.slip);
     }

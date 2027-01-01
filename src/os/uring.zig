@@ -21,6 +21,33 @@ pub fn wait(io: *linux.IoUring, cqes: []linux.io_uring_cqe) !u32 {
     }
 }
 
+/// The polls queued with these words taken back, and their completions waited for: each
+/// answers once, taken back or with what came meanwhile, which is when the ring holds its
+/// descriptor no longer. Until then a descriptor closed here stays open in the kernel, and a
+/// device that gives itself to one opener cannot be opened again. The wait is `within_ns` at
+/// most, so that a poll that never answers holds up no stop: how many did not answer is
+/// returned, and `words` begins with theirs. `own` are two words no other request of the ring
+/// has. Other completions that come meanwhile are dropped.
+pub fn takeBack(io: *linux.IoUring, words: []u64, own: [2]u64, within_ns: u64) !usize {
+    var left = words.len;
+    if (left == 0) return 0;
+    for (words) |word| _ = try io.poll_remove(own[0], word);
+    const limit: linux.kernel_timespec = .{ .sec = @intCast(within_ns / std.time.ns_per_s), .nsec = @intCast(within_ns % std.time.ns_per_s) };
+    _ = try io.timeout(own[1], &limit, 0, 0);
+    while (left != 0) {
+        var cqes: [8]linux.io_uring_cqe = undefined;
+        var over = false;
+        for (cqes[0..try wait(io, &cqes)]) |cqe| {
+            if (cqe.user_data == own[1]) over = true;
+            const i = std.mem.indexOfScalar(u64, words[0..left], cqe.user_data) orelse continue;
+            left -= 1;
+            words[i] = words[left];
+        }
+        if (over) break;
+    }
+    return left;
+}
+
 /// How a path is opened under a directory and nowhere else: the kernel's `open_how`, which
 /// the standard library does not have. `flags` and `mode` are an open's own; `resolve` is
 /// what the path may not do on its way.

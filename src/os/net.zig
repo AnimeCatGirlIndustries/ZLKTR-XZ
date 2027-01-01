@@ -8,28 +8,20 @@ const Dir = @import("dir.zig");
 
 const linux = std.os.linux;
 
-/// The kernel's requests for an interface's flags (SIOCGIFFLAGS, SIOCSIFFLAGS), and the flag
-/// that says it is up (IFF_UP).
-const get_flags = 0x8913;
-const set_flags = 0x8914;
-const flag_up = 0x1;
-
 /// Bring the interface named `interface` up: what `ip link set dev NAME up` does. The
 /// kernel's error: SUCCESS when it is up, as it also is for one that was up already; NODEV
 /// when there is none of that name; NAMETOOLONG for a name no interface can have.
 pub fn bringUp(interface: []const u8) linux.E {
-    // struct ifreq: the name, then the flags
-    var request: extern struct { name: [16]u8, flags: u16, pad: [22]u8 } = undefined;
-    @memset(std.mem.asBytes(&request), 0);
-    if (interface.len >= request.name.len) return .NAMETOOLONG;
-    @memcpy(request.name[0..interface.len], interface);
+    var request = std.mem.zeroes(linux.ifreq);
+    if (interface.len >= request.ifrn.name.len) return .NAMETOOLONG;
+    @memcpy(request.ifrn.name[0..interface.len], interface);
     const sock = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
     if (sys.failed(sock)) return linux.errno(sock);
     defer sys.close(@intCast(sock));
-    const got = sys.ioctl(@intCast(sock), get_flags, @intFromPtr(&request));
+    const got = sys.ioctl(@intCast(sock), linux.SIOCGIFFLAGS, @intFromPtr(&request));
     if (got != .SUCCESS) return got;
-    request.flags |= flag_up;
-    return sys.ioctl(@intCast(sock), set_flags, @intFromPtr(&request));
+    request.ifru.flags.UP = true;
+    return sys.ioctl(@intCast(sock), linux.SIOCSIFFLAGS, @intFromPtr(&request));
 }
 
 /// The network interfaces, as the kernel lists them.
@@ -79,7 +71,7 @@ pub fn sourceTo(to: [4]u8, port: u16) Source {
     if (sys.failed(sock)) return .{ .failed = linux.errno(sock) };
     const fd: i32 = @intCast(sock);
     defer sys.close(fd);
-    const dest: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = @bitCast(to) };
+    const dest = endpoint(to, port);
     switch (linux.errno(linux.connect(fd, @ptrCast(&dest), @sizeOf(linux.sockaddr.in)))) {
         .SUCCESS => {},
         .NETUNREACH, .HOSTUNREACH, .ADDRNOTAVAIL => return .none,
@@ -226,7 +218,7 @@ pub fn listen(port: u16, backlog: u31) Made {
     const one: c_int = 1;
     const shared = linux.errno(linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int)));
     if (shared != .SUCCESS) return closed(fd, .option, shared);
-    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = 0 };
+    const address = endpoint(every, port);
     const bound = linux.errno(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.in)));
     if (bound != .SUCCESS) return closed(fd, .bind, bound);
     const listening = linux.errno(linux.listen(fd, backlog));
@@ -249,6 +241,9 @@ pub fn noDelay(fd: i32) linux.E {
     const one: c_int = 1;
     return linux.errno(linux.setsockopt(fd, linux.IPPROTO.TCP, linux.TCP.NODELAY, std.mem.asBytes(&one), @sizeOf(c_int)));
 }
+
+/// Every address the machine has, as a socket is bound to it.
+const every = [4]u8{ 0, 0, 0, 0 };
 
 /// An IPv4 address and port as a socket call takes them.
 pub fn endpoint(address: [4]u8, port: u16) linux.sockaddr.in {
@@ -287,7 +282,7 @@ pub fn groupSocket(port: u16, ttl: u8) Made {
     // each datagram received says the interface it came in on and where it was sent
     const told = linux.errno(linux.setsockopt(fd, linux.IPPROTO.IP, linux.IP.PKTINFO, std.mem.asBytes(&one), @sizeOf(c_int)));
     if (told != .SUCCESS) return closed(fd, .option, told);
-    const address: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, port), .addr = 0 };
+    const address = endpoint(every, port);
     const bound = linux.errno(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.in)));
     if (bound != .SUCCESS) return closed(fd, .bind, bound);
     return .{ .fd = fd };

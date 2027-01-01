@@ -165,7 +165,7 @@ pub const Effect = union(enum) {
 
 comptime {
     // the pads the power controller's reply has are the deck's
-    std.debug.assert(control_map.pads == engine.command.pads);
+    std.debug.assert(control_map.pads == core.deck.sent.pads);
 }
 
 /// What one input leaves to be done: mostly one effect. The most is a drive's settings read,
@@ -314,7 +314,7 @@ pub fn step(state: *State, input: Input) Effects {
                 // times it, a tap or a hold by when it comes up. Found down is no press; found
                 // up is its let-go, which a deck that does not hold it passes over.
                 inline .search_forward, .search_back => |deck, key| {
-                    const way: engine.command.Search = if (key == .search_forward) .forward else .back;
+                    const way: core.deck.sent.Search = if (key == .search_forward) .forward else .back;
                     if (change.value == 0) {
                         effects.add(.{ .deck = .{ .deck = deck, .command = .{ .search_up = way } } });
                     } else if (!change.level) effects.add(.{ .deck = .{ .deck = deck, .command = .{ .search = way } } });
@@ -516,11 +516,7 @@ fn touched(state: *State, at: touch.Point, down: bool, t_ns: u64, effects: *Effe
                 effects.add(.{ .net = .pair });
             },
             .jog_display => {
-                state.jog_display = switch (state.jog_display) {
-                    .info => .simple,
-                    .simple => .artwork,
-                    .artwork => .info,
-                };
+                state.jog_display = nextOf(state.jog_display);
                 state.changed +%= 1;
             },
             .files => openBrowser(state),
@@ -535,18 +531,16 @@ fn touched(state: *State, at: touch.Point, down: bool, t_ns: u64, effects: *Effe
 /// A touch on MIXER's row: its setting to its next value, round to its first.
 fn stepMixer(m: *mixer_frame.Settings, row: menus.MixerRow) void {
     switch (row) {
-        .channel_fader_curve => m.channel_fader_curve = nextOf(m.channel_fader_curve),
-        .crossfader_curve => m.crossfader_curve = nextOf(m.crossfader_curve),
-        .master_attenuator => m.master_attenuator = nextOf(m.master_attenuator),
-        .booth_attenuator => m.booth_attenuator = nextOf(m.booth_attenuator),
-        .eq_curve => m.eq_curve = nextOf(m.eq_curve),
-        .master_eq => m.master_eq = nextOf(m.master_eq),
-        .peak_limiter => m.peak_limiter = !m.peak_limiter,
+        inline else => |setting| {
+            const held = &@field(m, @tagName(setting));
+            held.* = nextOf(held.*);
+        },
     }
 }
 
-/// The value after `v` among its enum's, round to the first.
+/// The value after `v` among its enum's, round to the first; the other of on and off.
 fn nextOf(v: anytype) @TypeOf(v) {
+    if (@TypeOf(v) == bool) return !v;
     const values = comptime std.enums.values(@TypeOf(v));
     for (values, 0..) |each, i| if (each == v) return values[(i + 1) % values.len];
     unreachable;
@@ -901,13 +895,6 @@ test "SYSTEM asks for pairing, CANCEL ends it, and an overlay takes touches befo
 fn expectDisk(request: disk.Request, effects: Effects) !void {
     try testing.expectEqual(@as(usize, 1), effects.slice().len);
     try testing.expectEqual(Effect{ .disk = request }, effects.slice()[0]);
-}
-
-/// The browser open on a page of files in USB 1, its first row chosen: LOAD then loads it.
-fn browsing(state: *State) void {
-    const page = listedPage(41);
-    _ = step(state, .{ .listing = &page });
-    _ = step(state, changed(.browse_open, 1));
 }
 
 const chosen_row: disk.browser.Selection = .{ .generation = 41, .row = 0 };

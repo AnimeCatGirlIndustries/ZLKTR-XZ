@@ -3,7 +3,7 @@
 //! call to the kernel is `os.net`'s.
 const std = @import("std");
 const os = @import("os");
-const mdns = @import("zlktr_core").mdns;
+const mdns = @import("zlktr_core").constants.mdns;
 const linux = std.os.linux;
 
 /// Where the group is joined: the interface's address the group's route leaves from, and
@@ -32,17 +32,13 @@ pub fn current(which: os.net.Which) Selected {
     };
 }
 
-/// The group's time to live: RFC 6762's, so a datagram that came from beyond the link can
-/// be told by its count.
-const ttl = 255;
-
 pub const Socket = struct {
     fd: i32,
     joined: ?Interface = null,
     failure: linux.E = .SUCCESS,
 
     pub fn open() !Socket {
-        return switch (os.net.groupSocket(mdns.port, ttl)) {
+        return switch (os.net.groupSocket(mdns.port, mdns.ip_ttl)) {
             .fd => |fd| .{ .fd = fd },
             .failed => |f| switch (f.at) {
                 .socket => error.NoSocket,

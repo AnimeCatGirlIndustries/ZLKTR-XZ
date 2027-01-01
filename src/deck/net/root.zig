@@ -11,8 +11,8 @@
 //!   multicast the mDNS group's socket and the interface it is joined on
 //!
 //! Plays reported to the device that holds their file are zlktr-core's (`core.plays`), asked
-//! by the disk thread. Discovery is zlktr-core's (`core.discovery`); the network thread gives it the time, the
-//! deck's addresses and each datagram, and sends what it gives back.
+//! by the disk thread. Discovery is zlktr-core's (`core.discovery`); the network thread gives
+//! it the time, the deck's address and each datagram, and sends what it gives back.
 pub const identity = @import("identity.zig");
 pub const pairing = @import("pairing.zig");
 pub const tree = @import("tree.zig");

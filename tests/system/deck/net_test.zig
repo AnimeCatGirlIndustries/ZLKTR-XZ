@@ -4,13 +4,12 @@
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
+const far = @import("far");
 
 const linux = std.os.linux;
 const testing = std.testing;
 const core = deck.core;
 const ninep = core.ninep;
-const p = ninep.protocol;
-const Net = deck.threads.Net;
 const net_running = @import("net_running.zig");
 const Pairing = net_running.Pairing;
 const typed = net_running.typed;
@@ -27,32 +26,6 @@ var buffer: [msize]u8 = undefined;
 // opening its hardware links. No fixture publishes pairing on the network's behalf.
 var pair_controls: @import("controls_test.zig").Made = .{};
 var failed_controls: @import("controls_test.zig").Made = .{};
-
-/// The loopback up for the test: the emulator's test machine starts with it down, as the
-/// kernel makes it, and another case is about that, so it is brought up only where it is
-/// down and taken down again after (`loopbackDown`). Elsewhere it is up already: nothing
-/// changes. Whether it was brought up here.
-fn loopbackUp() !bool {
-    var flags: [16]u8 = undefined;
-    const text = std.mem.trimEnd(u8, os.sys.readFile("/sys/class/net/lo/flags", &flags).whole, "\n");
-    if (try std.fmt.parseInt(u32, text[2..], 16) & 1 == 1) return false;
-    try testing.expectEqual(linux.E.SUCCESS, os.net.bringUp("lo"));
-    return true;
-}
-
-/// The loopback taken down again, as the test found it: what `ip link set dev lo down`
-/// does (the kernel's SIOCGIFFLAGS and SIOCSIFFLAGS, the up flag cleared).
-fn loopbackDown() void {
-    var request: extern struct { name: [16]u8, flags: u16, pad: [22]u8 } = undefined;
-    @memset(std.mem.asBytes(&request), 0);
-    @memcpy(request.name[0..2], "lo");
-    const sock = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
-    if (linux.errno(sock) != .SUCCESS) return;
-    defer os.sys.close(@intCast(sock));
-    if (os.sys.ioctl(@intCast(sock), 0x8913, @intFromPtr(&request)) != .SUCCESS) return;
-    request.flags &= ~@as(u16, 1);
-    _ = os.sys.ioctl(@intCast(sock), 0x8914, @intFromPtr(&request));
-}
 
 fn connect() !i32 {
     const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
@@ -138,8 +111,8 @@ fn cancelledNow(view: Pairing) bool {
 }
 
 test "startup pairing publication lets fresh controls request and cancel the first code" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
+    const network: far.network.Loopback = try .begin(.alone);
+    defer network.end();
     try shared.init();
     defer shared.deinit();
     try pair_controls.begin();
@@ -229,8 +202,8 @@ fn failedStartup() !void {
 }
 
 test "a desktop pairs by the code the deck shows, reads the deck's device record, and comes back with the key it was given; a key the deck never gave is refused" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
+    const network: far.network.Loopback = try .begin(.alone);
+    defer network.end();
     try running.start(null);
     defer running.stop();
 
@@ -270,79 +243,8 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
 }
 
 const mdns = core.mdns;
+const constants = core.constants;
 const Peer = core.discovery.Peer;
-
-/// IPv4 multicast routed over the loopback, its source the loopback's address, as the route
-/// for it over the Ethernet is on the unit: asked of the kernel only where there is no route
-/// to the group at all (the emulator's test machine), and taken away after. Whether it was
-/// added here.
-fn routeUp() !bool {
-    if (fromAddress() != null) return false;
-    try testing.expectEqual(@as(i32, 0), route(.add));
-    return true;
-}
-
-/// What `ip route add 224.0.0.0/4 dev lo src 127.0.0.1` asks, or its `del`: one netlink
-/// request, and the kernel's answer to it (0, or its error negated).
-fn route(how: enum { add, delete }) i32 {
-    const Attribute = extern struct { len: u16, type: u16, value: [4]u8 };
-    const Request = extern struct {
-        // nlmsghdr
-        len: u32,
-        type: u16,
-        flags: u16,
-        seq: u32 = 1,
-        pid: u32 = 0,
-        // rtmsg
-        family: u8 = linux.AF.INET,
-        dst_len: u8 = 4,
-        src_len: u8 = 0,
-        tos: u8 = 0,
-        table: u8 = 254, // RT_TABLE_MAIN
-        protocol: u8 = 3, // RTPROT_BOOT
-        scope: u8 = 253, // RT_SCOPE_LINK
-        kind: u8 = 1, // RTN_UNICAST
-        rt_flags: u32 = 0,
-        dst: Attribute,
-        oif: Attribute,
-        prefsrc: Attribute,
-    };
-    var index_text: [16]u8 = undefined;
-    const index = std.fmt.parseInt(u32, std.mem.trimEnd(u8, os.sys.readFile("/sys/class/net/lo/ifindex", &index_text).whole, "\n"), 10) catch return -1;
-    const request: Request = .{
-        .len = @sizeOf(Request),
-        .type = if (how == .add) 24 else 25, // RTM_NEWROUTE, RTM_DELROUTE
-        .flags = if (how == .add) 0x1 | 0x4 | 0x400 | 0x200 else 0x1 | 0x4, // REQUEST, ACK, CREATE, EXCL
-        .dst = .{ .len = 8, .type = 1, .value = .{ 224, 0, 0, 0 } }, // RTA_DST
-        .oif = .{ .len = 8, .type = 4, .value = @bitCast(index) }, // RTA_OIF
-        .prefsrc = .{ .len = 8, .type = 7, .value = .{ 127, 0, 0, 1 } }, // RTA_PREFSRC
-    };
-    const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.RAW | linux.SOCK.CLOEXEC, 0); // NETLINK_ROUTE
-    if (linux.errno(rc) != .SUCCESS) return -1;
-    const fd: i32 = @intCast(rc);
-    defer os.sys.close(fd);
-    const kernel: linux.sockaddr.nl = .{ .pid = 0, .groups = 0 };
-    if (linux.errno(linux.sendto(fd, std.mem.asBytes(&request), @sizeOf(Request), 0, @ptrCast(&kernel), @sizeOf(linux.sockaddr.nl))) != .SUCCESS) return -1;
-    // the answer: a header, then the error (0 for the acknowledgement)
-    var answer: [64]u8 align(4) = undefined;
-    const got = linux.recvfrom(fd, &answer, answer.len, 0, null, null);
-    if (linux.errno(got) != .SUCCESS or got < 20) return -1;
-    return std.mem.readInt(i32, answer[16..20], .native);
-}
-
-/// The address the kernel sends to the mDNS group from, as the deck finds its own.
-fn fromAddress() ?[4]u8 {
-    const rc = linux.socket(linux.AF.INET, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, 0);
-    if (linux.errno(rc) != .SUCCESS) return null;
-    const fd: i32 = @intCast(rc);
-    defer os.sys.close(fd);
-    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
-    if (linux.errno(linux.connect(fd, @ptrCast(&to), @sizeOf(linux.sockaddr.in))) != .SUCCESS) return null;
-    var from: linux.sockaddr.in = undefined;
-    var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-    if (linux.errno(linux.getsockname(fd, @ptrCast(&from), &len)) != .SUCCESS) return null;
-    return @bitCast(from.addr);
-}
 
 /// The interface the route to the mDNS group leaves by, named as the deck is told to find
 /// its network: the container's own, or the loopback where the test routed the group over
@@ -360,7 +262,7 @@ fn routedName(name: *[16:0]u8) ![]const u8 {
             at += entry.reclen;
             const each = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
             if (each.len == 0 or each[0] == '.' or each.len >= name.len) continue;
-            switch (os.net.find(.{ .name = each }, mdns.group, mdns.port)) {
+            switch (os.net.find(.{ .name = each }, constants.mdns.group, constants.mdns.port)) {
                 .found => |found| if (found.address != null) {
                     @memcpy(name[0..each.len], each);
                     name[each.len] = 0;
@@ -380,16 +282,16 @@ fn desktopSocket(address: [4]u8) !i32 {
     const one: c_int = 1;
     _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, std.mem.asBytes(&one), @sizeOf(c_int));
     _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEPORT, std.mem.asBytes(&one), @sizeOf(c_int));
-    const bound: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = 0 };
+    const bound: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, constants.mdns.port), .addr = 0 };
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.bind(fd, @ptrCast(&bound), @sizeOf(linux.sockaddr.in))));
-    const membership = extern struct { multiaddr: [4]u8, interface: [4]u8 }{ .multiaddr = mdns.group, .interface = address };
+    const membership = extern struct { multiaddr: [4]u8, interface: [4]u8 }{ .multiaddr = constants.mdns.group, .interface = address };
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.setsockopt(fd, linux.IPPROTO.IP, linux.IP.ADD_MEMBERSHIP, std.mem.asBytes(&membership), @sizeOf(@TypeOf(membership)))));
     _ = linux.setsockopt(fd, linux.IPPROTO.IP, linux.IP.MULTICAST_IF, &address, 4);
     return fd;
 }
 
 fn toGroup(fd: i32, bytes: []const u8) !void {
-    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = @bitCast(mdns.group) };
+    const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, constants.mdns.port), .addr = @bitCast(constants.mdns.group) };
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.sendto(fd, bytes.ptr, bytes.len, 0, @ptrCast(&to), @sizeOf(linux.sockaddr.in))));
 }
 
@@ -426,13 +328,9 @@ fn awaitPeer(uid: core.ids.Uid) !Peer {
 }
 
 test "the deck announces itself on the mDNS group, its uid, kind, port and address; answers a question for the service; and keeps a desktop that announces itself" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const routed = try routeUp();
-    defer if (routed) {
-        _ = route(.delete);
-    };
-    const address = fromAddress().?;
+    const network: far.network.Loopback = try .begin(.groups);
+    defer network.end();
+    const address = os.net.sourceTo(constants.mdns.group, constants.mdns.port).from;
     const desktop = try desktopSocket(address);
     defer os.sys.close(desktop);
 
@@ -469,8 +367,7 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
     try testing.expectEqual(core.discovery.Kind.desktop, found.kind);
     try testing.expectEqualStrings("Studio", found.nameText());
     try testing.expectEqual(@as(u16, 5640), found.port);
-    try testing.expectEqual(@as(?[4]u8, .{ 192, 0, 2, 20 }), found.address4);
-    try testing.expectEqual(@as(?[16]u8, null), found.address6);
+    try testing.expectEqual([4]u8{ 192, 0, 2, 20 }, found.address);
 
     // that desktop pairs: what the screen draws names it, as it announced itself
     try running.ask(.pair);
@@ -499,12 +396,8 @@ test "the deck announces itself on the mDNS group, its uid, kind, port and addre
 }
 
 test "a failed multicast membership is not retained; a real interface can join, leave and rejoin" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const routed = try routeUp();
-    defer if (routed) {
-        _ = route(.delete);
-    };
+    const network: far.network.Loopback = try .begin(.groups);
+    defer network.end();
     var network_name: [16:0]u8 = undefined;
     const selected = switch (deck.net.multicast.current(.{ .name = try routedName(&network_name) })) {
         .interface => |interface| interface,
@@ -528,12 +421,8 @@ test "a failed multicast membership is not retained; a real interface can join, 
 }
 
 test "discovery looks again after a failed join, and only then; a failed send keeps its datagram and is tried again after the wait, not sooner" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
-    const routed = try routeUp();
-    defer if (routed) {
-        _ = route(.delete);
-    };
+    const network: far.network.Loopback = try .begin(.groups);
+    defer network.end();
     try shared.init();
     defer shared.deinit();
     thread.init(shared, deck_uid, net_running.program);
@@ -606,8 +495,8 @@ test "a connection that has not proved itself by its time is closed, its place f
 }
 
 test "a code ended at the deck is said cancelled, and a desktop that types it then is refused" {
-    const brought = try loopbackUp();
-    defer if (brought) loopbackDown();
+    const network: far.network.Loopback = try .begin(.alone);
+    defer network.end();
     try running.start(null);
     defer running.stop();
 

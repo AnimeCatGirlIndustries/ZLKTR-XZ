@@ -86,8 +86,8 @@ pub fn findEthernet(drivers: []const []const u8) void {
 /// The unit's identity, before anything uses the network: read from the loader's
 /// environment and published as the record. The interface's address is the kernel's, from
 /// the tree's `local-mac-address`, which the loader writes at every start through it and the
-/// controller writes for a kexec: one writer, so the permanent address the kernel's stable
-/// IPv6 addresses are made from is the unit's. It is checked against the environment's and a
+/// controller writes for a kexec: one writer, so the interface's
+/// permanent address is the unit's. It is checked against the environment's and a
 /// difference said; nothing is set here. Without an identity the record says why: nothing is
 /// made up here.
 pub fn applyIdentity(source: plan.Identity) void {

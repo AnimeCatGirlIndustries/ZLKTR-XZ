@@ -12,9 +12,10 @@
 //! Nothing here waits on a drive or on another thread: every answer is the tree's, at once.
 //! The thread is not one the program ends for: a deck that cannot serve still plays.
 const std = @import("std");
+const core = @import("zlktr_core");
 const os = @import("os");
 const board = @import("board");
-const rt = @import("zlktr_core").rt;
+const rt = core.rt;
 const config = @import("config");
 const Thread = @import("../app/Thread.zig");
 const net = @import("../net/root.zig");
@@ -23,9 +24,10 @@ const linux = std.os.linux;
 const log = std.log.scoped(.net);
 const tree = net.tree;
 const Link = tree.Link;
-const mdns = @import("zlktr_core").mdns;
+const mdns = core.mdns;
+const constants = core.constants;
 const multicast = net.multicast;
-const Discovery = @import("zlktr_core").discovery.Discovery(.{ .peers = config.net.peers, .browse_every_s = config.net.browse_every_s });
+const Discovery = core.discovery.Discovery(.{ .peers = config.net.peers, .browse_every_s = config.net.browse_every_s });
 
 const Net = @This();
 
@@ -74,9 +76,9 @@ comptime {
     // a connection
     std.debug.assert(ring_entries >= std.enums.values(Tag).len + 2 * config.net.connections);
     // what `init` gives discovery is a name and a port it takes
-    std.debug.assert(@import("zlktr_core").discovery.nameOk(config.net.name) and config.net.port != 0);
+    std.debug.assert(core.discovery.nameOk(config.net.name) and config.net.port != 0);
     // a connection waits for a code a person types for as long as the code stands
-    std.debug.assert(config.net.prove_within_ms * std.time.ns_per_ms >= @import("zlktr_core").constants.ninep.pairing.code_life_ns);
+    std.debug.assert(config.net.prove_within_ms * std.time.ns_per_ms >= core.constants.ninep.pairing.code_life_ns);
 }
 
 /// A connection being served: its socket, core's link over the tree, and what of the
@@ -131,7 +133,7 @@ wait_for: linux.kernel_timespec = .{ .sec = 0, .nsec = 0 },
 
 /// Make the thread's value, in place: `uid` is the deck's (`net/identity.zig`), `program`
 /// the build `device` names. Nothing runs until `start`.
-pub fn init(self: *Net, shared: *Shared, uid: tree.Uid, program: []const u8) void {
+pub fn init(self: *Net, shared: *Shared, uid: core.ids.Uid, program: []const u8) void {
     self.* = .{ .shared = shared, .host = .init(uid, program), .port = config.net.port, .discovery = Discovery.init(.{ .uid = uid, .kind = .deck, .name = config.net.name, .host_prefix = "deck", .port = config.net.port }) catch unreachable }; // config's name and port, checked below
 }
 
@@ -279,7 +281,7 @@ fn run(self: *Net, thread: *Thread) !void {
                     // heard only from the joined interface, sent to the group or to the
                     // deck: a datagram from anywhere else is not the link's
                     if (group.joined) |joined| if (cqe.res > 0) if (os.net.arrival(&self.datagram_message)) |from| {
-                        if (from.index == joined.index and (std.mem.eql(u8, &from.destination, &mdns.group) or std.mem.eql(u8, &from.destination, &joined.address)))
+                        if (from.index == joined.index and (std.mem.eql(u8, &from.destination, &constants.mdns.group) or std.mem.eql(u8, &from.destination, &joined.address)))
                             self.discovery.heard(self.datagram_in[0..@intCast(cqe.res)], os.sys.monotonicNs());
                     };
                 },
@@ -486,11 +488,11 @@ pub fn discover(self: *Net, group: *multicast.Socket, now: u64) void {
         if (!std.meta.eql(before, group.joined)) {
             // through no address, so the peers and the timers start again even when only
             // the interface's index changed
-            self.discovery.addressesAre(.{}, now);
+            self.discovery.addressIs(null, now);
             self.datagram_pending = 0;
             self.send_after_ns = 0;
             if (group.joined) |joined| {
-                self.discovery.addressesAre(.{ .v4 = joined.address }, now);
+                self.discovery.addressIs(joined.address, now);
                 log.info("the mDNS group is joined: browsing and announcements begin again", .{});
             }
         }

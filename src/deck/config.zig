@@ -3,6 +3,8 @@
 //! (src/board/) and is read from there, never written again here. Each value says where it
 //! is from; a choice says that it is one.
 
+const core = @import("zlktr_core");
+
 /// The program's beat to the supervisor (src/deck/app/lifecycle.zig).
 pub const heartbeat = struct {
     /// A choice: the time between two beats: about 60 frames of the panel at its 16.24 ms a
@@ -350,7 +352,7 @@ pub const control = struct {
     /// the top (src/deck/links/control_map.zig). Two sweeps per slider gave the extrema.
     /// The centres are midpoints of readings at rest (left
     /// 8,062 to 8,199; right 7,644 and 7,711). Another unit's will differ.
-    pub const sliders = [_]@import("zlktr_core").control.tempo.Calibration{
+    pub const sliders = [_]core.control.tempo.Calibration{
         .{ .bottom = 17, .centre = 8130, .top = 16354 },
         .{ .bottom = 15, .centre = 7678, .top = 16337 },
     };
@@ -551,7 +553,7 @@ pub const arena = struct {
     /// The rates of the files it takes, in hertz: core's list, which the desktop's
     /// converter is held to as well. Each is converted to `rate` by the same arithmetic,
     /// under the kernel's narrowing; a file at any other rate is refused at its load, by name.
-    pub const file_rates = @import("zlktr_core").constants.audio.file_rates_hz;
+    pub const file_rates = core.constants.audio.file_rates_hz;
 
     /// A choice: its memory, in bytes, half the unit's 1 GB
     /// of RAM. A first value, measured against
@@ -668,7 +670,7 @@ pub const load = struct {
 
     /// The bytes of a peer's file asked for in one read: what one message of the session
     /// carries, so that a read is one request and one reply.
-    pub const peer_read_bytes = @import("zlktr_core").ninep.header.maxRead(net.msize);
+    pub const peer_read_bytes = core.ninep.header.maxRead(net.msize);
 
     /// A choice: the most bytes still to be used that the window moves to its start to make
     /// room for reads. It moves only once what is left to use is this little, so a byte is
@@ -734,22 +736,22 @@ pub const load = struct {
 /// The server's file navigator (src/deck/disk/browser.zig).
 pub const browser = struct {
     /// The rows of a page, Core's. More are reached through NEXT and PREVIOUS.
-    pub const entries = @import("zlktr_core").constants.browser.rows_most;
+    pub const entries = core.constants.browser.rows_most;
     /// Choices: what is kept of the folder shown (Core's `listing.Window`), 327 KiB. The
     /// names, and the bytes they share: 4,096 names of 64 bytes. A batch is more than the
     /// 327 entries of a one-byte name that fill `load.listing_bytes`, and the slack that
     /// buffer's bytes, so a buffer is merged once, at its end, and at most once more, where
     /// the text is full and closed up.
-    pub const window: @import("zlktr_core").listing.Shape = .{
+    pub const window: core.listing.Shape = .{
         .entries = 4096,
         .text = 256 * 1024,
         .batch = 336,
         .slack = load.listing_bytes,
-        .name_bytes = @import("zlktr_core").files.op.name_bytes,
+        .name_bytes = core.files.op.name_bytes,
     };
     /// A volume-relative path, including nested directories: the one cap every device
     /// holds, Core's (`constants.files`). Names retain Files' limit, which is Core's too.
-    pub const path_bytes = @import("zlktr_core").constants.files.path_bytes;
+    pub const path_bytes = core.constants.files.path_bytes;
 };
 
 /// A DJ's settings kept on a drive's `deck.conf` (src/deck/disk/preferences.zig).
@@ -780,7 +782,7 @@ pub const preferences = struct {
 pub const net = struct {
     /// The port the deck serves its tree on: zlktr-core's `constants.ninep.port`. What a
     /// client connects to is the port announced, never this.
-    pub const port = @import("zlktr_core").constants.ninep.port;
+    pub const port = core.constants.ninep.port;
 
     /// Where the supervisor records the unit's identity at the start, which the deck's uid
     /// is made from (src/supervisor/plan.zig, its `identity.record`).

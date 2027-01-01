@@ -137,9 +137,9 @@ and CUE let go when the link stops answering while it is down.
 | `count`, `raw` | the platter's place unwrapped to 64 bits: the first reply's count plus every movement since, each the nearer way round 16 bits; and the latest count as it came |
 | `period`, `speed` | the latest reply's period, and its speed: `K / period` signed by byte 6 when believed, else 0 |
 | `believed`, `way` | whether the period is believed, and the way the count last moved |
-| `moved_ns`, `cadence_ns`, `reply_ns` | when the count last moved; how long before that reply the one before it came; when the latest reply came |
-| `stopped_ns` | the reply that showed the platter stopped: no period and the count where it was. Null once the count moves |
-| `touch`, `touch_ns` | the switch as the latest reply had it, and when it last changed |
+| `moved`, `cadence_ns`, `reply` | when the count last moved; how long before that reply the one before it came; when the latest reply came |
+| `stopped` | the reply that showed the platter stopped: no period and the count where it was. Null once the count moves |
+| `touch`, `touched` | the switch as the latest reply had it, and when it last changed |
 | `seq` | the number the next reply should carry |
 | `recent` | the last `deck.jog.recent` (8) replies: each its time, count, speed as decayed at its own time, period, and when its next count was due |
 
@@ -168,7 +168,7 @@ way the count moved. Until then the speed is 0.
   dead is overdue one cadence on.
 - **Still.** A speed under `deck.jog.still_ppm` (50,000: 0.05 of the record's) is 0; past the
   newest reply a still platter is on its count.
-- `rested(t)`: still at `t`, and either `stopped_ns` is at or before `t` or the count has
+- `rested(t)`: still at `t`, and either `stopped` is at or before `t` or the count has
   stood `deck.jog.rest_after_ms` (10).
 - `pastNewest(t)`: `t` is after the newest reply kept.
 
@@ -176,7 +176,7 @@ way the count moved. Until then the speed is 0.
 
 A block made at the turn's wake reads the platter at `readAt(wake)`: `deck.jog.look_back_ms`
 (2) before the wake, so that the time nearly always falls between two replies; but never
-before a reply that has shown the platter stopped (`stopped_ns`), so the first block that
+before a reply that has shown the platter stopped (`stopped`), so the first block that
 knows of a stop is made at it. Blocks whose time fell past the newest reply while the platter
 moved are counted (`Counts.jog_past_newest`).
 
@@ -205,7 +205,7 @@ nothing is heard.
 |---|---|---|---|
 | `free` | not acted on | the motor | `coasting`: the platter has not been still since the last let-go or scrub |
 | `nudge` | turned untouched from rest, slowly and one way, while the motor runs: the rim | the motor bent by the platter's speed | `rest`: the count where the platter left rest, the deck's place then, and the way it left |
-| `held` | the record under the hand, or followed after a let-go on a stopped deck | the platter: its speed, its place locked to its count | `anchor_count`, `anchor_frame`, set once; `follow` and `rest` ([Still, and the band](#still-and-the-band)); `by`: the switch or motion; `off_ns`: let go at; `still_ns`: untouched and still since |
+| `held` | the record under the hand, or followed after a let-go on a stopped deck | the platter: its speed, its place locked to its count | `anchor_count`, `anchor_frame`, set once; `follow` and `rest` ([Still, and the band](#still-and-the-band)); `by`: the switch or motion; `off`: let go at; `still_since`: untouched and still since |
 | `spin` | let go of on a playing deck | the last step, returning to the motor's at the lift ramp | `provisional_until`; `ref`: a sight of the platter (its speed, time, count, and the deck's place) |
 | `scrub` | turned with SHIFT held | the motor, and the playhead jumping with the count | `last`: the count the last block had |
 

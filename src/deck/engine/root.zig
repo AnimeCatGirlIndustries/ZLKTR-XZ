@@ -5,12 +5,10 @@
 //!   block     a deck's block: its track's frames read from the arena and made the block by the sinc engine
 //!   command   what a deck's thread is sent: one union, and the ring it comes by
 //!   deck      a deck's state: a command applied, a tempo made a step, a block made of the deck
-//!   platter   the platter's state machine, core's (`zlktr_core.jog.platter`)
 //!   report    what a deck says of itself once a block, and what it counts
 pub const block = @import("block.zig");
 pub const command = @import("command.zig");
 pub const deck = @import("deck.zig");
-pub const platter = @import("zlktr_core").jog.platter;
 pub const report = @import("report.zig");
 
 pub const Command = command.Command;
@@ -21,6 +19,5 @@ test {
     _ = block;
     _ = command;
     _ = deck;
-    _ = platter;
     _ = report;
 }
