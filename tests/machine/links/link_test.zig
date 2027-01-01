@@ -4,9 +4,9 @@
 //! written them.
 //!
 //! What is shown is the node's contract as the program meets it: what an open is told, a
-//! device at rest, the frame written at an open, the one reader, the outputs call, a node
-//! that goes and comes back. What a reply
-//! holds is not shown here: nothing on this machine is a microcontroller.
+//! device at rest, the frame written at an open, the one reader, the state call, a node
+//! that goes and comes back. What a reply holds is not shown here: nothing on this machine
+//! is a microcontroller.
 //!
 //! The cases share one machine with what ran before them (the supervisor's cases start the
 //! deck program, which opens every link), and the driver keeps what it is asked and what

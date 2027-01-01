@@ -303,14 +303,9 @@ kept_due: u8 = 0,
 /// milliseconds, the levels, and dark, as the owner last said at the stop: the screen and the
 /// jogs' displays with them.
 lights: Lights = .{},
-/// The erp controller's state the driver last took from this thread: both decks' light
-/// blocks and whether the mute's release is asked. Null until one is taken, and again once
-/// its node is opened anew, since the driver then holds no state of a program's.
-erp_sent: ?Link.ErpState = null,
-/// The mute's release asked, as the machine's owner last had it asked.
-release_asked: bool = false,
-/// The driver refused the state: said once until it takes one.
-erp_refused_said: bool = false,
+/// The erp controller's state as the driver last took it from this thread: both decks'
+/// light blocks, and the mute's release as the machine's owner last had it taken.
+erp: deck_lights.Erp = .{},
 /// The twelve key lights on the SoC's lines, as they were last written.
 lines: deck_lights.Lines = .{},
 /// Each deck's SHIFT held, as the power controller's reply last had it: what makes the
@@ -379,6 +374,8 @@ fn run(self: *Controls, thread: *Thread) !void {
         if (!link.open()) log.warn("{s} does not open: its controls are not read until it does", .{of.node});
     }
     defer for (&self.links) |*link| link.close();
+    // however the thread ends, no light of the lines is left lit by it
+    defer self.lines.show(.{});
     if (!self.touch.open()) log.warn("no input device \"{s}\" opens: touches are not read until it does", .{config.touch.name});
     self.touch_sought_ns = os.sys.monotonicNs();
     defer self.touch.close();
@@ -667,7 +664,7 @@ fn onTick(self: *Controls) void {
             },
             .mixer => self.runMachine(.mixer_reopened),
             // the driver holds no state of a program's for a node opened anew: sent again
-            .erp => self.erp_sent = null,
+            .erp => self.erp.forget(),
         };
     }
     // a mixer setting changed since its frame was taken: written again, one write that the
@@ -691,37 +688,15 @@ fn onTick(self: *Controls) void {
 /// show differs from what it last took: the erp controller's state, and the twelve lines.
 fn showLights(self: *Controls) void {
     self.lights.surface = .{ .quantize = self.kept.quantize, .browser = self.state.browser != null, .menu = self.state.menu != null };
-    _ = self.sendErp();
+    const erp = &self.links[@backingInt(board.links.Id.erp)];
+    // a node not open is given nothing; once it opens, the state as it then stands
+    if (erp.isOpen()) _ = self.erp.show(erp, self.erpLights());
     self.lines.show(self.lights.linesAt());
 }
 
-/// The erp controller's state as it is to stand now: each deck's lights, and the mute's
-/// release as the machine's owner last asked it.
-fn erpState(self: *const Controls) Link.ErpState {
-    return .{
-        .lights = self.lights.erpAt(os.sys.monotonicNs() / std.time.ns_per_ms),
-        .mute_off = @intFromBool(self.release_asked),
-        .standby_light = 0,
-    };
-}
-
-/// The erp controller's state given to the driver if it differs from the one last taken:
-/// one call, which returns at once, and the driver sends it from its next transfer. False
-/// while the node is not open or the driver refuses; the next tick tries again.
-fn sendErp(self: *Controls) bool {
-    const erp = &self.links[@backingInt(board.links.Id.erp)];
-    if (!erp.isOpen()) return false;
-    const state = self.erpState();
-    if (self.erp_sent) |sent| if (std.meta.eql(sent, state)) return true;
-    const e = erp.erpSet(&state);
-    if (e != .SUCCESS) {
-        if (!self.erp_refused_said) log.err("{s}: the lights and the mute's release were not taken: {t}", .{ board.links.of(.erp).node, e });
-        self.erp_refused_said = true;
-        return false;
-    }
-    self.erp_refused_said = false;
-    self.erp_sent = state;
-    return true;
+/// Each deck's block of the erp controller's state as it is to stand now.
+fn erpLights(self: *const Controls) deck_lights.Erp.Blocks {
+    return self.lights.erpAt(os.sys.monotonicNs() / std.time.ns_per_ms);
 }
 
 /// A deck that lost events told so once it has room; whether each deck's lane is
@@ -1034,8 +1009,10 @@ fn ask(self: *Controls, request: loader.Request) void {
 /// the request back with the lights dark, which the stop's dark step has made them.
 fn outputs(self: *Controls, open: bool) void {
     const began = os.sys.monotonicNs();
-    self.release_asked = open;
-    if (self.sendErp()) {
+    const erp = &self.links[@backingInt(board.links.Id.erp)];
+    // a call not made, for a node not open or a driver that refuses, leaves the release as
+    // it stood: the lights shown later carry none the owner has not had taken
+    if (erp.isOpen() and self.erp.ask(erp, self.erpLights(), open)) {
         const now = os.sys.monotonicNs();
         // what the state does, by the erp controller's firmware: the release asked opens
         // the mute; the request taken back closes nothing

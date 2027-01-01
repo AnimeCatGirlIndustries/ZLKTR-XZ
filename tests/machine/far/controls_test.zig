@@ -857,10 +857,28 @@ fn awaitLines(want: deck.lights.Lines.Set) !void {
     }
 }
 
-test "the lights the program sets beyond the jogs': each deck's block of the erp controller's state is its own deck's lights, sent with the mute's release; a line is lit with what its key says; at the stop every line is dark" {
+/// The states the thread has given the erp controller's driver, once the count has stood
+/// still for 100 ms of the machine's time: what is given follows the decks' reports, which
+/// the thread reads at its ticks.
+fn erpGiven(running: *Running) !u32 {
+    const erp = @backingInt(links.Id.erp);
+    var given = (try running.said()).written[erp];
+    var still: u32 = 0;
+    while (still < 50) : (still += 1) {
+        far.sleepMs(2);
+        const now = (try running.said()).written[erp];
+        if (now != given) {
+            given = now;
+            still = 0;
+        }
+    }
+    return given;
+}
+
+test "the lights the program sets beyond the jogs': each deck's block of the erp controller's state is its own deck's lights, sent with the mute's release and only when it changes, and again to a node that came back; a line is lit with what its key says; the stop puts the lights dark before the release is taken back, and every line out" {
     var running: Running = .{};
     // the left deck plays a track with SLIP on and its third hot cue set, QUANTIZE on; the
-    // right holds one stopped, in reverse, with BEAT JUMP's pads chosen. Both run silent and
+    // right holds one stopped, in reverse, its pads HOT CUE's too. Both run silent and
     // clocked, so the outputs come up
     const left: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.left), .load = 7 };
     const right: deck.arena.Loaded = .{ .lane = deck.disk.lane.of(.right), .load = 8 };
@@ -875,12 +893,12 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     reversed.view.of = right;
     reversed.view.frames = 60 * deck.config.arena.rate;
     reversed.view.reverse = true;
-    reversed.view.pads = .beat_jump;
     running.reports[@backingInt(board.Deck.right)].publish(&reversed);
     var points: engine.report.Points = .{ .of = left };
     points.hot[2] = 12 * deck.config.arena.rate;
     running.points[@backingInt(board.Deck.left)].publish(&points);
-    // the right deck's points are another load's: none of them is a light of this track's
+    // the right deck's points are another load's, its third hot cue among them: no pad of
+    // the right deck is lit by it
     points.of = .{ .lane = deck.disk.lane.of(.right), .load = 3 };
     running.points[@backingInt(board.Deck.right)].publish(&points);
     var page: deck.disk.browser.View = .{ .generation = 17, .state = .ready, .place = .peer, .count = 1 };
@@ -901,14 +919,32 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     block.set(l, .pad_3, .{ .red = 21, .green = 30, .blue = 33 });
     block.setKey(l, .slip, true);
     const r = &blocks[@backingInt(board.Deck.right)];
-    block.set(r, .hot_cue, .{ .red = 4, .green = 6, .blue = 6, .dim = true });
+    block.set(r, .hot_cue, .{ .red = 21, .green = 30, .blue = 33 });
     block.set(r, .beat_loop, .{ .red = 5, .green = 3, .dim = true });
     block.set(r, .slip_loop, .{ .blue = 18, .dim = true });
-    block.set(r, .beat_jump, .{ .red = 30 });
+    block.set(r, .beat_jump, .{ .red = 6, .dim = true });
     block.setKey(r, .reverse, true);
     // the state stands, so the driver sends it at every transfer
     far.sleepMs(50);
     far.sent(.erp, &erpFrame(blocks, true));
+    // and the thread gives it no more while nothing changes
+    const given = try erpGiven(&running);
+    far.sleepMs(100);
+    try testing.expectEqual(given, (try running.said()).written[@backingInt(links.Id.erp)]);
+
+    // the controller's device gone and back: the thread opens its node anew, and gives the
+    // driver, which holds no state of a program's now, the same state once
+    try far.unbind(.erp);
+    try far.bind(.erp);
+    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    while ((try running.said()).written[@backingInt(links.Id.erp)] == given) {
+        if (os.sys.monotonicNs() >= until) {
+            std.debug.print("the erp controller's node came back and was given no state\n", .{});
+            return error.TestUnexpectedResult;
+        }
+        far.sleepMs(2);
+    }
+    try testing.expectEqual(given + 1, try erpGiven(&running));
 
     // the lines: the selector's light and QUANTIZE, which the left deck says is on; MENU
     // with the menu open; BROWSE in its place once the browser is
@@ -921,12 +957,19 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
         if (row.reads == .control and row.reads.control == .browse_open) try press(&running, row, &browserOpened, .left);
     }
     try awaitLines(.initMany(&.{ .selector, .quantize, .browse }));
+    // QUANTIZE turned off, as the left deck then says: its line out
+    playing.view.quantize = false;
+    running.reports[@backingInt(board.Deck.left)].publish(&playing);
+    try awaitLines(.initMany(&.{ .selector, .browse }));
 
-    // the stop: its dark step puts every line out before the thread ends
+    // the stop: its dark step puts every line out and gives the erp controller both decks'
+    // lights dark with the release still asked, a state no other path makes; the release is
+    // taken back after it
     for (&running.reports) |*report| report.publish(&reportAt(.done));
     running.stop();
     stopped = true;
     try testing.expectEqual(deck.lights.Lines.Set{}, try linesLit());
+    far.sent(.erp, &erpFrame(@splat(block.dark), true));
     running.shared.deinit();
     os.sys.close(running.disk_wake);
 }

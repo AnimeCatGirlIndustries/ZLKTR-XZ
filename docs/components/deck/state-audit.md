@@ -189,8 +189,9 @@ jog view's `litOf`, `lightsOf` and `cueMarked` are gone; the blink times
 stay in this program's configuration. A test walks a deck through its
 states and holds the jog's byte 6 at each to the value written out
 (`lights/root.zig`). A cue point moved by a frame counts as moved. The patterns
-are the stock program's as captured: none has been looked at on the unit. The pads' and
-the other keys' lights are not built; their fields are stated in links.md.
+are the stock program's as captured: none has been looked at on the unit. The pad mode
+keys', the HOT CUE pads', RELOOP's, SLIP's and REV's lights are sent in the erp
+controller's state (links.md, "The lights module"); the rest are dark.
 
 Built: step 7. The report holds Core's `View` (`Deck.view`), the one
 definition of what a deck shows, holding only fields something reads; the thread adds its device's clock, the

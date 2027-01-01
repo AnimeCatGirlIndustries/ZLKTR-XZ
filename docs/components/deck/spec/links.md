@@ -25,6 +25,7 @@ is [controls.md](controls.md), "The jog's reply".
 | `src/deck/links/control_map.zig` | which bytes of the power controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
 | `src/deck/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
 | `src/deck/lights/` | the lights' value and what each carrier of a light is sent ("The lights module") |
+| `src/board/lights.zig` | the twelve lights on the SoC's own lines: each one's LED device and its file |
 | `src/deck/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel |
 | `src/deck/links/TouchDevice.zig` | the touch controller's input device, found by its name, read, closed |
 | `src/deck/threads/Controls.zig` | the thread that opens the power controller's and the mixer's links to read and write, each jog's to write, and the touch device |
@@ -377,7 +378,8 @@ panel's edges.
 ## Counted
 
 What is counted is the reader's and the link's: replies read, lost, malformed and unknown;
-frames written; the decoder's `ok`, `bad_check` and `uncharted`. The controls
+frames written, and for the erp controller, whose frame is the driver's, the states its
+driver took; the decoder's `ok`, `bad_check` and `uncharted`. The controls
 thread publishes the replies and frames written per link in its `Said`, and for the two
 links it reads, the power controller's and the mixer's, the reader's lost, malformed and
 unknown (`Said.trouble`). When one of those moves the program says, at its next beat, the
@@ -435,13 +437,15 @@ which are dark for want of a stated meaning, is the next section's.
 (`lights.Lights`) is the controls thread's, which is its one writer: each deck's view is
 handed in as it is seen at a tick, and the stop's dark once. It says what each carrier is
 sent, and the code that makes a carrier's bytes takes the lights from it and holds none of
-its own. A carrier is written when what it is to show differs from what it last took.
+its own. The erp controller's state and the lines are written when what they are to show
+differs from what they last took; a jog's lights go in each frame its node takes, and the
+mixer's level in every frame the mixer is written.
 
 | Carrier | What the value says | Where it is written |
 |---|---|---|
 | A jog's frame | `jogAt`: the four key lights by Core's rule, the ring and Vinyl lights, the backlight's gate, and the three levels (`lights/jog.zig`) | `links/jog_display.zig`, `frame`, header bytes 4 to 7 |
 | The mixer's frame | `mixerButtons`: the buttons' level | `links/mixer_frame.zig`, `of`, byte 7 bits 4 and 5, in every frame the mixer is written |
-| The erp controller's state | `erpAt`: each deck's block, made by `lights/deck_block.zig` (`of`) from Core's rule: the four pad mode keys and eight pads in colour, the eight key lights; the USB STOP light dark. Dark, both blocks the dark block | `threads/Controls.zig`, `sendErp`: the driver's state call, with the mute's release as the machine asks it |
+| The erp controller's state | `erpAt`: each deck's block, made by `lights/deck_block.zig` (`of`) from Core's rule: the four pad mode keys and eight pads in colour, the eight key lights; the USB STOP light dark. Dark, both blocks the dark block | `lights/Erp.zig`, held by the controls thread: the driver's state call when the state differs from the one it last took, with the mute's release as the machine's owner last had it taken. A state refused is said once and given again at the next tick; a node opened anew is given the state afresh |
 | The panel's backlight | dark, by the word the controls thread publishes (`Controls.Said.dark`) | `lights/Backlight.zig`, held and written by the draw thread, which orders the light with the frames it gives |
 | The SoC's twelve lines | `linesAt`: the lights lit, from what the interface shows (`lights.Surface`, handed in at each tick) | `lights/Lines.zig`, held by the controls thread: a light's LED file, every one at the first showing and then one that changed |
 
@@ -500,7 +504,11 @@ dim mode key look has not been seen on the unit ("What a look at the unit confir
 The levels are `config.lights.levels`; the blinks' times are `config.lights.blinks`; the
 backlight's files and its default are `config.lights.panel`. Dark turns every jog's key
 lights, ring and Vinyl lights and backlight's gate off, whatever its deck does, and is not
-undone; the power controller's lights go dark at the stop's next step. The jog's own
+undone; both blocks of the erp controller's state and the twelve lines go dark with them,
+at the same tick. The lines are put out when the controls thread ends, however it ends; a
+program killed leaves them as last written until the next start's first showing, and a
+line whose file refused its write stays as it was until it is to show something else, so
+the selector's light, refused once, is dark for that run. The jog's own
 standby (its header's byte 0 bit 7) is not a light and no caller of the module can set it.
 
 ### The patterns
@@ -550,13 +558,11 @@ choice, not the stock program's. On a deck that holds a track, from its report's
 An empty or loading deck's lights are as above, whatever its loop. PLAY and CUE are as
 above in every case.
 
-Proposed, not built: the key lights by the same thread on the GPIO lines. The patterns are
-data (below, "Where the line falls"); the bits are this file's.
+The patterns are data (below, "Where the line falls"); the bits are this file's.
 
 ### Proposed: the lights still to come
 
-4 BEAT, CUE/LOOP CALL, MEMORY and DELETE have no light. Of the lights the program sets,
-these are proposed and not built: a pad in the colour of its point once a point has one;
+Of the lights the program sets, these are proposed and not built: a pad in the colour of its point once a point has one;
 the key lights' level as a field of two values in the driver's state call (the kernel's
 link spec's row for the level); and a meaning for each light "The lights module" lists as
 dark.
@@ -704,11 +710,11 @@ What the analysis leaves, and why:
 | Test | Shows |
 |---|---|
 | `record.zig`, `control_map.zig`, `mixer_frame.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every control at its byte and bit, held to a table written out apart from the map, told alone when it moves, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame made from its fields and the defaults' held to the recording, its counter and check left zero for the driver; the touch decoder and the line |
-| `src/deck/lights/root.zig`, `deck_block.zig`, `Lines.zig`, `Backlight.zig`, `src/board/lights.zig` (pure) | a deck walked through its states with its jog's byte 6 written out at each: each pattern of the rule, a cue marked beside a loop, a load on a deck that holds a track, and each blink counted from when its state began; each jog its own deck's lights; dark, whatever the deck does, with the levels sent as they are; the levels the configuration's; the erp frame's deck block: the twelve colour lights at their bytes, a light's four bytes, the eight key lights' bits, the USB STOP light, the dark block; the block a deck's lights make, each key light its own bit; a colour's counts for one colour alone, white, a grey and each order of a mixed colour, none past its full; a dim pad mode key's counts a fifth and a dim pad's blue a twentieth, never to 0; each deck's block its own deck's, RELOOP blinking with a loop played round, both blocks dark and no line lit at the stop's dark; the lines lit for QUANTIZE, BROWSE and MENU and the selector's at rest; a line written once at the first showing and then when it changes, one that refuses not tried again until it is to show something else; the twelve lines' devices; the backlight's default share |
+| `src/deck/lights/root.zig`, `deck_block.zig`, `Erp.zig`, `Lines.zig`, `Backlight.zig`, `src/board/lights.zig` (pure) | a deck walked through its states with its jog's byte 6 written out at each: each pattern of the rule, a cue marked beside a loop, a load on a deck that holds a track, and each blink counted from when its state began; each jog its own deck's lights; dark, whatever the deck does, with the levels sent as they are; the levels the configuration's; the erp frame's deck block: the twelve colour lights at their bytes, a light's four bytes, the eight key lights' bits, the USB STOP light, the dark block; the block a deck's lights make, each key light its own bit; a colour's counts for one colour alone, white, a grey and each order of a mixed colour, none past its full; a dim pad mode key's counts a fifth and a dim pad's blue a twentieth, never to 0; each deck's block its own deck's, RELOOP blinking with a loop played round, both blocks dark and no line lit at the stop's dark; the lines lit for QUANTIZE, BROWSE and MENU and the selector's at rest; the erp controller's state given once while it stands, again when a light changes and after its node is opened anew, the release with it until taken back, and a refused ask leaving the release as it stood; a line written once at the first showing and then when it changes, one that refuses not tried again until it is to show something else; the twelve lines' devices; the backlight's default share |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the state call's release asked and taken back, one reader, a write-only open beside a reader, the mixer's first frame taken and answered, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
-| `tests/machine/far/controls_test.zig` (`far`), the lights' case | with the runner at the erp controller's far end: both decks' blocks as their lights, sent with the mute's release; the kernel's LED devices read back, lit for QUANTIZE, MENU and BROWSE as each is shown, and every one dark after the stop |
+| `tests/machine/far/controls_test.zig` (`far`), the lights' case | with the runner at the erp controller's far end: both decks' blocks as their lights, sent with the mute's release, a deck handed another load's hot cues lighting no pad; no state given while nothing changes, and one, the same, after the controller's device is unbound and bound again; the kernel's LED devices read back, lit for QUANTIZE, MENU and BROWSE as each is shown, QUANTIZE's out when it is turned off, and every one dark after the stop; the stop's dark state sent with the release still asked |
 | `tests/machine/far/chart_test.zig` (`far`) | the charting probe's lines; steps of its confirmation as the frame each link is sent |
 | `tests/system/deck/links_reader_test.zig` (`deck-system`) | a read a record, a gap in the numbers as replies lost, what is no record counted and passed over, a node ended, a count wrapping |
 | `tests/system/deck/controls_test.zig` (`deck-system`) | the trouble at the two links the controls read published a link each, a jog's left out; each count and each drop alone a reason to speak, an uncharted reply not; a link's line said when its own counts moved, and its text |

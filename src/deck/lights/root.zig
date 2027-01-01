@@ -7,9 +7,11 @@
 //!                   and a clock; the blinks' times are the configuration's
 //!   jog             a jog's lights as its frame's header carries them
 //!   the mixer       its buttons' level, a field of its frame
-//!   deck_block      a deck's light block in the erp controller's state: its layout, and
-//!                   the block a deck's lights make. The controls thread sends both blocks
-//!                   by the driver's state call whenever one differs from the last taken
+//!   deck_block      a deck's light block in the erp controller's state: its layout, a
+//!                   colour's counts, and the block a deck's lights make
+//!   Erp             the erp controller's state as its driver last took it: both blocks
+//!                   and the mute's release, given by the controls thread through the
+//!                   driver's state call whenever it differs from the one last taken
 //!   Lines           the twelve key lights on the SoC's own lines, through the kernel's LED
 //!                   class: the keys beside the display and the rotary selector's light,
 //!                   from what the interface shows (`Surface`)
@@ -28,6 +30,7 @@ pub const jog = @import("jog.zig");
 pub const deck_block = @import("deck_block.zig");
 pub const Backlight = @import("Backlight.zig");
 pub const Lines = @import("Lines.zig");
+pub const Erp = @import("Erp.zig");
 
 pub const Jog = jog.Jog;
 
@@ -334,4 +337,5 @@ test {
     _ = deck_block;
     _ = Backlight;
     _ = Lines;
+    _ = Erp;
 }

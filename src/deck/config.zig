@@ -440,10 +440,11 @@ pub const control = struct {
 /// The lights: the blinks' times, the levels each controller is sent, and the panel's
 /// backlight. `lights/` reads them.
 pub const lights = struct {
-    /// The jog's PLAY, CUE and LOOP IN lights' blinks, each the time a light stays on and
-    /// then off: the stock program's, read from a jog's byte 6 against its display's
-    /// transport in two captures (docs/components/deck/spec/links.md, "The patterns";
-    /// each state seen once or twice, the lights themselves never looked at).
+    /// The lights' blinks, each the time a light stays on and then off. The jog's PLAY,
+    /// CUE and LOOP IN lights' are the stock program's, read from a jog's byte 6 against
+    /// its display's transport in two captures (docs/components/deck/spec/links.md, "The
+    /// patterns"; each state seen once or twice, the lights themselves never looked at).
+    /// The rest are choices, each said to be one.
     pub const blinks = struct {
         /// PLAY on a deck stopped at its cue: 0.5 s on, 0.5 s off.
         pub const play_at_cue_ms = 500;
@@ -455,8 +456,8 @@ pub const lights = struct {
         pub const loop_in_ms = 300;
         /// How long LOOP IN blinks after a cue is set or returned to: about 1.5 s.
         pub const marked_for_ms = 1500;
-        /// LOOP IN and LOOP OUT together while a deck plays round its loop: a choice, no
-        /// capture having a loop played. A started loop blinks at `loop_in_ms`.
+        /// LOOP IN, LOOP OUT and RELOOP together while a deck plays round its loop: a
+        /// choice, no capture having a loop played. A started loop blinks at `loop_in_ms`.
         pub const looping_ms = 500;
         /// SLIP with instant start on: its pulse once a second, a tenth of a second long. A
         /// choice.

@@ -24,7 +24,7 @@ to [the board](../../board.md) and the specs as each stage lands.
 | Transport | PLAY and CUE reach the model only inside a jog reply. A target without a jog has no transport |
 | Tempo | The deck holds its range, one of three, shown by the jog display and kept in settings. No master tempo anywhere |
 | Controls | Six deck keys have no row in `control_map.zig`: MASTER, BEAT SYNC, MASTER TEMPO, TRACK SEARCH both ways, USB STOP |
-| Lights | The jog's four key lights are driven, and of the erp controller's light block the pad mode keys, the HOT CUE pads, RELOOP, SLIP and REV. The other modes' pads, VINYL, MASTER, SYNC, MASTER TEMPO and TEMPO RESET are dark: nothing states what they show ([links.md](spec/links.md), "The lights module") |
+| Lights | At the commit that sends them, after this column's: the jog's four key lights are driven, and of the erp controller's light block the pad mode keys, the HOT CUE pads, RELOOP, SLIP and REV. The other modes' pads, VINYL, MASTER, SYNC, MASTER TEMPO and TEMPO RESET are dark: nothing states what they show ([links.md](spec/links.md), "The lights module") |
 | Desktop | No playback: no audio output, deck, decoder or tempo. It shares Core's network and listing modules only |
 | Unit | Runs deck build `8a878cf`, before Core's deck model, cues, loops and slip |
 

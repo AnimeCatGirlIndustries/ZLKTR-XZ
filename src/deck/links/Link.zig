@@ -19,7 +19,8 @@ reader: Reader,
 use: Use,
 /// The node's descriptor while it is open.
 node: ?i32 = null,
-/// Frames written: a running total, which wraps.
+/// Frames written, and for the erp controller's node states given its driver: a running
+/// total, which wraps.
 written: u32 = 0,
 
 /// What an opener does with a node: read and write it, or write it alone. Only an opener
@@ -116,8 +117,8 @@ pub fn next(self: *Link) Reader.Next {
 /// state a program sets (`erpSet`): by the controller's firmware, as the kernel's project
 /// reads it, the mute's release asked in it makes the controller release its mute 2 s after
 /// the later of the request and its own 10 s from its start, and a request taken back
-/// closes nothing. Once released, the mute closes only at the controller's power-down (the
-/// spec, "The outputs call").
+/// closes nothing. Once released, the mute closes only at the controller's power-down
+/// (docs/components/deck/spec/machine.md, "The outputs, by the firmware").
 const ioc_mute_state = os.ioctl.number(.read, 0xd8, 2, @sizeOf(i32));
 
 /// Whether the frame written last has gone out on the wire: the node writable again (the
@@ -175,12 +176,15 @@ pub const ErpState = extern struct {
 
 const ioc_erp_set = os.ioctl.number(.write, 0xd8, 3, @sizeOf(ErpState));
 
-/// Every field of the power controller's frame at once. The kernel's error: SUCCESS when
-/// the state is what the link is sent from its next transfer.
+/// Every field of the erp controller's frame at once. The kernel's error: SUCCESS when
+/// the state is what the link is sent from its next transfer, and it is counted as a frame
+/// written is.
 pub fn erpSet(self: *Link, state: *const ErpState) std.os.linux.E {
     std.debug.assert(self.reader.link == .erp);
     const fd = self.node orelse return .BADF;
-    return os.sys.ioctl(fd, ioc_erp_set, @intFromPtr(state));
+    const e = os.sys.ioctl(fd, ioc_erp_set, @intFromPtr(state));
+    if (e == .SUCCESS) self.written +%= 1;
+    return e;
 }
 
 test "the power controller's calls are the link driver's request numbers" {
