@@ -280,7 +280,7 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     file.deck[0].brake_ms = 700;
     file.deck[0].start_ms = 700;
     file.deck[1].locked = true;
-    file.tempo_range[1] = 2;
+    file.tempo_range[1] = 3;
     made.read.publish(&file);
     controls.look();
     try testing.expectEqual(@as(?engine.Command, .{ .brake_ms = 700 }), made.sent(.left));
@@ -288,7 +288,7 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     try testing.expectEqual(@as(?engine.Command, .{ .quantize_kept = true }), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 1 }), made.sent(.left));
     try testing.expectEqual(@as(?engine.Command, .{ .quantize_kept = true }), made.sent(.right));
-    try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 2 }), made.sent(.right));
+    try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 3 }), made.sent(.right));
     try testing.expect(controls.state.controls[1].vinyl.locked);
     // applying it is no hand's change: nothing published for the drive
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
@@ -350,7 +350,7 @@ test "a drive's kept tempo range dropped by a full ring is owed the deck: sent w
     // a drive's file: the right deck's range the widest. The left deck is sent its own; the
     // right deck's ring has no room for its events
     var file: deck.disk.preferences.Preferences = .{};
-    file.tempo_range[1] = 2;
+    file.tempo_range[1] = 3;
     made.read.publish(&file);
     controls.look();
     try testing.expectEqual(@as(?engine.Command, .{ .quantize_kept = true }), made.sent(.left));
@@ -359,7 +359,7 @@ test "a drive's kept tempo range dropped by a full ring is owed the deck: sent w
     // room: released, its levels, and the range it is owed; then nothing more of it
     while (made.sent(.right) != null) {}
     controls.look();
-    const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .tempo_range_kept = 2 } };
+    const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize_kept = true }, .{ .tempo_range_kept = 3 } };
     for (want) |told| try testing.expectEqual(@as(?engine.Command, told), made.sent(.right));
     try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
     try testing.expectEqual(@as(?u8, null), controls.state.owed_range[1]);

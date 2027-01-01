@@ -420,7 +420,9 @@ fn sent(c: report.TraceCommand) !engine.Command {
         .shift => .{ .shift = c.flag },
         .quantize_kept => .{ .quantize_kept = c.flag },
         .slide => .{ .slide = c.value },
-        .tempo_range_kept => .{ .tempo_range_kept = std.math.cast(u8, c.value) orelse return error.Overflow },
+        .tempo_range_kept => .{ .tempo_range_kept = for (deck_lib.core.control.tempo.ranges_ppm, 0..) |range, place| {
+            if (range == c.value) break @intCast(place);
+        } else return error.NoSuchRange },
         inline .brake_ms, .start_ms, .lift_ms => |k| @unionInit(engine.Command, @tagName(k), std.math.cast(u16, c.value) orelse return error.Overflow),
         .loop_call => .{ .loop_call = if (c.flag) .previous else .next },
         inline .search, .search_up => |k| @unionInit(engine.Command, @tagName(k), if (c.flag) .back else .forward),
@@ -551,9 +553,12 @@ test "a history written while the controls timed the holds: its adjust lines set
     try r.take("c 1765 slide 0 0 250000", 8);
     try testing.expectEqual(@as(i32, 25_000), r.deck.tempo.ppm);
     try r.take("c 1770 tempo_range 0 0 0", 8);
-    try testing.expectEqual(@as(i32, 125_000), r.deck.tempo.ppm);
-    try r.take("c 1775 tempo_range_kept 0 0 1", 8);
+    try testing.expectEqual(@as(i32, 40_000), r.deck.tempo.ppm);
+    try r.take("c 1775 tempo_range_kept 0 0 100000", 8);
     try testing.expectEqual(@as(i32, 25_000), r.deck.tempo.ppm);
+    // a kept range this program's decks do not have: refused, never read as another
+    try testing.expectError(error.NoSuchRange, r.take("c 1776 tempo_range_kept 0 0 80000", 8));
+    try testing.expectError(error.NoSuchRange, r.take("c 1777 tempo_range_kept 0 0 2", 8));
     // an older trace's thread's start and fade, which rode the ring, and the thread's phase
     // of today: passed over
     const deck_before = r.deck;

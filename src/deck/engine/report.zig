@@ -15,6 +15,7 @@ const block = @import("block.zig");
 const command = @import("command.zig");
 const deck = @import("deck.zig");
 const platter = @import("zlktr_core").jog.platter;
+const ranges_ppm = core.control.tempo.ranges_ppm;
 
 const Position = sinc.position.Position;
 const Step = sinc.position.Step;
@@ -332,7 +333,8 @@ pub const TraceCommand = struct {
     flag: bool,
     /// The command's one number: a hot cue's, pressed or let go; a beat loop's, a slip
     /// loop's (pressed or let go) or a beat jump's power of two; the slider's place, parts
-    /// a million of its travel; a vinyl time's ms; the loop's end held (`Adjust`'s number). 0 for any other.
+    /// a million of its travel; a kept tempo range, parts a million at the slider's stop (0 for
+    /// one no deck has); a vinyl time's ms. 0 for any other.
     value: i32 = 0,
 
     /// A command as the trace says it, taken at the wake `wake`.
@@ -354,7 +356,8 @@ pub const TraceCommand = struct {
                 .pad, .pad_up => |n| n,
                 .pad_mode => |mode| @backingInt(mode),
                 .slide => |place| place,
-                .tempo_range_kept => |range| range,
+                // the range itself: its place means nothing to a program with other ranges
+                .tempo_range_kept => |range| if (range < ranges_ppm.len) @intCast(ranges_ppm[range]) else 0,
                 .brake_ms, .start_ms, .lift_ms => |ms| ms,
                 else => 0,
             },
@@ -848,4 +851,7 @@ test "a trace's command says a SEARCH key's way: back is its flag, down and up" 
     try std.testing.expect(TraceCommand.of(0, .{ .search_up = .back }).flag);
     try std.testing.expect(!TraceCommand.of(0, .{ .search = .forward }).flag);
     try std.testing.expect(!TraceCommand.of(0, .{ .search_up = .forward }).flag);
+    // a kept range as the tempo at the slider's stop, and none for a place past the last
+    for (ranges_ppm, 0..) |range, place| try std.testing.expectEqual(@as(i32, @intCast(range)), TraceCommand.of(0, .{ .tempo_range_kept = @intCast(place) }).value);
+    try std.testing.expectEqual(@as(i32, 0), TraceCommand.of(0, .{ .tempo_range_kept = ranges_ppm.len }).value);
 }

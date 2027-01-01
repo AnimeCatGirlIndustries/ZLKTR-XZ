@@ -739,7 +739,7 @@ test "TEMPO RANGE is sent its deck at a press, a hand's change kept as the decks
     var state: State = .{};
     try expectCommand(.left, .tempo_range, step(&state, changedAt(.{ .tempo_range = .left }, 1, 10)));
     try testing.expectEqual(@as(u32, 1), state.changed);
-    try testing.expectEqual([2]u8{ 2, 0 }, preferences(&state, .{ .tempo_range = .{ 2, 0 } }).tempo_range);
+    try testing.expectEqual([2]u8{ 3, 0 }, preferences(&state, .{ .tempo_range = .{ 3, 0 } }).tempo_range);
     // a drive's file after the press is not applied
     try expectNothing(step(&state, .{ .preferences = .{ .tempo_range = .{ 0, 0 } } }));
     try expectNothing(step(&state, changedAt(.{ .tempo_range = .left }, 0, 20)));
@@ -1341,7 +1341,7 @@ test "a drive's settings are applied while no hand has changed anything: each de
     read.deck[0] = .{ .brake_ms = 1_000, .start_ms = 500, .lift_ms = 300, .locked = true };
     read.deck[1] = (core.control.Vinyl{}).kept();
     read.jog_display = .artwork;
-    read.tempo_range = .{ 0, 2 };
+    read.tempo_range = .{ 0, 3 };
     // the right deck's times are its own already: only the left is sent its three; each is
     // sent QUANTIZE and its own tempo range as they were kept
     const applied = step(&state, .{ .preferences = read });
@@ -1352,7 +1352,7 @@ test "a drive's settings are applied while no hand has changed anything: each de
         .{ .deck = .{ .deck = .left, .command = .{ .quantize_kept = true } } },
         .{ .deck = .{ .deck = .left, .command = .{ .tempo_range_kept = 0 } } },
         .{ .deck = .{ .deck = .right, .command = .{ .quantize_kept = true } } },
-        .{ .deck = .{ .deck = .right, .command = .{ .tempo_range_kept = 2 } } },
+        .{ .deck = .{ .deck = .right, .command = .{ .tempo_range_kept = 3 } } },
     };
     try testing.expectEqualSlices(Effect, &want, applied.slice());
     try testing.expect(state.controls[0].vinyl.locked);
@@ -1375,10 +1375,10 @@ test "a drive's settings that move every time of both decks are the most one inp
     var state: State = .{};
     var read: disk.preferences.Preferences = .{};
     for (&read.deck) |*kept| kept.* = .{ .brake_ms = 700, .start_ms = 900, .lift_ms = 300, .locked = false };
-    read.tempo_range = .{ 2, 0 };
+    read.tempo_range = .{ 3, 0 };
     const effects = step(&state, .{ .preferences = read });
     try testing.expectEqual(@as(usize, Effects.max), effects.slice().len);
-    for (std.enums.values(board.Deck), [_]u8{ 2, 0 }, 0..) |deck, range, d| {
+    for (std.enums.values(board.Deck), [_]u8{ 3, 0 }, 0..) |deck, range, d| {
         const want = [_]engine.Command{ .{ .brake_ms = 700 }, .{ .start_ms = 900 }, .{ .lift_ms = 300 }, .{ .quantize_kept = true }, .{ .tempo_range_kept = range } };
         for (want, effects.slice()[d * want.len ..][0..want.len]) |command, effect| try testing.expectEqual(Effect{ .deck = .{ .deck = deck, .command = command } }, effect);
     }

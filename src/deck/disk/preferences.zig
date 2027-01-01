@@ -981,12 +981,12 @@ test "a deck's tempo range is its own line; 10, the default, writes nothing; eac
     var out: [core.config_file.max_bytes]u8 = undefined;
     var p: Preferences = .{};
     try testing.expectEqual([board.decks]u8{ 1, 1 }, p.tempo_range);
-    p.tempo_range = .{ 2, 0 };
+    p.tempo_range = .{ 3, 0 };
     const values = p.values();
     const text = Codec.write(&values, &defaults, &out).?;
-    try testing.expectEqualStrings("deck1.tempo.range = 50\ndeck2.tempo.range = 8\n", text);
+    try testing.expectEqualStrings("deck1.tempo.range = 50\ndeck2.tempo.range = 6\n", text);
     var back: Table.Values = undefined;
     try testing.expectEqual(core.config_file.Result{ .loaded = 2 }, Codec.parse(text, .drive, &defaults, &back));
     try testing.expectEqual(p.tempo_range, Preferences.of(&back).tempo_range);
-    for (Preferences.of(&back).tempo_range, [_]u32{ 500_000, 80_000 }) |range, ppm| try testing.expectEqual(ppm, core.control.tempo.ranges_ppm[range]);
+    for (Preferences.of(&back).tempo_range, [_]u32{ 500_000, 60_000 }) |range, ppm| try testing.expectEqual(ppm, core.control.tempo.ranges_ppm[range]);
 }

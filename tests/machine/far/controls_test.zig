@@ -1168,16 +1168,16 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
     try press(&running, try rowOf(.{ .tempo_range = .right }), &eventSent, .right);
     try testing.expectEqual(engine.Command.tempo_range, try nextEvent(&running, .right));
     try powerKey(&running, null);
-    // the deck's report then says the next range, the widest
+    // the deck's report then says the next range, 16 parts a hundred
     const tempo = deck.core.control.tempo;
     var report = reportAt(.trying);
     report.view.range = tempo.next(tempo.range_default);
-    try testing.expectEqual(@as(u32, 500_000), tempo.ranges_ppm[report.view.range]);
+    try testing.expectEqual(@as(u32, 160_000), tempo.ranges_ppm[report.view.range]);
     running.reports[@backingInt(board.Deck.right)].publish(&report);
     // the left deck was sent nothing, and the right nothing more
     try testing.expect(running.quiet());
     // a hand's change, published for the disk thread as the deck reports it: the right
-    // deck's range the widest, the left's as it began
+    // deck's range the next, the left's as it began
     const kept_until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
     while (true) {
         var kept: deck.disk.preferences.Preferences = undefined;
@@ -1185,7 +1185,7 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
         if (os.sys.monotonicNs() >= kept_until) return error.TestUnexpectedResult;
         far.sleepMs(2);
     }
-    // the right jog's display is written WIDE, two ticks' frames on from the count read
+    // the right jog's display is written 16, two ticks' frames on from the count read
     // now, as SLIP's case waits: every frame from there is of a tick that read the report
     const from = (try running.said()).written[@backingInt(links.Id.jog_r)] + 2 * deck.config.control.jog_frames_a_tick;
     try running.written(.jog_r, from);
@@ -1194,7 +1194,7 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
     const mode = (deck.control.step.State{}).jog_display;
     var buf: [links.of(.jog_r).write]u8 = undefined;
     for (0..frames) |k| {
-        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{ .range = .wide } } }, .right, mode, deck.control.jog_view.lightsAt(&.{}, 0), false, &buf);
+        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{ .range = .sixteen } } }, .right, mode, deck.control.jog_view.lightsAt(&.{}, 0), false, &buf);
         far.sent(.jog_r, &buf);
     }
 }

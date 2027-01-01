@@ -70,12 +70,14 @@ const tempos = [_]struct { ranges: u8 = 0, slider: i32, what: []const u8 }{
     .{ .slider = 0, .what = "its own speed, a copy of the track's frames" },
     .{ .slider = 800_000, .what = "+8%, the sinc engine between frames" },
     .{ .slider = -800_000, .what = "-8%" },
-    .{ .ranges = 1, .slider = 1_000_000, .what = "+50%, the widest range's stop: the fastest a slider asks" },
+    .{ .ranges = 2, .slider = 1_000_000, .what = "+50%, the widest range's stop: the fastest a slider asks" },
 };
 comptime {
-    // the last reading is at the widest range: one press on from where a deck begins
+    // the last reading is at the widest range, its presses on from where a deck begins
     const tempo = deck.core.control.tempo;
-    std.debug.assert(tempo.ranges_ppm[tempo.next(tempo.range_default)] == std.mem.max(u32, &tempo.ranges_ppm));
+    var range = tempo.range_default;
+    for (0..tempos[tempos.len - 1].ranges) |_| range = tempo.next(range);
+    std.debug.assert(tempo.ranges_ppm[range] == std.mem.max(u32, &tempo.ranges_ppm));
 }
 
 /// How long a thread of this program's may take to come into place: a deck's, its device

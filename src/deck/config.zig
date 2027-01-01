@@ -239,10 +239,10 @@ pub const deck = struct {
     pub const tempo_limit_ppm = 1_000_000;
 
     /// A choice: what the jog's display says for each of a deck's tempo ranges (core's
-    /// `control.tempo.ranges_ppm`: 8, 10 and 50 parts a hundred), of the four it can say
-    /// (`links/jog_display.zig`'s `Range`: 6, 10, 16 parts a hundred and WIDE). It has no 8
-    /// and no 50: 8 is said as 6, the nearest below, and 50 as WIDE. Not seen at the unit.
-    pub const tempo_ranges_jog = .{ .six, .ten, .wide };
+    /// `control.tempo.ranges_ppm`: 6, 10, 16 and 50 parts a hundred), of the four it can say
+    /// (`links/jog_display.zig`'s `Range`: 6, 10, 16 parts a hundred and WIDE). It has no 50,
+    /// which is said as WIDE. Not seen at the unit.
+    pub const tempo_ranges_jog = .{ .six, .ten, .sixteen, .wide };
 
     /// How long 4 BEAT or LOOP IN is held before it is its held meaning, in milliseconds
     /// (4 BEAT held on a deck that was not looping, eight beats; LOOP IN held, a loop of four

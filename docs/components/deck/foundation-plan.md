@@ -10,7 +10,7 @@ functions are then built once, in Core.
 Status: the direction is agreed. The [deck state audit](state-audit.md)
 found the deck's state held in several places and its inputs applied out
 of order; its remediation steps 1 to 5 come before stage 1 here. The
-tempo range of stage 3 is built with the owner's ranges, 8, 10 and 50 parts
+tempo range of stage 3 is built with the owner's ranges, 6, 10, 16 and 50 parts
 a hundred; its master tempo is not. Work is verified on the emulator
 first. A release candidate is then run on the unit. The state below moves
 to [the board](../../board.md) and the specs as each stage lands.
@@ -157,7 +157,7 @@ in Core. A machine case presses a pad on a deck whose track has marks.
 
 ### 3. Tempo range and master tempo in Core
 
-1. Built. Core's settings table names the ranges: ±8%, ±10% and ±50%.
+1. Built. Core's settings table names the ranges: ±6%, ±10%, ±16% and ±50%.
    The deck's tempo holds its range. The slider reaches the model as a
    position and Core scales it, so every target shares the mapping.
    TEMPO RANGE cycles the range. The range persists in settings.
@@ -170,7 +170,7 @@ in Core. A machine case presses a pad on a deck whose track has marks.
 
 Check: model tests for each range and the slider's ends; the jog display
 record's field per range. For master tempo: a rendered 1 kHz tone stays
-within 5 cents at every tempo of the ±8% and ±10% ranges, and ±50% is
+within 5 cents at every tempo of the ±6%, ±10% and ±16% ranges, and ±50% is
 refused or stated separately. The turn with stretching on both decks is
 measured in Core's 32-bit ARM test build and then on the unit against the
 1,000 µs budget before the key is bound; the emulator's timing does not

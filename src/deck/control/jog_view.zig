@@ -141,9 +141,9 @@ test "an empty deck: no track, its tempo still shown, in hundredths of a percent
     try testing.expect(v.track == .empty);
 }
 
-test "a deck's tempo range as its jog says it: 8 as 6, 10 as 10, 50 as WIDE, with a track or none" {
-    const said = [_]jog_display.Range{ .six, .ten, .wide };
-    try testing.expectEqualSlices(u32, &.{ 80_000, 100_000, 500_000 }, &core.control.tempo.ranges_ppm);
+test "a deck's tempo range as its jog says it: 6, 10 and 16 as they are, 50 as WIDE, with a track or none" {
+    const said = [_]jog_display.Range{ .six, .ten, .sixteen, .wide };
+    try testing.expectEqualSlices(u32, &.{ 60_000, 100_000, 160_000, 500_000 }, &core.control.tempo.ranges_ppm);
     for (said, 0..) |range, place| {
         var report = reportOf(null, 0, 0, 0, .stopped);
         report.view.range = @intCast(place);

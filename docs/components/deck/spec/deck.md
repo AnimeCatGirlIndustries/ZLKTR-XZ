@@ -173,7 +173,7 @@ A deck starts at a tempo of 0, unlocked and caught, so the slider's first readin
 tempo. A touch never locks the tempo.
 
 **The range is the deck's.** Its ranges are core's `control.tempo.ranges_ppm`, the options
-of the settings row `tempo.range`: 8, 10 and 50 parts a hundred at the slider's stop, a
+of the settings row `tempo.range`: 6, 10, 16 and 50 parts a hundred at the slider's stop, a
 deck beginning at 10 (the owner's choice). TEMPO RANGE takes the next, the first after the
 last, each deck its own. The controls send where the slider stands and hold no range; the
 jog's display and what a drive keeps read the range from the deck's report

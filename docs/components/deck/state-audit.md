@@ -151,7 +151,7 @@ since no held key outlives it and no level stays wrong. `fade` and `start`
 were dropped as any event was, until step 10 took them off the ring.
 
 Built: step 9, the range. The tempo's range is the deck's: one of Core's
-ranges (the settings row `tempo.range`: 8, 10 and 50 parts a hundred, a deck
+ranges (the settings row `tempo.range`: 6, 10, 16 and 50 parts a hundred, a deck
 beginning at 10, the owner's choice), each deck its own, changed by TEMPO
 RANGE's event alone. The slider's event is where the slider stands, and the
 deck makes it a tempo over its range; a change of range moves a tempo the
