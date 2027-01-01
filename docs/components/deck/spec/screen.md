@@ -103,22 +103,25 @@ never on that stack. It is the only thread that has the display.
 | Lost | `config.display.late_limit` (64) late periods in a row end the thread with `NothingShown`. A wait on the card that ends with nothing to read, or a read of its events that fails, ends it at once with `EventsLost`: the card is read without waiting, so no error of its can hold the thread from the stop |
 | Its end | a display that cannot be opened, or is lost, ends the thread. One lost after its first frame was shown has its light put out and is said to be dark (`Said.dark`), so the machine's stop does not wait for a ground that will not come; the main thread then ends the program with its display status |
 
-What a frame is made from, each read once a frame with one attempt:
+What a frame is made from. Each value has two copies (`Draw.Copy`): once a frame, if its
+generation has moved, it is read with one attempt into the copy not in use, which is then
+the one in use. A read that meets a write leaves the copy in use as it is and counts one
+`missed`:
 
-| Value | Published by | Read | A read that meets a write |
-|---|---|---|---|
-| each deck's `engine.Report` | the deck's thread | every frame | last whole copy stands; `missed` counted |
-| each deck's lane, `lane.Said` (stem 0) | the disk thread | every frame | the same |
-| each lane's `waveform.Overview` | the disk thread | when its generation has moved, into the other of two copies | the copy in use stands; `missed` counted |
-| each lane's `waveform.Detail` | the disk thread | the same | the same |
-| each deck's `engine.report.Points`: its hot cues, its stored loops, the beats of the loop it plays | the deck's thread, when they change | when its generation has moved | last stands; `missed` counted |
-| each lane's `lane.Marks`: its file's grid (about 3 KiB) | the disk thread, once a load | when its generation has moved, into the other of two copies | the copy in use stands; `missed` counted |
-| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display` | the controls thread | every frame, before the decks are made | last stands; `missed` counted |
-| `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open | last stands; `missed` counted |
-| the peer's `Outgoing` | the disk thread | every frame while the menu is open | last stands |
-| the listing, `disk.browser.View` | the disk thread | while the browser is open and its publication's count has moved (a page may be published again under one generation) | last stands |
-| `net.pairing.Pairing` | the deck-net thread | every frame, when the deck serves | last stands; `missed` counted |
-| `info.Versions` | read once by the main thread before the draw thread starts | never again | |
+| Value | Published by | Looked at |
+|---|---|---|
+| each deck's `engine.Report` | the deck's thread | every frame |
+| each deck's lane, `lane.Said` (stem 0) | the disk thread | every frame |
+| each lane's `waveform.Overview` | the disk thread | every frame |
+| each lane's `waveform.Detail` | the disk thread | every frame |
+| each deck's `engine.report.Points`: its hot cues, its stored loops, the beats of the loop it plays | the deck's thread, when they change | every frame |
+| each lane's `lane.Marks`: its file's grid (about 3 KiB) | the disk thread, once a load | every frame |
+| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display` | the controls thread | every frame, before the decks are made |
+| `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open |
+| the peer's `Outgoing` | the disk thread | every frame while the menu is open |
+| the listing, `disk.browser.View` | the disk thread | every frame while the browser is open (a page may be published again under one of its own generations, so the publication's is the one that counts) |
+| `net.pairing.Pairing` | the deck-net thread | every frame, when the deck serves |
+| `info.Versions` | read once by the main thread before the draw thread starts | never again |
 
 The frame's time is `lit_ns`: when the playhead's row (y 360) of the frame drawn next is
 lit, from the last flip's time, the panel's period and its blanking (`Display.litNs`);
@@ -658,35 +661,16 @@ Built as proposed here: [the file browser](#the-file-browser) above. Not yet bui
 file a deck holds marked `L` or `R` at its row's right; the volume's name on the first page;
 the library's lists in place of the folders, when the disk line's library is built.
 
-### Portability
+### What is core's
 
-Develop portable drawing and layout on the desktop. Confirm integration on the emulator
-and check physical appearance at the panel.
-
-- The drawing library is core's `draw`, moved as it was.
-- The scene takes a screen model: plain fields, or types that are core's, filled by the
-  draw thread from what it reads (`threads/screen_model.zig`, the program's side). The
-  scene is core's (`zlktr_core.scene`, moved from here): a machine's
-  numbers reach it as one compile-time value, `Scene(layout)` (core's `Layout`: integers,
-  the deck enum type, times in nanoseconds), which the deck makes once from `config`
-  (`src/deck/screen.zig`). Its parts' tests are core's, at the XDJ-XZ's layout. The desktop
-  builds the same list from a model it makes. Type by type, nothing of the program's kept in
-  two places:
-
-  | The scene reads now | Becomes |
-  |---|---|
-  | `engine.Report`, `lane.Said`, `arena.Loaded` (`decks.of`) | built: the mapping is `screen_model.deckView`, with its tests; `DeckView` is the model's deck, its loop a `decks.Loop` of the scene's own (a state, an in and an out) |
-  | `net.pairing.Pairing` (the pairing box, INFO's PEER) | built: the type is the scene's own (core's `src/scene/pairing.zig` `Pairing`: the code's figures, its deadline, the tries left, why it ended and when, the desktop's name, all of them core's types or plain), made by the deck-net thread from core's view (`Pairing.of`) |
-  | `info.Versions`, `info.Status`, `net.Connection`, `jog_display.Mode`, `mixer_frame.Settings`, `volume` (the menu's rows) | built: rows of text (`menu.Row`: a label, its value or none for a heading, whether it is dim, whether a touch acts on it). What each row says of the program (`screen_model.menuRows`, `value`, `networkValue`, the MIXER and DECK words) is the program's side, with its tests; the scene draws tabs and rows and imports nothing of the program |
-  | `control/settings.zig` (`Settings`, `Knob`, `Preset`: the overlay) | built: the scene imports core's `control.vinyl` (`Vinyl`, `Knob`, `Preset`); the overlay's times are the scene's own (`overlay_times.Times`) |
-  | `disk/browser.zig` (`View`, `Source`: the browser) | built: core's `browser.Page` (its `docs/spec/browser.md`), which `View.page` hands out over the view the draw thread holds. A row says what it is (a folder, a file, a drive and how it stands, the desktop), and the scene has the words. The disk thread's names behind it are core's `listing.Window` (`disk/browser.zig`) |
-  | `config.zig`'s `panel` and `screen` | the scene's numbers, carried with it to core, or given it as compile-time parameters there |
-
-- A display on the desktop would meet `draw.display`'s contract with the desktop's own
-  graphics, as `xdj_xz` meets it with the unit's. The unit's display stays here: it is the
-  machine's.
-- Verification stays where it is: the emulator's pictures for the unit's driver, and a
-  picture of the whole program on the unit for a row to close.
+The drawing library is core's `draw` and the scene core's `scene`. A machine's numbers reach
+the scene as one compile-time value, `Scene(layout)`, which the deck makes once from `config`
+(`src/deck/screen.zig`). It takes a screen model of plain fields and core's own types, and
+knows nothing of the program: `threads/screen_model.zig` makes the model from what the draw
+thread reads, and its tests hold what each row says. The desktop builds the same list from a
+model it makes. A display meets `draw.display`'s contract with its machine's graphics; the
+unit's (`xdj_xz`) is here. The emulator's pictures check the unit's driver, and a picture of
+the whole program on the unit closes a row.
 
 ## Open
 

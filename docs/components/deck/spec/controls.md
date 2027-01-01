@@ -385,7 +385,7 @@ pads' and the mode keys' lights are [links.md](links.md)'s.
 | Control | Where | The controls do |
 |---|---|---|
 | HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP (the pad mode keys) | byte 6, bits 0 to 3 | a press sends that deck `pad_mode` with the key's mode. The mode is the deck's own (core's `docs/spec/deck.md`, "The pads"), HOT CUE at a start, said in its report (`Report.view.pads`), which the screen's band shows. The controls keep nothing of it |
-| REV | byte 9, bit 2 (from analysis of the firmware; not yet seen in a reply off the unit) | a press sends that deck `reverse` and the let-go `reverse_up`; after a gap in the replies REV found down sends nothing and REV found up sends `reverse_up`, as a pad found up is its let-go, so a censor whose let-go the gap lost ends. The deck reads the press against its own SHIFT: up, it turns its direction over; down, it begins a censor that the let-go ends (core's `docs/spec/deck.md`, "Reverse" and "Censor"). The controls hold no direction; the report says it (`Report.view.reverse`) |
+| REV | byte 9, bit 2 | a press sends that deck `reverse` and the let-go `reverse_up`; after a gap in the replies REV found down sends nothing and REV found up sends `reverse_up`, as a pad found up is its let-go, so a censor whose let-go the gap lost ends. The deck reads the press against its own SHIFT: up, it turns its direction over; down, it begins a censor that the let-go ends (core's `docs/spec/deck.md`, "Reverse" and "Censor"). The controls hold no direction; the report says it (`Report.view.reverse`) |
 | SEARCH forward, back | byte 10, bits 0 and 1 | each key going down sends that deck `search` with its way and coming up `search_up`; found down after a gap sends nothing and found up sends `search_up`, which a deck that does not hold the key passes over. The controls time nothing: the deck holds the key, and its let-go before the hold's time is a tap (core's `docs/spec/deck.md`, "Search"). The scan a held key makes is the deck's too, made in its blocks; the jog picking its speed is not built |
 | SLIP | byte 9, bit 1 | a press sends that deck `slip`: with its SHIFT down the deck turns its instant start over (core's `docs/spec/deck-transport.md`, "Instant start"; said in its report, `Report.view.instant`, shown by SLIP's light turned over for a moment every second), and otherwise the deck turns its own SLIP over, one a deck, off at every start and kept nowhere. The controls hold no SLIP: the thread reads each deck's from its report at its tick (`Report.view.slip_on`) for each frame of the deck's jog's display, and the screen reads it from the same report ([jog-display.md](jog-display.md)). What a deck does while it is on is core's `docs/spec/deck.md`, "Slip": a hand on the platter, a loop or a held hot cue's pad has the deck elsewhere while its motor's place goes on, and the deck is back there when they end |
 | The pads, 1 to 8 | byte 7, bits 0 to 7 | going down sends `pad`, coming up `pad_up`, each with the pad's number from 0 (the pad printed 1 is 0). What the pad does is the deck's mode's, below |
@@ -397,7 +397,7 @@ pads' and the mode keys' lights are [links.md](links.md)'s.
 | CUE/LOOP CALL, next and previous | byte 8, bits 4 and 5 | a press sends `loop_call`, next or previous |
 | CUE/LOOP MEMORY | byte 8, bit 6 | a press sends `loop_store` |
 | CUE/LOOP DELETE | byte 8, bit 7 | a press sends `loop_delete` |
-| QUANTIZE | the mixer's reply, byte 17 bit 7 (validated) | a press sends each deck `quantize`: each turns its own QUANTIZE over. A hand's change, as the lock's is. The controls hold no QUANTIZE: the thread reads the left deck's from its report at its tick (`Controls.seeLevels`, `Report.view.quantize`) for what is kept in `deck.conf` by the row `quantize` of core's settings table, on until the key says otherwise. A deck begins with the settings' default; each is sent `quantize_kept` when a drive's settings are applied, and with its levels after events were dropped, as the left deck's report then says it: a deck that lost a `quantize` agrees with the left again from there |
+| QUANTIZE | the mixer's reply, byte 17 bit 7 (validated) | a press sends both decks `quantize`, the other of what the left deck last reported. A hand's change, as the lock's is. The deck owns its QUANTIZE: the thread reads the left deck's from its report at its tick (`Controls.seeLevels`, `Report.view.quantize`) for the next press and for what is kept in `deck.conf` by the row `quantize` of core's settings table, on until the key says otherwise. A deck begins with the settings' default; each is sent `quantize` when a drive's settings are applied, and with its levels after events were dropped, as the left deck's report then says it |
 
 | The deck's pad mode | A pad down | Its let-go |
 |---|---|---|
@@ -599,16 +599,18 @@ Unbuilt, or a stand-in:
 - Check BEAT and beat fraction controls with and without a tagged grid.
 - A preset chosen uncatches the knob, so a turn changes nothing until the knob reaches the preset's value. Asked for instead: a turn updates the time. Pickup behavior remains open.
 
-To refactor, and what moves to `zlktr-core` (no XDJ-XZ byte in it; the board's "What moves
-to core", "Controls: what a control means"):
+To refactor:
 
-| File | Refactor | To core |
-|---|---|---|
-| `control/step.zig` | one function over five concerns: a deck's controls (SHIFT, JOG MODE, the knob, the slider, and the keys' and pads' events), loads (LOAD), the menu, browser and pairing (the touch screen's routing and the browse encoder), the play meter, a drive's settings. Split into a sub-step for each, each with its own part of `State` and its own tests, under the one `step` that stays the only writer. `Input.control` is `control_map.Change`, whose `Control` is the XDJ-XZ's map: the step should take a controller's vocabulary (a deck's slider, its SHIFT, its knob, its loop keys) that the map produces, so the map is the only file that knows bytes | the deck's controls' rules, once they take that vocabulary: what a slider, a SHIFT, a knob mean to a deck is another controller's too. The touch routing stays: it is this panel's geometry (core's `src/scene/targets.zig`) |
-| `control/settings.zig` | done: deleted. `deck.conf`'s value takes core's `vinyl.Kept`, read and written through the settings table (`Kept.of`, `into`) | done: core's `catchup` and `vinyl` (core `c2e8783`), the knob's range, top and band given as `deck_controls.knob_line`. The overlay's times stay with the screen, beside the deck's `Vinyl` in `deck_controls.Deck` |
-| `control/deck_controls.zig` | done: `Hold` gone from it; `Deck` publishes nothing: each change of it a deck acts on is sent as an event | done for `Hold`: core's `hold`, its cool-down a parameter. `Deck` goes with the board's "A deck's model" decision |
-| `control/tempo.zig` | done: deleted; the step calls core's `tempo.ppm` with the deck's calibration | done: core's `tempo`; the calibration stays in `config.zig` as the XDJ-XZ's |
-| `threads/Controls.zig` | two jobs: the controls (links, the touch screen, the step, its effects) and the jogs' displays (`JogDisplay`, `viewJogs`, `takeArt`, `writeJog`). The displays could be a module of their own the thread calls, as the links line's. | none: it is the thread, the links' nodes, `io_uring` and `os` |
+- `control/step.zig` is one function over five concerns: a deck's controls, loads, the menu with
+  the browser and pairing, the play meter, and a drive's settings. Split it into a sub-step for
+  each, each with its own part of `State` and its own tests, under the one `step` that stays
+  the only writer. Its input is the XDJ-XZ's map (`control_map.Change`); it should take a
+  controller's vocabulary that the map makes, so that the map alone knows bytes and the rules
+  of a deck's slider, SHIFT, knob and keys can be core's. The touch routing stays here: it is
+  this panel's geometry.
+- `threads/Controls.zig` has two jobs: the controls, and the jogs' displays (`JogDisplay`,
+  `viewJogs`, `takeArt`, `writeJog`). The displays can be a module the thread calls, as the
+  links line is.
 
 Never measured on the unit:
 

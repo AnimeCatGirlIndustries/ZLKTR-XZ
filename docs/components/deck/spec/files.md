@@ -642,7 +642,7 @@ machine tests, one binary each; `-Dtest-area=deck` the system tests at 32 bits.
 
 ## A track's marks at a load
 
-A deck knows its track's stored points and its beat grid ([engine.md](engine.md#the-plan-from-here)):
+A deck knows its track's stored points and its beat grid ([deck.md](deck.md), "The track's marks"):
 the loader reads them from the file's tags, beside its header and its picture
 (`disk/Loader.zig`, `readMarks`, `showMarks`; `disk/lane.zig`, `Marks`).
 

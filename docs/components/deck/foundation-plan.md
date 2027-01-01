@@ -1,294 +1,91 @@
 # Deck foundation plan
 
-Core owns a deck from its inputs to its audio block, report and lights.
-A target supplies an audio sink, a source of decoded audio, decoded input,
-display sinks, threads and its device constants. This plan moves the deck
-to that boundary, binds every deck control and light of the XDJ-XZ to it,
-and removes what the move leaves unused. Cue, loop and further deck
-functions are then built once, in Core.
+Core owns a deck from its inputs to its audio block, report and lights. A
+target supplies an audio sink, a source of decoded audio, decoded input,
+display sinks, threads and its device constants. This page says what of that
+is not built. What is built is in the specs: a deck's state and its one stream
+of events ([deck.md](spec/deck.md) and Core's `docs/spec/deck.md`), its keys
+([controls.md](spec/controls.md)), its links and lights
+([links.md](spec/links.md)).
 
-Status: the direction is agreed. The [deck state audit](state-audit.md)
-found the deck's state held in several places and its inputs applied out
-of order; its remediation steps 1 to 5 come before stage 1 here. The
-tempo range of stage 3 is built with the owner's ranges, 6, 10, 16 and 50 parts
-a hundred; its master tempo is not. Work is verified on the emulator
-first. A release candidate is then run on the unit. The state below moves
-to [the board](../../board.md) and the specs as each stage lands.
+Each stage is proved natively or on the emulator before the next begins. Core
+lands first; this program and Desktop each take that commit in
+`build.zig.zon` and are tested before the umbrella pin moves.
 
-## Where the deck stands
+## 1. The deck's turn in Core
 
-| Subject | State at XZ `3c883b8`, Core `548fe48` |
-|---|---|
-| Deck model | Core's: `next`, `stepOf`, `step`, `after`, pure. The block is left to the program |
-| Block, report, points, counts, trace | This program's `engine/` and `threads/deck.zig`. About 1,900 portable lines here. The turn is composed four times: the deck thread, the jog replay, Core's test render and this program's test render |
-| Transport | PLAY and CUE reach the model only inside a jog reply. A target without a jog has no transport |
-| Tempo | The deck holds its range, one of three, shown by the jog display and kept in settings. No master tempo anywhere |
-| Controls | Six deck keys have no row in `control_map.zig`: MASTER, BEAT SYNC, MASTER TEMPO, TRACK SEARCH both ways, USB STOP |
-| Lights | At the commit that sends them, after this column's: the jog's four key lights are driven, and of the erp controller's light block the pad mode keys, the HOT CUE pads, RELOOP, SLIP and REV. The other modes' pads, VINYL, MASTER, SYNC, MASTER TEMPO and TEMPO RESET are dark: nothing states what they show ([links.md](spec/links.md), "The lights module") |
-| Desktop | No playback: no audio output, deck, decoder or tempo. It shares Core's network and listing modules only |
-| Unit | Runs deck build `8a878cf`, before Core's deck model, cues, loops and slip |
+The model is Core's. The turn around it is not: taking the events in order of
+time, filling the block, and the report, points, counts and trace are in this
+program's `engine/` and `threads/deck.zig`, and the turn is composed again by
+the jog replay and by each side's test render.
 
-## The controls and lights of a deck
-
-Offsets are in the kernel's wire order, bit 0 lowest. Deck 2 is deck 1
-plus 12 in the power controller's reply and plus 52 in its frame.
-
-### Inputs
-
-The key bits are read from the charting sitting of 2026-11-23 (the owner's
-unit, each key pressed twice on each deck in a spoken order, the links
-chart recording every changed byte). Re-read on 2026-12-21 by counting
-rising edges per bit: every bit of the erp reply's bytes 6 to 11 and 18
-to 23 named below rose exactly twice, and bit 4 of bytes 10 and 22 never
-rose. The order of presses matches the stock application 1.26's tables bit
-for bit. The "never seen pressed" grades in `control_map.zig` and
-[links.md](spec/links.md) predate that reading and are corrected. The
-TEMPO slider reads larger at the top of its travel in the same sitting;
-that the top is slower is the panel's legend and is confirmed by ear in
-stage 7.
-
-| Control | Source | Deck 1 |
-|---|---|---|
-| PLAY, CUE | Jog reply | Bytes 4, 5 |
-| Jog touch, direction, count, period | Jog reply | 7 bit 0; 6; 8–9; 10–11 |
-| TEMPO slider | erp reply | 2–3, 14 bits, larger at the top |
-| VINYL SPEED ADJUST | erp reply | 0–1, 10 bits |
-| HOT CUE, BEAT LOOP, SLIP LOOP, BEAT JUMP | erp reply | 6.0–6.3 |
-| Pads 1–8, one bit each | erp reply | 7.0–7.7 |
-| LOOP IN, LOOP OUT, 4 BEAT, TEMPO RANGE | erp reply | 8.0–8.3 |
-| CALL next, CALL previous, MEMORY, DELETE | erp reply | 8.4–8.7 |
-| RELOOP/EXIT, SLIP, REVERSE, JOG MODE | erp reply | 9.0–9.3 |
-| MASTER, BEAT SYNC, MASTER TEMPO, TEMPO RESET | erp reply | 9.4–9.7 |
-| SEARCH forward, back; TRACK SEARCH forward, back | erp reply | 10.0–10.3 |
-| USB STOP | erp reply | 10.4, from the stock tables only; not pressed in the sitting |
-| SHIFT | erp reply | 11.0 |
-| LOAD 1, LOAD 2, QUANTIZE | Mixer reply | 17.4, 17.5, 17.7 |
-
-### Lights
-
-| Light | Route | Field | Evidence |
-|---|---|---|---|
-| PLAY, CUE, LOOP IN, LOOP OUT | Jog frame header | 6.0–6.3; brightness 4 low nibble | Firmware and wire traces |
-| Jog ring, display backlight, display mode | Jog frame header | 7.0 and 5 low nibble; 5 high nibble; 4 bits 5–4 | Firmware and wire traces |
-| Pad mode keys ×4 | erp frame | Groups at 0, 4, 8, 12 | Stock tables |
-| Pads 1–8 | erp frame | Groups at 16 + 4n | Stock tables |
-| RELOOP, SLIP, REVERSE, VINYL | erp frame | 49.0–49.3 | Stock tables |
-| MASTER, SYNC, MASTER TEMPO | erp frame | 49.4–49.6 | Stock tables |
-| TEMPO RESET | erp frame | 49.7 | Inferred from the schematic net |
-| Deck USB | erp frame | 51.0 | Inferred |
-| QUANTIZE, LOAD 1, LOAD 2 | GPIO | `xz:quantize`, `xz:load1`, `xz:load2` | QUANTIZE seen; LOAD from the schematic |
-
-A group is four bytes: red 0–30, green 0–30, blue 0–90, and a flag whose
-bit 0 is 0 only when the light is fully lit. Stock's settled frame decodes
-as HOT CUE white and selected, BEAT LOOP orange, SLIP LOOP blue, BEAT JUMP
-red, each unselected key at one fifth, and every pad dim white. Byte 105
-carries the shared brightness. All blinking is the host's. 4 BEAT, TEMPO
-RANGE, SHIFT, SEARCH, TRACK SEARCH, CALL, MEMORY and DELETE have no light.
-Nothing of the erp frame's light block has been seen lit by this program.
-
-## Stages
-
-Each stage is proved on the emulator or natively before the next begins.
-`tools/test jog`, Core's tests and one machine area at a time are the
-routine checks. The whole suite runs once, at the release candidate.
-
-Stages 1 to 5 change Core's public surface. For each, Core lands first;
-then this program and Desktop each take that commit in `build.zig.zon` and are
-tested (`tools/test xz` areas as above and `tools/test desktop`) before
-the umbrella pin moves. Core's development index links to this plan.
-
-### 1. The deck engine in Core
-
-One function in Core makes a deck's turn: drain events, apply edits to the
-track's marks, step, read the source, fill the block, and produce the
-report, points, counts, trace and light state.
-
-1. Move `engine/block.zig` and the turn's composition to Core behind a
-   source interface: given spans of frames, the target fills them.
-2. Move the report, points, counts, trace, episodes, the track's marks and
-   their edits to Core. This program keeps the device's part of a report.
-3. Make PLAY and CUE transport inputs of their own, so a target without a
-   jog can play. Make the jog optional in a deck's description. Move
-   `fade` and `start`, which are this program's thread lifecycle, out of
-   Core's commands.
-4. Delete this program's aliases of Core types, Core's test render and
-   this program's test render. The jog replay calls the same turn.
-
-The turn runs on the audio path of every target, so Core states its
-contract and step 1 is accepted against it:
+1. Move `engine/block.zig` and the turn's composition to Core behind a source
+   interface: given spans of frames, the target fills them.
+2. Move the report, points, counts, trace and episodes to Core. This program
+   keeps the device's part of a report.
+3. Take PLAY and CUE as commands beside the jog's keys, and make the jog
+   optional in a deck's description, so that a target without a jog can play.
+4. Delete this program's aliases of Core types and both test renders. The jog
+   replay calls the same turn.
 
 | Rule | Contract |
 |---|---|
 | Budget | `turn_budget_us`, 1,000 µs a deck on the XDJ-XZ against a period of 2,902 µs (128 frames at 44.1 kHz). The budget is a target's number in its `config.zig`; the period follows from Core's block and rate constants |
 | Work | Bounded by the block's frames and the events drained, with a stated most events a turn. No allocation, lock, blocking call, logging or I/O |
 | Storage | The target owns the deck's state, block and source storage and passes them in. Core keeps no global |
-| Source | The fill never blocks. It returns the frames it had. Missing frames are played as silence and counted as a starved block, as now |
+| Source | The fill never blocks. It returns the frames it had. Missing frames are played as silence and counted as a starved block |
 | Overrun | A turn over budget is counted and its block is still delivered. The target decides what a repeat means |
-| Events | A full ring owes the event to the next turn; none is dropped silently |
 
-Check: the jog replay writes the same trace byte for byte before and
-after steps 1 and 2. Step 3 changes the trace's text; the replay's parser
-changes with it and the replayed blocks stay equal. `tools/test jog` and
-the `deck` and `far` machine areas pass. A test fills short and late and
-reads the starved count; a build check refuses an allocator in the turn.
+Check: the jog replay writes the same trace byte for byte before and after
+steps 1 and 2. Step 3 changes the trace's text; the replay's parser changes
+with it and the replayed blocks stay equal. `zig build test-jog` and the `deck` and `far`
+machine areas pass. A test fills short and late and reads the starved count; a
+build check refuses an allocator in the turn.
 
-The replay proves the move kept behavior only for the motions its
-recording holds: two slow quarter turns, three touches and a let-go. Core's
-model tests cover the rest by construction, not by a hand. The base itself
-(Core's deck model, cues, loops, slip) has never run on the unit. One
-delivery of current main with `xs deck` before step 1 shows whether the
-base runs there at all; it needs no flash write.
+## 2. A deck's controls in Core
 
-### 2. Controls in Core
+Move the map from a deck's control to its command, and a deck's vinyl knob and
+slider, from `control/step.zig` to Core. The step keeps the menu, the browser,
+the touch screen, the mixer and the pairing. MASTER, BEAT SYNC, MASTER TEMPO,
+TRACK SEARCH both ways and USB STOP are known and bound to nothing
+([links.md](spec/links.md)): each is bound with what it does.
 
-1. Move the per-deck control state, the pad modes, the key holds and the
-   mapping from a control to a deck command into Core. `control/step.zig`
-   keeps the menu, browser, touch screen, mixer and pairing.
-2. Add the ten missing rows to `control_map.zig` and correct the grades.
-   A key whose function is not built yet is decoded and named, not
-   counted as uncharted.
-3. Take stock's documented key rules as the defaults: LOOP IN held 700 ms
-   makes a four-beat loop; 4 BEAT while looping doubles, with SHIFT halves,
-   held 700 ms makes eight beats; LOOP OUT and RELOOP ignore SHIFT; SEARCH
-   down 330 ms is a hold and no tap; SYNC holds at 1,000 ms.
+## 3. Key lock
 
-Check: the step's and the control map's tests move with the code and pass
-in Core. A machine case presses a pad on a deck whose track has marks.
+Core's `docs/spec/deck.md`, "Key lock". Check: a rendered 1 kHz tone stays
+within 5 cents at every tempo of the ±6%, ±10% and ±16% ranges. The turn with
+stretching on both decks is measured in Core's 32-bit ARM test build and then
+on the unit against the 1,000 µs budget before the key is bound; the
+emulator's times do not count. A stretcher that cannot meet the budget does
+not land.
 
-### 3. Tempo range and master tempo in Core
+## 4. At the unit
 
-1. Built. Core's settings table names the ranges: ±6%, ±10%, ±16% and ±50%.
-   The deck's tempo holds its range. The slider reaches the model as a
-   position and Core scales it, so every target shares the mapping.
-   TEMPO RANGE cycles the range. The range persists in settings.
-2. Built for the jog: the status record's range field (byte 16 bits 6–4,
-   1 to 4) takes the deck's range. The screen draws no range; its tempo
-   text holds every range.
-3. Master tempo is a deck state, a command, a light and the jog status
-   bit, with a time-stretching resampler in Core's audio path that holds
-   pitch while tempo moves. The key is bound when the stretcher renders.
+On 2026-12-21 (deck build `8a878cf`, kernel 7.3.4, the program in standby) the
+deck's period was 2,902 µs (mean) over 8,191 blocks a deck, none late, and a turn
+took 49 to 52 µs (mean) and 271 µs (longest); the deck of that reading had no
+cues, loops or slip. 39.5 M transfers on a jog's link and 56.3 M on the mixer's
+had no error, each jog at 1,586 a second, and the draw thread missed 599 reads.
+Not read since:
 
-Check: model tests for each range and the slider's ends; the jog display
-record's field per range. For master tempo: a rendered 1 kHz tone stays
-within 5 cents at every tempo of the ±6%, ±10% and ±16% ranges, and ±50% is
-refused or stated separately. The turn with stretching on both decks is
-measured in Core's 32-bit ARM test build and then on the unit against the
-1,000 µs budget before the key is bound; the emulator's timing does not
-count. A stretcher that cannot meet the budget does not land.
+1. The lights: each field of the erp frame set alone, the lamp and its colour
+   named. It settles the inferred fields, the colours' order, the flag and deck
+   2's offset.
+2. PLAY, CUE, LOOP IN and LOOP OUT as they light in each of a deck's states.
+3. Each key bound since pressed once; USB STOP's bit confirmed.
+4. PLAY, CUE, each pad mode, a loop, slip and each tempo range on both decks,
+   with the jogs' displays watched.
+5. The jog's recording, parts A to H of [controls.md](spec/controls.md). Part A
+   settles the counts of a turn: ten marked turns read 64,800 at 6,480. The
+   jog's thresholds are then set from it, each with its statistic beside its
+   value, and replayed before they land.
+6. The deck's turn, and how late its audio period ends, over ten minutes with a
+   track playing, the jogs moved and the displays active: the limit is
+   `turn_budget_us` with no underrun.
+7. The jog's trace across the program's start and its stop.
+8. What the jogs' displays show in standby.
 
-### 4. Lights from Core
+## 5. Desktop
 
-1. Built, apart from the lights no spec gives a meaning: Core gives each
-   deck a light state, lit or not, a colour and dim where the light has
-   them, its blinks reckoned from the time handed in (`deck.lights`): PLAY,
-   CUE, the loop lights, RELOOP, SLIP, REV, the pad mode keys in their
-   colours and the HOT CUE pads. The other modes' pads, VINYL, MASTER,
-   SYNC, MASTER TEMPO and TEMPO RESET are dark until a spec says what each
-   shows.
-2. Built: this program routes the state: the jog header, each deck's block
-   of the erp controller's state through `MCULINK_IOC_ERP_SET`, and the
-   lights on the SoC's own lines. One function turns a colour into the
-   controller's counts ([links.md](spec/links.md), "The colours' counts").
-   How the colours look on the unit is not yet seen.
-3. The emulator's erp model decodes the groups and flags so a machine
-   case reads a deck's lights by name. Until then a machine case compares
-   the frame's bytes.
-
-The erp frame is shared with the standby work, which owns the standby
-light and the machine's states. The deck's groups and flags are this
-plan's; the write to the frame goes through one function both use.
-
-Check: Core tests for each deck state's lights; a machine case per pad
-mode and per deck state; at the unit, the release candidate's chart below.
-
-### 5. One place for each number
-
-| Home | Holds |
-|---|---|
-| Core `constants.zig` | Musical, audio and protocol values every target shares: tempo ranges, vinyl times and presets, hold times, blink periods, sample format |
-| Core `units.zig` | Conversions. No literal 100, 1,000 or 10,000 for a unit in source |
-| A target's `config.zig` | Device choices and calibration only |
-| `src/board/` | Register, ioctl and wire layouts, including the jog display's record offsets and lengths |
-| One Core test fixture | A target's numbers for Core's tests, in place of restating them |
-
-Known duplicates removed: the vinyl maximum (four places), the block of
-128 frames, full scale of 2^23, the mDNS TTL, the slider calibration in
-Core's tests, the screen layout's `for_tests` copy, and the size limits
-restated in tests. Wire, path and listing numbers are consolidated by the
-library plan; this plan takes deck, jog, control, audio and tempo.
-
-### 6. Remove what nothing uses
-
-| Remove | Reason |
-|---|---|
-| `layout.for_tests`, and `pub` on `catchup.reaches`, `Resampler.begins`, `deck_phase.stop_blocks` | No caller outside tests |
-| Five deck tests here that repeat Core's model tests, with their duplicated hand helpers | Same behavior asserted twice |
-| The spec statements listed below | They contradict the code |
-
-A size or field order that is a wire, ioctl or file layout is a contract
-and its test stays, beside the layout in `src/board/`: the jog frame's
-header and records, the jog reply, the erp frame, the link driver's
-record header and the trace's text that the replay parses.
-
-Tests kept are of three kinds: a unit test of one rule in Core, a fixture
-test replaying a recorded hand, and a machine case that drives a deck
-from a link frame to its audio and lights.
-
-Spec corrections in this repository: the light routes and the key
-grades in [links.md](spec/links.md); the section kept from before the cue
-and loop plan in [engine.md](spec/engine.md). The partial
-write replayed twice ([audio.md](spec/audio.md)) is fixed in stage 1.
-
-### 7. Release candidate on the unit
-
-The candidate is main after stages 1 to 6 with the whole suite passed.
-
-| Delivery | State |
-|---|---|
-| `xs deck FILE` | Works on the unit's flash image now. Replaces the deck program; `xs deck --back` restores it. No flash write |
-| `xs load IMAGE` by kexec | Needs a kernel with kexec on the unit. The flash kernel has none. One kernel-slot or loader write by the standby work enables it |
-| Network boot | Needs the loader that finds the image server itself. The router names no boot server |
-
-At the unit, in one sitting with the owner:
-
-1. Lights chart: each erp frame field set alone, about 20 steps. The
-   owner names the lamp and colour. Settles the inferred fields, the
-   colour order, the flag and deck 2's offset.
-2. Each of the ten added keys pressed once; USB STOP's bit confirmed.
-3. PLAY, CUE, each pad mode, a loop, slip and each tempo range on both
-   decks, with the jog displays watched.
-4. The jog recording, parts A to H of [controls.md](spec/controls.md).
-   Part A settles counts a turn: ten marked turns read 64,800 at 6,480.
-5. The deck turn measured with jogs and displays active. The limit is
-   `turn_budget_us`, 1,000 µs a deck, with no underrun in ten minutes.
-
-After the sitting the jog thresholds are set from the recording, each
-with its statistic beside its value, and replayed before they land.
-
-### 8. Desktop
-
-Desktop gains a deck that calls Core's engine with an in-memory source and
-the host's audio output. This is new work, recorded in Desktop's plan when
-stage 1 lands. It builds Core through Core's own build definition, the
-library plan's decision, not a third declaration of Core's modules.
-
-## Boundaries with other work
-
-| Work | Owns | This plan's contact |
-|---|---|---|
-| Standby | The erp frame's standby light, the machine's states, the link driver, the loader and kernel on the unit | Stage 4 shares the frame's write; stage 7 uses its kexec |
-| Library | `src/deck/disk/`, `src/deck/files/`, the peer side of the disk and network threads, wire and path constants, Core's build definition | Stage 5 splits constants by subject; stage 8 depends on the build definition |
-| The surface proposal | Superseded by stages 1, 2 and 4, which move its seams into Core | Its equivalence cases are stage 1's replay check |
-
-Stale statements in other repositories are reported, not edited here: the
-Linux `mculink` status and mixer spec cite files that do not exist, and the
-driver's comment in `drivers/misc/mculink/link.zig` says 48 levels for twelve colour lights of
-four bytes.
-
-## Readings from the unit, 2026-12-21
-
-Deck build `8a878cf`, kernel 7.3.4, in the program's standby. Deck thread
-period 2,902 µs mean over 8,191 blocks a deck, none late. Turn cost 49 to
-52 µs mean, 271 µs longest. No link error in 39.5 M jog and 56.3 M mixer
-transfers. Each jog 1,586 transfers a second. The draw thread counted 599
-missed reads; its cause is named in stage 7's measurement.
+Desktop gains a deck that calls Core's turn with a source in memory and the
+host's audio output. It follows stage 1 and is recorded in Desktop's plan.

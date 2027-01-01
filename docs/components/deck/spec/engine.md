@@ -136,122 +136,28 @@ the block is checked in `src/deck/engine/deck.zig` ([deck.md](deck.md#how-it-is-
 
 ## Cues and loops
 
-Built: CUE, the manual loop (IN, OUT, RELOOP/EXIT, and SHIFT with IN while looping), IN and
-OUT ADJUST, hot cues, loops of beats, QUANTIZE, the stored loops and the jump of beats, in
-the deck's state as [deck.md](deck.md#cues-and-loops) and core's `docs/spec/deck.md`
-specify, the keys bound by the controls; the block plays the loop; the report carries the
-cue and the loop. A track's stored points and its grid are those in its file's tags
-([files.md](files.md), "A track's marks at a load"); a track with none has the points set on
-the deck and no beat's length, so every key that needs one is refused and counted. Not
-built: what the plan's table below says of each step.
+What a deck does with CUE, its loops and its points is the model's: [deck.md](deck.md#cues-and-loops)
+and core's `docs/spec/deck.md`. The block's part of it:
 
-### The plan from here
-
-Core defines key behavior and the model in
-`docs/spec/deck.md`. This program's part of each of its parts:
-
-| Core's part | Here | Its spec | Its check |
-|---|---|---|---|
-| The model moved | done: `engine/deck.zig` gives core's `deck.Of` this deck's numbers and keeps `make`; `engine/command.zig` names core's commands at the arena's load and keeps the ring; `engine/block.zig` walks its block by the resampler's `block`; the model's tests are core's, the tests that read a block's audio are here; `tools/jog-replay` and `app/trace.zig` read core's types by the engine's names | [deck.md](deck.md) | `fmt`, `build`, `test`; the first sitting's turns replayed to the same trace byte for byte; `-Dtest-area=deck -Dtest-area=far` |
-| A track's marks | done: the loader reads the file's tags and publishes the lane's marks in the arena's frames; the deck's thread holds them beside its deck, gives them to every event and applies the edits the deck asks. The deck publishes its hot cues, its stored loops and its loop's beats ([deck-thread.md](deck-thread.md#the-points)), and the screen draws them with the file's grid's beats ([screen.md](screen.md), "Cues and loops"). A streamed track keeps the pages round each point the deck says ([files.md](files.md), "A track longer than its lane's share") | [files.md](files.md), "A track's marks at a load"; [deck.md](deck.md), "The track's marks"; [deck-thread.md](deck-thread.md) | `-Dtest-area=drive`: a tagged file's marks published; the file loaded under a deck's thread, its hot cue's pad, a point set and cleared, a loop of four beats |
-| Hot cues | done: the pads and the pad mode keys read, their events on the deck's ring; machine tests that press a pad and each cue and loop key; the hot cues on the screen's strip and lane, and in the list each jog's display is written | [controls.md](controls.md), "The pads and the rest of the cue and loop keys"; [screen.md](screen.md); [jog-display.md](jog-display.md), "The hot cues (`3f`)" | `-Dtest-area=far`, `-Dtest-area=links`, `-Dtest-area=display` |
-| Beat loops | done: 4 BEAT, the BEAT LOOP pads, LOOP IN held; `LOOP 4 BEATS` on the band; the grid's beats on the lane and the tempo in beats a minute on the band; the same tempo written to the jog's display ([jog-display.md](jog-display.md), "Where the bytes come from") | the same | the same |
-| Quantize | done: the QUANTIZE key, its event to each deck, the deck's own level reported and kept in `deck.conf`; `Q` on each deck's band; its light, on the SoC's line | [controls.md](controls.md); [links.md](links.md), "The lights module" | `-Dtest-area=far`, `-Dtest-area=links` |
-| Stored loops and the beat jump | done: MEMORY, CALL and DELETE, the BEAT JUMP pads; the stored loops on the strip and the lane, and what the pads send on the band | [controls.md](controls.md) | `-Dtest-area=far` |
-| Slip | done: the SLIP key, its event to its deck, the deck's own level reported; the SLIP LOOP pad mode, the deck's own, its pads down and up; the report's `slip`, the place the deck's motor has gone on to; `S` and `SLIP LOOP` on the band; SLIP and the slip time in the jog's frame; `Counts.slips`; the trace's deck line and the replay; SLIP's light in the erp controller's state | [controls.md](controls.md); [deck.md](deck.md); [jog-display.md](jog-display.md); [screen.md](screen.md) | `-Dtest-area=far`, `-Dtest-area=links`, `-Dtest-area=drive`, `-Dtest-area=deck`, `-Dtest-area=display` |
-
-The emulator needs no change for any of them: its far ends pass every bit of a reply a test
-sets ([links.md](links.md), "Tests"). The pads' lights and RELOOP's are in the erp
-controller's state, which the kernel's driver carries: the HOT CUE pads' and RELOOP's are
-given by its state call ([links.md](links.md), "The lights module"), and none of that
-controller's lights has been looked at on the unit. LOOP IN's and LOOP OUT's are in the
-jog's frame.
-
-What follows was written before that plan and stands where the plan does not say otherwise.
-
-What follows is what a deck will do with CUE and with a loop, and what the engine needs for it.
-The controls' half (which keys, what they send) is [controls.md](controls.md), "CUE and the
-loop keys: the controls' half"; the deck's state is
-[deck.md](deck.md#cues-and-loops). The held loop the block takes is built and tested
-(zlktr-core's `docs/spec/sinc.md`, "A block's walk"); the manual loop makes one.
-
-### Behavior to validate on the unit
-
-**CUE**, read from the jog's reply by the deck's own thread, so a press reaches the sound
-within a turn. In the platter's Free and Nudge states; what it does under a hand, a spin or
-a scrub is the platter's machine's ([controls.md](controls.md)).
-
-| The deck | CUE pressed | CUE let go |
-|---|---|---|
-| stopped on its cue point | sounds from the cue at the tempo's speed, at once, for as long as CUE is held | stops and goes back to the cue point, at once |
-| stopped anywhere else | the cue point moves to where the deck stands; nothing sounds (a second press then sounds from it) | nothing |
-| playing | goes back to the cue point and stops there, at once | nothing |
-| sounding from the cue, PLAY pressed | plays on when CUE is let go | |
-| empty | nothing | |
-
-- The cue point at a load is the track's stored cue, from its file or its library; with none,
-  its first frame. Setting it on the deck does not yet write it back.
-- A cue is a cut on its frame: the block begins exactly there, at the speed it is to play, with
-  no fade and no line up to it. Off a whole frame nothing is moved; a cue point is always a
-  whole frame.
-- The brake's and the start's times are PLAY's: CUE starts and stops at once.
-
-**A loop**, from the loop keys once a sitting has charted them (IN, OUT, RELOOP/EXIT, 4 BEAT
-and 8 BEAT, as printed on the unit).
-
-| Key | Does |
-|---|---|
-| IN | the loop's start is the frame heard when IN was pressed; the deck plays on |
-| OUT | with a start set and the deck past it: the loop's end is the frame heard, and the deck loops at once: from the end it goes on from the start. Refused with no start set, or at or before the start |
-| RELOOP/EXIT, looping | the deck leaves the loop and plays on past its end; the loop stays set |
-| RELOOP/EXIT, a loop set and not looping | the deck goes to the loop's start and loops (a cut) |
-| 4 BEAT, 8 BEAT | a loop from the frame heard, four or eight beats long by the track's beat grid, looping at once. Refused with no grid |
-| IN or OUT held, the jog turned | that end of the loop moves with the turn, at the platter's own rate; the other end stays, and the start stays at least one frame before the end, the shortest loop the engine walks. The loop goes on playing round while it is moved ([deck.md](deck.md#cues-and-loops)) |
-
-- At the seam, at exactly its own speed, the frame after the loop's last is its first: a cut on
-  the frame, with nothing between. At any other speed the kernel reads the track's own frames
-  on either side of the seam, as it does round any place. A loop whose ends are not at zero
-  crossings may click there; that is counted, and left, as a cue's cut is: snapping a point to
-  a zero crossing is a feature for later.
+- A cue, a hot cue and a reloop are cuts on a whole frame: the block begins exactly there, at
+  the speed it is to play, with no fade and no line up to it. At exactly its own speed the
+  block is then the track's frames from that point.
+- While the deck loops, `make` passes `block.make` the loop, two whole frames with
+  `in < out <= frames`. The walk round it is core's (`docs/spec/sinc.md`, "A block's walk").
+- At the seam, at exactly its own speed, the frame after the loop's last is its first, with
+  nothing between. At any other speed the kernel reads the track's own frames on either side
+  of the seam, as it does round any place. A loop whose ends are not at zero crossings may
+  click there; each block that read the track on both sides is counted (`Made.seam`,
+  `Counts.seams`), and nothing is moved for it.
 - A hand on the record, a spin and reverse play go round the loop either way. A deck taken
   outside a loop by a turn of the hand goes on outside it to the block's edge, and the next
   block begins inside the loop.
-- A loop ends no later than the track. A load lets go of any loop.
+- A point whose pages are not made yet is silence until they are, counted; the block does not
+  wait. A first pass makes the pages in the file's own order, whatever points the track has
+  ([files.md](files.md)).
 
-### What the engine half needs
-
-| | |
-|---|---|
-| A deck's cue and loop | `Playing` gains the cue point and the loop's state, in the arena's whole frames ([deck.md](deck.md#cues-and-loops)). `next` makes them from CUE's edges and the loop events; `make` passes the loop to `block.make` while looping, and nothing else changes in the call |
-| A loop made only in `next` | `in < out <= frames`, both whole frames; the block's assertion stands (`Behaviour`, step 1) |
-| The frame heard at a press | from the event's `at_ns` and the deck's report's clock, as the report reckons a frame heard, rounded to the nearest whole frame |
-| A cue's exact cut | `at` set to the cue point and the block handed one step at both ends. At exactly its own speed the block is then the track's frames from the cue |
-| What is counted | each cue's cut, as a kind of `deck.Cut`; each block that read the track on both sides of a loop's seam (`Made.seam`, counted in `Counts.seams`, said in the counts line); each refused press, by its kind. Assess audible artifacts by listening alongside the counts. |
-| What the report says | the cue point and the loop's state, so the screen and the jog display can show them and the keys' lights follow them |
-| Points from the track | the disk line publishes, with a lane's `ready`, the track's stored cue and loops in the arena's frames: read from its file's tags (`zlktr_core.serato`), held as `zlktr_core.model.points`, converted from the file's frames with `units.framesAt` |
-| Audio at the points | a cue or a reloop to a place not yet made is silence until it is, counted, and the block does not wait. So the loader makes the pages round the stored cue and each stored loop's start next after the first two seconds |
-| A beat's length | a beat loop's end from `zlktr_core.model.grid` (`frameAt`, `beatAt`), in the file's frames, converted; with no grid, refused |
-
-### From the other lines
-
-The table lists the component responsible for each part.
-
-| Line | Needs |
-|---|---|
-| Jog | builds the deck's half: `next`, `make`, `Cut`, `Counts` and `Report`, with their cases ([deck.md](deck.md#cues-and-loops), which also says what CUE does under a hand, a spin and a scrub, and the rate of IN and OUT ADJUST). This line builds the block's half: `Made.seams` |
-| Controls | the loop keys charted, and their events and held levels as its section says. CUE needs nothing from it |
-| Links | the lights of CUE, IN, OUT and RELOOP from the report; the jog display's cue and loop fields (`links/jog_display.zig`, written today only by tests) from the report |
-| Screen | the cue point, a set start, the loop and whether it is looping, on the track's waveform |
-| Disk and library | the track's stored cue and loops with its `ready`, in the arena's frames; their pages made early |
-| zlktr-core | a beat loop's end from the grid; the stored points' edits the desktop and the deck share (set a cue, set a loop, clear one) over `model.points`. The live behaviour above stays the deck's |
-
-### What becomes of the code only tests reach
-
-| Code | |
-|---|---|
-| The held loop: `sinc.position.Loop`, the walk round a seam, the second span, `block.make`'s `loop` | called by the deck's `make` while it loops, its keys bound by the controls |
-| Mutes, a stem's level, a set of more than one stem | not built. The block takes one track's load; its runs go straight to the filter. Stems come back in the second alpha as a sum of their runs before the one filter |
-| `src/measure/block.zig` timing the loop path | changed: it times the program's path, one track, no loop, going back by a cut before a block could leave its resident frames. A loop's rows come back with loops |
+To confirm by ear at the unit: that a cue sounds at the press, and what a seam off a zero
+crossing sounds like beside its count.
 
 ## Open
 
@@ -259,7 +165,6 @@ The table lists the component responsible for each part.
 |---|---|
 | The loop keys' bits | the controls send `loop_in`, `loop_out` and `reloop` from LOOP IN, LOOP OUT and RELOOP/EXIT (controls.md), at the bits the firmware analysis states, each seen pressed at the unit in one sitting (links.md) |
 | A press is taken at the turn | a loop's end is where the deck's next block starts when it reads the event: up to a turn, 3 to 10 ms, after the press. A first value |
-| The cue point at a load is the track's first frame | stored cues are not read yet: the disk line's |
 | `still_below` is a proposal | 1,024 is not settled |
 | Still is a cut, uncounted | a step under `still` is silence with no fade, and `Made.still` is in no count of `Counts` |
 | A step past the greatest | held at `zlktr_core.constants.sinc.greatest_step` (8); a held platter's place the deck could not reach is given up. Counted in `Counts.at_greatest` and said in the counts line |

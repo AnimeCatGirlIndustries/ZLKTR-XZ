@@ -123,7 +123,7 @@ no stream of bad records holds a turn.
 | 8, `0x40`, `0x80` | `memory`, `delete` left | CUE/LOOP MEMORY and DELETE, 1 while down | as 6 |
 | 9, `0x01` | `reloop` left | RELOOP/EXIT, 1 while down | as 6 |
 | 9, `0x02` | `slip` left | SLIP, 1 while down | as 6 |
-| 9, `0x04` | `reverse` left | REV, 1 while down | read |
+| 9, `0x04` | `reverse` left | REV, 1 while down | as 6 |
 | 9, `0x08` | `jog_mode` left | JOG MODE (printed VINYL), 1 while down | as 6 |
 | 9, `0x10`, `0x20`, `0x40` | known, bound to nothing | MASTER, BEAT SYNC and MASTER TEMPO, 1 while down | as 6 |
 | 9, `0x80` | `tempo_reset` left | TEMPO RESET, 1 while down | as 6 |
@@ -445,7 +445,7 @@ mixer's level in every frame the mixer is written.
 |---|---|---|
 | A jog's frame | `jogAt`: the four key lights by Core's rule, the ring and Vinyl lights, the backlight's gate, and the three levels (`lights/jog.zig`) | `links/jog_display.zig`, `frame`, header bytes 4 to 7 |
 | The mixer's frame | `mixerButtons`: the buttons' level | `links/mixer_frame.zig`, `of`, byte 7 bits 4 and 5, in every frame the mixer is written |
-| The erp controller's state | `erpAt`: each deck's block, made by `lights/deck_block.zig` (`of`) from Core's rule: the four pad mode keys and eight pads in colour, the eight key lights; the USB STOP light dark. Dark, both blocks the dark block | `lights/Erp.zig`, held by the controls thread: the driver's state call when the state differs from the one it last took, with the mute's release as the machine's owner last had it taken. A state refused is said once and given again at the next tick; a node opened anew is given the state afresh |
+| The erp controller's state | `erpAt`: each deck's block, made by `lights/deck_block.zig` (`of`) from Core's rule: the four pad mode keys and eight pads in colour, and RELOOP, SLIP and REV; the other five key lights and the USB STOP light dark. Dark, both blocks the dark block | `lights/Erp.zig`, held by the controls thread: the driver's state call when the state differs from the one it last took, with the mute's release as the machine's owner last had it taken. A state refused is said once and given again at the next tick; a node opened anew is given the state afresh |
 | The panel's backlight | dark, by the word the controls thread publishes (`Controls.Said.dark`) | `lights/Backlight.zig`, held and written by the draw thread, which orders the light with the frames it gives |
 | The SoC's twelve lines | `linesAt`: the lights lit, from what the interface shows (`lights.Surface`, handed in at each tick) | `lights/Lines.zig`, held by the controls thread: a light's LED file, every one at the first showing and then one that changed |
 
@@ -639,7 +639,7 @@ computer on the USB-B port.
 ### Where the line falls with zlktr-core
 
 What a second controller or the desktop needs goes to core, as data a board fills in; the
-bytes stay here (the board, "What moves to core").
+bytes stay here.
 
 | In zlktr-core | Here |
 |---|---|
@@ -672,7 +672,7 @@ Beside it, with no step of the probe:
 - The twelve SoC lights, each LED device written 1 and then 0 in the order of "Who drives
   which light": each named light lit in turn.
 - The keys not yet seen in a reply, each pressed once with the probe saying the byte that
-  moved: REV on each deck (9 and 21 `0x04`), USB1 STOP (10 `0x10`), USB2 STOP (22 `0x10`),
+  moved: USB1 STOP (10 `0x10`), USB2 STOP (22 `0x10`),
   TRACK MARK (25 `0x01`); on the mixer's link INFO, TAG LIST, rekordbox, LINK, USB1, USB2
   (16 `0x04`, `0x02`, `0x10`, `0x20`, `0x40`, `0x80`), BACK, TAG TRACK, TRACK FILTER,
   SHORTCUT, TIME MODE (17 `0x01`, `0x02`, `0x04`, `0x08`, `0x40`).
