@@ -87,11 +87,8 @@ const Lane = struct {
     held_holder: ?core.ids.Uid = null,
     held_version: u32 = 0,
     held_file_bytes: u64 = 0,
-    /// The file asked: its path on its source, from when its load begins.
-    path: [config.browser.path_bytes:0]u8 = undefined,
-    path_len: u16 = 0,
-    /// The browser's choice, held apart until the old load lets go of the path it borrows;
-    /// and the peer's count of comings and goings when it was chosen.
+    /// The file asked, as the browser gave it, and the peer's count of comings and goings when
+    /// it was chosen.
     chosen: ?struct { chosen: browser.Chosen, peer_epoch: u32 } = null,
     /// The track's length in the arena's frames, and in pages.
     frames: u32 = 0,
@@ -117,7 +114,7 @@ const Lane = struct {
     /// when it was chosen.
     held_info: core.audio.Header = undefined,
     held_mark: ?form.Mark = null,
-    held_path: [config.browser.path_bytes:0]u8 = undefined,
+    held_path: [config.browser.path_bytes]u8 = undefined,
     held_path_len: u16 = 0,
     held_peer_epoch: u32 = 0,
     /// The deck's playhead and its cue point, by their pages, as last published; and the
@@ -182,6 +179,9 @@ pub const region_bytes = @as(usize, works) * config.load.window_bytes;
 const Work = struct {
     at: u8,
     load: ?Load = null,
+    /// The path of the load's file on its source: an open in flight borrows it.
+    path: [config.browser.path_bytes:0]u8 = undefined,
+    path_len: u16 = 0,
     /// A window of the load's file.
     region: []u8,
     /// The load's file decoded, or unpacked, into the frames its pages are made of.
@@ -190,6 +190,12 @@ const Work = struct {
     art: lane_module.Artwork = .{},
     /// A page a streamed track's first pass makes past the share, not kept.
     scratch: [Arena.page_bytes]u8 = undefined,
+
+    fn hold(w: *Work, path: []const u8) void {
+        @memcpy(w.path[0..path.len], path);
+        w.path[path.len] = 0;
+        w.path_len = @intCast(path.len);
+    }
 };
 
 /// A load under way: a file asked, the track held still being made, or its refill.
@@ -211,8 +217,7 @@ const Load = struct {
     /// No more of the file will arrive: all of it has, or its drive left, or its reads
     /// failed to the end of their tries.
     read_end: bool = false,
-    /// An op of it is in flight: one at a time, and only its result clears this. `who` is
-    /// who asked it, as `files` knows it.
+    /// An op of it is in flight: one at a time, and only its result clears this.
     flying: bool = false,
     /// Let go of with its op in flight: the op is to be given up (`Files.abandon`).
     abandon: bool = false,
@@ -256,7 +261,7 @@ const Making = struct {
     page: u32,
     from: From,
     /// Null for a page a streamed track's first pass makes past the share: made in the
-    /// loader's own page, for the overview and the rows, and not kept.
+    /// load's own scratch page, for the overview and the rows, and not kept.
     ticket: ?arena_module.Ticket,
 
     const From = union(enum) {
@@ -775,7 +780,7 @@ fn parse(self: *Loader, w: *Work) void {
         // unless the window is full of what is before the audio
         if (e == error.ReadFailed) {
             if (load.arrived < w.region.len) return;
-            log.warn("lane {d}: {s} has more than the load window's {d} bytes before its audio: not loaded", .{ l, lane.path[0..lane.path_len], w.region.len });
+            log.warn("lane {d}: {s} has more than the load window's {d} bytes before its audio: not loaded", .{ l, w.path[0..w.path_len], w.region.len });
             return self.refuse(l, .incomplete);
         }
         return self.refuse(l, core.audio.refusal(e));
@@ -832,8 +837,9 @@ fn parse(self: *Loader, w: *Work) void {
     lane.held_file_bytes = lane.file_bytes;
     lane.held_info = info;
     lane.held_mark = form_mark;
-    @memcpy(lane.held_path[0 .. lane.path_len + 1], lane.path[0 .. lane.path_len + 1]);
-    lane.held_path_len = lane.path_len;
+    const path = w.path[0..w.path_len];
+    @memcpy(lane.held_path[0..path.len], path);
+    lane.held_path_len = w.path_len;
     lane.held_peer_epoch = if (lane.chosen) |c| c.peer_epoch else self.peer_epoch;
     lane.streamed = pages > Arena.share;
     lane.indexed = false;
@@ -845,11 +851,10 @@ fn parse(self: *Loader, w: *Work) void {
     lane.aimed = cue_pages;
     // another track's points are not this one's: none until its deck says them
     lane.marked = @splat(null);
-    const path = lane.path[0..lane.path_len];
     // a peer's file is named by its last name, as a drive's in its root
     lane.held_name = .cut(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
     self.tell(l);
-    log.info("lane {d}: {s}: {t}, {d} frames at {d} Hz, {?d} bits: {d} pages{s}", .{ l, lane.path[0..lane.path_len], std.meta.activeTag(info), info.frames(), info.rate(), info.bits(), pages, if (lane.streamed) ", streamed" else "" });
+    log.info("lane {d}: {s}: {t}, {d} frames at {d} Hz, {?d} bits: {d} pages{s}", .{ l, path, std.meta.activeTag(info), info.frames(), info.rate(), info.bits(), pages, if (lane.streamed) ", streamed" else "" });
 }
 
 /// The load asked is not made: let go, and said with why. The track held is as it was.
@@ -1188,8 +1193,11 @@ fn beginRefill(self: *Loader, l: u8, w: *Work) void {
         .drive => |socket| self.drives[@backingInt(socket)].state == .present,
         .peer => self.peer_present and lane.held_peer_epoch == self.peer_epoch,
     };
-    if (!there or self.nextRun(l) == null) return;
-    w.load = .{ .lane = l, .asked_ns = lane.refill_ns, .source = lane.held_source, .refill = true };
+    if (!there) return;
+    const run = self.nextRun(l) orelse return;
+    w.hold(lane.held_path[0..lane.held_path_len]);
+    // the run is found again once the file is open; until then it says where the load stands
+    w.load = .{ .lane = l, .asked_ns = lane.refill_ns, .source = lane.held_source, .refill = true, .stalled = true, .next_page = run.first, .end_page = run.end };
     lane.refill = .running;
 }
 
@@ -1306,18 +1314,24 @@ fn standingOf(self: *const Loader, w: *const Work) ?order.Standing {
     const load = if (w.load) |*of| of else return null;
     if (load.over) return null;
     const lane = &self.lane[load.lane];
-    const next = load.next_page;
-    const held = load.refill or load.info != null;
-    return .{
-        .short = held and lane.playing and lane.holds == .ready and next < load.end_page and
-            next >= lane.playhead_page and next - lane.playhead_page < config.load.ready_pages and (load.refill or next < Arena.share),
+    return .of(.{
+        .what = if (load.refill) .refill else if (load.info == null) .asked else .track,
+        .playing = lane.playing,
+        .ready = lane.holds == .ready,
+        .playhead = lane.playhead_page,
+        .playhead_held = lane.playhead_page >= lane.pages or self.arena.lookup(load.lane, lane.playhead_page) != null,
+        .next = load.next_page,
+        .end = if (load.refill) load.end_page else @min(load.end_page, Arena.share),
         .stalled = load.stalled,
-        .unheard = if (load.refill)
-            lane.playing and lane.playhead_page < lane.pages and self.arena.lookup(load.lane, lane.playhead_page) == null
-        else
-            !held or lane.holds == .filling,
         .asked_ns = load.asked_ns,
-    };
+    });
+}
+
+/// Whether a deck that plays is about to run out of pages whose bytes have not arrived: what
+/// is asked of its source meanwhile waits for it.
+pub fn pressed(self: *const Loader) bool {
+    for (&self.work) |*w| if (self.standingOf(w)) |at| if (at.short and at.stalled) return true;
+    return false;
 }
 
 /// The load's next request of its source, when it has one to make: its file opened, or its
@@ -1326,10 +1340,8 @@ fn request(self: *Loader, w: *Work) !void {
     const load = &w.load.?;
     const l = load.lane;
     const lane = &self.lane[l];
-    if (load.refill and load.info == null)
-        return self.ask(w, .open, .{ .open = .{ .volume = load.source.volume(), .path = lane.held_path[0..lane.held_path_len :0], .access = .read } });
-    if (load.info == null and lane.asked == .opening)
-        return self.ask(w, .open, .{ .open = .{ .volume = load.source.volume(), .path = lane.path[0..lane.path_len :0], .access = .read } });
+    if (load.info == null and (load.refill or lane.asked == .opening))
+        return self.ask(w, .open, .{ .open = .{ .volume = load.source.volume(), .path = w.path[0..w.path_len :0], .access = .read } });
     if (load.read_end) return;
     const file = load.file orelse return;
     const free = self.room(w);
@@ -1411,10 +1423,7 @@ fn begin(self: *Loader, l: u8) void {
     };
     if (!there) return self.refuse(l, .no_stick);
     lane.source = chosen.chosen.source;
-    const path = chosen.chosen.path.slice();
-    @memcpy(lane.path[0..path.len], path);
-    lane.path_len = @intCast(path.len);
-    lane.path[lane.path_len] = 0;
+    w.hold(chosen.chosen.path.slice());
     w.load = .{ .lane = l, .asked_ns = lane.asked_ns, .source = lane.source };
     lane.asked = .opening;
 }
@@ -1472,8 +1481,7 @@ fn close(self: *Loader, file: files.File) void {
 fn tell(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
     const track: lane_module.Track = .{ .request = lane.held_request, .loaded = lane.loaded, .frames = lane.frames, .name = lane.held_name };
-    // the file asked by its last name, from the choice: the lane's path is the old load's
-    // until the asked one begins
+    // the file asked by its last name
     const path = if (lane.chosen) |*c| c.chosen.path.slice() else "";
     const asked_name: lane_module.Name = .cut(if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| path[slash + 1 ..] else path);
     const said: Said = .{

@@ -417,7 +417,29 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
-test "two decks load side by side: the second is ready while the first is still being made, and a file refused on the first ends nothing of the track it holds" {
+/// How far into the tone the other file of two begins: another sample at every frame.
+const other_from = 5_000;
+
+/// A 16-bit stereo WAV as `makeWav`'s, whose frame i is the tone's `other_from` later.
+fn makeOther(buf: []u8, frames: u32) []const u8 {
+    const made = makeWav(buf, 44_100, frames);
+    for (0..frames) |i| {
+        std.mem.writeInt(i16, buf[44 + i * 4 ..][0..2], sampleOf(i + other_from), .little);
+        std.mem.writeInt(i16, buf[46 + i * 4 ..][0..2], -sampleOf(i + other_from), .little);
+    }
+    return made;
+}
+
+/// Every page of a track of `makeOther`'s, by its first frame.
+fn expectOther(arena: *Arena, of: deck.arena.Loaded, frames: u32) !void {
+    var first: u32 = 0;
+    while (first < frames) : (first += 4096) {
+        try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, of, first, heard[0..1]));
+        try testing.expectEqual(@as(f32, @floatFromInt(@as(i32, sampleOf(first + other_from)) * 256)) * deck.arena.sample.scale, heard[0][0]);
+    }
+}
+
+test "two decks load side by side from one stick, the navigator used meanwhile: the second is ready while the first is still being made, each of its own file; of files asked one on another the last is loaded; a file refused takes nothing from the track held; the stick pulled, a track held is gone and a file asked is refused" {
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
@@ -430,16 +452,30 @@ test "two decks load side by side: the second is ready while the first is still 
     errdefer far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.clearRoot("/run/stick/1");
-    try bench.putFile("/run/stick/1/a tone.wav", makeWav(&file_bytes, 44_100, tone_frames));
+    // the first is compressed: its decoding goes on across the other's pages
+    const long = "/run/stick/1/a long tone.flac";
+    try bench.putFile(long, makeFlac(&long_file, long_frames, 0));
+    try bench.putFile("/run/stick/1/b other.wav", makeOther(&file_bytes, tone_frames));
     try bench.putFile("/run/stick/1/notes.txt", "not a wave file");
-    try bench.putFile("/run/stick/1/a long tone.wav", makeWav(&file_bytes, 44_100, long_frames));
+    const view = try bench.browseTo(shared, .{ .drive = .usb_1 });
+    try testing.expectEqualStrings("a long tone.flac", view.rows[0].name.slice());
+    try testing.expectEqualStrings("b other.wav", view.rows[1].name.slice());
     // the long tone takes 14 s at this rate, and what is asked beside it a few
     const rate = 100_000;
-    try bench.slowStick(.usb_1, "/run/stick/1/a long tone.wav", rate);
+    try bench.slowStick(.usb_1, long, rate);
 
-    try bench.loadNamed(shared, .left, 21, .{ .drive = .usb_1 }, "a long tone.wav");
+    // three asked of one deck, more than it has places: the last is the one loaded
+    // (each begun before the next, the first's read in flight through them all)
+    for ([_]u8{ 1, 1, 0 }, 19..) |row, request| {
+        try ask(shared, .{ .load = .{ .deck = .left, .request = @intCast(request), .choice = .{ .generation = view.generation, .row = row } } });
+        far.sleepMs(100);
+    }
     const first = (try awaitLane(shared, left, .ready, 21)).held.ready;
-    try bench.loadNamed(shared, .right, 22, .{ .drive = .usb_1 }, "a tone.wav");
+    try testing.expectEqualStrings("a long tone.flac", first.name.slice());
+
+    // the stick's root listed again and a file chosen, with the first's reads still to come
+    try bench.loadNamed(shared, .right, 22, .{ .drive = .usb_1 }, "b other.wav");
+    try testing.expect(!resident(arena, first.loaded, 86));
     const second = (try awaitLane(shared, right, .ready, 22)).held.ready;
     try testing.expect(!resident(arena, first.loaded, 86));
 
@@ -448,17 +484,31 @@ test "two decks load side by side: the second is ready while the first is still 
     try testing.expectEqual(first.loaded, saidOf(shared, left).?.held.ready.loaded);
     try testing.expect(!resident(arena, first.loaded, 86));
 
-    // both are made to their ends, each of its own file
-    try bench.freeStick(.usb_1, "/run/stick/1/a long tone.wav", rate);
+    // both are made to their ends
+    try bench.freeStick(.usb_1, long, rate);
     _ = try awaitOverview(shared, left, null);
     _ = try awaitOverview(shared, right, null);
     try testing.expectEqual(first.loaded, saidOf(shared, left).?.held.ready.loaded);
     try expectToneThenSilence(arena, first.loaded, long_frames, long_frames);
-    try expectToneThenSilence(arena, second.loaded, tone_frames, tone_frames);
+    try expectOther(arena, second.loaded, tone_frames);
 
-    try bench.takeFile("/run/stick/1/a long tone.wav");
-    try bench.takeFile("/run/stick/1/notes.txt");
-    try bench.takeFile("/run/stick/1/a tone.wav");
+    // the stick pulled with the long tone still being made on the right and asked of the left
+    try bench.slowStick(.usb_1, long, rate);
+    const again = try bench.browseTo(shared, .{ .drive = .usb_1 });
+    try ask(shared, .{ .load = .{ .deck = .right, .request = 24, .choice = .{ .generation = again.generation, .row = 0 } } });
+    _ = try awaitLane(shared, right, .ready, 24);
+    try ask(shared, .{ .load = .{ .deck = .left, .request = 25, .choice = .{ .generation = again.generation, .row = 1 } } });
+    _ = try awaitLane(shared, left, .loading, 25);
+    far.stickPull(.usb_1);
+    try testing.expectEqual(deck.core.Refusal.no_stick, (try awaitLane(shared, left, .refused, 25)).asked.refused.why);
+    _ = try awaitLane(shared, right, .gone, 24);
+    try expectToneThenSilence(arena, first.loaded, long_frames, long_frames);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+
+    far.stickSlow(.usb_1, 0, 0);
+    far.stickPlug(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try bench.clearRoot("/run/stick/1");
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }

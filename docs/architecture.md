@@ -137,13 +137,13 @@ two, one a deck. The sizes are in `src/deck/config.zig`:
 | A page (`arena.page_frames`) | 4,096 frames of 6 bytes: 24,576 bytes, 93 ms |
 | Every frame (`arena.rate`) | 44,100 Hz, 24-bit, stereo |
 | A lane's share | half the pages: about 17 minutes |
-| The load window (`load.window_bytes`), one read (`load.read_bytes`) | 4 MiB, 256 KiB |
+| A load's window (`load.window_bytes`), one read (`load.read_bytes`) | 4 MiB, 256 KiB |
 | Pages made before a track is ready (`load.ready_pages`) | 22, about two seconds |
 | File rates taken (`arena.file_rates`) | 44,100, 48,000, 88,200 and 96,000 Hz, and MPEG's lower rates: 32,000, 24,000, 22,050, 16,000, 12,000, 11,025 and 8,000 |
 
-A load runs on the disk thread (`disk/Loader.zig`, [files.md](components/deck/spec/files.md)),
-one at a time. LOAD pressed is a request on the disk thread's ring. The loader finds a file,
-opens it, and reads it front to back into the load window. The core's `audio.parse` reads
+Loads run on the disk thread (`disk/Loader.zig`, [files.md](components/deck/spec/files.md)),
+side by side, each with a window of its own. LOAD pressed is a request on the disk thread's ring. The loader finds a file,
+opens it, and reads it front to back into its window. The core's `audio.parse` reads
 the header from what has arrived. The loader then commits the lane: the rate must be one
 taken, and the whole track must fit the lane's share, which it reserves. A track that does
 not fit is refused.

@@ -18,6 +18,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | `src/deck/disk/Mounter.zig` | the helper thread: mount, unmount, sweep, a drive's directory listed |
 | `src/deck/disk/request.zig`, `lane.zig` | what the thread is asked; what it publishes of a lane |
 | `src/deck/disk/Loader.zig` | a lane's load, from the request to a track a deck can play |
+| `src/deck/disk/order.zig` | which of the loads under way goes first |
 | zlktr-core's `audio.decoding`, as `disk.Decoding` (`src/deck/disk/root.zig`) | a file's frames for a page, from the bytes of it that have arrived: unpacked, or decoded in order. The same code a desktop converts a file with (core's `docs/spec/decoders.md`). The loader hands it one frame to decode a call and looks at its clock between calls, so a turn's budget and the longest a frame took are the loader's |
 | `src/deck/disk/browser.zig` | the file navigator |
 | `src/deck/disk/preferences.zig` | the settings kept in `deck.conf`, written whole and read back by core's `files.whole` |
@@ -64,7 +65,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 
 One a thread, on that thread's `std.os.linux.IoUring`; every call is that thread's. The
 disk thread's shape: `config.files.in_flight` (8) ops in flight, 4 volumes,
-`config.files.open` (8) files, a peer of `config.files.peer_files` (4) files and
+`config.files.open` (12) files, a peer of `config.files.peer_files` (8) files and
 `config.files.peer_in_flight` (4) requests at `config.net.msize` (64 KiB).
 
 | Call | Does |
@@ -249,7 +250,7 @@ LOAD uses the navigator selection ([library.md](library.md)).
 
 `disk/Loader.zig`. Loads go on side by side, each in a place of its own (`Work`): a region,
 which is a window of `config.load.window_bytes` (4 MiB) of its file mapped by the program, a
-decoder and its frames, a picture and a page of scratch. A lane has two places: one for the
+decoder and its frames, a picture, a page of scratch and the file's path. A lane has two places: one for the
 track it holds, still being made or refilled, and one for the file asked after it. A place's
 region is given back to the kernel (`os.sys.forgetPages`) when its load ends.
 
@@ -308,7 +309,7 @@ share, and the pages it keeps follow the deck's playhead.
 
 | When | The streamed lane |
 |---|---|
-| Another load is asked of the lane | its refill asked, or under way, is let go; the track held stays, and plays on what it holds, until the new one is committed. Refused, its refills begin again |
+| Another load is asked of the lane | the track held stays, its refills going on, until the new one is committed |
 | Its source leaves | `gone`: nothing more is refilled, what is held plays on |
 | A refill's file does not open | `gone`, the log saying the fault, and no page is given up: all that was held plays on |
 | A refill's reads fail to the end | `gone`. The pages outside the window were given up when the file opened |
@@ -349,7 +350,7 @@ What the loads share is a source's requests and the disk thread's turn. One orde
 
 | First | Which load |
 |---|---|
-| 1 | one whose deck plays with less than `ready_pages` (two seconds) resident from its playhead on, where the next page missing is ahead of what has been made, will be kept, and is the one it makes next |
+| 1 | one whose deck plays with less than `ready_pages` (two seconds) resident from its playhead on, where the next page missing is ahead of what has been made, will be kept, and is the one it makes next. A refill counts from when it is begun, its file not yet open |
 | 2 | one not yet ready, or a refill for a page its playing deck stands on |
 | 3 | any other load or refill |
 
@@ -358,6 +359,9 @@ In one row, the one asked first. A refill keeps the time it was first asked thro
 - **Requests.** A source has one request of the loads' in flight, an open or a read. It goes to
   the first load in the order that has one to make: the second asks when the first's window is
   full or its file is read to the end. A request already sent is not called back.
+- **The navigator** goes before the loads, for a hand waits on it: its next op on a source is
+  asked first, unless a load in row 1 lacks its page's bytes. A folder opened beside a load
+  waits for the read in flight and not for the file.
 - **Row 1 and requests.** A load in row 1 goes first for a request only while its window lacks the
   next page's bytes; with them there, the request is the next load's in the order. So a deck that
   plays from the moment it is ready, at the edge of `ready_pages` at every page, does not send a
@@ -369,7 +373,7 @@ In one row, the one asked first. A refill keeps the time it was first asked thro
   the pass arrives, and it holds back no other deck.
 
 The four places take 16 MiB of regions, had only as far as their files are read, and about
-1.9 MiB of decoders, pictures and scratch. Not measured on the unit: how soon a second deck is
+1.9 MiB of decoders, pictures, paths and scratch, locked in memory from the start. Not measured on the unit: how soon a second deck is
 ready beside a first load, what turning between two files costs a stick, and whether a playing
 deck ever starves (`blocks starved`) with a load asked of the other deck again and again.
 
@@ -622,6 +626,8 @@ machine tests, one binary each; `-Dtest-area=deck` the pure and system tests at 
 | The keeper | `disk/preferences.zig` |
 | `lane.of`, the request ring, the volumes | `disk/lane.zig`, `disk/request.zig`, `disk/io.zig` |
 | A name kept for the screen, cut at a character's end | zlktr-core's `src/text.zig` |
+| Which load goes first, and where a load stands | `disk/order.zig` |
+| Two decks' loads side by side from one stick, one file compressed and the navigator used meanwhile; files asked one on another; a refusal beside a track still being made; the stick pulled with one load committed and one asked | `tests/machine/drive/load_test.zig` |
 | The load: a chosen file by name through the navigator (the bench's `loadNamed`), a refusal by why, 48,000 Hz converted, a pull, the order whatever the playhead, the detail rows, failed reads, a file bigger than the window, AIFF, FLAC, MP3 (silent frames), short and odd files, a picture after the audio | `tests/machine/drive/load_test.zig` |
 | A desktop's file in the page form, made by zlktr-core's own writer from an MP3, a FLAC, an AIFF and a 48,000 Hz WAV: every frame its `data`'s and what the deck makes of the source itself, silence after the last, the overviews equal; each way a mark is not true of its file refused by why, the track held staying; one whose bytes end inside a page, that page not made and the lane `gone`; the marks of a 22,050 Hz source at the source's frames | `tests/machine/drive/form_test.zig` |
 | One longer than the share, from a desktop: its first pass, a refill from the file's middle that reads no more than its pages and what the window holds, and the file grown since, the lane `gone` | `tests/machine/drive/stream_desktop_test.zig` |

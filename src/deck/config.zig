@@ -593,9 +593,10 @@ pub const files = struct {
     pub const peer_in_flight = 4;
     pub const peer_files = 8;
 
-    /// A choice: files held open at once: the loads' four, two of them being closed, a
-    /// directory, a first sector's node a socket, and two for a drive's settings.
-    pub const open = 11;
+    /// A choice: files held open at once: a peer's eight, a first sector's node a socket, and
+    /// two for a drive's settings. With none of a peer's, the same loads and directory are a
+    /// drive's.
+    pub const open = 12;
 };
 
 /// What is drawn of a track's audio (src/deck/waveform/).

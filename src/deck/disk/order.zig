@@ -2,6 +2,7 @@
 //! thread's turn (docs/components/deck/spec/files.md, "Loads side by side"). Pure: what each
 //! load stands at, in, and an order of them, out.
 const std = @import("std");
+const config = @import("config");
 
 /// What a load stands at, as far as the order goes.
 pub const Standing = struct {
@@ -17,6 +18,37 @@ pub const Standing = struct {
     asked_ns: u64 = 0,
 
     pub const For = enum { request, page };
+
+    /// What the loader knows of a load and of the deck its lane is.
+    pub const Seen = struct {
+        /// A file asked, its header not known; the track held being made; or its refill.
+        what: enum { asked, track, refill },
+        /// The deck plays; its track may be played.
+        playing: bool = false,
+        ready: bool = false,
+        /// The page the deck stands on, and whether it is resident or past the track's end.
+        playhead: u32 = 0,
+        playhead_held: bool = true,
+        /// The next page the load makes, and the page what it makes and keeps ends before.
+        next: u32 = 0,
+        end: u32 = 0,
+        stalled: bool = false,
+        asked_ns: u64 = 0,
+    };
+
+    pub fn of(seen: Seen) Standing {
+        return .{
+            .short = seen.what != .asked and seen.playing and seen.ready and seen.next < seen.end and
+                seen.next >= seen.playhead and seen.next - seen.playhead < config.load.ready_pages,
+            .stalled = seen.stalled,
+            .unheard = switch (seen.what) {
+                .asked => true,
+                .track => !seen.ready,
+                .refill => seen.playing and !seen.playhead_held,
+            },
+            .asked_ns = seen.asked_ns,
+        };
+    }
 
     fn rank(self: Standing, what: For) u2 {
         // with the next page's bytes there, a deck short of pages has no use for a request
@@ -75,4 +107,27 @@ test "of two alike the one asked first goes first, wherever it lies; a load that
     try expectOrder(&.{ 0, 1 }, &.{ first, second }, .request);
     try expectOrder(&.{ 0, 1 }, &.{ .{ .unheard = true, .asked_ns = 2 }, first }, .request);
     try expectOrder(&.{}, &.{ null, null }, .page);
+}
+
+test "where a load stands: a file asked, and a track not ready, cannot be played yet; a deck is short of the page its load makes next, a refill's among them before its file is open" {
+    const near = config.load.ready_pages;
+    const Case = struct { Standing.Seen, bool, bool };
+    for ([_]Case{
+        // seen, short, unheard
+        .{ .{ .what = .asked, .playing = true, .ready = true, .next = 0, .end = 0 }, false, true },
+        .{ .{ .what = .track, .next = 3, .end = 90 }, false, true },
+        .{ .{ .what = .track, .ready = true, .next = near, .end = 90 }, false, false },
+        .{ .{ .what = .track, .ready = true, .playing = true, .playhead = 1, .next = near, .end = 90 }, true, false },
+        .{ .{ .what = .track, .ready = true, .playing = true, .playhead = 1, .next = near + 1, .end = 90 }, false, false },
+        // a jump past what is made, and a track whose kept pages are all made
+        .{ .{ .what = .track, .ready = true, .playing = true, .playhead = 50, .next = near, .end = 90 }, false, false },
+        .{ .{ .what = .track, .ready = true, .playing = true, .playhead = 89, .next = 90, .end = 90 }, false, false },
+        .{ .{ .what = .refill, .ready = true, .playing = true, .playhead = 700, .next = 720, .end = 900, .stalled = true }, true, false },
+        .{ .{ .what = .refill, .ready = true, .playing = true, .playhead = 700, .playhead_held = false, .next = 700, .end = 900 }, true, true },
+        .{ .{ .what = .refill, .ready = true, .playhead = 700, .playhead_held = false, .next = 700, .end = 900 }, false, false },
+    }) |case| {
+        const at: Standing = .of(case[0]);
+        try std.testing.expectEqual(case[1], at.short);
+        try std.testing.expectEqual(case[2], at.unheard);
+    }
 }

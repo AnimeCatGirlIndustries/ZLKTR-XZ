@@ -108,6 +108,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.clearRoot("/run/stick/1");
     try bench.putFile(path, makeConstantFlac(&stream_file, stream_pages, 0));
+    try bench.putFile("/run/stick/1/notes.txt", "not a wave file");
     try bench.forgetFiles();
     const began = os.sys.monotonicNs();
     try bench.loadNamed(shared, .left, 71, .{ .drive = .usb_1 }, path["/run/stick/1/".len..]);
@@ -139,6 +140,9 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     // a jump back into what was given up: the window from the track's start again
     const back_page = cue_pages + behind / 2;
     running.reports[0].publish(&reportAt(ready.loaded, ready.frames, back_page, 0));
+    // a file asked while it is made, and refused, takes nothing from it
+    try bench.loadNamed(shared, .left, 72, .{ .drive = .usb_1 }, "notes.txt");
+    _ = try lanes.awaitLane(shared, left, .refused, 72);
     try awaitPages(arena, ready.loaded, back_page, back_page + 1, wait);
     try awaitPages(arena, ready.loaded, 0, window, wait);
     try testing.expect(!try pageIs(arena, ready.loaded, window));
@@ -216,6 +220,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     try testing.expect(!try pageIs(arena, ready.loaded, far_page));
 
     try bench.takeFile(path);
+    try bench.takeFile("/run/stick/1/notes.txt");
     far.stickPull(.usb_1);
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }

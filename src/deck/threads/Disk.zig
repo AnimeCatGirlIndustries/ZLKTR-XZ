@@ -375,9 +375,11 @@ fn turn(self: *Disk, all: *Files) !void {
     try all.overdue(os.sys.monotonicNs());
     self.loader.playheads(&self.shared.report, &self.shared.points);
     // a drive takes one op at a time, and a load asks its next read as the last ends: a save
-    // that the stop or an eject waits for asks first, or a steady load keeps it out
+    // that the stop or an eject waits for asks first, or a steady load keeps it out. So does
+    // the navigator, which a hand waits for, unless a deck that plays is about to run out
     const pressed = self.keeper.pressed();
     if (pressed) try self.keep(all);
+    if (!self.loader.pressed()) try self.browse(all);
     try self.loader.turn();
     for (std.enums.values(Socket)) |socket| {
         const s = @backingInt(socket);
