@@ -21,13 +21,13 @@ pub const Name = deck.disk.volume.Name;
 
 /// How long the kernel may take to find a stick plugged in, or to see one gone. On the unit
 /// a stick was readable 2.5 s after it was plugged in.
-const found_within_ns = 15 * std.time.ns_per_s;
+const found_within_ms = 15_000;
 
 /// The next block device the kernel adds to, or removes from, a socket: waited for.
 pub fn awaitBlock(events: i32, action: os.uevent.Action, socket: Socket) !Name {
-    const until = os.sys.monotonicNs() + found_within_ns;
+    const wait: far.Wait = .within(found_within_ms);
     var buf: [os.uevent.max_message]u8 = undefined;
-    while (os.sys.monotonicNs() < until) {
+    while (!wait.over()) {
         const event = switch (os.uevent.next(events, &buf)) {
             .event => |event| event,
             .none => {
@@ -43,7 +43,7 @@ pub fn awaitBlock(events: i32, action: os.uevent.Action, socket: Socket) !Name {
         if (board.usb.socketOf(event.devpath) != socket) continue;
         return Name.of(event.devname) orelse error.TestUnexpectedResult;
     }
-    std.debug.print("no block device was {s} in {s} within {d} s\n", .{ if (action == .add) "added" else "removed", socket.device(), found_within_ns / std.time.ns_per_s });
+    std.debug.print("no block device was {s} in {s} within {d} s\n", .{ if (action == .add) "added" else "removed", socket.device(), found_within_ms / std.time.ms_per_s });
     return error.TestUnexpectedResult;
 }
 
@@ -84,7 +84,7 @@ pub fn pulled(events: i32, socket: Socket, name: *const Name) !void {
 
 /// How long the thread may take to come to a state: the kernel finding a stick is most of
 /// it (2.5 s on the unit).
-const within_ns = 15 * std.time.ns_per_s;
+const within_ms = 15_000;
 
 /// What the thread says a socket's drive is: one attempt, as any reader makes; null when
 /// the read met a write.
@@ -99,10 +99,10 @@ fn driveSaid(shared: *Disk.Shared, socket: Socket) ?Disk.Drive {
 }
 
 /// Wait until the thread says this of the saves of a present drive's settings.
-pub fn awaitSaving(shared: *Disk.Shared, socket: Socket, want: deck.disk.preferences.Saving, within_ms: u64) !void {
-    const until = os.sys.monotonicNs() + within_ms * std.time.ns_per_ms;
+pub fn awaitSaving(shared: *Disk.Shared, socket: Socket, want: deck.disk.preferences.Saving, for_ms: u64) !void {
+    const wait: far.Wait = .within(for_ms);
     var last: ?Disk.Drive = null;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+    while (!wait.over()) : (far.sleepMs(5)) {
         last = driveSaid(shared, socket) orelse continue;
         if (last.?.state == .present and last.?.saving == want) return;
     }
@@ -117,9 +117,9 @@ pub fn awaitState(shared: *Disk.Shared, socket: Socket, want: State) !volume.Sta
 
 /// As `awaitState`: all that was said in the value that first had the state.
 pub fn awaitDrive(shared: *Disk.Shared, socket: Socket, want: State) !Disk.Drive {
-    const until = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     var last: ?State = null;
-    while (os.sys.monotonicNs() < until) {
+    while (!wait.over()) {
         if (driveSaid(shared, socket)) |is| {
             if (is.state == want) return is;
             last = is.state;
@@ -277,11 +277,11 @@ const Pace = enum { slow, free };
 /// of what was read afterwards; what it read ahead of that may remain.
 fn awaitPace(socket: Socket, comptime path: [*:0]const u8, bytes_a_second: u64, want: Pace) !void {
     const slow_ns = probe_bytes * std.time.ns_per_s / bytes_a_second / 8;
-    const until = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     var took: u64 = 0;
     var probes: u32 = 0;
     var seen: u32 = 0;
-    while (os.sys.monotonicNs() < until) {
+    while (!wait.over()) {
         try forgetFiles();
         const began = os.sys.monotonicNs();
         try readStart(path, probe_bytes);
@@ -335,13 +335,12 @@ const browser = deck.disk.browser;
 
 /// The browser's next page that is ready and of another generation than `after`.
 pub fn awaitPage(shared: *Disk.Shared, after: ?u32) !browser.View {
-    const until = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     var view: browser.View = undefined;
-    while (os.sys.monotonicNs() < until) {
+    while (true) {
         if (shared.browser.read(&view) != null and view.state == .ready and (after == null or after.? != view.generation)) return view;
-        far.sleepMs(5);
+        try wait.again(5);
     }
-    return error.TestUnexpectedResult;
 }
 
 /// The browser moved, as the controls thread asks it: its next page waited for.
@@ -357,10 +356,9 @@ pub fn browseTo(shared: *Disk.Shared, source: browser.Source) !browser.View {
     var view = try awaitPage(shared, null);
     while (view.place != null) view = try browse(shared, .{ .up = view.generation }, view.generation);
     const row = browser.rowOf(source);
-    const until = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     while (!view.rows[row].opens()) {
-        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
-        far.sleepMs(5);
+        try wait.again(5);
         view = try awaitPage(shared, null);
     }
     return browse(shared, .{ .enter = .{ .generation = view.generation, .row = row } }, view.generation);

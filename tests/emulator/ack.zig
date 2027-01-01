@@ -7,6 +7,7 @@
 //! not known: it is mapped only where the device tree's model is the emulator's.
 const std = @import("std");
 const os = @import("os");
+const far = @import("far.zig");
 
 const model_path = "/proc/device-tree/model";
 const emulator_model = "Pioneer DJ XDJ-XZ (QEMU xdj-xz)";
@@ -15,7 +16,7 @@ const page_size = 4096;
 
 /// How long a case waits to be acknowledged, on the machine's clock: a bound on a runner that
 /// has gone, not a time anything is measured by.
-const patience_ns = 60 * std.time.ns_per_s;
+const patience_ms = 60_000;
 
 const Words = extern struct { asked: u32, done: u32 };
 
@@ -59,12 +60,9 @@ pub fn done(number: u32) error{ NoAcknowledgement, NotAcknowledged }!void {
         std.debug.print("the emulator took no request {d}: it reads {d}\n", .{ number, w.asked });
         return error.NoAcknowledgement;
     }
-    const until = os.sys.monotonicNs() + patience_ns;
-    while (w.done < number) {
-        if (os.sys.monotonicNs() > until) {
-            std.debug.print("not acknowledged: asked {d}, done {d}\n", .{ number, w.done });
-            return error.NotAcknowledged;
-        }
-        os.sys.sleepNs(std.time.ns_per_ms);
-    }
+    const wait: far.Wait = .within(patience_ms);
+    while (w.done < number) wait.again(1) catch {
+        std.debug.print("not acknowledged: asked {d}, done {d}\n", .{ number, w.done });
+        return error.NotAcknowledged;
+    };
 }

@@ -4,6 +4,7 @@
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
+const far = @import("far");
 
 const Net = deck.threads.Net;
 const Uid = deck.core.ids.Uid;
@@ -47,13 +48,10 @@ pub const Running = struct {
 
     /// What the screen would draw, once the thread has published something matching `want`.
     pub fn awaitPairing(self: *Running, want: *const fn (Pairing) bool) !Pairing {
-        const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+        const wait: far.Wait = .within(5_000);
         var view: Pairing = undefined;
-        while (os.sys.monotonicNs() < until) {
-            if (self.shared.pairing.read(&view) != null and want(view)) return view;
-            os.sys.sleepNs(2 * std.time.ns_per_ms);
-        }
-        return error.NeverPublished;
+        while (self.shared.pairing.read(&view) == null or !want(view)) wait.again(2) catch return error.NeverPublished;
+        return view;
     }
 };
 

@@ -22,7 +22,7 @@ const rate = deck.config.arena.rate;
 const program = "/fixtures/deck";
 
 /// How long the program is given to say something, on the machine's clock.
-const patience_ns = 30 * std.time.ns_per_s;
+const patience_ms = 30_000;
 
 /// The program's lines, read from the kernel's log as `dmesg` reads them, from where it
 /// stood when the program was started.
@@ -74,15 +74,14 @@ const Log = struct {
 
     /// Wait until `what` has been said in `n` lines.
     fn await(self: *Log, what: []const u8, n: usize) !void {
-        const until = os.sys.monotonicNs() + patience_ns;
+        const wait: far.Wait = .within(patience_ms);
         while (true) {
             try self.look();
             if (self.said(what, n)) return;
-            if (os.sys.monotonicNs() > until) {
+            wait.again(5) catch |e| {
                 std.debug.print("the program never said \"{s}\" ({d})\n", .{ what, n });
-                return error.TestUnexpectedResult;
-            }
-            far.sleepMs(5);
+                return e;
+            };
         }
     }
 
@@ -102,7 +101,7 @@ const Log = struct {
 var selector: u16 = 0;
 
 fn mixer(key: ?Control) !void {
-    var frame: [board.links.of(.mixer).read]u8 = @splat(0);
+    var frame = far.replyOf(.mixer, &.{});
     for (deck.links.control_map.map) |row| {
         if (row.link != .mixer or row.reads != .control) continue;
         if (row.reads.control == .browse) std.mem.writeInt(u16, frame[row.offset..][0..2], selector, .big);
@@ -134,8 +133,8 @@ fn turnSelector(clicks: u8) !void {
 }
 
 fn ended(pid: u32) !os.process.Ended.How {
-    const until = os.sys.monotonicNs() + patience_ns;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+    const wait: far.Wait = .within(patience_ms);
+    while (!wait.over()) : (far.sleepMs(5)) {
         const child = os.process.reap() orelse continue;
         try testing.expectEqual(pid, child.pid);
         return child.how;
@@ -194,10 +193,8 @@ test "LOAD pressed on both decks, the second ready before the first is whole, an
 
     far.stickPlug(.usb_1);
     errdefer far.stickPull(.usb_1);
-    const mounted_by = os.sys.monotonicNs() + patience_ns;
-    while (!far.mounted("/run/stick/1")) : (far.sleepMs(5)) {
-        if (os.sys.monotonicNs() > mounted_by) return error.TestUnexpectedResult;
-    }
+    const mounting: far.Wait = .within(patience_ms);
+    while (!far.mounted("/run/stick/1")) try mounting.again(5);
     const first = "/run/stick/1/a first.wav";
     const second = "/run/stick/1/b second.wav";
     const third = "/run/stick/1/c third.wav";

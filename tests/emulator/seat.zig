@@ -24,7 +24,7 @@ const rt = deck.core.rt;
 
 /// How long a deck is given to say something: only what a machine that stalls under a busy
 /// host needs. What is waited for is what the deck says, never the time.
-pub const patience_ns = 20 * std.time.ns_per_s;
+pub const patience_ms = 20_000;
 
 /// A jog's display's frame with nothing loaded and nothing yet known of its deck, which is
 /// what the controls thread first writes: record 0 with a status that says no track, in the
@@ -66,14 +66,11 @@ pub fn Seat(comptime Arena: type) type {
         /// adds its node when it gets to it.
         pub fn show(self: *Self) !void {
             self.display.close();
-            const limit = os.sys.monotonicNs() + patience_ns;
-            while (!self.display.open()) {
-                if (os.sys.monotonicNs() > limit) {
-                    std.debug.print("the jog's display never opened\n", .{});
-                    return error.TestUnexpectedResult;
-                }
-                far.sleepMs(10);
-            }
+            const wait: far.Wait = .within(patience_ms);
+            while (!self.display.open()) wait.again(10) catch |e| {
+                std.debug.print("the jog's display never opened\n", .{});
+                return e;
+            };
             const shown = unloaded(self.which);
             // refused as busy where a display's frame written before still waits: the
             // emulator's locked model clocks a jog only when its far end has a reply for it.
@@ -147,15 +144,14 @@ pub fn Seat(comptime Arena: type) type {
 
         /// Wait until `is` holds of the deck and `args`.
         pub fn until(self: *Self, comptime is: anytype, args: anytype, what: []const u8) !void {
-            const limit = os.sys.monotonicNs() + patience_ns;
+            const wait: far.Wait = .within(patience_ms);
             while (true) {
                 self.look();
                 if (self.shared.report.generation() != 0 and @call(.auto, is, .{@as(*const Self, self)} ++ args)) return;
-                if (os.sys.monotonicNs() > limit) {
+                wait.again(2) catch |e| {
                     std.debug.print("the deck never said {s} {any}: the platter {t}, its report {any}, its counts {any}\n", .{ what, args, self.platter, self.report, self.counts });
-                    return error.TestUnexpectedResult;
-                }
-                far.sleepMs(2);
+                    return e;
+                };
             }
         }
 
@@ -169,13 +165,16 @@ pub fn Seat(comptime Arena: type) type {
         /// end can judge, gathered over as long as it takes. A deck whose track has run out fails
         /// it by name: what it plays from then is not the track.
         pub fn cleanRun(self: *Self, frames: u64, transport: deck.core.deck.model.Transport) !void {
-            const limit = os.sys.monotonicNs() + patience_ns;
+            const wait: far.Wait = .within(patience_ms);
             self.look();
             var stream = self.report.clock.stream;
             var from = self.report.written;
             var stalled = self.stalls();
             while (true) {
-                far.sleepMs(2);
+                wait.again(2) catch |e| {
+                    std.debug.print("the deck never wrote {d} frames with no stall: its report is {any}, its counts {any}\n", .{ frames, self.report, self.counts });
+                    return e;
+                };
                 self.look();
                 if (self.report.view.of != null and self.report.view.at.frame >= self.report.view.frames) {
                     std.debug.print("the deck's track ran out before it wrote {d} frames with no stall: its report is {any}, its counts {any}\n", .{ frames, self.report, self.counts });
@@ -186,10 +185,6 @@ pub fn Seat(comptime Arena: type) type {
                     from = self.report.written;
                     stalled = self.stalls();
                 } else if (self.report.written - from >= frames) return;
-                if (os.sys.monotonicNs() > limit) {
-                    std.debug.print("the deck never wrote {d} frames with no stall: its report is {any}, its counts {any}\n", .{ frames, self.report, self.counts });
-                    return error.TestUnexpectedResult;
-                }
             }
         }
 

@@ -27,7 +27,7 @@ pub fn stateOf(said: lane.Said) Said {
 }
 
 /// How long a load may take to come to a state.
-pub const within_ns = 15 * std.time.ns_per_s;
+pub const within_ms = 15_000;
 
 /// What a lane says, one attempt as any reader makes; null when the read met a write.
 pub fn saidOf(shared: *Disk.Shared, l: u8) ?lane.Said {
@@ -62,10 +62,10 @@ fn says(said: lane.Said, want: Said) bool {
 /// Wait until a lane says this since a load was last asked of it (`load`): what it said
 /// before that is not an answer.
 pub fn awaitLane(shared: *Disk.Shared, l: u8, want: Said) !lane.Said {
-    const until = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     var said: lane.Said = undefined;
     var last: ?lane.Said = null;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
+    while (!wait.over()) : (far.sleepMs(5)) {
         const at = shared.lane[l].read(&said) orelse continue;
         if (at != before[l] and says(said, want)) return said;
         last = said;
@@ -77,27 +77,27 @@ pub fn awaitLane(shared: *Disk.Shared, l: u8, want: Said) !lane.Said {
 /// How long a lane's overview may go without a column filling while it is made: a load goes
 /// on while its columns keep filling, however slow the machine, and is stuck when none has
 /// for this long.
-pub const still_ns = within_ns;
+pub const still_ms = within_ms;
 
 /// Wait until every column of a lane's overview is finished, of the load `of` when it is
 /// given, for as long as its columns keep filling: an error, said with where it stopped, when
-/// none has filled for `still_ns` short of the end. The overview last read.
+/// none has filled for `still_ms` short of the end. The overview last read.
 pub fn awaitOverview(shared: *Disk.Shared, l: u8, of: ?deck.arena.Loaded) !deck.waveform.Overview {
     var overview: deck.waveform.Overview = .{};
     var filled: u16 = 0;
-    var moved = os.sys.monotonicNs();
-    while (true) : (far.sleepMs(5)) {
+    var wait: far.Wait = .within(still_ms);
+    while (true) {
         if (shared.overview[l].read(&overview) != null and (of == null or std.meta.eql(overview.of, of))) {
             if (overview.filled == deck.core.constants.waveform.overview_columns) return overview;
             if (overview.filled != filled) {
                 filled = overview.filled;
-                moved = os.sys.monotonicNs();
+                wait = .within(still_ms);
             }
         }
-        if (os.sys.monotonicNs() - moved > still_ns) {
+        wait.again(5) catch |e| {
             std.debug.print("lane {d}: the overview stopped at {d} of {d} columns\n", .{ l, filled, deck.core.constants.waveform.overview_columns });
-            return error.TestUnexpectedResult;
-        }
+            return e;
+        };
     }
 }
 
@@ -105,11 +105,9 @@ var marks_seen: lane.Marks = .{};
 
 /// The marks the loader published of the load `of`. They stay as they are until the next are waited for.
 pub fn awaitMarks(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded) !*const deck.core.model.marks.Marks {
-    const until = os.sys.monotonicNs() + within_ns;
-    while (os.sys.monotonicNs() < until) : (far.sleepMs(5)) {
-        if (shared.marks[l].read(&marks_seen) != null and std.meta.eql(marks_seen.of, @as(?deck.arena.Loaded, of))) return &marks_seen.marks;
-    }
-    return error.TestUnexpectedResult;
+    const wait: far.Wait = .within(within_ms);
+    while (shared.marks[l].read(&marks_seen) == null or !std.meta.eql(marks_seen.of, @as(?deck.arena.Loaded, of))) try wait.again(5);
+    return &marks_seen.marks;
 }
 
 /// Whether each page of a track before `file_frames` begins on the left and ends on the right

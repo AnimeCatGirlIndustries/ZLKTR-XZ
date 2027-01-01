@@ -42,17 +42,20 @@ pub const Platter = struct {
         self.period = null;
     }
 
-    /// Its reply, bytes made here with each field at its place, the check stamped.
+    /// Its reply, each field at its place over what stands in every reply of a jog
+    /// (`far.replyOf`): the two jogs' are alike.
     pub fn bytes(self: Platter) [reply.len]u8 {
-        var out: [reply.len]u8 = @splat(0);
-        out[4] = @intFromBool(self.play);
-        out[5] = @intFromBool(self.cue);
-        out[6] = @intFromBool(self.down);
-        out[7] = @intFromBool(self.touched);
-        std.mem.writeInt(u16, out[8..10], self.count, .big);
-        std.mem.writeInt(u16, out[10..12], self.period orelse 0xffff, .big);
-        links.stamp(&out);
-        return out;
+        const period = self.period orelse 0xffff;
+        return far.replyOf(.jog_l, &.{
+            .{ 4, @intFromBool(self.play) },
+            .{ 5, @intFromBool(self.cue) },
+            .{ 6, @intFromBool(self.down) },
+            .{ 7, @intFromBool(self.touched) },
+            .{ 8, @intCast(self.count >> 8) },
+            .{ 9, @truncate(self.count) },
+            .{ 10, @intCast(period >> 8) },
+            .{ 11, @truncate(period) },
+        });
     }
 
     /// Its reply sent to `id`'s far end.

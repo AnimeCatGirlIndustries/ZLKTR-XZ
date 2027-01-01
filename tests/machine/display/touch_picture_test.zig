@@ -47,32 +47,18 @@ fn rawOf(x: i32, y: i32) struct { u16, u16 } {
     return .{ raw_x, raw_y };
 }
 
-/// The draw thread's frames given to the display, read until whole.
-fn frames() u32 {
+/// The draw thread's frames given to the display.
+fn frames() !u32 {
     var said: Draw.Said = undefined;
-    while (draw_shared.said.read(&said) == null) far.sleepMs(1);
+    try far.readWhole(&draw_shared.said, &said);
     return said.frames;
 }
 
-/// What the controls thread last said, read until whole.
-fn controlsSaid() Controls.Said {
+/// Whether the left deck's panel is all there, by what the controls thread last said.
+fn panelWhole() !bool {
     var said: Controls.Said = undefined;
-    while (controls_shared.said.read(&said) == null) far.sleepMs(1);
-    return said;
-}
-
-/// Until `ok`, the limit only how long a machine stalled by a busy host is given.
-fn awaitTrue(comptime ok: fn () bool) !void {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
-        if (ok()) return;
-        far.sleepMs(2);
-    }
-    return error.TestUnexpectedResult;
-}
-
-fn panelWhole() bool {
-    return controlsSaid().overlays[@backingInt(board.Deck.left)].overlay.whole(os.sys.monotonicNs());
+    try far.readWhole(&controls_shared.said, &said);
+    return said.overlays[@backingInt(board.Deck.left)].overlay.whole(os.sys.monotonicNs());
 }
 
 test "a finger on the left deck's flank block opens its panel on the picture, through the controls and draw threads" {
@@ -113,14 +99,12 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
     const block = targets.opener(.left);
     const raw = rawOf(block.x + @as(i32, block.w / 2), block.y + @as(i32, block.h / 2));
     far.touch(raw[0], raw[1], 300);
-    try awaitTrue(panelWhole);
+    const growing: far.Wait = .within(15_000);
+    while (!try panelWhole()) try growing.again(2);
     // three frames on: the last made after the panel was whole, and the one before it shown
-    const from = frames();
-    const frames_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (frames() < from + 3) {
-        if (os.sys.monotonicNs() >= frames_by) return error.TestUnexpectedResult;
-        far.sleepMs(2);
-    }
+    const from = try frames();
+    const wait: far.Wait = .within(15_000);
+    while (try frames() < from + 3) try wait.again(2);
     far.picture();
     // the panel's ground in the space round its cells, and its BRAKE cell: drawn, not dark
     far.pixel(122, 62, 0x2C2C2C);

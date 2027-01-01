@@ -11,8 +11,7 @@ const testing = std.testing;
 const set_timeout = os.ioctl.number(.read_write, 'W', 6, @sizeOf(c_int));
 
 fn sleepMs(n: u32) void {
-    const t: linux.timespec = .{ .sec = @intCast(n / 1000), .nsec = @intCast(@as(u64, n % 1000) * std.time.ns_per_ms) };
-    _ = linux.nanosleep(&t, null);
+    os.sys.sleepNs(@as(u64, n) * std.time.ns_per_ms);
 }
 
 test "the watchdog, opened and kicked within its period, leaves the machine running" {

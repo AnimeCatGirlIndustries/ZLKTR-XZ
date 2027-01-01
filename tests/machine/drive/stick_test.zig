@@ -44,15 +44,15 @@ const pulled = bench.pulled;
 /// after that request's completion, not with it: seen here once in about 25 unmounts as
 /// BUSY at the first try, and in twelve more, every one at once (7 to 52 ms a call). So an
 /// unmount is asked again while it is busy, for this long and no longer.
-const let_go_within_ns = std.time.ns_per_s;
+const let_go_within_ms = 1000;
 
 /// Unmount a drive whose files are all closed: asked again while the kernel still holds a
 /// file it is letting go of. The kernel's last answer.
 fn letGo(dir: [*:0]const u8) linux.E {
-    const until = os.sys.monotonicNs() + let_go_within_ns;
+    const wait: far.Wait = .within(let_go_within_ms);
     while (true) {
         const answer = os.mount.unmount(dir);
-        if (answer != .BUSY or os.sys.monotonicNs() >= until) return answer;
+        if (answer != .BUSY or wait.over()) return answer;
         far.sleepMs(5);
     }
 }

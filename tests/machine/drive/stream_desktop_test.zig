@@ -47,7 +47,7 @@ var session: desktop.Session = undefined;
 test "a desktop's converted track longer than its lane's share: streamed as any other, a refill reading its pages' own bytes and nothing before them; its file grown, nothing more of it is made and what is held stays" {
     const cue_pages = deck.config.load.stream_cue_pages;
     const window = deck.disk.Loader.window_pages;
-    const wait = 60 * std.time.ns_per_s;
+    const wait = 60_000;
     var files = [_]desktop.File{.{ .name = "a long set.wav", .bytes = .{ .made = .{ .len = form_layout.size(), .at = formBytes } } }};
     try session.begin(&files);
     defer session.finish();

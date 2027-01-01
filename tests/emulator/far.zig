@@ -263,6 +263,14 @@ pub const Wait = struct {
     }
 };
 
+/// What a thread last said of itself. A read is one attempt and gives nothing when it meets
+/// the thread publishing, which on a machine that stalls can be for a while: it is read
+/// until it is whole.
+pub fn readWhole(said: anytype, into: anytype) error{TestUnexpectedResult}!void {
+    const wait: Wait = .within(15_000);
+    while (said.read(into) == null) try wait.again(1);
+}
+
 /// The name the SPI bus gives a link's device, which the driver is bound and unbound by:
 /// the device whose node in the device tree carries the link's label.
 fn busName(link: board.links.Id, buf: *[16]u8) error{NoDevice}![]const u8 {
@@ -317,17 +325,11 @@ fn nodeThere(link: board.links.Id) bool {
 /// first open since the driver bound, which holds whatever ran on the machine before it: a
 /// program that opened the link (the deck program opens all five) leaves what it asked and
 /// wrote in the driver. No one may hold the link open.
-pub fn rebound(link: board.links.Id) error{ NoDevice, Refused, Late }!void {
+pub fn rebound(link: board.links.Id) error{ NoDevice, Refused, TestUnexpectedResult }!void {
     try unbind(link);
-    var waited: u32 = 0;
-    while (nodeThere(link)) : (waited += 1) {
-        if (waited == 1000) return error.Late;
-        sleepMs(1);
-    }
+    const leaving: Wait = .within(1_000);
+    while (nodeThere(link)) try leaving.again(1);
     try bind(link);
-    waited = 0;
-    while (!nodeThere(link)) : (waited += 1) {
-        if (waited == 2000) return error.Late;
-        sleepMs(1);
-    }
+    const coming: Wait = .within(2_000);
+    while (!nodeThere(link)) try coming.again(1);
 }

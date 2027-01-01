@@ -18,8 +18,7 @@ test "a program that cannot be run is a child that ends at once with the status 
     const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
     const ended = while (os.sys.monotonicNs() < until) {
         if (os.process.reap()) |child| break child;
-        const nap: std.os.linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-        _ = std.os.linux.nanosleep(&nap, null);
+        os.sys.sleepNs(std.time.ns_per_ms);
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(pid, ended.pid);
     try testing.expectEqual(os.process.Ended.How{ .exited = os.process.not_run }, ended.how);

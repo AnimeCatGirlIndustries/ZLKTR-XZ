@@ -32,7 +32,7 @@ const track_frames = pages * page_frames;
 
 var memory: [Small.memory_bytes]u8 = undefined;
 
-const patience_ms = far.seat.patience_ns / std.time.ns_per_ms;
+const patience_ms = far.seat.patience_ms;
 
 /// The left deck's thread, its track loaded from frame 0 and stopped.
 const Running = struct {
@@ -353,7 +353,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     d.look();
     const replies_before = d.counts.jog_replies;
     var said: Controls.Said = undefined;
-    while (shared.said.read(&said) == null) far.sleepMs(1);
+    try far.readWhole(&shared.said, &said);
     const written_before = said.written[@backingInt(board.links.Id.jog_l)];
     // untouched first: the link's first reply's touch is a level and not an edge
     var platter: jog_far.Platter = .{ .count = 500 };

@@ -20,7 +20,7 @@ const saidOf = lanes.saidOf;
 const awaitLane = lanes.awaitLane;
 const awaitOverview = lanes.awaitOverview;
 const awaitMarks = lanes.awaitMarks;
-const within_ns = lanes.within_ns;
+const within_ms = lanes.within_ms;
 const makeWav = tracks.makeWav;
 const makeAiff = tracks.makeAiff;
 const makeFlac = tracks.makeFlac;
@@ -52,10 +52,10 @@ const Rows = struct {
 /// Wait until a lane's detail window is of this load, starts at `first` and has every row
 /// made; the window last read.
 fn awaitRows(shared: *Disk.Shared, l: u8, of: deck.arena.Loaded, first: u32) !Rows.View {
-    const until = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     var view: Rows.View = undefined;
     var seen = false;
-    while (os.sys.monotonicNs() < until) {
+    while (!wait.over()) {
         if (shared.detail[l].read(&view) != null) {
             seen = true;
             if (view.of != null and @as(u32, @bitCast(view.of.?)) == @as(u32, @bitCast(of)) and view.first == first and view.made.count() == Rows.count) return view;
@@ -145,10 +145,9 @@ test "LOAD of a WAV chosen on the stick: exactly that file is loaded and ready; 
     try ask(shared, .{ .eject = .{ .socket = .usb_1 } });
     _ = try bench.awaitState(shared, .usb_1, .ejected);
     try testing.expect(!far.mounted("/run/stick/1"));
-    const said_by = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     var first = try bench.awaitPage(shared, null);
-    while ((first.place != null or first.rows[0].what.drive != .ejected) and os.sys.monotonicNs() < said_by) : (far.sleepMs(5)) first = try bench.awaitPage(shared, null);
-    try testing.expect(first.place == null and first.rows[0].what.drive == .ejected);
+    while (first.place != null or first.rows[0].what.drive != .ejected) : (first = try bench.awaitPage(shared, null)) try wait.again(5);
     try bench.stickOut(shared, .usb_1);
 }
 
@@ -254,10 +253,8 @@ test "a stick that is write-protected is a drive: its settings are read, a track
     // said with the state, in one value
     try testing.expectEqual(deck.disk.preferences.Saving.read_only, (try bench.awaitDrive(shared, .usb_1, .present)).saving);
     var read: deck.disk.preferences.Preferences = undefined;
-    const read_by = os.sys.monotonicNs() + within_ns;
-    while ((shared.read.read(&read) orelse before) == before) : (far.sleepMs(5)) {
-        if (os.sys.monotonicNs() >= read_by) return error.TestUnexpectedResult;
-    }
+    const wait: far.Wait = .within(within_ms);
+    while ((shared.read.read(&read) orelse before) == before) try wait.again(5);
     try testing.expectEqual(@as(u16, 700), read.deck[1].times.brake_ms);
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a tone.wav");
     const ready = (try awaitLane(shared, left, .ready)).held.ready;
@@ -312,16 +309,17 @@ test "a setting changed with a write-protected stick in USB 1 and one that takes
     changed.deck[1].times.brake_ms = 700;
     held.publish(&changed);
     os.sys.signal(shared.wake);
-    const until = os.sys.monotonicNs() + deck.config.preferences.write_after_ms * std.time.ns_per_ms + 2 * within_ns;
+    const wait: far.Wait = .within(deck.config.preferences.write_after_ms + 2 * within_ms);
     var buf: [64]u8 = undefined;
-    while (true) : (far.sleepMs(20)) {
+    while (true) {
         switch (os.sys.readFile("/run/stick/2/deck.conf", &buf)) {
             .whole => |text| if (std.mem.eql(u8, text, "deck2.vinyl.brake_ms = 700\n")) break,
             else => {},
         }
-        if (os.sys.monotonicNs() < until) continue;
-        std.debug.print("the change was not saved to the stick that takes writes\n", .{});
-        return error.TestUnexpectedResult;
+        wait.again(20) catch |e| {
+            std.debug.print("the change was not saved to the stick that takes writes\n", .{});
+            return e;
+        };
     }
     // let go once the save is over
     try ask(shared, .{ .eject = .{ .socket = .usb_2 } });
@@ -355,9 +353,8 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     // page 70 is there every page before it is: a track is converted whole from
     // the start
     running.reports[0].publish(&reportAt(ready.loaded, long_frames, 70 * 4096 + 17));
-    const until = os.sys.monotonicNs() + within_ns;
-    while (os.sys.monotonicNs() < until and !resident(arena, ready.loaded, 70)) far.sleepMs(5);
-    try testing.expect(resident(arena, ready.loaded, 70));
+    const wait: far.Wait = .within(within_ms);
+    while (!resident(arena, ready.loaded, 70)) try wait.again(5);
     for (0..70) |page| try testing.expect(resident(arena, ready.loaded, @intCast(page)));
     // what is there is the file's: the page's first frame is the tone's at its place
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, arena, ready.loaded, 70 * 4096, &heard));
@@ -783,12 +780,9 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a tone.wav");
     const ready = (try awaitLane(shared, left, .ready)).held.ready;
     // the slot of this load, with the cover's bytes once the file's end has arrived
-    const until = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     var art: deck.disk.lane.Artwork = undefined;
-    while (os.sys.monotonicNs() < until) {
-        if (shared.artwork[left].read(&art) != null and art.len != 0) break;
-        far.sleepMs(5);
-    }
+    while (shared.artwork[left].read(&art) == null or art.len == 0) try wait.again(5);
     try testing.expectEqual(@as(?deck.arena.Loaded, ready.loaded), art.of);
     try testing.expectEqualStrings(cover, art.jpeg());
 
@@ -804,11 +798,8 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     } else return error.TestUnexpectedResult;
     try lanes.load(shared, .left, .{ .generation = view.generation, .row = row });
     const late = (try awaitLane(shared, left, .ready)).held.ready;
-    const late_until = os.sys.monotonicNs() + within_ns;
-    while (os.sys.monotonicNs() < late_until) : (far.sleepMs(5)) {
-        if (shared.artwork[left].read(&art) != null and art.len != 0 and std.meta.eql(art.of, @as(?deck.arena.Loaded, late.loaded))) break;
-    }
-    try testing.expectEqual(@as(?deck.arena.Loaded, late.loaded), art.of);
+    const late_wait: far.Wait = .within(within_ms);
+    while (shared.artwork[left].read(&art) == null or art.len == 0 or !std.meta.eql(art.of, @as(?deck.arena.Loaded, late.loaded))) try late_wait.again(5);
     try testing.expectEqualStrings(cover, art.jpeg());
     far.stickSlow(.usb_1, 0, 0);
 

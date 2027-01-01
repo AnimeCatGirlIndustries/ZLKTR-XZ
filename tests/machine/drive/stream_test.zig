@@ -65,7 +65,7 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     const point_pages = deck.config.load.stream_point_pages;
     const lead = deck.config.load.stream_point_lead_pages;
     const behind = deck.config.load.stream_behind_pages;
-    const wait = 60 * std.time.ns_per_s;
+    const wait = 60_000;
 
     try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);

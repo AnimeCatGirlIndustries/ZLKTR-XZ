@@ -71,13 +71,13 @@ fn makeMarkedTone() []const u8 {
 /// The decks' threads' shared values.
 var decks: [board.decks]deck.threads.deck.Shared = @splat(.{});
 
-const patience_ns = far.seat.patience_ns;
+const patience_ms = far.seat.patience_ms;
 
 /// The left deck's points, once they are of the load `of` and `is` holds of them.
 fn awaitPoints(of: deck.arena.Loaded, comptime is: fn (*const engine.report.Points) bool, what: []const u8) !engine.report.Points {
-    const limit = os.sys.monotonicNs() + patience_ns;
+    const wait: far.Wait = .within(patience_ms);
     var points: engine.report.Points = .{};
-    while (os.sys.monotonicNs() < limit) : (far.sleepMs(2)) {
+    while (!wait.over()) : (far.sleepMs(2)) {
         var read: engine.report.Points = undefined;
         if (decks[0].points.read(&read) == null) continue;
         points = read;
@@ -171,12 +171,11 @@ fn saving() bool {
 }
 
 fn awaitSaving(want: bool) !void {
-    const limit = os.sys.monotonicNs() + 3 * patience_ns;
-    while (saving() != want) : (far.sleepMs(5)) {
-        if (os.sys.monotonicNs() < limit) continue;
+    const wait: far.Wait = .within(3 * patience_ms);
+    while (saving() != want) wait.again(5) catch |e| {
         std.debug.print("a save was never {s}\n", .{if (want) "begun" else "over"});
-        return error.TestUnexpectedResult;
-    }
+        return e;
+    };
 }
 
 test "the settings saved to a stick slow at every sync while a deck plays from it: heard at its pitch with the save under way, nothing played missing; changes made meanwhile are one more save, of the last" {
@@ -233,15 +232,16 @@ test "the settings saved to a stick slow at every sync while a deck plays from i
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
     var buf: [256]u8 = undefined;
     // the wait after the last change over: one more, of the last, too short now to be seen
-    const limit = os.sys.monotonicNs() + 3 * patience_ns;
-    while (true) : (far.sleepMs(20)) {
+    const wait: far.Wait = .within(3 * patience_ms);
+    while (true) {
         switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
             .whole => |text| if (!saving() and std.mem.eql(u8, text, "deck2.vinyl.brake_ms = 1000\n")) break,
             else => {},
         }
-        if (os.sys.monotonicNs() < limit) continue;
-        std.debug.print("the last of the changes was not saved\n", .{});
-        return error.TestUnexpectedResult;
+        wait.again(20) catch |e| {
+            std.debug.print("the last of the changes was not saved\n", .{});
+            return e;
+        };
     }
     d.end();
     try testing.expectEqual(@as(u32, 0), d.counts.starved);

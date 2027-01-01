@@ -3,6 +3,7 @@
 //! thread runs on the machine's last core at the lowest real-time priority and sleeps
 //! between turns, so it never holds a core from the test that waits for it.
 const std = @import("std");
+const os = @import("os");
 const Thread = @import("deck").Thread;
 
 const linux = std.os.linux;
@@ -32,8 +33,7 @@ const Probe = struct {
         }
         while (!thread.stopAsked()) {
             self.turns += 1;
-            const ms: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-            _ = linux.nanosleep(&ms, null);
+            os.sys.sleepNs(std.time.ns_per_ms);
         }
         return .requested;
     }
@@ -98,8 +98,7 @@ const Classed = struct {
         self.policy = linux.syscall1(.sched_getscheduler, 0);
         thread.inPlace();
         while (!thread.stopAsked()) {
-            const ms: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-            _ = linux.nanosleep(&ms, null);
+            os.sys.sleepNs(std.time.ns_per_ms);
         }
         return .requested;
     }
@@ -123,8 +122,7 @@ test "a thread with no deadline is in the default class, whatever class started 
             inner.join();
             thread.inPlace();
             while (!thread.stopAsked()) {
-                const ms: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-                _ = linux.nanosleep(&ms, null);
+                os.sys.sleepNs(std.time.ns_per_ms);
             }
             return .requested;
         }

@@ -4,8 +4,6 @@
 const std = @import("std");
 const os = @import("os");
 
-const linux = std.os.linux;
-
 const beat_ms = 500;
 
 pub fn say(comptime text: []const u8) void {
@@ -19,6 +17,5 @@ pub fn beat() void {
 }
 
 pub fn sleepMs(ms: u32) void {
-    const t: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast(ms % 1000 * std.time.ns_per_ms) };
-    _ = linux.nanosleep(&t, null);
+    os.sys.sleepNs(@as(u64, ms) * std.time.ns_per_ms);
 }

@@ -86,16 +86,17 @@ fn awaitHeld() !void {
 /// Wait until a count of the far end's is this, for as long as it moves.
 fn awaitCount(count: *const std.atomic.Value(u32), want: u32) !void {
     var last = count.load(.acquire);
-    var moved = os.sys.monotonicNs();
-    while (last != want) : (far.sleepMs(2)) {
+    var wait: far.Wait = .within(lanes.still_ms);
+    while (last != want) {
         const now = count.load(.acquire);
         if (now != last) {
             last = now;
-            moved = os.sys.monotonicNs();
-        } else if (os.sys.monotonicNs() - moved > lanes.within_ns) {
-            std.debug.print("a count stopped at {d}, not {d}\n", .{ last, want });
-            return error.TestUnexpectedResult;
+            wait = .within(lanes.still_ms);
         }
+        wait.again(2) catch |e| {
+            std.debug.print("a count stopped at {d}, not {d}\n", .{ last, want });
+            return e;
+        };
     }
 }
 

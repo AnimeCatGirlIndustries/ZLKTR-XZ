@@ -17,11 +17,10 @@ const answer_within_ms = 5000;
 
 /// The helper's next answer, waited for on its counter as a ring would wait on it.
 fn awaitAnswer(mounter: *Mounter) !Mounter.Answer {
-    var ready = [_]linux.pollfd{.{ .fd = mounter.answered, .events = linux.POLL.IN, .revents = 0 }};
-    const until = os.sys.monotonicNs() + answer_within_ms * std.time.ns_per_ms;
-    while (os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(answer_within_ms);
+    while (!wait.over()) {
         if (mounter.answer()) |answer| return answer;
-        _ = linux.poll(&ready, 1, 50);
+        _ = os.sys.poll(mounter.answered, linux.POLL.IN, 50);
         _ = os.sys.taken(mounter.answered);
     }
     return error.TestUnexpectedResult;

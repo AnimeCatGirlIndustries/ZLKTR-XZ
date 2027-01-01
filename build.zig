@@ -224,7 +224,8 @@ pub fn build(b: *std.Build) void {
     const probe_parts: probe.Parts = .{ .supervisor = deck_supervisor_installed, .chart = deck_chart_program };
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
-    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = program.far(b, host_os, host_board, host_library), .links_chart = host_chart }, filters, .host);
+    const host_far = program.far(b, host_os, host_board, host_library);
+    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .deck = host_library, .supervisor = host_supervisor, .recovery = host_recovery, .far = host_far, .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
         if (!kind.onHost()) continue;
@@ -254,7 +255,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("tests/system/deck/net_deck.zig"),
         .target = host,
         .optimize = host_optimize,
-        .imports = &.{ .{ .name = "os", .module = host_os }, .{ .name = "deck", .module = host_library } },
+        .imports = &.{ .{ .name = "os", .module = host_os }, .{ .name = "deck", .module = host_library }, .{ .name = "far", .module = host_far } },
     }) });
     check.dependOn(&net_deck.step);
     b.step("net-deck", "Install the deck's network and disk threads as a program for the host (Linux), under tests/").dependOn(&b.addInstallArtifact(net_deck, .{

@@ -194,19 +194,15 @@ test "the right jog's first open, its device unbound under its reader: the link 
     try testing.expectEqual(Reader.Next.gone, await(&link, 1000));
     try testing.expect(!link.isOpen());
     // the node leaves /dev with its device
-    var tries: u32 = 0;
-    while (link.open()) : (tries += 1) {
+    const leaving: far.Wait = .within(1_000);
+    while (link.open()) {
         link.close();
-        try testing.expect(tries < 1000);
-        far.sleepMs(1);
+        try leaving.again(1);
     }
 
     try far.bind(.jog_r);
-    tries = 0;
-    while (!link.open()) : (tries += 1) {
-        try testing.expect(tries < 2000);
-        far.sleepMs(1);
-    }
+    const coming: far.Wait = .within(2_000);
+    while (!link.open()) try coming.again(1);
     try expectAnswering(&link);
     // a driver newly bound has been written nothing: the frame is taken
     try testing.expectEqual(Link.Wrote.wrote, link.write(&far.seat.unloaded(.right)));

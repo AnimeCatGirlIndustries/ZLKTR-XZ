@@ -73,7 +73,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try running.beginWith(.{ .peers = &peers, .ours = ours });
     defer running.end();
     const shared = &running.shared;
-    const reached = try awaitPeer(shared, .present, 15 * std.time.ns_per_s);
+    const reached = try awaitPeer(shared, .present, 15_000);
     try testing.expectEqualStrings("Studio", reached.name.slice());
 
     // A discovery goodbye/expiry, then a conflicting endpoint claiming the same UID,
@@ -95,7 +95,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     page = try browse(shared, .{ .enter = .{ .generation = page.generation, .row = 0 } }, page.generation);
     try testing.expectEqual(@as(u8, 3), page.count);
     try testing.expectEqualStrings("b chosen.wav", page.rows[2].name.slice());
-    const held_peer = try awaitPeer(shared, .present, 15 * std.time.ns_per_s);
+    const held_peer = try awaitPeer(shared, .present, 15_000);
     try testing.expectEqual(@as(u16, port), held_peer.port);
     try testing.expectEqualStrings("Studio", held_peer.name.slice());
     const choice: deck.disk.browser.Selection = .{ .generation = page.generation, .row = 2 };
@@ -120,8 +120,8 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     try testing.expect(shared.requests.push(&.{ .played = .{ .deck = .left, .loaded = ready.loaded } }));
     os.sys.signal(shared.wake);
     {
-        const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-        while (far_end.far.lines.load(.acquire) == 0 and os.sys.monotonicNs() < until) far.sleepMs(5);
+        const wait: far.Wait = .within(5_000);
+        while (far_end.far.lines.load(.acquire) == 0) try wait.again(5);
         try testing.expectEqual(@as(u32, 1), far_end.far.lines.load(.acquire));
         const said = try core.ctl.parsePlayed(far_end.far.said[0..far_end.far.said_len]);
         try testing.expectEqual(try std.fmt.parseInt(u64, library, 16), said.library.value());
@@ -159,9 +159,8 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     const right = lane.of(.right);
     far_end.far.hold.store(true, .release);
     try lanes.load(shared, .right, .{ .generation = page.generation, .row = 1 });
-    const held_by = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (far_end.far.holding.load(.acquire) == 0 and os.sys.monotonicNs() < held_by) far.sleepMs(5);
-    try testing.expect(far_end.far.holding.load(.acquire) != 0);
+    const wait: far.Wait = .within(15_000);
+    while (far_end.far.holding.load(.acquire) == 0) try wait.again(5);
     try lanes.load(shared, .right, .{ .generation = page.generation, .row = 2 });
     const second = (try awaitLane(shared, right, .ready)).held.ready;
     far_end.far.hold.store(false, .release);
@@ -171,7 +170,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
 
     // the cable cut: the far end's connection ends; the peer goes, and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
-    _ = try awaitPeer(shared, .none, 15 * std.time.ns_per_s);
+    _ = try awaitPeer(shared, .none, 15_000);
     _ = try awaitLane(shared, left, .gone);
 }
 
@@ -187,18 +186,17 @@ test "a peer that proves the saved key but names another server UID is closed be
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
     defer running.end();
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (!far_end.finished.load(.acquire) and os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(5_000);
+    while (!far_end.finished.load(.acquire)) {
         var peer: deck.net.Outgoing = undefined;
         if (running.shared.peer.read(&peer) != null) try testing.expect(peer.state != .present);
         try testing.expectEqual(@as(u32, 0), far_end.far.walks.load(.acquire));
-        far.sleepMs(2);
+        try wait.again(2);
     }
     // It reached authenticated attach, then the disk owner refused its identity.
     try testing.expect(far_end.far.attached.load(.acquire));
-    try testing.expect(far_end.finished.load(.acquire));
     try testing.expectEqual(@as(u32, 0), far_end.far.walks.load(.acquire));
-    _ = try awaitPeer(&running.shared, .none, 15 * std.time.ns_per_s);
+    _ = try awaitPeer(&running.shared, .none, 15_000);
     var view: deck.disk.browser.View = undefined;
     // the desktop is no source to enter: the first page says so
     if (running.shared.browser.read(&view) != null) try testing.expect(view.place == null and !view.rows[deck.disk.browser.Source.all.len - 1].what.desktop);
@@ -249,7 +247,7 @@ test "idle peer discovery publication wakes the disk without a UI request or loa
     notifying_net.discovery.heard(try desktopAnnounces(&announced), now);
     notifying_net.discover(&group, now);
     // No test signal, LOAD, browser action, or track keeps Disk turning.
-    _ = try awaitPeer(&running.shared, .present, 3 * std.time.ns_per_s);
+    _ = try awaitPeer(&running.shared, .present, 3_000);
     try testing.expect(far_end.far.attached.load(.acquire));
 }
 
@@ -260,7 +258,7 @@ test "idle peer connection retries its failed first connect without unrelated ac
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
     defer running.end();
-    _ = try awaitPeer(&running.shared, .none, 3 * std.time.ns_per_s);
+    _ = try awaitPeer(&running.shared, .none, 3_000);
 
     // The same endpoint becomes available after the refused attempt. There is
     // no new discovery publication, request, loaded track, or eventfd signal.
@@ -291,16 +289,16 @@ fn expectReachedNext(running: *bench.Running, at: desktop.Port) !void {
         _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
         far_end.stop();
     }
-    _ = try awaitPeer(&running.shared, .present, (deck.config.net.reconnect_ms + 5_000) * std.time.ns_per_ms);
+    _ = try awaitPeer(&running.shared, .present, deck.config.net.reconnect_ms + 5_000);
     try testing.expect(far_end.far.attached.load(.acquire));
 }
 
 /// The peer is reached for no longer than its connect and opening may take, and no less.
 fn expectGivenUp(running: *bench.Running) !void {
     const open_ns = deck.config.net.open_within_ms * std.time.ns_per_ms;
-    _ = try awaitPeer(&running.shared, .reaching, 5 * std.time.ns_per_s);
+    _ = try awaitPeer(&running.shared, .reaching, 5_000);
     const began = os.sys.monotonicNs();
-    _ = try awaitPeer(&running.shared, .none, open_ns + 3 * std.time.ns_per_s);
+    _ = try awaitPeer(&running.shared, .none, deck.config.net.open_within_ms + 3_000);
     const took = os.sys.monotonicNs() - began;
     std.debug.print("given up {d} ms after it was seen being reached\n", .{took / std.time.ns_per_ms});
     // seen a moment after it began
@@ -348,8 +346,7 @@ test "a desktop whose connect is not answered is given up at the same deadline, 
     // the case's own connections taken away: the deck's next is the only one that waits
     for (fillers) |f| os.sys.close(f);
     filled = false;
-    var wait: [1]linux.pollfd = .{.{ .fd = at.fd, .events = linux.POLL.IN, .revents = 0 }};
-    while (linux.poll(&wait, 1, 100) == 1) {
+    while (os.sys.poll(at.fd, linux.POLL.IN, 100)) {
         const rc = linux.accept4(at.fd, null, null, linux.SOCK.CLOEXEC);
         try testing.expectEqual(linux.E.SUCCESS, linux.errno(rc));
         os.sys.close(@intCast(rc));
@@ -389,10 +386,9 @@ test "a stop while a desktop that accepted says nothing lets the drives and the 
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
     // connected, and the session's opening waiting on a far end that says nothing
-    const accepted_by = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (silent.connection.load(.acquire) == -1 and os.sys.monotonicNs() < accepted_by) far.sleepMs(5);
-    try testing.expect(silent.connection.load(.acquire) != -1);
-    _ = try awaitPeer(&running.shared, .reaching, 5 * std.time.ns_per_s);
+    const wait: far.Wait = .within(5_000);
+    while (silent.connection.load(.acquire) == -1) try wait.again(5);
+    _ = try awaitPeer(&running.shared, .reaching, 5_000);
     far.sleepMs(100);
     const began = os.sys.monotonicNs();
     running.end();
@@ -409,7 +405,7 @@ test "a stop while the desktop's connect is not answered gives the connect up at
     var peers = try desktop.peersOf(desktop.found);
     var running: bench.Running = undefined;
     try running.beginWith(.{ .peers = &peers, .ours = ours });
-    _ = try awaitPeer(&running.shared, .reaching, 5 * std.time.ns_per_s);
+    _ = try awaitPeer(&running.shared, .reaching, 5_000);
     far.sleepMs(300);
     const began = os.sys.monotonicNs();
     running.end();
@@ -471,9 +467,9 @@ test "the network thread and the disk thread together: a desktop announcing itse
     const announcement = try desktopAnnounces(&announced);
     const to: linux.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, constants.mdns.port), .addr = @bitCast(constants.mdns.group) };
     const shared = &running.shared;
-    const until = os.sys.monotonicNs() + 20 * std.time.ns_per_s;
+    const wait: far.Wait = .within(20_000);
     var is: deck.net.Outgoing = undefined;
-    const reached = while (os.sys.monotonicNs() < until) {
+    const reached = while (!wait.over()) {
         try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.sendto(group, announcement.ptr, announcement.len, 0, @ptrCast(&to), @sizeOf(linux.sockaddr.in))));
         far.sleepMs(500);
         if (shared.peer.read(&is) != null and is.state == .present) break is;
@@ -496,6 +492,6 @@ test "the network thread and the disk thread together: a desktop announcing itse
 
     // the far end's connection ends: the peer goes and its track is gone
     _ = linux.shutdown(far_end.connection.load(.acquire), linux.SHUT.RDWR);
-    _ = try awaitPeer(shared, .none, 15 * std.time.ns_per_s);
+    _ = try awaitPeer(shared, .none, 15_000);
     _ = try awaitLane(shared, left, .gone);
 }

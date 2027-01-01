@@ -1,7 +1,6 @@
 //! What the cases of a streamed track share: a deck's report that moves its window, and its
 //! pages, each of which holds one value that says which page it is.
 const std = @import("std");
-const os = @import("os");
 const deck = @import("deck");
 const far = @import("far");
 
@@ -33,18 +32,17 @@ pub fn pageIs(arena: *Arena, of: deck.arena.Loaded, p: u32) !bool {
 }
 
 /// Wait until every page from `first` up to `end` is resident and its own.
-pub fn awaitPages(arena: *Arena, of: deck.arena.Loaded, first: u32, end: u32, within: u64) !void {
-    const until = os.sys.monotonicNs() + within;
+pub fn awaitPages(arena: *Arena, of: deck.arena.Loaded, first: u32, end: u32, within_ms: u64) !void {
+    const wait: far.Wait = .within(within_ms);
     var p = first;
     while (p < end) {
         if (try pageIs(arena, of, p)) {
             p += 1;
             continue;
         }
-        if (os.sys.monotonicNs() >= until) {
+        wait.again(5) catch |e| {
             std.debug.print("page {d} of {d} to {d} is not resident\n", .{ p, first, end });
-            return error.TestUnexpectedResult;
-        }
-        far.sleepMs(5);
+            return e;
+        };
     }
 }

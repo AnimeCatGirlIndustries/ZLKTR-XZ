@@ -86,9 +86,9 @@ fn awaitDark() !void {
     }
 }
 
-fn frames() u32 {
+fn frames() !u32 {
     var said: Draw.Said = undefined;
-    while (shared.said.read(&said) == null) far.sleepMs(1);
+    try far.readWhole(&shared.said, &said);
     return said.frames;
 }
 
@@ -139,7 +139,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     try testing.expectEqual((max * share.level + share.of / 2) / share.of, try level(deck.config.lights.panel.path));
 
     // frames go on, each after the last was shown
-    try awaitFrames(frames(), 4);
+    try awaitFrames(try frames(), 4);
     const label = 0xE0E0E0;
     const column = 0x202020;
     // the band's second line says PAUSE: the second letter's top left, an A's, is not lit.
@@ -155,7 +155,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
 
     // the deck plays now, a little fast: the panel follows within a few frames
     reports[0].publish(&reported(first, .playing, 25_000));
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     // the band's first line: the name's T, two pixels in from the band's corner: its top
     // stroke, its third row, is all eight
@@ -215,7 +215,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     var marked: engine.report.Points = .{ .of = first };
     marked.hot[3] = 22_050;
     points[0].publish(&marked);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     const hot_ink = 0xAB47BC;
     far.pixel(130, 266, overview_ink);
@@ -241,7 +241,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // second in and a bar's first: its line whole in the beats' ink ten rows above the
     // playhead's, the lane's bars above and below
     marks[left].publish(&.{ .of = first, .marks = .{ .grid = .{ .grid = try .of(&.{4_410}, &.{0}, deck.core.units.beatFramesFromMicroBpm(44_100, 120_000_000), 0) } } });
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(130, 182, overview_ink);
     far.pixel(130, 183, 0x7E9496);
@@ -260,7 +260,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // another load's points are not this track's: nothing of them is drawn
     marked.of = .{ .lane = left, .load = 2 };
     points[0].publish(&marked);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(120, 267, overview_ink);
     far.pixel(270, 310, lane_ink);
@@ -273,7 +273,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // band is a deck's loading the next: the next's name, dim, on the first line, its N's
     // top row lit at either side
     lanes[left].publish(&.{ .asked = .{ .loading = .{ .name = .cut("NEXT.WAV") } } });
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(122, 4, 0x686868);
     far.pixel(127, 4, 0x686868);
@@ -288,7 +288,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     var said: Controls.Said = .{};
     said.overlays[0] = .{ .vinyl = .{ .times = .{ .brake_ms = 700, .start_ms = 700 }, .locked = true }, .overlay = .{ .shown_ns = now -| std.time.ns_per_s, .adjusted_ns = now + 30 * std.time.ns_per_s } };
     controls.publish(&said);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(122, 62, 0x191919);
     far.pixel(130, 70, 0x1E1E1E);
@@ -306,7 +306,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // again; the block stays, dark while locked
     said.overlays[0].overlay = .{};
     controls.publish(&said);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(200, 200, 0x101010);
     far.pixel(258, 310, 0x101010);
@@ -319,7 +319,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     status.publish(&.{ .temperature_mc = 48_250 });
     said.menu = .{ .tab = .info };
     controls.publish(&said);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(122, 300, 0x2C2C2C);
     far.pixel(500, 103, 0xFFB300);
@@ -333,7 +333,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     said.menu = .{ .tab = .deck };
     said.jog_display = .artwork;
     controls.publish(&said);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(130, 114, 0x3C3C3C);
     try far.caughtUp();
@@ -343,7 +343,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     peer.publish(&.{ .state = .present, .port = 5640, .address = .{ 192, 0, 2, 1 } });
     said.menu = .{ .tab = .network };
     controls.publish(&said);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(600, 103, 0xFFB300);
     // FILES, its fifth row, a cell to touch: row 4 at y 208
@@ -355,12 +355,12 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // x 128), row 0's text at y 116, a glyph's strokes from its third row
     said.menu = .{ .tab = .system };
     controls.publish(&said);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(224, 118, 0x686868);
     try far.caughtUp();
     pairing.publish(&.{});
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(224, 118, label);
     try far.caughtUp();
@@ -368,7 +368,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // in from where the value starts, on the third row of its text 4 under the row's top
     said.menu = .{ .tab = .mixer };
     controls.publish(&said);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     const eq = deck.scene.targets.rowBox(@backingInt(deck.control.menu.MixerRow.eq_curve));
     const value_x: u16 = @intCast(@as(i32, eq.x) + deck.config.screen.menu_label_chars * deck.scene.face.advance + 1);
@@ -381,7 +381,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     browser.publish(&file_page);
     said.browser = .{ .generation = 7, .selected = 1 };
     controls.publish(&said);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     // the chosen row, the second (176 to 215), has the mark along its foot; the first's
     // foot is its cell's grey
@@ -390,7 +390,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     try far.caughtUp();
     file_page.generation += 1;
     browser.publish(&file_page);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(129, 214, 0x3C3C3C);
     try far.caughtUp();
@@ -399,7 +399,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // closed: the decks' view again
     said.menu = null;
     controls.publish(&said);
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(122, 300, 0x101010);
     try far.caughtUp();
@@ -409,7 +409,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // right stroke lit and its top not; CANCEL's cell
     const in_a_minute = os.sys.monotonicNs() + 60 * std.time.ns_per_s;
     pairing.publish(&.{ .code = .{ 8, 1, 2, 3, 4, 5 }, .until_ns = in_a_minute, .tries = 3 });
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(162, 158, 0x2C2C2C);
     far.pixel(260, 198, 0xE0E0E0);
@@ -420,7 +420,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
 
     // no code, and none ended: no box, the decks' view under it again
     pairing.publish(&.{});
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     far.picture();
     far.pixel(162, 158, 0x101010);
     try far.caughtUp();
@@ -433,7 +433,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // long a frame takes to paint
     try awaitDark();
     try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
-    const asleep_at = frames();
+    const asleep_at = try frames();
     far.picture();
     far.pixel(300, 50, 0x101010);
     try far.caughtUp();
@@ -442,7 +442,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     far.sleepMs(100);
     const slept_at = try wakes();
     far.sleepMs(500);
-    try testing.expectEqual(asleep_at, frames());
+    try testing.expectEqual(asleep_at, try frames());
     try testing.expectEqual(slept_at, try wakes());
 
     thread.stop();
@@ -503,8 +503,8 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
         // the late periods counted before the last frames asked for: one counted since may be
         // of the frame the stop finds on its way
         var before: Draw.Said = undefined;
-        while (shared.said.read(&before) == null) {}
-        try awaitFrames(frames(), 3);
+        try far.readWhole(&shared.said, &before);
+        try awaitFrames(try frames(), 3);
         try testing.expect(try cardMapped());
         const until = os.sys.monotonicNs() + eighth * before.refresh_us * std.time.ns_per_us / 8;
         while (os.sys.monotonicNs() < until) {}
@@ -550,7 +550,7 @@ test "the display lost after a frame was shown: the light is put out and the pan
     try thread.start();
     defer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
-    try awaitFrames(frames(), 3);
+    try awaitFrames(try frames(), 3);
     // the card's descriptor made another's, which takes no flip and has no events to read
     const other = os.sys.open("/dev/null", .{ .ACCMODE = .RDWR }, 0) orelse return error.NoNull;
     defer os.sys.close(other);

@@ -304,11 +304,10 @@ fn awaitAnnouncement(fd: i32) !mdns.Message(.{ .questions = 4, .records = 8 }) {
 }
 
 fn awaitAnnouncementWithTtl(fd: i32, ttl: u32) !mdns.Message(.{ .questions = 4, .records = 8 }) {
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    const wait: far.Wait = .within(5_000);
     var datagram: [mdns.datagram_most]u8 = undefined;
-    while (os.sys.monotonicNs() < until) {
-        var waiting = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
-        if (linux.poll(&waiting, 1, 200) != 1) continue;
+    while (!wait.over()) {
+        if (!os.sys.poll(fd, linux.POLL.IN, 200)) continue;
         const rc = linux.recvfrom(fd, &datagram, datagram.len, 0, null, null);
         if (linux.errno(rc) != .SUCCESS) continue;
         const m = mdns.Message(.{ .questions = 4, .records = 8 }).decode(datagram[0..rc]) catch continue;
@@ -321,13 +320,12 @@ fn awaitAnnouncementWithTtl(fd: i32, ttl: u32) !mdns.Message(.{ .questions = 4, 
 }
 
 fn awaitPeer(uid: core.ids.Uid) !Peer {
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
+    const wait: far.Wait = .within(5_000);
     var list: [deck.config.net.peers]deck.net.Found = undefined;
-    while (os.sys.monotonicNs() < until) {
+    while (true) {
         if (shared.peers.read(&list)) |got| for (list[0..got.len]) |held| if (held.peer.uid == uid) return held.peer;
-        os.sys.sleepNs(5 * std.time.ns_per_ms);
+        try wait.again(5);
     }
-    return error.TestUnexpectedResult;
 }
 
 test "the deck announces itself on the mDNS group, its uid, kind, port and address; answers a question for the service; and keeps a desktop that announces itself" {

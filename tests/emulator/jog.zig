@@ -1,18 +1,12 @@
 //! A hand at a deck's jog, for the cases that play a track.
-const std = @import("std");
 const board = @import("board");
-const deck = @import("deck");
 const far = @import("far.zig");
 
 /// The deck's jog answering at its far end with PLAY down or up, its platter still at one
 /// count and untouched: what a hand on PLAY makes the jog's link say (spec/controls.md, "The
 /// jog's reply"). The deck's thread reads its own jog.
 pub fn play(which: board.Deck, down: bool) void {
-    var frame: [deck.jog.reply.len]u8 = @splat(0);
-    frame[4] = @intFromBool(down);
-    std.mem.writeInt(u16, frame[8..10], 1000, .big);
-    board.links.stamp(&frame);
-    far.reply(board.links.jogOf(which), &frame);
+    far.reply(board.links.jogOf(which), &far.replyOf(.jog_l, &.{ .{ 4, @intFromBool(down) }, .{ 8, 1000 >> 8 }, .{ 9, 1000 & 0xff } }));
 }
 
 /// PLAY pressed and let go: up first, so that the press is an edge and not a key found down

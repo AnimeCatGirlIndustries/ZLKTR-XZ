@@ -189,13 +189,9 @@ const Running = struct {
         }
     }
 
-    /// What the thread last said of itself. A read is one attempt and gives nothing when it
-    /// meets the thread publishing, which on a machine that stalls can be for a while: it
-    /// is read until it is whole.
     fn said(self: *Running) !Controls.Said {
-        const wait: far.Wait = .within(15_000);
         var value: Controls.Said = undefined;
-        while (self.shared.said.read(&value) == null) try wait.again(1);
+        try far.readWhole(&self.shared.said, &value);
         return value;
     }
 
@@ -946,7 +942,8 @@ test "the left deck's knob turned at the erp controller's far end shows its over
     if (os.sys.monotonicNs() + 500 * std.time.ns_per_ms > times.adjusted_ns + deck.scene.overlay_times.hide_ns) {
         // past the knob's dead band: a change
         try erpRead(&running, &knobReply(512 + deck.config.control.knob_dead_band + 1));
-        while ((try running.said()).overlays[0].overlay.adjusted_ns == times.adjusted_ns) far.sleepMs(2);
+        const turned: far.Wait = .within(15_000);
+        while ((try running.said()).overlays[0].overlay.adjusted_ns == times.adjusted_ns) try turned.again(2);
         times = (try running.said()).overlays[0].overlay;
     }
     while (os.sys.monotonicNs() < times.adjusted_ns + deck.scene.overlay_times.pop_ns) far.sleepMs(2);

@@ -44,6 +44,7 @@
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
+const far = @import("far");
 const net_running = @import("net_running.zig");
 
 const linux = std.os.linux;
@@ -59,9 +60,8 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 const path_bytes = core.constants.files.path_bytes;
 
 /// How long a page or the desktop is waited for: against a hang, and no measure of either.
-const within_ns = 30 * std.time.ns_per_s;
-const look_ns = 2 * std.time.ns_per_ms;
-const look_ms = look_ns / std.time.ns_per_ms;
+const within_ms = 30_000;
+const look_ms = 2;
 
 // each is large, or is pointed to: placed once
 var net_shared: Net.Shared = undefined;
@@ -203,17 +203,15 @@ fn load(which: Which, path: []const u8) Error!void {
 
 /// The browser taken from the sources into the desktop, and down to a folder below its `lib`.
 fn enter(path: []const u8) Error!void {
-    const until = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     while (!shown(null)) {
-        if (os.sys.monotonicNs() >= until) return error.NotAnswered;
-        pause();
+        try pause(wait);
     }
     // a folder passed on the way up may be there no more: its page fails, and up leads on from it
     while (view.place != null) move(.{ .up = view.generation }) catch |e| if (e != error.NotListed) return e;
     const desktop = browser.rowOf(.peer);
     while (!view.rows[desktop].opens()) : (_ = shown(null)) {
-        if (os.sys.monotonicNs() >= until) return error.NotAnswered;
-        pause();
+        try pause(wait);
     }
     try move(.{ .enter = .{ .generation = view.generation, .row = desktop } });
     var names = std.mem.tokenizeScalar(u8, path, '/');
@@ -237,10 +235,9 @@ fn rowOf(name: []const u8, what: std.meta.Tag(core.browser.What)) Error!u8 {
 fn move(action: browser.Action) Error!void {
     const before = view.generation;
     ask(.{ .browse = action });
-    const until = os.sys.monotonicNs() + within_ns;
+    const wait: far.Wait = .within(within_ms);
     while (!shown(before)) {
-        if (os.sys.monotonicNs() >= until) return error.NotAnswered;
-        pause();
+        try pause(wait);
     }
     if (view.state == .failed) return error.NotListed;
 }
@@ -251,9 +248,10 @@ fn shown(after: ?u32) bool {
     return shared.browser.read(&view) != null and view.state != .reading and (after == null or view.generation != after.?);
 }
 
-fn pause() void {
+/// A look at what is published, between two of what is waited for.
+fn pause(wait: far.Wait) Error!void {
     observe();
-    os.sys.sleepNs(look_ns);
+    wait.again(look_ms) catch return error.NotAnswered;
 }
 
 // ---- what is published

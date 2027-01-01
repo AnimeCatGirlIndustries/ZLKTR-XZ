@@ -107,9 +107,9 @@ const Held = struct {
     }
 
     fn become(want: u32) !void {
-        const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+        const wait: far.Wait = .within(15_000);
         while (standing.load(.acquire) != want) {
-            if (os.sys.monotonicNs() >= until) {
+            if (wait.over()) {
                 std.debug.print("the disk thread was not {s}\n", .{if (want == 1) "held" else "let go"});
                 return error.TestUnexpectedResult;
             }
@@ -168,21 +168,18 @@ fn fillRoom(events: i32) !void {
 
 /// Wait until the thread has been told once more that events were dropped.
 fn awaitLost(shared: *Disk.Shared, from: u32) !void {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (shared.events_lost.load(.monotonic) == from) {
-        if (os.sys.monotonicNs() >= until) {
-            std.debug.print("the thread was not told that events were dropped\n", .{});
-            return error.TestUnexpectedResult;
-        }
-        far.sleepMs(5);
-    }
+    const wait: far.Wait = .within(15_000);
+    while (shared.events_lost.load(.monotonic) == from) wait.again(5) catch |e| {
+        std.debug.print("the thread was not told that events were dropped\n", .{});
+        return e;
+    };
 }
 
 /// Wait until the socket's drive is present from another plugging than `was`: the stick
 /// that was there has been let go and the one there now mounted.
 fn awaitAnotherPlug(shared: *Disk.Shared, socket: Socket, was: u32) !volume.Name {
-    const until = os.sys.monotonicNs() + 30 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until) {
+    const wait: far.Wait = .within(30_000);
+    while (!wait.over()) {
         if (said(shared, socket)) |state| switch (state) {
             .present => |name| if (name.plug != was) return name,
             else => {},
@@ -197,8 +194,8 @@ fn awaitAnotherPlug(shared: *Disk.Shared, socket: Socket, was: u32) !volume.Name
 /// socket, so that the next case's thread does not meet it.
 fn takeOut(socket: Socket) void {
     far.stickPull(socket);
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
-    while (os.sys.monotonicNs() < until and holdsBlock(socket)) far.sleepMs(5);
+    const wait: far.Wait = .within(15_000);
+    while (!wait.over() and holdsBlock(socket)) far.sleepMs(5);
     far.stickClean(socket);
 }
 
@@ -355,9 +352,9 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
     // It is looked for from the change on, and the time is read after it was found: a file
     // written before the wait was over is found before it, however late this thread runs,
     // and a late runner only finds it later. The limit is a stall's, not the write's
-    const until = at + (wait_ms + found_within_ms) * std.time.ns_per_ms;
+    const wait: far.Wait = .{ .until_ns = at + (wait_ms + found_within_ms) * std.time.ns_per_ms };
     var buf: [256]u8 = undefined;
-    const text = while (os.sys.monotonicNs() < until) {
+    const text = while (!wait.over()) {
         // whole once a write is past it: found while it is written, it may be empty
         switch (os.sys.readFile("/run/stick/1/deck.conf", &buf)) {
             .whole => |whole| if (whole.len != 0) break whole,
@@ -375,9 +372,7 @@ test "settings a hand changed are kept on the stick: deck.conf written whole in 
     }
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\ndeck1.vinyl.locked = on\n", text);
     // the names a write keeps beside the file go once it is in place
-    while (there("deck.conf.copy") or there("deck.conf.ready")) : (far.sleepMs(50)) {
-        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
-    }
+    while (there("deck.conf.copy") or there("deck.conf.ready")) try wait.again(50);
 
     // the save's last sync may be under way: all of it on the stick before the pull
     linux.sync();
@@ -538,14 +533,13 @@ test "settings changed, then all turned back to their defaults, each kept at a s
 
 /// Wait until the thread publishes settings read from a drive.
 fn awaitRead(shared: *Disk.Shared) !Preferences {
-    const until = os.sys.monotonicNs() + 15 * std.time.ns_per_s;
+    const wait: far.Wait = .within(15_000);
     var read: Preferences = undefined;
-    while (os.sys.monotonicNs() < until) {
-        if (shared.read.read(&read) != null) return read;
-        far.sleepMs(5);
-    }
-    std.debug.print("no settings were read from a drive\n", .{});
-    return error.TestUnexpectedResult;
+    while (shared.read.read(&read) == null) wait.again(5) catch |e| {
+        std.debug.print("no settings were read from a drive\n", .{});
+        return e;
+    };
+    return read;
 }
 
 /// A file made on the stick as a pull would have left it, its bytes written straight.
@@ -578,10 +572,8 @@ test "a stick pulled in the middle of a save: the settings are read from the cop
     _ = try awaitState(&running.shared, .usb_1, .present);
     const read = try awaitRead(&running.shared);
     try testing.expect(read.deck[1].locked and !read.deck[0].locked);
-    const until = os.sys.monotonicNs() + found_within_ms * std.time.ns_per_ms;
-    while (there("deck.conf.copy") or there("deck.conf.ready")) : (far.sleepMs(50)) {
-        if (os.sys.monotonicNs() >= until) return error.TestUnexpectedResult;
-    }
+    const wait: far.Wait = .within(found_within_ms);
+    while (there("deck.conf.copy") or there("deck.conf.ready")) try wait.again(50);
     var buf: [256]u8 = undefined;
     try testing.expectEqualStrings("deck2.vinyl.locked = on\n", os.sys.readFile("/run/stick/1/deck.conf", &buf).whole);
 

@@ -62,10 +62,7 @@ pub fn main() void {
     _ = os.power.powerOff();
     // a machine that keeps its power (the emulator's does, until it is stopped) stays here:
     // the first program may never end
-    while (true) {
-        const hour: linux.timespec = .{ .sec = 3600, .nsec = 0 };
-        _ = linux.nanosleep(&hour, null);
-    }
+    while (true) os.sys.sleepNs(3600 * std.time.ns_per_s);
 }
 
 /// Every test the list names, in its order, one at a time, each to its end or its budget.
@@ -111,8 +108,7 @@ fn runOne(name: []const u8, budget_s: u32) void {
             timed_out = true;
             _ = os.process.signal(pid, .KILL);
         }
-        const nap: linux.timespec = .{ .sec = 0, .nsec = 2 * std.time.ns_per_ms };
-        _ = linux.nanosleep(&nap, null);
+        os.sys.sleepNs(2 * std.time.ns_per_ms);
     }
 }
 
@@ -129,8 +125,7 @@ fn endTheRest() void {
         // no child left at all: every one has been taken in
         if (linux.errno(rc) == .CHILD) return;
         if (rc != 0 and !os.sys.failed(rc)) continue;
-        const nap: linux.timespec = .{ .sec = 0, .nsec = 2 * std.time.ns_per_ms };
-        _ = linux.nanosleep(&nap, null);
+        os.sys.sleepNs(2 * std.time.ns_per_ms);
     }
 }
 

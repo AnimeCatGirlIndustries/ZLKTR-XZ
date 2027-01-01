@@ -23,10 +23,6 @@ const testing = std.testing;
 const program = "/fixtures/deck";
 const deck: plan.Service = .{ .name = "deck", .path = program, .cgroup = "rt" };
 
-fn sleepMs(n: u32) void {
-    os.sys.sleepNs(@as(u64, n) * std.time.ns_per_ms);
-}
-
 fn textOf(comptime fmt: []const u8, pid: u32, buf: []u8) []const u8 {
     var path: [48]u8 = undefined;
     return kernel.readText(std.fmt.bufPrintSentinel(&path, fmt, .{pid}, 0) catch unreachable, buf);
@@ -46,13 +42,12 @@ const Held = struct {
     /// Wait for this program to end, at most the patience, and take it in.
     fn ended(self: *Held) ?os.process.Ended {
         var out: [turn.max_reaped]os.process.Ended = undefined;
-        var waited: u32 = 0;
-        while (waited < patience_ms) : (waited += 20) {
+        const wait: far.Wait = .within(patience_ms);
+        while (!wait.over()) : (far.sleepMs(20)) {
             for (turn.reap(&out)) |exit| if (exit.pid == self.pid) {
                 self.taken = true;
                 return exit;
             };
-            sleepMs(20);
         }
         return null;
     }
@@ -67,31 +62,27 @@ const Held = struct {
 /// Wait for a started child to have become its program: until then its name is its parent's.
 fn becomes(pid: u32, name: []const u8) bool {
     var buf: [32]u8 = undefined;
-    for (0..patience_ms / 20) |_| {
-        if (std.mem.eql(u8, std.mem.trimEnd(u8, textOf("/proc/{d}/comm", pid, &buf), "\n"), name)) return true;
-        sleepMs(20);
-    }
-    return false;
+    const wait: far.Wait = .within(patience_ms);
+    while (!std.mem.eql(u8, std.mem.trimEnd(u8, textOf("/proc/{d}/comm", pid, &buf), "\n"), name)) wait.again(20) catch return false;
+    return true;
 }
 
 /// Wait until the program has beaten, which it does once it is ready to be told to stop:
 /// a signal sent before that ends it as any signal ends a program that has not asked for it.
 fn beats() bool {
     var seen: turn.Beats = .{};
-    for (0..patience_ms / 20) |_| {
-        if (seen.last(os.sys.monotonicNs()) != null) return true;
-        sleepMs(20);
-    }
-    return false;
+    const wait: far.Wait = .within(patience_ms);
+    while (seen.last(os.sys.monotonicNs()) == null) wait.again(20) catch return false;
+    return true;
 }
 
 /// The one child of the test's that has ended, waited for at most the patience.
 fn ended() ?os.process.Ended {
     var out: [turn.max_reaped]os.process.Ended = undefined;
-    for (0..patience_ms / 20) |_| {
+    const wait: far.Wait = .within(patience_ms);
+    while (!wait.over()) : (far.sleepMs(20)) {
         const got = turn.reap(&out);
         if (got.len != 0) return got[0];
-        sleepMs(20);
     }
     return null;
 }
@@ -162,17 +153,19 @@ test "the program's last beat is when its heartbeat file's stamp was seen to cha
     var held: Held = .{ .pid = turn.spawn(.{ .name = "deck", .path = program, .cgroup = "rt" }, program, &.{}).? };
     defer held.end();
     // it beats once it is in place
-    const beat = for (0..patience_ms / 20) |_| {
+    const first: far.Wait = .within(patience_ms);
+    const beat = while (true) {
         if (seen.last(os.sys.monotonicNs())) |at| break at;
-        sleepMs(20);
-    } else return error.NoBeat;
+        first.again(20) catch return error.NoBeat;
+    };
     const now = os.sys.monotonicNs();
     try testing.expect(beat <= now and now - beat < 2 * std.time.ns_per_s);
     // and again, about a second later: a later beat is a later time
-    const later = for (0..patience_ms / 20) |_| {
+    const second: far.Wait = .within(patience_ms);
+    const later = while (true) {
         if (seen.last(os.sys.monotonicNs())) |at| if (at > beat) break at;
-        sleepMs(20);
-    } else return error.NoSecondBeat;
+        second.again(20) catch return error.NoSecondBeat;
+    };
     try testing.expect(later > beat);
 }
 

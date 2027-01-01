@@ -390,14 +390,11 @@ pub fn peersOf(peer: deck.net.Found) !Peers {
 }
 
 /// Wait until the disk thread says the desktop is in this state.
-pub fn awaitPeer(shared: *Disk.Shared, want: deck.net.Outgoing.State, within_ns: u64) !deck.net.Outgoing {
-    const until = os.sys.monotonicNs() + within_ns;
+pub fn awaitPeer(shared: *Disk.Shared, want: deck.net.Outgoing.State, within_ms: u64) !deck.net.Outgoing {
+    const wait: far.Wait = .within(within_ms);
     var is: deck.net.Outgoing = undefined;
-    while (os.sys.monotonicNs() < until) {
-        if (shared.peer.read(&is) != null and is.state == want) return is;
-        far.sleepMs(5);
-    }
-    return error.TestUnexpectedResult;
+    while (shared.peer.read(&is) == null or is.state != want) try wait.again(5);
+    return is;
 }
 
 /// The browser at the desktop's libraries, once the desktop is a source there.
@@ -434,7 +431,7 @@ pub const Session = struct {
         self.peers = try peersOf(found);
         try self.running.beginWith(.{ .peers = &self.peers, .ours = ours });
         errdefer self.running.end();
-        _ = try awaitPeer(&self.running.shared, .present, 15 * std.time.ns_per_s);
+        _ = try awaitPeer(&self.running.shared, .present, 15_000);
     }
 
     pub fn finish(self: *Session) void {
