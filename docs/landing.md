@@ -25,9 +25,9 @@ pushed and checked again first.
 ## Builds and areas before a landing
 
 `zig build` and `zig build test` each start as many compilers as the host has processors
-(the ARM test roots, seven at once), so in an umbrella they run capped, in the machine's one
-build place. The rule is the umbrella's (`DEVELOPMENT.md`, "Kernel work in a worktree",
-row 9, and `tools/wide`); this project holds no cap of its own beside it:
+(the ARM test roots, seven at once), so in an umbrella they run with a job cap,
+at once, whatever else builds. The rule is the umbrella's (`DEVELOPMENT.md`, "Wide builds",
+and `tools/wide`); this project holds no cap of its own beside it:
 
     ../tools/wide sh -c 'zig build -j"$ZLKTR_BUILD_JOBS" test'
 
