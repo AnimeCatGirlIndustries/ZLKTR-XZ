@@ -74,12 +74,15 @@ said=$(
         /^<[0-7]>/ {
             fault = /WARNING:|BUG:|Oops|rcu.*stall/
             if (!fault && /dev sd[a-z][0-9]*[, )]|\[sd[a-z]\]|FAT-fs \(sd/) { if (/^<[0-3]>/) stick++ }
+            # a USB interface for a program of its own, and none here reads it
+            else if (!fault && /hid-generic [^ ]+: device has no listeners, quitting/) unheard++
             else if (fault || /^<[0-3]>/) { k++; if (k == 1) kernel = $0 }
             next
         }
         /\] error: |supervisor: (spawn [a-z]+:|[a-z]+ (failed|killed by|exited with status [1-9]))/ { p++; if (p == 1) program = $0 }
         END {
             if (stick) print "note  " stick " errors of a USB drive in the log"
+            if (unheard) print "note  " unheard " USB interfaces no program here reads"
             print k ? "BAD   kernel log: " k " lines, the first: " kernel : whole ? "good  kernel log: no error since the start" : "????  kernel log: not read, or its start is gone; no error in what there is"
             print p ? "BAD   programs: " p " faults, the first: " program : whole ? "good  programs: no fault since the start" : "????  programs: the log not read, or its start gone; no fault in what there is"
         }'
