@@ -329,7 +329,7 @@ on its cue point is `view.on_cue`, the deck's own rule.
 | `view.tempo`, `view.locked`, `view.caught` | the deck's tempo, its lock, and whether the slider has caught it; the lock and the catch are read by the trace's state line |
 | `view.range` | the tempo's range, its place in core's `control.tempo.ranges_ppm`: read by the jog's display (status byte 16) and by the controls for what a drive keeps |
 | `view.slip_on`, `view.instant`, `view.quantize`, `view.shift`, `view.pads` | the deck's levels: SLIP, instant start (read by nothing yet), QUANTIZE, SHIFT and what its pads do. The screen's band and the jog's frame read SLIP, QUANTIZE and the pads here, and the trace's state line SHIFT; the controls read the left deck's QUANTIZE to keep it on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
-| `clock` | `timing.Report`: the device's stream, and its last period's end in frames and in time |
+| `clock` | `audio.clock.Clock`: the device's stream, and its last period's end in frames and in time |
 | `written` | frames written to the device in this stream, the last block included |
 | `step` | the signed step the last block ended at, 0 after a turn that made none |
 | `touch` | the jog's touch as its latest reply had it: read by the controls thread, which a touch wakes from standby |

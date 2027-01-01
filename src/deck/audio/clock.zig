@@ -1,6 +1,6 @@
 //! Where a deck's device's clock is, once a block. Plain state, published by the deck's
 //! thread in its report; the screen reads it to place the playhead where it is heard.
-pub const Report = struct {
+pub const Clock = struct {
     /// How many times the deck's device has been prepared: its stream. Every frame count
     /// here is of this stream, counted from its prepare.
     stream: u32 = 0,

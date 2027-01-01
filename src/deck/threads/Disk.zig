@@ -439,7 +439,7 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
 fn counted(self: *Disk, deck: board.Deck, loaded: arena.Loaded) void {
     const of = self.loader.played(deck, loaded) orelse return;
     var bits: [8]u8 = undefined;
-    fillRandom(&bits);
+    os.sys.fillRandom(&bits);
     if (!self.plays.add(.{ .holder = of.holder, .library = of.audio.library, .uid = std.mem.readInt(u64, &bits, .little), .version = of.version, .path = of.audio.path })) {
         log.warn("a play of {s} cannot be said in a line: not reported", .{of.audio.path});
         return;
@@ -608,7 +608,7 @@ fn connected(self: *Disk, all: *Files, res: i32) !void {
     switch (self.peer.connected(res >= 0)) {
         .open => {
             var random: [32]u8 = undefined;
-            fillRandom(&random);
+            os.sys.fillRandom(&random);
             all.attachPeer(disk_io.peer, &self.link, self.peer_fd.?, self.shared.ours.?, .{ .session = &self.peer_key }, random, config.net.msize);
         },
         .close => if (!given_up) log.warn("the desktop {s} could not be reached ({t})", .{ self.peer_is.nameText(), @as(linux.E, @fromBackingInt(@intCast(-res))) }),
@@ -654,16 +654,6 @@ fn sayPeer(self: *Disk) void {
     self.peer_is.state = state;
     self.plays.reached(if (state == .present) self.peer_is.uid else null);
     self.shared.peer.publish(&self.peer_is);
-}
-
-/// Fresh random bytes from the kernel.
-fn fillRandom(bytes: []u8) void {
-    var got: usize = 0;
-    while (got < bytes.len) {
-        const rc = linux.getrandom(bytes[got..].ptr, bytes.len - got, 0);
-        if (linux.errno(rc) != .SUCCESS) continue;
-        got += rc;
-    }
 }
 
 /// What came of a read or a write of the settings: a file read published for the controls
@@ -914,9 +904,7 @@ fn closeRoot(self: *Disk, socket: Socket) void {
 /// The helper's answer.
 fn answered(self: *Disk, all: *Files, answer: Mounter.Answer) !void {
     switch (answer) {
-        .swept => |swept| {
-            if (swept.refused != 0) log.err("{d} left mounted by a program before would not unmount", .{swept.refused});
-        },
+        .swept => |refused| if (refused != 0) log.err("{d} left mounted by a program before would not unmount", .{refused}),
         .mounted => |mounted| {
             const s = @backingInt(mounted.socket);
             self.asked[s] = false;

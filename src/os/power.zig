@@ -1,6 +1,8 @@
 //! The end of a run: the machine turned off, or restarted.
 const std = @import("std");
 
+const sys = @import("sys.zig");
+
 const linux = std.os.linux;
 
 /// Ask the kernel to power the machine off. It does not come back when the machine goes;
@@ -27,12 +29,11 @@ pub fn restartNamed(word: [*:0]const u8) linux.E {
 /// Whether a kernel is loaded for a kexec (`/sys/kernel/kexec_loaded` reads 1): what a
 /// controller's `kexec -l` leaves before it asks for a restart.
 pub fn kexecLoaded() bool {
-    const fd = linux.open("/sys/kernel/kexec_loaded", .{ .ACCMODE = .RDONLY }, 0);
-    if (linux.errno(fd) != .SUCCESS) return false;
-    defer _ = linux.close(@intCast(fd));
-    var one: [1]u8 = undefined;
-    const n = linux.read(@intCast(fd), &one, 1);
-    return linux.errno(n) == .SUCCESS and n == 1 and one[0] == '1';
+    var one: [2]u8 = undefined;
+    return switch (sys.readFile("/sys/kernel/kexec_loaded", &one)) {
+        .whole => |text| std.mem.startsWith(u8, text, "1"),
+        else => false,
+    };
 }
 
 /// Ask the kernel to start the kernel loaded for a kexec, in place of a restart: the loader

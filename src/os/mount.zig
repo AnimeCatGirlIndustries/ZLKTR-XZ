@@ -113,29 +113,6 @@ pub fn under(mounts: []const u8, dir: []const u8) Under {
     return .{ .lines = std.mem.splitScalar(u8, mounts, '\n'), .dir = dir };
 }
 
-/// The longest place `unmountUnder` unmounts.
-pub const place_max = 256;
-
-/// Every file system mounted under a directory in the kernel's list of mounts, unmounted
-/// one at each `next` as `unmount` does it, in the list's order: the place, and the kernel's
-/// error for it.
-pub const Unmounting = struct {
-    places: Under,
-
-    pub const Unmounted = struct { place: []const u8, err: linux.E };
-
-    pub fn next(self: *Unmounting) ?Unmounted {
-        const place = self.places.next() orelse return null;
-        var buf: [place_max]u8 = undefined;
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{place}, 0) catch return .{ .place = place, .err = .NAMETOOLONG };
-        return .{ .place = place, .err = unmount(z) };
-    }
-};
-
-pub fn unmountUnder(mounts: []const u8, dir: []const u8) Unmounting {
-    return .{ .places = under(mounts, dir) };
-}
-
 const testing = std.testing;
 
 test "what is mounted under a directory is found in the kernel's list, and nothing that only begins like it" {

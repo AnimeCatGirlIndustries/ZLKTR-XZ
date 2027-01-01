@@ -23,7 +23,6 @@ const linux = std.os.linux;
 const log = std.log.scoped(.net);
 const tree = net.tree;
 const Link = tree.Link;
-const msize = config.net.msize;
 const mdns = @import("zlktr_core").mdns;
 const multicast = net.multicast;
 const Discovery = @import("zlktr_core").discovery.Discovery(.{ .peers = config.net.peers, .browse_every_s = config.net.browse_every_s });
@@ -267,7 +266,7 @@ fn run(self: *Net, thread: *Thread) !void {
                     while (self.shared.requests.pop(&asked)) switch (asked) {
                         .pair => {
                             var random: u64 = undefined;
-                            fill(std.mem.asBytes(&random));
+                            os.sys.fillRandom(std.mem.asBytes(&random));
                             self.host.pairs.pair(random, .from(os.sys.monotonicNs()));
                             log.info("a pairing code is shown", .{});
                         },
@@ -441,7 +440,7 @@ fn completed(self: *Net, c: *Served, op: Op, res: i32) void {
 fn pump(self: *Net, c: *Served) void {
     while (true) {
         self.host.now_ns = os.sys.monotonicNs();
-        fill(&self.host.random);
+        os.sys.fillRandom(&self.host.random);
         self.host.connections_free = self.freeCount();
         switch (c.link.step(&self.host)) {
             .answered => {},
@@ -452,16 +451,6 @@ fn pump(self: *Net, c: *Served) void {
                 return;
             },
         }
-    }
-}
-
-/// Fresh random bytes from the kernel.
-fn fill(bytes: []u8) void {
-    var got: usize = 0;
-    while (got < bytes.len) {
-        const rc = linux.getrandom(bytes[got..].ptr, bytes.len - got, 0);
-        if (linux.errno(rc) != .SUCCESS) continue;
-        got += rc;
     }
 }
 

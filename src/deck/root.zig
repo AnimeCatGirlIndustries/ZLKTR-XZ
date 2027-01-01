@@ -8,7 +8,6 @@
 //!   info        what the INFO tab shows: the versions and the machine's status
 //!   trace       the decks' traces, kept by the main thread and written into /run when asked
 //!   counts      what the outputs and the screen are at, written into /run at each beat
-//!   timing      a deck's device clock, as its thread reports it
 //!   links       the links to the control surface's microcontrollers, and what comes in over them
 //!   jog         the jog wheel, read on the deck's own thread: its reply, and the tracker of the platter
 //!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
@@ -31,7 +30,6 @@ pub const lifecycle = @import("app/lifecycle.zig");
 pub const info = @import("app/info.zig");
 pub const trace = @import("app/trace.zig");
 pub const counts = @import("app/counts.zig");
-pub const timing = @import("timing/root.zig");
 pub const links = @import("links/root.zig");
 pub const jog = @import("jog/root.zig");
 pub const arena = @import("arena/root.zig");
@@ -55,7 +53,6 @@ test {
     _ = info;
     _ = trace;
     _ = counts;
-    _ = timing;
     _ = links;
     _ = lights;
     _ = jog;

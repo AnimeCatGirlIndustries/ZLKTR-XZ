@@ -15,7 +15,7 @@ const board = @import("board");
 const config = @import("config");
 const pcm = @import("pcm.zig");
 const words = @import("words.zig");
-const timing = @import("../timing/report.zig");
+const Clock = @import("clock.zig").Clock;
 
 const linux = std.os.linux;
 
@@ -162,7 +162,7 @@ pub fn prepare(self: *Output) Said {
 pub const Status = struct {
     state: pcm.State,
     /// The stream and its last period's end, as a deck reports it.
-    clock: timing.Report,
+    clock: Clock,
     /// Frames written to the stream.
     written: u64,
     /// Room in the device's buffer, in frames.

@@ -316,8 +316,9 @@ const Lane = struct {
             const next = frames[0..@min(run, track.frames - self.at)];
             if (deck.arena.read.run(Arena, &tracks, track.loaded, self.at, next) != 0) return;
             var bytes: [run * deck.arena.sample.frame_bytes]u8 = undefined;
-            if (deck.arena.sample.putFloats(&bytes, 0, next) != 0) @panic("a word of the arena is past full scale");
-            self.hash.update(bytes[0 .. next.len * deck.arena.sample.frame_bytes]);
+            const words = bytes[0 .. next.len * deck.arena.sample.frame_bytes];
+            if (deck.core.audio.form.pack(next, words) != 0) @panic("a word of the arena is past full scale");
+            self.hash.update(words);
             self.at += @intCast(next.len);
             if (self.at == track.frames) {
                 var digest: [Sha256.digest_length]u8 = undefined;

@@ -121,13 +121,8 @@ test "what a program before left mounted under the sticks' directory is swept; a
     try mounter.start();
     defer mounter.stop();
     try testing.expect(mounter.ask(.sweep));
-    const swept = (try awaitAnswer(&mounter)).swept;
-    try testing.expectEqual(@as(u8, 1), swept.unmounted);
-    try testing.expectEqual(@as(u8, 0), swept.refused);
+    try testing.expectEqual(@as(u8, 0), (try awaitAnswer(&mounter)).swept);
     try testing.expect(!mountedAt("/run/stick/2"));
-    // with nothing left there, a sweep finds nothing
-    try testing.expect(mounter.ask(.sweep));
-    try testing.expectEqual(@as(u8, 0), (try awaitAnswer(&mounter)).swept.unmounted);
 
     // the disk itself holds a partition table, not a file system: the kernel will not
     // mount it, and the answer has no root

@@ -14,13 +14,10 @@ const os = @import("os");
 const services = @import("services.zig");
 const units = @import("units.zig");
 const wake = @import("wake.zig");
-
-/// How long a hung program sent SIGKILL is given to end before the kicks stop: the kernel's,
-/// as the stop's wait for an ended program is.
-const hung_kill_wait: u64 = 1 * units.s;
 const Plan = @import("plan.zig").Plan;
 const Stop = @import("stop.zig").Stop;
 const Ending = @import("stop.zig").Ending;
+const kill_wait_ns = @import("stop.zig").kill_wait_ns;
 const Watchdog = @import("watchdog.zig").Watchdog;
 
 const Supervised = services.Supervised;
@@ -60,7 +57,7 @@ pub const Loop = struct {
 
     pub const Begin = struct {
         /// Kick the watchdog. False when the kernel did not end the run, or a hung program
-        /// sent SIGKILL has not ended `hung_kill_wait` later.
+        /// sent SIGKILL has not ended `kill_wait_ns` later.
         kick: bool,
         /// The running program, hung: its beat stalled. It is sent SIGKILL, and started again
         /// as after any failure.
@@ -82,14 +79,10 @@ pub const Loop = struct {
             .stopping => true,
             .off => false,
         };
-        if (!kick) switch (l.stop) {
-            .running => {},
-            .stopping => {},
-            .off => if (!l.off_said) {
-                l.off_said = true;
-                report.say("the kernel did not end the run: the watchdog is fed no more, and resets the machine", .{});
-            },
-        };
+        if (l.stop == .off and !l.off_said) {
+            l.off_said = true;
+            report.say("the kernel did not end the run: the watchdog is fed no more, and resets the machine", .{});
+        }
         const switching_off = l.stop != .running;
         for (exits) |exit| {
             for (l.items[0..l.n]) |*it| if (it.exited(exit, now, switching_off, report)) break;
@@ -174,7 +167,7 @@ pub const Loop = struct {
 
     /// The gate on the watchdog while running. A program whose beat has stalled is hung: it is
     /// sent SIGKILL (into `kill`) and the kicks go on, since the supervisor is well and the
-    /// program is started again; one still running `hung_kill_wait` after its SIGKILL has not
+    /// program is started again; one still running `kill_wait_ns` after its SIGKILL has not
     /// ended, and the kicks stop, said once, so the hardware watchdog resets the machine.
     fn gate(l: *Loop, now: u64, kill: *?u32, report: *Report) bool {
         const since = l.programRunningSince() orelse {
@@ -184,7 +177,7 @@ pub const Loop = struct {
         };
         if (l.watchdog.shouldKick(since, now)) return true;
         if (l.hung_ended) |at| {
-            if (now -| at < hung_kill_wait) return true;
+            if (now -| at < kill_wait_ns) return true;
             if (!l.hung_said) {
                 l.hung_said = true;
                 report.say("the hung program did not end: watchdog not kicked", .{});
@@ -387,7 +380,6 @@ test "what does not exit is ended at the deadline, the program and every service
     try testing.expectEqual(Stop.Action.none, late.end.action);
     const ended = m.turn(t0 + 13 * s, t0 + 1 * s, &.{}, true);
     try testing.expectEqual(Stop.Action.kill, ended.end.action);
-    try testing.expectEqual(Stop.Action.kill, ended.end.action);
     try testing.expectEqual(@as(usize, 3), ended.end.n_pids);
     try testing.expect(std.mem.indexOfScalar(u32, ended.end.pids[0..ended.end.n_pids], deck) != null);
     try testing.expect(m.said("what still ran at the deadline is ended: the program and every service"));
@@ -457,7 +449,6 @@ test "the power switch already off at the first turn: everything is started, the
     const first = m.turn(100 * s, null, &.{}, true);
     for (0..m.loop.n) |i| try testing.expect(first.begin.due[i]);
     try testing.expectEqual(Stop.Action.tell, first.end.action);
-    try testing.expectEqual(Stop.Action.tell, first.end.action);
     try testing.expectEqual(@as(usize, 3), first.end.n_pids);
     try testing.expect(m.said("the power switch is off: the program is told to stop"));
     const next = m.turn(100 * s + 100 * ms, null, &.{}, true);
@@ -522,16 +513,8 @@ test "the kernel asked for the end and the call came back: the watchdog is fed n
     _ = m.turn(t0, null, &.{}, false);
     _ = m.turn(t0 + 1 * s, t0 + 1 * s, &.{}, true);
     // everything exits: the end asked of the kernel
-    var all: [3]os.process.Ended = undefined;
-    var n: usize = 0;
-    for (m.loop.items[0..m.loop.n]) |it| switch (it.state) {
-        .running => |pid| {
-            all[n] = .{ .pid = pid, .how = .{ .exited = 0 } };
-            n += 1;
-        },
-        else => {},
-    };
-    try testing.expectEqual(Stop.Action{ .finish = .power_off }, m.turn(t0 + 2 * s, null, all[0..n], true).end.action);
+    var all: [max_supervised]os.process.Ended = undefined;
+    try testing.expectEqual(Stop.Action{ .finish = .power_off }, m.turn(t0 + 2 * s, null, m.allExited(&all), true).end.action);
     // the loop is still turning: the call came back
     const after = m.turn(t0 + 3 * s, null, &.{}, true);
     try testing.expect(!after.begin.kick);

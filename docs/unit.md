@@ -9,14 +9,9 @@ xs() { "${ZLKTR_SERVICES_DIR:-../zlktr-services}/.venv/bin/xs" "$@"; }
 xs lease status
 ```
 
-This project agrees to rows 4 to 6 of the umbrella's contract for kernel work
-in a worktree (`../DEVELOPMENT.md`, "Kernel work in a worktree"), which is
-proposed. Row 4 is built here: `zbuild/sibling.zig` has no default build
-directory, and the rule is in [README.md](../README.md). Row 5's refusal is the
-umbrella's `tools/test` areas'; until it is built, a Services environment that
-is not synced fails in the run. Row 6 changes no download of this project, whose
-image build already reads its pinned packages from the store first
-(`zbuild/apk.zig`).
+`zbuild/sibling.zig` has no default build directory, and the rule is in
+[README.md](../README.md). An image build reads its pinned packages from the store
+before it downloads any (`zbuild/apk.zig`).
 
 ## The emulator
 

@@ -9,7 +9,7 @@ owns one device and is its only caller ([deck-thread.md](deck-thread.md)).
 | `pcm.zig` | the kernel's records and the numbers of its requests, as data; what a deck asks of a device. Pure |
 | `words.zig` | a block of `f32` as the device's 24-bit words, clips counted. Pure |
 | `Output.zig` | one deck's device: found, opened, prepared, written, asked where it is |
-| `src/deck/timing/report.zig` | `timing.Report`: a stream's number and its last period's end, as `Output.status` gives it |
+| `src/deck/audio/clock.zig` | `Clock`: a stream's number and its last period's end, as `Output.status` gives it |
 
 ## Interfaces
 
@@ -63,7 +63,7 @@ held to full scale.
 | `open(deck)` | finds the card, opens the deck's device for reading and writing, never waiting, asks for the deck's stream, sets how it is run, prepares it. Before the thread is in place: it reads files and may wait on the card | the device, or `Refused`: `no_card`; `device` (not there, or held); `stream` (the rate, format or channels not taken); `period`; `settings`; `prepare` |
 | `write(block)` | one block, as one `write` of its bytes; never waits. Every block, and once more after an underrun | `done`, or [below](#what-the-device-says) |
 | `prepare()` | the device ready to be written from a new stream's first frame: `stream` goes up by one and `written` and the frames taken begin again. One request, which may wait on the card; in a turn after an underrun and when a suspended stream is tried again | `done`, or as `write` |
-| `status()` | one request, every turn: the stream's state, its `timing.Report` (the stream's number, and the frames taken and the time at its last period's end, both 0 while it has none), the frames written, the room | the status, or the kernel's error |
+| `status()` | one request, every turn: the stream's state, its `Clock` (the stream's number, and the frames taken and the time at its last period's end, both 0 while it has none), the frames written, the room | the status, or the kernel's error |
 | `close()` | closes the device | |
 
 | | |

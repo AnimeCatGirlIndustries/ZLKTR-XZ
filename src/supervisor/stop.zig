@@ -8,8 +8,9 @@ const units = @import("units.zig");
 
 /// How long the program has from the switch to its exit before it is ended.
 const deadline_ns: u64 = 12 * units.s;
-/// How long an ended program is waited for before the stop goes on without its exit.
-const kill_wait_ns: u64 = 1 * units.s;
+/// How long a process sent SIGKILL is given to end: the stop then goes on without its exit,
+/// and a hung program still running is not kicked for (loop.zig).
+pub const kill_wait_ns: u64 = 1 * units.s;
 
 /// What a run ends in, once its stop is done.
 pub const Ending = enum {

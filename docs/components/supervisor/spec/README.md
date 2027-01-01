@@ -173,7 +173,7 @@ count said.
 
 | Rule | Is |
 |---|---|
-| The gate | the watchdog is kicked every turn. While no stop is under way, a running program whose last beat is `heartbeat_limit_s` (10) old or older (`watchdog.shouldKick`) is hung: it is sent SIGKILL, said `program heartbeat stalled: the program is ended`, and started again as after any failure, the kicks going on. One still running a second after (`loop.hung_kill_wait`) has not ended: the kicks stop, said once (`the hung program did not end: watchdog not kicked`), and the hardware watchdog resets the machine at its own period, the kernel driver's, which nothing here sets |
+| The gate | the watchdog is kicked every turn. While no stop is under way, a running program whose last beat is `heartbeat_limit_s` (10) old or older (`watchdog.shouldKick`) is hung: it is sent SIGKILL, said `program heartbeat stalled: the program is ended`, and started again as after any failure, the kicks going on. One still running a second after (`stop.kill_wait_ns`) has not ended: the kicks stop, said once (`the hung program did not end: watchdog not kicked`), and the hardware watchdog resets the machine at its own period, the kernel driver's, which nothing here sets |
 | A start's grace | each run has 10 s from its start; a beat from before the start is an earlier run's and counts for nothing |
 | Not running | a program waiting to be started again, held, or given up is no hang: the kicks go on. So do they through the whole stop |
 | The program's side | it beats every 1,000 ms while each deck has published a report since the last beat (`src/deck/app/lifecycle.zig`) |

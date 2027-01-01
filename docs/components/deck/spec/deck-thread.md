@@ -201,4 +201,4 @@ device, the jog's node). What of its turn's work is core's is said file by file 
 | The turn's cost | the readings above are of an earlier turn; today's, with the jog read and the trace, is not measured. Nor is a turn at the wheel's faster steps (to 8) or with stems |
 | `src/measure/turn.zig` at twice the tempo | the track holds the reading's turns at twice the speed and eight pages more, counted from when both decks play; a deck whose PLAY was pressed more than a third of a second before the other's runs off its track, and the reading is still reported, its mean taken over a stopped deck's turns too, with the track's end counted in its line |
 | Two periods with the whole program | not shown on the unit with the draw thread, the controls and a drive read running and both decks playing |
-| No musical time | `src/deck/timing/` holds only `report.zig`: there is no timing thread, no MIDI clock and no Link |
+| No musical time | there is no timing thread, no MIDI clock and no Link |

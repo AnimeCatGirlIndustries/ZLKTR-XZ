@@ -4,6 +4,7 @@
 //! docs/spec/units.md): from the address alone. The record's serial is not read. The
 //! address never leaves this file; the uid does.
 const std = @import("std");
+const os = @import("os");
 const core = @import("zlktr_core");
 
 pub const Uid = core.ids.Uid;
@@ -21,21 +22,10 @@ pub fn of(record: []const u8) Identity {
     var lines = std.mem.splitScalar(u8, record, '\n');
     while (lines.next()) |line| {
         if (std.mem.startsWith(u8, line, "missing ")) return .{ .missing = line["missing ".len..] };
-        if (std.mem.startsWith(u8, line, "mac ")) mac = address(line["mac ".len..]) orelse return .{ .missing = "unreadable" };
+        if (std.mem.startsWith(u8, line, "mac ")) mac = os.identity.parseMac(line["mac ".len..]) orelse return .{ .missing = "unreadable" };
     }
     const m = mac orelse return .{ .missing = "unreadable" };
     return .{ .uid = core.ids.controllerUid(&m) };
-}
-
-/// Six bytes written as `aa:bb:cc:dd:ee:ff`.
-fn address(text: []const u8) ?[6]u8 {
-    if (text.len != 17) return null;
-    var out: [6]u8 = undefined;
-    for (&out, 0..) |*b, i| {
-        if (i > 0 and text[i * 3 - 1] != ':') return null;
-        b.* = std.fmt.parseInt(u8, text[i * 3 ..][0..2], 16) catch return null;
-    }
-    return out;
 }
 
 const testing = std.testing;

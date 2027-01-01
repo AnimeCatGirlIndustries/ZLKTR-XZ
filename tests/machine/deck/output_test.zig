@@ -151,7 +151,7 @@ test "a deck's device is found by the card's id, opened and prepared: a first st
     try testing.expectEqual(@as(u64, 0), status.written);
     try testing.expectEqual(@as(u32, Output.buffer_frames), status.room);
     // no period has ended: the stream has no edge
-    try testing.expectEqual(deck.timing.report.Report{ .stream = 1, .edge_frames = 0, .edge_ns = 0 }, status.clock);
+    try testing.expectEqual(deck.audio.clock.Clock{ .stream = 1, .edge_frames = 0, .edge_ns = 0 }, status.clock);
     // the device is one stream's at a time: a second open of it is refused
     try testing.expectEqual(Output.Opened{ .refused = .device }, Output.open(.left));
 }

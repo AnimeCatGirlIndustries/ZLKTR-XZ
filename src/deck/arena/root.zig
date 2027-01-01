@@ -17,9 +17,6 @@ pub const sample = @import("sample.zig");
 pub const read = @import("read.zig");
 
 pub const Arena = arena.Arena;
-pub const Shape = arena.Shape;
-pub const Class = arena.Class;
-pub const Page = arena.Page;
 pub const Ticket = arena.Ticket;
 pub const Loaded = arena.Loaded;
 

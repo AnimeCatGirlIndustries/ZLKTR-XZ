@@ -145,45 +145,45 @@ fn mountList(buf: *[os.mount.list_max]u8) []const u8 {
 }
 
 /// Let go of each of these volumes that has a file system mounted on it, in the reverse of
-/// their mounting: unmounted, which commits a UBIFS volume's journal. When something still
-/// holds a file on it (the services are not waited for) it is made read-only where it
-/// stands, which commits it too; the kernel refuses that while a file on it is open for
-/// writing, and then it is left as it is, with what was written already on the flash by the
-/// `sync` before. A place with nothing mounted (a unit whose NAND is not laid out) is passed
-/// over unsaid.
+/// their mounting (`letGo`, which for a UBIFS volume commits its journal). A place with
+/// nothing mounted (a unit whose NAND is not laid out) is passed over unsaid.
 pub fn letGoVolumes(volumes: []const plan.Mount) void {
     var text: [os.mount.list_max]u8 = undefined;
     const mounts = mountList(&text);
     var left = volumes.len;
     while (left > 0) {
         left -= 1;
-        const target = volumes[left].target;
-        if (!os.mount.mounted(mounts, target)) continue;
-        const e = os.mount.unmount(target);
-        if (e == .SUCCESS) {
-            log.info("unmounted {s}", .{target});
-        } else if (e == .BUSY) {
-            const r = os.mount.remountReadOnly(target);
-            if (r == .SUCCESS) log.warn("{s} is busy: made read-only", .{target}) else log.warn("{s} is held open for writing: left mounted, written out by the sync ({t})", .{ target, r });
-        } else log.warn("unmount {s}: {t}", .{ target, e });
+        if (os.mount.mounted(mounts, volumes[left].target)) letGo(volumes[left].target);
     }
 }
 
-/// Unmount every file system mounted under `dir` (the second field of /proc/mounts). One a
-/// program still holds is made read-only where it stands, as the volumes are: what was
-/// written is on the stick by the `sync` before, and the read-only remount commits the rest.
+/// Let go of every file system mounted under `dir` (the second field of /proc/mounts), in
+/// the list's order.
 pub fn unmountUnder(dir: []const u8) void {
     var text: [os.mount.list_max]u8 = undefined;
-    var each = os.mount.unmountUnder(mountList(&text), dir);
-    while (each.next()) |done| {
-        if (done.err == .SUCCESS) {
-            log.info("unmounted {s}", .{done.place});
-        } else if (done.err == .BUSY) {
-            var buf: [os.mount.place_max]u8 = undefined;
-            // it fitted: its unmount was tried, not refused as too long
-            const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{done.place}, 0) catch unreachable;
-            const r = os.mount.remountReadOnly(z);
-            if (r == .SUCCESS) log.warn("{s} is busy: made read-only", .{done.place}) else log.warn("{s} is held open for writing: left mounted, written out by the sync ({t})", .{ done.place, r });
-        } else log.warn("unmount {s}: {t}", .{ done.place, done.err });
+    var places = os.mount.under(mountList(&text), dir);
+    while (places.next()) |place| {
+        var buf: [256]u8 = undefined;
+        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{place}, 0) catch {
+            log.warn("unmount {s}: {t}", .{ place, std.os.linux.E.NAMETOOLONG });
+            continue;
+        };
+        letGo(z);
+    }
+}
+
+/// Unmount the file system at `place`. When something still holds a file on it (a program
+/// that outlived its kill) it is made read-only where it stands, which commits what was
+/// written; the kernel refuses that while a file on it is open for writing, and then it is
+/// left as it is, with what was written already on the flash or the stick by the `sync`
+/// before.
+fn letGo(place: [*:0]const u8) void {
+    switch (os.mount.unmount(place)) {
+        .SUCCESS => log.info("unmounted {s}", .{place}),
+        .BUSY => switch (os.mount.remountReadOnly(place)) {
+            .SUCCESS => log.warn("{s} is busy: made read-only", .{place}),
+            else => |e| log.warn("{s} is held open for writing: left mounted, written out by the sync ({t})", .{ place, e }),
+        },
+        else => |e| log.warn("unmount {s}: {t}", .{ place, e }),
     }
 }

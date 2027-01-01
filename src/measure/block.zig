@@ -57,38 +57,34 @@ var cache: Cache = undefined;
 var of: arena.Loaded = undefined;
 var noise: [page_frames][2]i32 = undefined;
 
-/// Place and fill the arena: every lane's track, noise at a quarter of full scale. On the
+/// Place and fill the arena: the track, noise at a quarter of full scale. On the
 /// starting thread, before the readings' thread is made. False when a page was not had.
 pub fn prepare() bool {
     cache.init(&memory);
     var prng = std.Random.DefaultPrng.init(1);
     const r = prng.random();
-    {
-        const lane: u8 = 0;
-        if (cache.reserve(lane, track_pages) != .reserved) return false;
-        for (0..track_pages) |page| {
-            for (&noise) |*frame| frame.* = .{ r.intRangeAtMost(i32, -noise_most, noise_most - 1), r.intRangeAtMost(i32, -noise_most, noise_most - 1) };
-            switch (cache.take(lane, @intCast(page))) {
-                .fresh => |ticket| {
-                    arena.sample.store(cache.bytes(ticket) orelse return false, &noise);
-                    if (cache.publish(ticket) != .done) return false;
-                },
-                else => return false,
-            }
+    const lane: u8 = 0;
+    if (cache.reserve(lane, track_pages) != .reserved) return false;
+    for (0..track_pages) |page| {
+        for (&noise) |*frame| frame.* = .{ r.intRangeAtMost(i32, -noise_most, noise_most - 1), r.intRangeAtMost(i32, -noise_most, noise_most - 1) };
+        switch (cache.take(lane, @intCast(page))) {
+            .fresh => |ticket| {
+                arena.sample.store(cache.bytes(ticket) orelse return false, &noise);
+                if (cache.publish(ticket) != .done) return false;
+            },
+            else => return false,
         }
-        of = cache.loaded(lane);
     }
+    of = cache.loaded(lane);
     return true;
 }
 
-/// A step, or a step that moves, to read a block at.
+/// A step, or a step that moves, to read a block at: every block of the reading begins at
+/// `from` again, so each is the same move.
 const Case = struct {
     name: []const u8,
     from: Step,
     to: Step,
-    /// A deck holds a steady step from block to block; one that is moving begins each
-    /// block of the reading at `from` again, so every block is the same move.
-    steady: bool = true,
 };
 
 /// The noise's bound either way: a quarter of full scale.
@@ -105,7 +101,7 @@ const cases = [_]Case{
     .{ .name = "a step of 4", .from = 4 * unit, .to = 4 * unit },
     .{ .name = "a step of 8, the greatest", .from = 8 * unit, .to = 8 * unit },
     .{ .name = "a step of 1.0595 in reverse", .from = -semitone, .to = -semitone },
-    .{ .name = "a spin down, a step from 1 to rest in the block", .from = unit, .to = 0, .steady = false },
+    .{ .name = "a spin down, a step from 1 to rest in the block", .from = unit, .to = 0 },
 };
 
 /// Every reading, a line each, each over `blocks` blocks timed alone. On the readings'
@@ -114,7 +110,7 @@ pub fn run(blocks: u32) bool {
     log.info("the audio is noise in an arena of this program's own: the deck's page of {d} frames and its longest track, one lane, {d} pages ({d} KiB), not the deck's {d} MiB", .{
         page_frames, Cache.pages, Cache.memory_bytes / 1024, deck.config.arena.bytes / (1024 * 1024),
     });
-    log.info("each reading walks its track with no loop, as the deck program does, and goes back to the far end of the {d} resident frames before a block could leave them, by a cut", .{last_frame - first_frame});
+    log.info("each reading walks its track with no loop and goes back to the far end of the {d} resident frames before a block could leave them, by a cut", .{last_frame - first_frame});
     // the whole stack touched once, before anything is timed
     paint(stack_bytes - 96 * 1024);
     log.info("the thread's stack of {d} bytes touched before the first timed block", .{stack_bytes});
@@ -255,7 +251,7 @@ fn conversion(pages: u32) void {
         for (0..blocks) |b| {
             Convert.make(track_page, @intCast(b), file[0..named.count], named, file_rate, file_frames, &made_frames);
             const from = b * deck.core.audio.convert.block;
-            clipped += arena.sample.putFloats(&made_page, from, made_frames[from..][0..deck.core.audio.convert.block]);
+            clipped += deck.core.audio.form.pack(made_frames[from..][0..deck.core.audio.convert.block], made_page[from * arena.sample.frame_bytes ..][0 .. deck.core.audio.convert.block * arena.sample.frame_bytes]);
         }
         const taken = os.sys.monotonicNs() - before;
         sum += taken;

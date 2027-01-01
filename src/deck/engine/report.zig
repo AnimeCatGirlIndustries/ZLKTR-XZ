@@ -8,7 +8,7 @@
 const std = @import("std");
 const core = @import("zlktr_core");
 const sinc = core.sinc;
-const timing = @import("../timing/report.zig");
+const Clock = @import("../audio/clock.zig").Clock;
 const config = @import("config");
 const Loaded = @import("../arena/arena.zig").Loaded;
 const block = @import("block.zig");
@@ -49,7 +49,7 @@ pub const Phase = enum(u8) {
 /// What the deck's thread knows of its device after a block.
 pub const Device = struct {
     /// The stream, and its last period's end.
-    clock: timing.Report,
+    clock: Clock,
     /// Frames written to the device in this stream, this block included.
     written: u64,
     phase: Phase,
@@ -69,7 +69,7 @@ pub const Report = struct {
     /// cue point and loop, its tempo and its levels. One definition, read by every thread
     /// that shows the deck.
     view: deck.View,
-    clock: timing.Report,
+    clock: Clock,
     written: u64,
     /// The signed step the last block was made at: 0 for a deck that is not playing.
     step: Step,

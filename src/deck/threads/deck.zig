@@ -45,7 +45,7 @@ const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");
 const Output = @import("../audio/Output.zig");
 const words = @import("../audio/words.zig");
-const timing = @import("../timing/report.zig");
+const Clock = @import("../audio/clock.zig").Clock;
 const phase = @import("deck_phase.zig");
 const links = @import("../links/root.zig");
 const jog_reply = @import("../jog/reply.zig");
@@ -183,7 +183,7 @@ pub fn Of(comptime A: type) type {
             var said_phase: ?engine.report.Phase = null;
             var counts = opened;
             var published = counts;
-            var clock: timing.Report = .{};
+            var clock: Clock = .{};
             // the last turn's wake: when the jog's node is next asked for
             var woke_before: u64 = 0;
             const silence: [words.block_frames]words.Frame = @splat(.{ 0, 0 });

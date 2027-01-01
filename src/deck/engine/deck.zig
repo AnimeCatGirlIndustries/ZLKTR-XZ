@@ -47,7 +47,6 @@ pub const Loop = core.deck.model.Loop;
 /// The deck as it is shown and reported, and its loop there: Core's, the one definition.
 pub const View = model.View;
 pub const view = model.view;
-pub const LoopView = core.deck.model.LoopView;
 /// A change that is heard at once, with no slide: counted.
 pub const Cut = core.deck.model.Cut;
 /// A track's marks, its stored points and its beat grid in the arena's frames: what the

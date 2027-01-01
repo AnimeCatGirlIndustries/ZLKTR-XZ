@@ -960,7 +960,7 @@ fn makePages(self: *Loader, w: *Work, until: u64) void {
                 // the block's frames to the page's 24 bits; what is beyond full scale held, counted
                 const first = if (blocks == 1) 0 else from.block * core.audio.convert.block;
                 const end = if (blocks == 1) page_frames else first + core.audio.convert.block;
-                load.clipped +|= arena_module.sample.putFloats(page, first, self.made[first..end]);
+                load.clipped +|= core.audio.form.pack(self.made[first..end], page[first * core.audio.form.frame_bytes .. end * core.audio.form.frame_bytes]);
                 from.block += 1;
                 if (from.block == blocks) break;
                 const now = os.sys.monotonicNs();

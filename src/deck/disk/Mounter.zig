@@ -43,8 +43,8 @@ pub const Request = union(enum) {
 };
 
 pub const Answer = union(enum) {
-    /// How many were unmounted, and how many would not be.
-    swept: struct { unmounted: u8, refused: u8 },
+    /// How many of what a program before left mounted would not be unmounted.
+    swept: u8,
     /// The drive's root directory, open: the asker's to give to `files` and to close before
     /// the unmount. Null when it was not mounted. `read_only`: its device takes no writes.
     mounted: struct { socket: Socket, root: ?i32, read_only: bool },
@@ -220,14 +220,13 @@ fn unmount(dir: [*:0]const u8, gone: bool) bool {
 }
 
 fn sweep() Answer {
-    var unmounted: u8 = 0;
     var refused: u8 = 0;
     var text: [4096]u8 = undefined;
     const mounts = switch (os.sys.readFile("/proc/mounts", &text)) {
         .whole => |whole| whole,
         .too_long, .err => {
             log.warn("the kernel's list of mounts cannot be read: nothing is swept", .{});
-            return .{ .swept = .{ .unmounted = 0, .refused = 0 } };
+            return .{ .swept = 0 };
         },
     };
     var left = os.mount.under(mounts, board.usb.sticks_dir);
@@ -236,8 +235,7 @@ fn sweep() Answer {
         const dir = std.fmt.bufPrintSentinel(&buf, "{s}", .{target}, 0) catch continue;
         if (unmount(dir, false)) {
             log.warn("{s} was left mounted by a program that did not stop: unmounted", .{target});
-            unmounted +|= 1;
         } else refused +|= 1;
     }
-    return .{ .swept = .{ .unmounted = unmounted, .refused = refused } };
+    return .{ .swept = refused };
 }
