@@ -194,7 +194,7 @@ deck's block, on and off every quarter second for some 5 s, then on.
 
 The frame the stock program settles on, as recorded with the unit's settings as they were,
 with the seven validated settings written over it from the deck's (`mixer_frame.of`,
-`Settings`; below, "The mixer's settings"). What else is known of its bytes is named in
+`Settings`; below, "The mixer's settings") and the buttons' level from the lights' value. What else is known of its bytes is named in
 `mixer_frame.zig`, and its test holds the recording to those names. Written by the owner of
 the machine's state at the start, and by the controls thread again whenever a setting changes.
 
@@ -314,6 +314,28 @@ patterns below ([jog-display.md](jog-display.md)). The key lights stay off as th
 them; the power controller is sent the driver's recorded frame, whose light blocks are the
 stock program's at rest; no GPIO line is written.
 
+### The lights module
+
+`src/deck/lights/` is the one place the program says what a light shows. Its value
+(`lights.Lights`) is the controls thread's, which is its one writer: each deck's view is
+handed in as it is seen at a tick, and the stop's dark once. It says what each carrier is
+sent, and the code that makes a carrier's bytes takes the lights from it and holds none of
+its own.
+
+| Carrier | What the value says | Where it is written |
+|---|---|---|
+| A jog's frame | `jogAt`: the four key lights by Core's rule, the ring and Vinyl lights, the backlight's gate, and the three levels (`lights/jog.zig`) | `links/jog_display.zig`, `frame`, header bytes 4 to 7 |
+| The mixer's frame | `mixerButtons`: the buttons' level | `links/mixer_frame.zig`, `of`, byte 7 bits 4 and 5; written again at the tick after it changes |
+| The power controller's frame | nothing yet: `lights/deck_block.zig` holds a deck's block's layout and its dark, which the charting probe sets lights by | not written by the program |
+| The panel's backlight | dark, by the word the controls thread publishes (`Controls.Said.dark`) | `lights/Backlight.zig`, held and written by the draw thread, which orders the light with the frames it gives |
+| The SoC's twelve lines | nothing yet | not written |
+
+The levels are `config.lights.levels` until a setting gives them; the blinks' times are
+`config.lights.blinks`; the backlight's files and its default are `config.lights.panel`.
+Dark turns every jog's key lights, ring and Vinyl lights and backlight's gate off, whatever
+its deck does, and is not undone. The jog's own standby (its header's byte 0 bit 7) is not a
+light and no caller of the module can set it.
+
 ### The patterns
 
 What the stock program does with PLAY and CUE, read from a jog's byte 6 against its display's
@@ -338,12 +360,10 @@ Built for the jogs: each light shows these patterns from the deck's report (its 
 transport, and whether it stands on its cue point) and its lane (loading), worked out by
 core's `deck.lights` (its spec, "A deck's lights", which carries each row's source as this
 table does) and written in the jog's byte 6 by the controls thread with each frame
-(`control/jog_view.zig`, `lightsAt`). The controls hold one light state a jog and no rule.
-`jog_view.zig` keeps the rules as they were here beside a test that runs one sequence of a
-deck's states through both and compares byte 6 at every tick; both go once the lights
-have been looked at on the unit. A blink begins lit when its state begins, so the two
+(`lights/root.zig`, `jogAt`). The lights' value holds one rule state a deck and no rule.
+A blink begins lit when its state begins, so the two
 decks' blinks fall in phase only by chance, as the stock program's do not. The blink times
-are `config.control.lights`, the one place they are written: core has no default. "A cue
+are `config.lights.blinks`, the one place they are written: core has no default. "A cue
 just set or returned to" is the deck stopped on its cue point from playing or from
 elsewhere, or the same track's cue point moved, by a frame or more.
 
@@ -379,7 +399,7 @@ unit can chart", steps 3 and 4). So, in order:
    part of the cue and loop plan ([engine.md](engine.md#the-plan-from-here)), with a kernel
    build `kernel.lock` then moves to.
 3. Here, the patterns from the deck's state, as the jog's four keys are today
-   (`control/jog_view.zig`): a pad lit where its point is set, in the point's colour once a
+   (`lights/root.zig`): a pad lit where its point is set, in the point's colour once a
    point has one; the mode key of the deck's pad mode lit; RELOOP/EXIT lit while a loop is
    set, blinking with LOOP IN while it plays; 4 BEAT lit while the loop that plays is a beat
    loop.

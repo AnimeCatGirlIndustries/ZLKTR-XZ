@@ -142,7 +142,7 @@ test "a jog's node is read by one opener and written by another at once: a write
     try testing.expect(writes.open());
     defer writes.close();
     var frame: [board.links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, deck.control.jog_view.lightsAt(&.{}, 0), false, &frame);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, (deck.lights.Lights{}).jogAt(.left, 0), false, &frame);
     // taken, or refused because a frame written before still waits: either way the node
     // took the write from an opener that is not its reader
     switch (writes.write(&frame)) {
@@ -165,7 +165,7 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
     defer link.close();
     // an open writes nothing; the machine's owner writes the mixer its frame
     try testing.expectEqual(@as(u32, 0), link.written);
-    try testing.expectEqual(Link.Wrote.wrote, link.write(&deck.links.mixer_frame.of(.{})));
+    try testing.expectEqual(Link.Wrote.wrote, link.write(&deck.links.mixer_frame.of(.{}, deck.config.lights.levels.mixer_buttons_less_one)));
     try testing.expectEqual(@as(u32, 1), link.written);
     try expectAnswering(&link);
     // the mixer as its firmware is takes its ready line low within milliseconds of its reset
@@ -186,7 +186,7 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
 /// The right jog display's first frame with nothing loaded.
 fn displayFirst() [board.links.of(.jog_r).write]u8 {
     var frame: [board.links.of(.jog_r).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .right, .simple, deck.control.jog_view.lightsAt(&.{}, 0), false, &frame);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .right, .simple, (deck.lights.Lights{}).jogAt(.left, 0), false, &frame);
     return frame;
 }
 

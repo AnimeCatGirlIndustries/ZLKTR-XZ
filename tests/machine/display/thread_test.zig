@@ -71,10 +71,10 @@ fn level(path: [*:0]const u8) !u32 {
 
 /// The backlight put out, as a stop of the program before leaves it.
 fn putOut() !void {
-    const fd = os.sys.open(deck.config.display.backlight_path, .{ .ACCMODE = .WRONLY }, 0) orelse return error.NoBacklight;
+    const fd = os.sys.open(deck.config.lights.panel.path, .{ .ACCMODE = .WRONLY }, 0) orelse return error.NoBacklight;
     defer os.sys.close(fd);
     try testing.expectEqual(os.sys.Write{ .wrote = 2 }, os.sys.write(fd, "0\n"));
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.display.backlight_path));
+    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
 }
 
 /// The draw thread's word that the panel is dark, waited for: given once the frame of the
@@ -137,8 +137,8 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
     // the light found out is lit: the default's share, 89 of 248, of the greatest level this
     // kernel's tree gives, to the nearest
-    const max: u64 = try level(deck.config.display.backlight_max_path);
-    try testing.expectEqual((max * 89 + 124) / 248, try level(deck.config.display.backlight_path));
+    const max: u64 = try level(deck.config.lights.panel.max_path);
+    try testing.expectEqual((max * 89 + 124) / 248, try level(deck.config.lights.panel.path));
 
     // frames go on, each after the last was shown
     try awaitFrames(frames(), 4);
@@ -434,7 +434,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // the thread says the panel is dark once the ground, its last frame, is shown, however
     // long a frame takes to paint
     try awaitDark();
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.display.backlight_path));
+    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
     const asleep_at = frames();
     far.picture();
     far.pixel(300, 50, 0x101010);
@@ -514,7 +514,7 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
         if (dark) controls.publish(&.{ .dark = true });
         thread.stop();
         try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
-        try testing.expectEqual(dark, try level(deck.config.display.backlight_path) == 0);
+        try testing.expectEqual(dark, try level(deck.config.lights.panel.path) == 0);
         try testing.expect(!try cardMapped());
         var after: Draw.Said = undefined;
         try testing.expect(shared.said.read(&after) != null);
@@ -538,7 +538,7 @@ test "told to be dark and stopped at any place in its start, it leaves the light
         controls.publish(&.{ .dark = true });
         thread.stop();
         try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
-        try testing.expectEqual(@as(u32, 0), try level(deck.config.display.backlight_path));
+        try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
     }
 }
 
@@ -557,7 +557,7 @@ test "the display lost after a frame was shown: the light is put out and the pan
     defer os.sys.close(other);
     try testing.expect(!os.sys.failed(linux.dup3(other, thread.display.fd(), 0)));
     try awaitDark();
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.display.backlight_path));
+    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
     thread.thread.join();
     try testing.expectEqual(deck.Thread.State{ .ended = .body }, thread.thread.current());
 }
@@ -572,5 +572,5 @@ test "started with the dark word given, it leaves the light out" {
     defer thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
     try awaitDark();
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.display.backlight_path));
+    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
 }

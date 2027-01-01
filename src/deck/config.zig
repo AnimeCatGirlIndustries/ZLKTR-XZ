@@ -123,15 +123,6 @@ pub const display = struct {
     pub const driver = "imx-drm";
     /// The name of the kernel's driver of the graphics cores' card (the same source).
     pub const gpu_driver = "etnaviv";
-    /// The panel's backlight in the kernel's backlight class: its level, 0 dark (the kernel's
-    /// tree, `pwm-backlight`).
-    pub const backlight_path = "/sys/class/backlight/backlight/brightness";
-    /// The greatest level the kernel's tree gives the backlight. The light is the same share of
-    /// full at the same share of this, however many levels there are.
-    pub const backlight_max_path = "/sys/class/backlight/backlight/max_brightness";
-    /// The light a start gives a backlight it finds out, as a share of the greatest level: the
-    /// share the kernel's tree gives it at power-on.
-    pub const backlight_default = .{ .level = 89, .of = 248 };
     /// A choice: cards looked at for it, /dev/dri/card0 up.
     pub const max_cards = 8;
     /// A choice: what a card may list and still be read whole. The deck's has one connector,
@@ -431,11 +422,26 @@ pub const control = struct {
     /// next").
     pub const jog_frames_a_tick = 4;
 
+    /// The controls thread's stack: its ring's completions and a link's reply at a time.
+    /// A choice, with room to spare over what it uses: its largest frame, read from the built
+    /// program, is its entry's, under 8 KiB. What it reads of a lane for a jog's display (the
+    /// overview, the picture, the marks) is read into the thread's own value, never here.
+    pub const stack_bytes = 64 * 1024;
+
+    /// A choice: the entries of the controls thread's io_uring, a power of two: room for every
+    /// poll and its taking back at once, with the wake, the tick and the stop's limit (checked
+    /// where the thread counts its polls).
+    pub const ring_entries = 32;
+};
+
+/// The lights: the blinks' times, the levels each controller is sent, and the panel's
+/// backlight. `lights/root.zig` is their one reader.
+pub const lights = struct {
     /// The jog's PLAY, CUE and LOOP IN lights' blinks, each the time a light stays on and
     /// then off: the stock program's, read from a jog's byte 6 against its display's
     /// transport in two captures (docs/components/deck/spec/links.md, "The patterns";
     /// candidate, each state seen once or twice, the lights themselves never looked at).
-    pub const lights = struct {
+    pub const blinks = struct {
         /// PLAY on a deck stopped at its cue: 0.5 s on, 0.5 s off.
         pub const play_at_cue_ms = 500;
         /// PLAY on a deck stopped elsewhere: 1 Hz.
@@ -451,16 +457,33 @@ pub const control = struct {
         pub const looping_ms = 500;
     };
 
-    /// The controls thread's stack: its ring's completions and a link's reply at a time.
-    /// A choice, with room to spare over what it uses: its largest frame, read from the built
-    /// program, is its entry's, under 8 KiB. What it reads of a lane for a jog's display (the
-    /// overview, the picture, the marks) is read into the thread's own value, never here.
-    pub const stack_bytes = 64 * 1024;
+    /// The levels sent until a setting gives them, each in its controller's own form.
+    pub const levels = struct {
+        /// A jog's pads' and buttons' brightness less one (its header byte 4, low half). By
+        /// the firmware's analysis 2 and 3 light the four key lights fully, any other value
+        /// half.
+        pub const jog_buttons_less_one = 2;
+        /// A jog's display's brightness less one (header byte 5, high half), of five. A choice.
+        pub const jog_display_less_one = 2;
+        /// A jog's ring's brightness (header byte 5, low half): 0 off, then three. A choice.
+        pub const jog_ring = 2;
+        /// The mixer section's buttons' brightness less one (its frame's byte 7, bits 4 and
+        /// 5), agreeing with the jogs'. A choice.
+        pub const mixer_buttons_less_one = 2;
+    };
 
-    /// A choice: the entries of the controls thread's io_uring, a power of two: room for every
-    /// poll and its taking back at once, with the wake, the tick and the stop's limit (checked
-    /// where the thread counts its polls).
-    pub const ring_entries = 32;
+    /// The panel's backlight in the kernel's backlight class (the kernel's tree,
+    /// `pwm-backlight`).
+    pub const panel = struct {
+        /// Its level, 0 dark.
+        pub const path = "/sys/class/backlight/backlight/brightness";
+        /// The greatest level the kernel's tree gives it. The light is the same share of
+        /// full at the same share of this, however many levels there are.
+        pub const max_path = "/sys/class/backlight/backlight/max_brightness";
+        /// The light a start gives a backlight it finds out, as a share of the greatest
+        /// level: the share the kernel's tree gives it at power-on.
+        pub const default = .{ .level = 89, .of = 248 };
+    };
 };
 
 /// The deck's audio out.

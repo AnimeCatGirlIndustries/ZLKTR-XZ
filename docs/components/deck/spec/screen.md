@@ -543,7 +543,7 @@ the one thing that blinks.
 
 At the stop's dark step ([machine.md](machine.md), "The stop") the controls thread says the
 panel is dark (`Controls.Said.dark`), and the draw thread puts the backlight out
-(`display/xdj_xz/Backlight.zig`). Dark is not undone: the next light is the next start's.
+(`lights/Backlight.zig`). Dark is not undone: the next light is the next start's.
 A word given while the thread starts, or before its stop, leaves the light out too, though
 the panel may then hold the first frame or the last behind it.
 

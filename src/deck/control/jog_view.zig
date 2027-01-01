@@ -8,10 +8,7 @@
 //! shown once it has both ends, set or looping: a start alone (IN with no OUT yet) shows
 //! nothing. The track's tempo is its grid's where the deck is heard, and none with no grid.
 //!
-//! The jog's PLAY, CUE, LOOP IN and LOOP OUT lights show the deck's state in the stock
-//! program's patterns (spec/links.md, "The patterns"), and its loop's in the patterns
-//! proposed for it ("Proposed: the loop's lights"). The rules are core's (`DeckLights`); here
-//! are the blinks' times and the lights as the jog's frame takes them (`lightsAt`).
+//! The jog's lights are not here: the lights' value says them (`lights/root.zig`).
 const std = @import("std");
 const config = @import("config");
 const engine = @import("../engine/root.zig");
@@ -24,7 +21,6 @@ const overview = @import("../waveform/overview.zig");
 
 const View = jog_display.View;
 const Ms = jog_display.Ms;
-const Lights = jog_display.Lights;
 
 /// Parts a million in a hundredth of a percent: the report's tempo is the first, the jog's
 /// the second.
@@ -90,28 +86,6 @@ pub fn hotCuesOf(points: *const engine.report.Points) jog_display.HotCues {
     var out: jog_display.HotCues = undefined;
     for (&out, points.hot) |*ms, hot| ms.* = if (hot) |frame| msOf(frame) else null;
     return out;
-}
-
-/// A deck's lights: core's rules (`core.deck.lights`), over the deck's view. The controls
-/// keep one state a jog and ask it for the lights at each frame they write.
-pub const DeckLights = core.deck.lights.Of(engine.deck.View);
-
-/// The blinks' times, as the configuration has them: the one place they are written.
-/// Each of core's times is the configuration's of the same name.
-pub const light_times: core.deck.lights.Times = times: {
-    var times: core.deck.lights.Times = undefined;
-    for (std.meta.fieldNames(core.deck.lights.Times)) |name| @field(times, name) = @field(config.control.lights, name);
-    break :times times;
-};
-
-/// The lights of `state` at `now_ms`, as the jog's frame takes them (its byte 6).
-pub fn lightsAt(state: *const DeckLights.State, now_ms: u64) Lights {
-    return lightsWith(state, light_times, now_ms);
-}
-
-fn lightsWith(state: *const DeckLights.State, times: core.deck.lights.Times, now_ms: u64) Lights {
-    const lit = state.at(times, now_ms);
-    return .{ .play = lit.play, .cue = lit.cue, .loop_in = lit.loop_in, .loop_out = lit.loop_out };
 }
 
 /// The jog's strip made from a lane's overview, once every column of it is finished: each
@@ -292,202 +266,4 @@ test "a deck's own word reaches the jog: loaded and stopped on its cue point it 
     try testing.expectEqual(jog_display.Transport.paused, of(engine.report.of(&off, .{}, device, false), null, 0).track.loaded.transport);
     d = engine.deck.next(d, &marks, &idle, limits, .{ .reply = .{ .pressed = .{ .play = true }, .ns = 0 } }, 0).deck;
     try testing.expectEqual(jog_display.Transport.playing, of(engine.report.of(&d, .{}, device, false), null, 0).track.loaded.transport);
-}
-
-// The lights' rules as this program held them before they were core's, kept only to compare
-// against, changed only in their names and in taking the blinks' times as an argument: the test below runs one sequence through both and compares the jog's byte 6 at
-// every tick. It goes, with these, once the lights have been looked at on a unit.
-/// What a deck's lights show: its track, whether it plays, and where it stands.
-const WasLit = enum { empty, loading, cued, playing, stopped };
-
-/// The deck's state for its lights: a lane loading is `loading` whatever the deck holds.
-fn wasLitOf(view: View, loading: bool) WasLit {
-    if (loading) return .loading;
-    return switch (view.track) {
-        .empty => .empty,
-        .loaded => |l| switch (l.transport) {
-            .cued => .cued,
-            .playing => .playing,
-            .paused => .stopped,
-        },
-    };
-}
-
-/// The lights `lit` shows `in_ms` after it began, `marked_ms` after a cue was last set or
-/// returned to (null when none was), with the deck's loop `loop_ms` into `loop`: each blink
-/// lit first. On a deck that holds a track, a loop started blinks LOOP IN, and a loop played
-/// round blinks LOOP IN and LOOP OUT together; else LOOP OUT is lit in every state.
-fn wasLightsOf(c: core.deck.lights.Times, lit: WasLit, in_ms: u64, marked_ms: ?u64, loop: engine.deck.LoopView.State, loop_ms: u64) Lights {
-    var lights: Lights = switch (lit) {
-        .empty => .{ .loop_in = true, .loop_out = true },
-        .loading => .{ .play = true, .loop_in = wasBlink(in_ms, c.loop_in_ms), .loop_out = true },
-        .cued => .{ .play = wasBlink(in_ms, c.play_at_cue_ms), .cue = true, .loop_in = true, .loop_out = true },
-        .playing => .{ .play = true, .cue = true, .loop_in = true, .loop_out = true },
-        .stopped => .{ .play = wasBlink(in_ms, c.play_stopped_ms), .cue = wasBlink(in_ms, c.cue_stopped_ms), .loop_in = true, .loop_out = true },
-    };
-    switch (lit) {
-        .empty, .loading => {},
-        .cued, .playing, .stopped => {
-            if (marked_ms) |since| if (since < c.marked_for_ms) {
-                lights.loop_in = wasBlink(since, c.loop_in_ms);
-            };
-            switch (loop) {
-                .none, .set => {},
-                .started => lights.loop_in = wasBlink(loop_ms, c.loop_in_ms),
-                .looping => {
-                    lights.loop_in = wasBlink(loop_ms, c.looping_ms);
-                    lights.loop_out = lights.loop_in;
-                },
-            }
-        },
-    }
-    return lights;
-}
-
-/// A light blinking `half_ms` on, then `half_ms` off, `ms` after it began: on first.
-fn wasBlink(ms: u64, half_ms: u64) bool {
-    return (ms / half_ms) % 2 == 0;
-}
-
-/// Whether a cue was set or returned to between `was` and `now`: the deck stopped at its cue
-/// from playing or from elsewhere, or the same track's cue moved.
-fn wasCueMarked(was: View, was_lit: WasLit, now: View, now_lit: WasLit) bool {
-    if (now_lit == .cued and (was_lit == .playing or was_lit == .stopped)) return true;
-    const before = switch (was.track) {
-        .loaded => |l| l,
-        .empty => return false,
-    };
-    const after = switch (now.track) {
-        .loaded => |l| l,
-        .empty => return false,
-    };
-    return before.id == after.id and !std.meta.eql(before.cue, after.cue);
-}
-
-/// The controls' own light state, as it was stepped at each tick.
-const Was = struct {
-    view: View = .{},
-    lit: WasLit = .empty,
-    lit_since_ms: u64 = 0,
-    marked_ms: ?u64 = null,
-    loop: engine.deck.LoopView.State = .none,
-    loop_since_ms: u64 = 0,
-
-    fn tick(self: *Was, c: core.deck.lights.Times, report: engine.Report, loading: bool, now_ms: u64) Lights {
-        const was = self.view;
-        self.view = of(report, null, 0);
-        if (report.view.loop.state != self.loop) {
-            self.loop = report.view.loop.state;
-            self.loop_since_ms = now_ms;
-        }
-        const lit = wasLitOf(self.view, loading);
-        if (wasCueMarked(was, self.lit, self.view, lit)) self.marked_ms = now_ms;
-        if (lit != self.lit) {
-            self.lit = lit;
-            self.lit_since_ms = now_ms;
-        }
-        return wasLightsOf(c, self.lit, now_ms -| self.lit_since_ms, if (self.marked_ms) |m| now_ms -| m else null, self.loop, now_ms -| self.loop_since_ms);
-    }
-};
-
-test "core's lights write the same byte 6 as the rules this program held: one sequence of a deck's states, a tick every 10 ms" {
-    const load: Loaded = .{ .lane = 0, .load = 1 };
-    const next: Loaded = .{ .lane = 0, .load = 2 };
-    const second = 44_100;
-    const Stage = struct { ticks: u32, loading: bool = false, view: engine.deck.View };
-    const stopped_at_cue: engine.deck.View = .{ .of = load, .frames = 90 * second, .on_cue = true };
-    var playing = stopped_at_cue;
-    playing.on_cue = false;
-    playing.transport = .playing;
-    playing.at = .{ .frame = 3 * second };
-    var stopped = playing;
-    stopped.transport = .stopped;
-    var cue_moved = stopped;
-    cue_moved.cue = 3 * second;
-    cue_moved.on_cue = true;
-    var back = cue_moved;
-    back.transport = .playing;
-    back.on_cue = false;
-    var started = back;
-    started.loop = .{ .state = .started, .in = 4 * second };
-    var looping = back;
-    looping.loop = .{ .state = .looping, .in = 4 * second, .out = 5 * second };
-    var held = looping;
-    held.transport = .stopped;
-    var set = back;
-    set.loop = .{ .state = .set, .in = 4 * second, .out = 5 * second };
-    var cue_again = set;
-    cue_again.transport = .stopped;
-    cue_again.cue = 7 * second;
-    const other: engine.deck.View = .{ .of = next, .frames = 60 * second, .on_cue = true };
-    // back on the cue point with no move of it: from stopped elsewhere, and from CUE's
-    // preview let go
-    var returned = cue_again;
-    returned.on_cue = true;
-    var preview = returned;
-    preview.on_cue = false;
-    preview.transport = .playing;
-    // a cue marked while a loop is started, and while one is played round
-    var started_again = preview;
-    started_again.loop = .{ .state = .started, .in = 8 * second };
-    var marked_started = started_again;
-    marked_started.transport = .stopped;
-    marked_started.on_cue = true;
-    var looping_again = preview;
-    looping_again.loop = .{ .state = .looping, .in = 8 * second, .out = 9 * second };
-    var marked_looping = looping_again;
-    marked_looping.transport = .stopped;
-    marked_looping.on_cue = true;
-    // times no two alike and none a multiple of another, and not the configuration's: a
-    // rule that read the wrong one differs
-    const times: core.deck.lights.Times = .{ .play_at_cue_ms = 510, .play_stopped_ms = 430, .cue_stopped_ms = 190, .loop_in_ms = 310, .marked_for_ms = 1370, .looping_ms = 570 };
-    const stages = [_]Stage{
-        .{ .ticks = 70, .view = .{} },
-        .{ .ticks = 130, .loading = true, .view = .{} },
-        .{ .ticks = 170, .view = stopped_at_cue },
-        .{ .ticks = 90, .view = playing },
-        .{ .ticks = 210, .view = stopped },
-        .{ .ticks = 260, .view = cue_moved },
-        .{ .ticks = 40, .view = back },
-        .{ .ticks = 110, .view = started },
-        .{ .ticks = 230, .view = looping },
-        .{ .ticks = 130, .view = held },
-        .{ .ticks = 60, .view = set },
-        .{ .ticks = 200, .view = cue_again },
-        .{ .ticks = 190, .view = returned },
-        .{ .ticks = 30, .view = preview },
-        .{ .ticks = 190, .view = returned },
-        .{ .ticks = 50, .view = started_again },
-        .{ .ticks = 190, .view = marked_started },
-        .{ .ticks = 50, .view = looping_again },
-        .{ .ticks = 190, .view = marked_looping },
-        .{ .ticks = 90, .loading = true, .view = cue_again },
-        .{ .ticks = 180, .view = other },
-        .{ .ticks = 50, .view = .{} },
-    };
-    var was: Was = .{};
-    var now: DeckLights.State = .{};
-    // the controls' clock does not begin at 0, and a tick is not a blink's divisor
-    var now_ms: u64 = 123_457;
-    var compared: u32 = 0;
-    for (stages) |stage| {
-        for (0..stage.ticks) |_| {
-            const report: engine.Report = .{ .view = stage.view, .clock = .{}, .written = 0, .step = 0, .starved = 0, .phase = .running };
-            const before: u8 = @bitCast(was.tick(times, report, stage.loading, now_ms));
-            now = now.seen(&stage.view, stage.loading, now_ms);
-            // the frames of a tick are written through it: compare at its start and within it
-            for ([_]u64{ 0, 3, 7 }) |into| {
-                const expected: u8 = if (into == 0) before else @bitCast(wasLightsOf(times, was.lit, now_ms + into -| was.lit_since_ms, if (was.marked_ms) |m| now_ms + into -| m else null, was.loop, now_ms + into -| was.loop_since_ms));
-                const got: u8 = @bitCast(lightsWith(&now, times, now_ms + into));
-                try testing.expectEqual(expected, got);
-                compared += 1;
-            }
-            now_ms += 10;
-        }
-    }
-    try testing.expect(compared > 8_000);
-}
-
-test "the lights' times are the configuration's, each by its name" {
-    inline for (comptime std.meta.fieldNames(core.deck.lights.Times)) |name| try testing.expectEqual(@as(u32, @field(config.control.lights, name)), @field(light_times, name));
 }

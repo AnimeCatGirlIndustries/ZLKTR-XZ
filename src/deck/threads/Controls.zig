@@ -43,6 +43,7 @@ const step = @import("../control/step.zig");
 const targets = @import("../screen.zig").scene.targets;
 const overlay = @import("../screen.zig").scene.overlay;
 const jog_view = @import("../control/jog_view.zig");
+const Lights = @import("../lights/root.zig").Lights;
 const waveform = @import("../waveform/overview.zig");
 const machine = @import("../machine/root.zig");
 const deck_phase = @import("deck_phase.zig");
@@ -214,10 +215,8 @@ const JogDisplay = struct {
     points_seen: u32 = 0,
     /// The deck's lane is loading, as the disk thread last said.
     loading: bool = false,
-    /// The deck as its report last said it, and its lights' state (core's): what they
-    /// show and since when, on the controls' clock, in milliseconds.
+    /// The deck as its report last said it.
     deck: engine.deck.View = .{},
-    lights: jog_view.DeckLights.State = .{},
 };
 
 /// The ticks the settings wait for a deck's report after QUANTIZE's key or TEMPO RANGE's: a
@@ -257,16 +256,19 @@ kept: step.Kept = .{},
 /// Ticks left before the settings are kept after QUANTIZE's key or TEMPO RANGE's, the deck
 /// not yet having said what it made of it; 0 when none is waited for.
 kept_due: u8 = 0,
-/// The screen and the jogs' displays dark, as the owner last said: the stop.
-dark: bool = false,
+/// The lights: each deck's as its view was last seen, on the controls' clock in
+/// milliseconds, the levels, and dark, as the owner last said at the stop: the screen and the
+/// jogs' displays with them.
+lights: Lights = .{},
 /// Each deck's SHIFT held, as the power controller's reply last had it: what makes the
 /// standby key standby.
 shift: [board.decks]bool = @splat(false),
 /// Standby was asked: published.
 standby_asked: bool = false,
-/// The mixer's settings its frame last carried, taken by the driver: null until the
-/// machine's start has written it. A setting changed since is written again at the tick.
-mixer_sent: ?control_links.mixer_frame.Settings = null,
+/// The mixer's settings and its buttons' level its frame last carried, taken by the driver:
+/// null until the machine's start has written it. Either changed since is written again at
+/// the tick.
+mixer_sent: ?MixerSent = null,
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -617,7 +619,7 @@ fn onTick(self: *Controls) void {
     }
     // a mixer setting changed since its frame was taken: written again, one write that the
     // driver then repeats; one not taken yet is tried again at the next tick
-    if (self.mixer_sent) |sent| if (!std.meta.eql(sent, self.state.mixer)) {
+    if (self.mixer_sent) |sent| if (!std.meta.eql(sent, self.mixerNow())) {
         _ = self.writeMixer();
     };
     self.viewJogs();
@@ -724,7 +726,7 @@ fn viewJogs(self: *Controls) void {
             jog_of.deck = report.view;
         }
         // the lights take the deck as it is seen at this tick, and its lane's loading
-        jog_of.lights = jog_of.lights.seen(&jog_of.deck, jog_of.loading, now_ms);
+        self.lights.seen(which, &jog_of.deck, jog_of.loading, now_ms);
         jog_of.budget = config.control.jog_frames_a_tick;
         // the strip, made again only when the overview has moved and is whole
         const published = &self.disk.overviews[loader.lane.of(which)];
@@ -798,15 +800,13 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     }
     const mode = self.state.jog_display;
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    const lights = jog_view.lightsAt(&jog_of.lights, now_ms);
     var frame: [jog_display.frame_len]u8 = undefined;
-    jog_display.frame(record, deck, mode, lights, jog_of.deck.slip_on, &frame);
-    if (self.dark) jog_display.darken(&frame);
+    jog_display.frame(record, deck, mode, self.lights.jogAt(deck, now_ms), jog_of.deck.slip_on, &frame);
     switch (link.write(&frame)) {
         .wrote => {
             jog_of.pending = null;
             jog_of.fault_said = false;
-            if (self.dark) jog_of.dark_written = true;
+            if (self.lights.dark) jog_of.dark_written = true;
         },
         .busy => jog_of.pending = record,
         .failed => |e| {
@@ -854,7 +854,7 @@ fn runMachine(self: *Controls, event: machine.Event) void {
         .fade => for (self.decks) |deck| deck.told.fade(),
         .start => for (self.decks) |deck| deck.told.start(),
         .dark => {
-            self.dark = true;
+            self.lights.dark = true;
             for (&self.jogs) |*j| j.dark_written = false;
         },
         .power_off => self.askPowerOff(),
@@ -866,14 +866,21 @@ fn runMachine(self: *Controls, event: machine.Event) void {
     };
 }
 
-/// The mixer written its frame with the step's settings, never waiting: true when the driver
+const MixerSent = struct { settings: control_links.mixer_frame.Settings, buttons: u2 };
+
+/// What the mixer's frame is to carry now: the step's settings and the lights' level.
+fn mixerNow(self: *const Controls) MixerSent {
+    return .{ .settings = self.state.mixer, .buttons = self.lights.mixerButtons() };
+}
+
+/// The mixer written its frame with the step's settings and the lights' level, never waiting: true when the driver
 /// took it, and those settings are then the ones it carries. A refusal other than the frame
 /// before still waiting is said.
 fn writeMixer(self: *Controls) bool {
     const link = &self.links[@backingInt(board.links.Id.mixer)];
     if (!link.isOpen()) return false;
-    const now = self.state.mixer;
-    switch (link.write(&control_links.mixer_frame.of(now))) {
+    const now = self.mixerNow();
+    switch (link.write(&control_links.mixer_frame.of(now.settings, now.buttons))) {
         .wrote => {
             self.mixer_sent = now;
             return true;
@@ -967,7 +974,7 @@ fn publish(self: *Controls) void {
         .mixer = self.state.mixer,
         .outputs = if (self.owner.outputsOpen()) .up else .down,
         .machine = self.owner.state,
-        .dark = self.dark,
+        .dark = self.lights.dark,
         .standby_asked = self.standby_asked,
         .events_dropped = self.events_dropped,
         .requests_dropped = self.requests_dropped,

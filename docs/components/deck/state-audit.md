@@ -64,7 +64,7 @@ level.
 | "Is the deck looping" | Was a copy in the controls, read from the report each tick. Gone since step 4 | It decided what a held 4 BEAT means | n/a |
 | Hot cues, stored loops, edits | Was the deck thread's `Track`: the model returned an edit and the thread had to apply it before the next event. The deck's since step 6: `next` changes the marks | Passed into `next` | Points published by the thread |
 | Tracker and PLAY/CUE key levels | The deck thread's `Jog`, passed beside the deck | Passed into `next` | The report (touch only) |
-| Lights and their blink start times | Controls (`threads/Controls.zig`, `control/jog_view.zig`) | n/a | Recomputed from tick samples |
+| Lights and their blink start times | Controls (`threads/Controls.zig`, the lights' value of `lights/root.zig`) | n/a | Recomputed from tick samples |
 | Stream fade and start | The thread. Were carried as `fade` and `start` in Core's `Command`, which the model ignored; told outside the ring since step 10 | n/a | n/a |
 | Which track the deck has | Was the controls' too (`asked`, `holds`), beside the lane's and the deck's. The deck's alone, taken from its lane | Was `load` and `unload` events from the controls. The lane's published word since | The deck's report (`View.of`) |
 

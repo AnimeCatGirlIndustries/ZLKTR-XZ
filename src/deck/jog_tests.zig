@@ -4,5 +4,6 @@ test {
     _ = @import("jog/root.zig");
     _ = @import("links/jog_display.zig");
     _ = @import("control/jog_view.zig");
+    _ = @import("lights/root.zig");
     _ = @import("engine/deck.zig");
 }

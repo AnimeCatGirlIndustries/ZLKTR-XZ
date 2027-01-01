@@ -18,6 +18,8 @@ const std = @import("std");
 const board = @import("board");
 
 const links = board.links;
+/// A jog's lights, as the lights' value says them (`lights/jog.zig`).
+pub const Lights = @import("../lights/jog.zig").Jog;
 
 /// Bytes in a frame written to a jog.
 pub const frame_len = 148;
@@ -302,37 +304,14 @@ const header_0: u8 = 0;
 /// program runs alone. Byte 2, the calibration values, and byte 3, the Jog light's value: 0.
 const header_1: u8 = 0;
 
-/// Header byte 4 bits 0 to 3: the pads' and buttons' brightness less one; 2, as captured
-/// (2 and 3 light the four key lights fully, any other value half).
-const button_brightness_less_one: u8 = 2;
-/// Header byte 5: the display's brightness less one (bits 4 to 7) and the ring's brightness
-/// (bits 0 to 3): 2 and 2, as captured.
-const display_brightness_less_one: u8 = 2;
-const ring_brightness: u8 = 2;
-
-/// Header byte 6 bits 0 to 3: the PLAY, CUE, LOOP IN and LOOP OUT lights, set from the deck's
-/// state by core's lights (`control/jog_view.zig`, `lightsAt`) and given to `frame`.
-pub const Lights = packed struct(u8) {
-    play: bool = false,
-    cue: bool = false,
-    loop_in: bool = false,
-    loop_out: bool = false,
-    _: u4 = 0,
-};
-
-/// Header byte 7: the JogRing light (bit 0), the Vinyl light (bit 1), the deck's SLIP on
-/// (bit 2), and the "RT display" flag (bit 7), which the jog takes for its backlight's gate:
-/// 0 forces the backlight off.
-fn header7(slip: bool) u8 {
-    return 0x01 | 0x02 | 0x80 | @as(u8, @intFromBool(slip)) << 2;
-}
-
-/// A frame made dark, for standby: header byte 7 clear (the backlight's gate off, the ring
-/// and Vinyl lights off) and byte 6's four lights off. Not header byte 0 bit 7, the jog's
-/// own standby, which only a reset of the jog undoes.
-pub fn darken(out: *[frame_len]u8) void {
-    out[6] = 0;
-    out[7] = 0;
+// Header bytes 4 to 7 carry the jog's lights, which are the lights' value's to say
+// (`lights/jog.zig`): byte 4 bits 0 to 3 the pads' and buttons' brightness less one; byte 5
+// the display's brightness less one (bits 4 to 7) and the ring's brightness (bits 0 to 3);
+// byte 6 bits 0 to 3 the PLAY, CUE, LOOP IN and LOOP OUT lights; byte 7 the JogRing light
+// (bit 0), the Vinyl light (bit 1), the deck's SLIP on (bit 2, where the lights say it is
+// said) and the "RT display" flag (bit 7), which the jog takes for its backlight's gate.
+fn header7(lights: Lights, slip: bool) u8 {
+    return @as(u8, @intFromBool(lights.ring)) | @as(u8, @intFromBool(lights.vinyl)) << 1 | @as(u8, @intFromBool(slip and lights.slip_said)) << 2 | @as(u8, @intFromBool(lights.gate)) << 7;
 }
 
 /// The first record's header, documented.
@@ -535,16 +514,16 @@ fn writeOneFragment(r: *[frame_len]u8) void {
     std.mem.writeInt(u16, r[16..18], 1, .little);
 }
 
-/// The frame for `record`, to deck `deck`'s jog, in `mode`, with `lights` lit and the deck's
-/// SLIP as `slip` says; its counter and check left zero, for the driver.
+/// The frame for `record`, to deck `deck`'s jog, in `mode`, with its lights as `lights` has
+/// them and the deck's SLIP as `slip` says; its counter and check left zero, for the driver.
 pub fn frame(record: Record, deck: board.Deck, mode: Mode, lights: Lights, slip: bool, out: *[frame_len]u8) void {
     out.* = @splat(0);
     out[0] = header_0;
     out[1] = header_1;
-    out[4] = button_brightness_less_one | modeOf(mode) << 4;
-    out[5] = display_brightness_less_one << 4 | ring_brightness;
-    out[6] = @bitCast(lights);
-    out[7] = header7(slip);
+    out[4] = @as(u8, lights.levels.buttons) | modeOf(mode) << 4;
+    out[5] = @as(u8, lights.levels.display) << 4 | lights.levels.ring;
+    out[6] = @bitCast(lights.keys);
+    out[7] = header7(lights, slip);
 
     switch (record.body) {
         .status => |view| std.debug.assert(record.held == (view.track == .loaded)),
@@ -785,7 +764,7 @@ test "the captured status frame is rebuilt from its view, but for the byte copie
         .bpm = 8300,
     } } };
     // the four lights, PLAY caught lit in its blink at the cue
-    frame(.{ .number = 0x6db7, .held = true, .body = .{ .status = view } }, .left, .simple, .{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, false, &out);
+    frame(.{ .number = 0x6db7, .held = true, .body = .{ .status = view } }, .left, .simple, .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{}), false, &out);
     // byte 51: the byte not known that moves with the track
     var expected = witness;
     expected[51] = 0x00;
@@ -809,7 +788,7 @@ test "a time in the clock form: minutes, seconds, then milliseconds little endia
 }
 
 /// The lights a deck holding a track at rest shows: CUE, LOOP IN and LOOP OUT.
-const held_lights: Lights = .{ .cue = true, .loop_in = true, .loop_out = true };
+const held_lights: Lights = .lit(.{ .cue = true, .loop_in = true, .loop_out = true }, .{});
 
 /// The counter and the check, the driver's to stamp, left zero.
 fn expectUnstamped(out: *const [frame_len]u8) !void {
@@ -819,7 +798,7 @@ fn expectUnstamped(out: *const [frame_len]u8) !void {
 
 fn statusOf(view: View, deck: board.Deck) [frame_len]u8 {
     var out: [frame_len]u8 = undefined;
-    const lights: Lights = if (view.track == .loaded) held_lights else .{ .loop_in = true, .loop_out = true };
+    const lights: Lights = if (view.track == .loaded) held_lights else .lit(.{ .loop_in = true, .loop_out = true }, .{});
     frame(.{ .number = 7, .held = view.track == .loaded, .body = .{ .status = view } }, deck, .info, lights, false, &out);
     return out;
 }
@@ -1196,16 +1175,16 @@ test "the artwork: after the strip, its record a three-byte length then the JPEG
 
 test "the header by name: brightness and mode in byte 4, the display's and ring's in 5, the lights given in 6, the ring, Vinyl and RT display in 7, standby never; a track with no BPM says no BPM is valid" {
     var out: [frame_len]u8 = undefined;
-    frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .artwork, .{ .loop_in = true, .loop_out = true }, false, &out);
+    frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .artwork, .lit(.{ .loop_in = true, .loop_out = true }, .{}), false, &out);
     try testing.expectEqual(@as(u8, 0x00), out[0]);
     try testing.expectEqual(@as(u8, 0x22), out[4]);
     try testing.expectEqual(@as(u8, 0x22), out[5]);
-    const lights: Lights = @bitCast(out[6]);
-    try testing.expect(!lights.play and !lights.cue and lights.loop_in and lights.loop_out);
+    const keys: @FieldType(Lights, "keys") = @bitCast(out[6]);
+    try testing.expect(!keys.play and !keys.cue and keys.loop_in and keys.loop_out);
     try testing.expectEqual(@as(u8, 0x83), out[7]);
     try testing.expectEqual(@as(u8, 0x5e), out[21]);
     const held: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .cued, .playhead = 0, .length = 60_000 } } };
-    frame(.{ .number = 1, .held = true, .body = .{ .status = held } }, .left, .simple, .{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, false, &out);
+    frame(.{ .number = 1, .held = true, .body = .{ .status = held } }, .left, .simple, .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{}), false, &out);
     try testing.expectEqual(@as(u8, 0x12), out[4]);
     try testing.expectEqual(@as(u8, 0x0f), out[6]);
     try testing.expectEqual(@as(u8, 0xde), out[21]);
@@ -1241,15 +1220,22 @@ test "SLIP on: header byte 7 bit 2, status byte 17 bit 3 and the Slip light, byt
     try testing.expectEqualSlices(u8, &.{ 1, 5, 0xf4, 0x01 }, on[46..50]);
 }
 
-test "a frame made dark for standby: bytes 6 and 7 zero, byte 0 untouched (the jog's own standby never asked), every other byte as the frame was" {
+test "the levels given are the header's: the buttons' in byte 4's low half beside the mode, the display's and the ring's in byte 5" {
+    var out: [frame_len]u8 = undefined;
+    frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .artwork, .lit(.{}, .{ .buttons = 3, .display = 4, .ring = 1 }), false, &out);
+    try testing.expectEqual(@as(u8, 0x23), out[4]);
+    try testing.expectEqual(@as(u8, 0x41), out[5]);
+}
+
+test "a jog's lights dark, for the stop: bytes 6 and 7 zero, byte 0 untouched (the jog's own standby never asked), every other byte as the lit frame's, the deck's SLIP in its body too" {
+    var lit: [frame_len]u8 = undefined;
     var out: [frame_len]u8 = undefined;
     const held: View = .{ .track = .{ .loaded = .{ .id = 1, .transport = .cued, .playhead = 0, .length = 60_000 } } };
-    frame(.{ .number = 3, .held = true, .body = .{ .status = held } }, .right, .simple, held_lights, false, &out);
-    const lit = out;
-    darken(&out);
+    frame(.{ .number = 3, .held = true, .body = .{ .status = held } }, .right, .simple, held_lights, true, &lit);
+    frame(.{ .number = 3, .held = true, .body = .{ .status = held } }, .right, .simple, .dark(.{}), true, &out);
     try testing.expectEqual(@as(u8, 0), out[6]);
     try testing.expectEqual(@as(u8, 0), out[7]);
-    try testing.expectEqual(lit[0], out[0]);
+    try testing.expectEqual(@as(u8, 0), out[0]);
     for (out, lit, 0..) |dark, was, i| if (i != 6 and i != 7) try testing.expectEqual(was, dark);
 }
 

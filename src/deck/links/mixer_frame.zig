@@ -81,7 +81,7 @@ pub const settings_at = 4;
 /// booth's attenuation (all four `Settings`).
 pub const curves_at = 6;
 /// Byte 7: bits 0 and 1 the talkover's level (−24, −18, −12, −6 dB), 4 and 5 the buttons'
-/// brightness as sent, 6 and 7 the FX quantize mode as sent (the host's first mode 2, its
+/// brightness less one (`of`'s `buttons`), 6 and 7 the FX quantize mode as sent (the host's first mode 2, its
 /// second 3). Bits 2 and 3 not known.
 pub const levels_at = 7;
 
@@ -103,9 +103,12 @@ const recorded: [frame_len]u8 = made: {
     break :made f;
 };
 
-/// The frame with `settings` written over the recorded one's bits for them.
-pub fn of(settings: Settings) [frame_len]u8 {
+/// The frame with `settings` and the buttons' brightness less one, `buttons` (the lights'
+/// value's to say), written over the recorded one's bits for them.
+pub fn of(settings: Settings, buttons: u2) [frame_len]u8 {
     var f = recorded;
+    // byte 7: bits 4 and 5 the buttons' level, the rest as recorded
+    f[levels_at] = (f[levels_at] & ~@as(u8, 0x30)) | @as(u8, buttons) << 4;
     // byte 4: bits 0 to 2 the settings', the rest as recorded
     f[settings_at] = (f[settings_at] & ~@as(u8, 0x07)) |
         @as(u8, @backingInt(settings.eq_curve)) |
@@ -120,9 +123,11 @@ pub fn of(settings: Settings) [frame_len]u8 {
 }
 
 const testing = std.testing;
+/// The buttons' level the recorded frame carries.
+const recorded_buttons: u2 = 2;
 
 test "the defaults make the frame as recorded: its flags the startup alone; no computer's controller; the settings and levels as the unit had them; its counter and check left zero" {
-    const f = of(.{});
+    const f = of(.{}, recorded_buttons);
     try testing.expectEqualSlices(u8, &recorded, &f);
     try testing.expectEqual(startup, f[flags_at]);
     try testing.expectEqual(@as(u8, 0), f[flags_at] & (standby | rearm | test_mode));
@@ -139,7 +144,7 @@ test "the defaults make the frame as recorded: its flags the startup alone; no c
 }
 
 test "each setting moves its own bits alone, as each moved under the stock utility menu" {
-    const base = of(.{});
+    const base = of(.{}, recorded_buttons);
     const Case = struct { settings: Settings, byte: usize, value: u8 };
     const cases = [_]Case{
         .{ .settings = .{ .eq_curve = .isolator }, .byte = settings_at, .value = 0x2d },
@@ -151,8 +156,17 @@ test "each setting moves its own bits alone, as each moved under the stock utili
         .{ .settings = .{ .booth_attenuator = .minus6db }, .byte = curves_at, .value = 0x45 },
     };
     for (cases) |c| {
-        const f = of(c.settings);
+        const f = of(c.settings, recorded_buttons);
         try testing.expectEqual(c.value, f[c.byte]);
         for (f, base, 0..) |got, was, i| if (i != c.byte) try testing.expectEqual(was, got);
+    }
+}
+
+test "the buttons' level moves bits 4 and 5 of byte 7 alone" {
+    const base = of(.{}, recorded_buttons);
+    for ([_]u8{ 0x81, 0x91, 0xa1, 0xb1 }, 0..) |byte, level| {
+        const f = of(.{}, @intCast(level));
+        try testing.expectEqual(byte, f[levels_at]);
+        for (f, base, 0..) |got, was, i| if (i != levels_at) try testing.expectEqual(was, got);
     }
 }

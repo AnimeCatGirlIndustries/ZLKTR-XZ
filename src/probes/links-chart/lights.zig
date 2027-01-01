@@ -32,26 +32,18 @@ const deck = @import("deck");
 const jog_display = deck.links.jog_display;
 const mixer_frame = deck.links.mixer_frame;
 
-pub const State = deck.links.Link.ErpState;
-const lights_len = State.lights_len;
-/// The levels of a deck's block: its bytes before the flags.
-const levels = 48;
-
-/// A deck's lights dark, as the link driver sends them while no program has set any: 1 in
-/// each fourth level.
-const dark: [lights_len]u8 = made: {
-    var block: [lights_len]u8 = @splat(0);
-    for (0..groups) |group| block[group * 4 + 3] = 1;
-    break :made block;
-};
-
-/// Every light dark, and the mute's release not asked: a light needs no sound, and a mute
-/// that is open already is closed by nothing sent.
-pub const rest: State = .{ .lights = @splat(dark), .mute_off = 0, .standby_light = 0 };
-
+/// A deck's light block in the power controller's frame: its layout and its dark, the
+/// lights module's.
+const layout = deck.lights.deck_block;
+pub const State = layout.State;
+const lights_len = layout.len;
+const levels = layout.levels;
+const dark = layout.dark;
+pub const rest = layout.rest;
 /// The levels in fours, as a colour light would have them: red, green, blue, and a fourth
 /// that is 1 in the dark block.
-const groups = levels / 4;
+const groups = layout.groups;
+const flags = layout.flags;
 /// The group of pad 1, by the stock program's tables.
 const pad_1 = 4;
 /// What a walk sets each of a group's four to: the greatest the stock program sends of each
@@ -60,25 +52,19 @@ const lit = [4]u8{ 30, 30, 90, 0 };
 /// What one level is walked through: up to the stock program's greatest for red and green,
 /// then its greatest for blue, then every bit.
 pub const level_values = [_]u8{ 1, 3, 6, 12, 18, 24, 30, 31, 60, 90, 255 };
-/// The two bytes of a block that hold on/off lights, and which bits of each.
-const flags = [_]struct { at: u8, bits: u8 }{ .{ .at = 49, .bits = 8 }, .{ .at = 51, .bits = 1 } };
 
-/// A jog's levels, as its frame's header holds them (xz-linux, xz/docs/mculink/spec/jog.md,
-/// "The header"): the buttons' (byte 4, low half), the display's (byte 5, high half) and the
-/// ring's (byte 5, low half).
+/// A jog's levels, as the lights module has them for its frame's header, at rest the
+/// program's own.
 pub const Jog = struct {
-    buttons: u4 = 2,
-    display: u4 = 2,
-    ring: u4 = 2,
+    levels: deck.lights.jog.Levels = .{},
     /// Its four button lights, lit while the jog is walked so that their level is seen.
     lit: bool = false,
 
     /// The jog's frame with these, on a deck with no track.
     pub fn frame(jog: Jog, side: board.Deck) [jog_display.frame_len]u8 {
         var out: [jog_display.frame_len]u8 = undefined;
-        jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, side, .info, .{ .play = jog.lit, .cue = jog.lit, .loop_in = jog.lit, .loop_out = jog.lit }, false, &out);
-        out[4] = (out[4] & 0xf0) | jog.buttons;
-        out[5] = @as(u8, jog.display) << 4 | jog.ring;
+        const keys: deck.lights.jog.Keys = .{ .play = jog.lit, .cue = jog.lit, .loop_in = jog.lit, .loop_out = jog.lit };
+        jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, side, .info, .lit(keys, jog.levels), false, &out);
         return out;
     }
 };
@@ -92,11 +78,10 @@ const jog_levels = [_]struct { field: enum { buttons, display, ring }, count: u8
 
 /// The mixer's frame as the program writes it, with the buttons' level (byte 7, bits 4 and 5).
 pub fn mixerFrame(buttons: u2) [mixer_frame.frame_len]u8 {
-    var out = mixer_frame.of(.{});
-    out[mixer_frame.levels_at] = (out[mixer_frame.levels_at] & ~@as(u8, 0x30)) | @as(u8, buttons) << 4;
-    return out;
+    return mixer_frame.of(.{}, buttons);
 }
-pub const mixer_rest: u2 = 2;
+/// The level the program sends.
+pub const mixer_rest: u2 = (deck.lights.Levels{}).mixer_buttons;
 
 /// What is set one thing at a time.
 pub const Walk = struct {
@@ -127,7 +112,7 @@ pub const Walk = struct {
         (switch (walk.over) {
             .groups, .bytes => |of| sayBlock(&out, of, &held.erp.lights[of]),
             .level => |level| sayBlock(&out, level.deck, &held.erp.lights[level.deck]),
-            .jog => |of| out.print("jog {d} buttons {d} display {d} ring {d}\n", .{ @as(u8, of) + 1, held.jogs[of].buttons, held.jogs[of].display, held.jogs[of].ring }),
+            .jog => |of| out.print("jog {d} buttons {d} display {d} ring {d}\n", .{ @as(u8, of) + 1, held.jogs[of].levels.buttons, held.jogs[of].levels.display, held.jogs[of].levels.ring }),
             .mixer => out.print("mixer buttons {d}\n", .{held.mixer}),
         }) catch unreachable;
         return out.buffered();
@@ -189,7 +174,7 @@ pub const Held = struct {
                 for (jog_levels) |level| {
                     if (value < level.count) {
                         switch (level.field) {
-                            inline else => |field| @field(held.jogs[of], @tagName(field)) = @intCast(value),
+                            inline else => |field| @field(held.jogs[of].levels, @tagName(field)) = @intCast(value),
                         }
                         break;
                     }
@@ -399,7 +384,7 @@ test "a walk goes back a step or to one, says its step, and is ended by a stop o
     // and leaves no level of a walk's behind
     _ = held.apply(":jog 1");
     _ = held.apply(":step 6");
-    try testing.expectEqual(0, held.jogs[0].display);
+    try testing.expectEqual(0, held.jogs[0].levels.display);
     _ = held.apply(":light 2 3 1");
     try testing.expectEqual(@as([2]Jog, @splat(.{})), held.jogs);
 }
@@ -416,18 +401,19 @@ test "a jog's walk moves one level at a time in its frame, and the mixer's its t
         for (now, still, 0..) |a, b, at| if (at != 4 and at != 5) try testing.expectEqual(b, a);
         // never the jog's standby, nor its test pattern
         try testing.expectEqual(0, now[0]);
-        const moved = @as(u8, @intFromBool(held.jogs[0].buttons != 2)) + @intFromBool(held.jogs[0].display != 2) + @intFromBool(held.jogs[0].ring != 2);
+        const at_rest: Jog = .{};
+        const moved = @as(u8, @intFromBool(held.jogs[0].levels.buttons != at_rest.levels.buttons)) + @intFromBool(held.jogs[0].levels.display != at_rest.levels.display) + @intFromBool(held.jogs[0].levels.ring != at_rest.levels.ring);
         try testing.expect(moved <= 1);
         _ = held.apply("");
     }
     try testing.expectEqual(14, seen);
     _ = held.apply(":mixer");
     for ([_]u8{ 0x81, 0x91, 0xa1, 0xb1 }) |byte| {
-        var want = mixer_frame.of(.{});
+        var want = mixer_frame.of(.{}, mixer_rest);
         want[mixer_frame.levels_at] = byte;
         try testing.expectEqual(want, mixerFrame(held.mixer));
         _ = held.apply("");
     }
     try testing.expectEqual(null, held.walk);
-    try testing.expectEqual(mixer_frame.of(.{}), mixerFrame(held.mixer));
+    try testing.expectEqual(mixer_frame.of(.{}, mixer_rest), mixerFrame(held.mixer));
 }

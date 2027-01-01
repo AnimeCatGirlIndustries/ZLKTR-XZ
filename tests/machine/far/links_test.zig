@@ -117,7 +117,7 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     // opening writes nothing; the program's owner of the machine writes the mixer its frame,
     // refused as busy only while a frame an earlier case wrote still waits for its transfer,
     // which is the same frame
-    switch (link.write(&deck.links.mixer_frame.of(.{}))) {
+    switch (link.write(&deck.links.mixer_frame.of(.{}, deck.config.lights.levels.mixer_buttons_less_one))) {
         .wrote, .busy => {},
         .failed => return error.TestUnexpectedResult,
     }
@@ -137,7 +137,7 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
 
     // and the frame written after the open is what the mixer was sent
-    far.sent(.mixer, &deck.links.mixer_frame.of(.{}));
+    far.sent(.mixer, &deck.links.mixer_frame.of(.{}, deck.config.lights.levels.mixer_buttons_less_one));
 }
 
 test "the power controller: a slider moved at its far end is a change of that deck's tempo control" {
@@ -180,7 +180,7 @@ test "the left jog's first open, read as its deck reads it and written as its di
     // only with a frame that passes its check, and the driver sends zeros until the first
     // write and the frame last written from then on (xz-linux jog.md, "The transfer")
     var shown: [links.of(.jog_l).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, deck.control.jog_view.lightsAt(&.{}, 0), false, &shown);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .left, .simple, (deck.lights.Lights{}).jogAt(.left, 0), false, &shown);
     try testing.expectEqual(deck.links.Link.Wrote.wrote, display.write(&shown));
     try testing.expectEqual(@as(u32, 1), display.written);
 

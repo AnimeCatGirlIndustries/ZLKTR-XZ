@@ -22,7 +22,7 @@ const Controls = deck.threads.Controls;
 
 /// A deck's report as its thread publishes it once a block, at `phase`.
 /// A playing deck's lights, which stand still: PLAY, CUE, LOOP IN and LOOP OUT lit.
-const playing_lights = deck.control.jog_view.lightsAt(&(deck.control.jog_view.DeckLights.State{}).seen(&.{ .of = .{ .lane = 0, .load = 1 }, .transport = .playing }, false, 0), 0);
+const playing_lights: deck.lights.Jog = .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .{});
 
 fn reportAt(phase: engine.report.Phase) engine.Report {
     return .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .step = 0, .starved = 0, .phase = phase };
@@ -506,7 +506,7 @@ test "each jog is written its deck's display: the left, holding a track, the rec
         far.sent(.jog_l, &buf);
     }
     shown = .{};
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, deck.control.jog_view.lightsAt(&.{}, 0), false, &buf);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = shown } }, .right, mode, (deck.lights.Lights{}).jogAt(.right, 0), false, &buf);
     far.sent(.jog_r, &buf);
 }
 
@@ -983,7 +983,7 @@ test "at the power controller's far end: TEMPO RANGE is its deck's event alone; 
     const mode = (deck.control.step.State{}).jog_display;
     var buf: [links.of(.jog_r).write]u8 = undefined;
     for (0..frames) |k| {
-        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{ .range = .sixteen } } }, .right, mode, deck.control.jog_view.lightsAt(&.{}, 0), true, &buf);
+        deck.links.jog_display.frame(.{ .number = @intCast(from + k), .held = false, .body = .{ .status = .{ .range = .sixteen } } }, .right, mode, (deck.lights.Lights{}).jogAt(.right, 0), true, &buf);
         far.sent(.jog_r, &buf);
     }
 }

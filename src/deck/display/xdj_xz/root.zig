@@ -7,9 +7,7 @@
 //!   vivante   the 3D core's command stream: a draw, a resolve, and the registers they load
 //!   Painter   a frame's list as vertices and draws of that stream, over one texture
 //!   Display   the whole: what an application opens, shows its first frame on and draws each frame with
-//!   Backlight the panel's light: put out at the stop, lit at a start that finds it out
 pub const Display = @import("Display.zig");
-pub const Backlight = @import("Backlight.zig");
 pub const Painter = @import("Painter.zig");
 pub const drm = @import("drm.zig");
 pub const kms = struct {
@@ -27,7 +25,6 @@ pub const vivante = struct {
 
 test {
     _ = Display;
-    _ = Backlight;
     _ = Painter;
     _ = drm;
     _ = kms.Card;
