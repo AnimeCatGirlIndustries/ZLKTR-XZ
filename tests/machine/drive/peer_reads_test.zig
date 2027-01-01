@@ -204,11 +204,10 @@ test "an MP3 no tag says the length of: one the window holds is read once; one l
     const len = untagged.tag.len + untagged.count * untagged.frame_bytes;
     // the frames after the encoder's alone: no tag says how many
     const tagged = tracks.makeMp3(&other_bytes, 100, 576, 0);
-    const a_read = deck.config.load.peer_read_bytes;
     const files = [_]desktop.File{
         .{ .name = "a small.mp3", .bytes = .{ .held = tagged[tagged.len - 100 * 417 ..] } },
         .{ .name = "b long.mp3", .bytes = .{ .made = .{ .len = len, .at = untagged.at } } },
-        .{ .name = "c short.mp3", .bytes = .{ .made = .{ .len = len, .at = untagged.at } }, .grown = .init(8 * a_read) },
+        .{ .name = "c short.mp3", .bytes = .{ .made = .{ .len = len, .at = untagged.at } }, .grown = .init(8 * deck.config.load.peer_read_bytes) },
     };
     const short = 2;
     try session.begin(&files);
@@ -216,7 +215,7 @@ test "an MP3 no tag says the length of: one the window holds is read once; one l
     const shared = &session.running.shared;
     const end = &session.end.far;
     const left = lane.of(.left);
-    const page = try desktop.enterAudio(shared);
+    var page = try desktop.enterAudio(shared);
 
     try desktop.load(shared, .left, 1, &page, 0);
     const small = (try awaitLane(shared, left, .ready, 1)).held.ready;
@@ -234,19 +233,19 @@ test "an MP3 no tag says the length of: one the window holds is read once; one l
     _ = try lanes.awaitOverview(shared, left, long_one.loaded);
 
     // the reads past the short file's end kept. The one that came short is asked on from
-    // there, which is answered: with those three kept, every read there is has been asked
+    // there, which is answered; a folder listed after it, all the file's bytes given and the
+    // three kept, its answer has been taken, as answers come in the order they are sent
     end.held_file = short;
     end.hold_from = len + 1;
     const past_end = peer_reads - 1;
-    comptime std.debug.assert(untagged.count * untagged.frame_bytes > deck.config.load.window_bytes);
-    try testing.expect(len % a_read != 0);
-    const whole_reads: u32 = @intCast(len / a_read + 1);
+    try testing.expect(len > deck.config.load.window_bytes);
     for ([_]u32{ 3, 4 }) |request| {
-        const before = end.read_count.load(.acquire);
+        const before = end.given.load(.acquire);
         end.hold.store(true, .release);
         try desktop.load(shared, .left, request, &page, short);
-        try awaitCount(&end.read_count, before + whole_reads + 1 + past_end);
+        try awaitCount(&end.given, @intCast(before + len));
         try awaitCount(&end.holding, past_end);
+        page = try bench.browse(shared, .{ .refresh = page.generation }, page.generation);
         const said = lanes.saidOf(shared, left) orelse try awaitLane(shared, left, .loading, request);
         try testing.expectEqual(request, said.asked.loading.request);
         if (request == 3) {
