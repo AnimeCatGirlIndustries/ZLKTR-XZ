@@ -24,7 +24,7 @@ def stats(transfers, **wrong):
 
 def counts(written, *changes):
     """The deck program's file, both outputs `written` frames in; each change is a text and what stands for it."""
-    text = "draw frames 620 late 0 dropped 0\n" + "".join(f"deck-{n} phase running written {written} {TROUBLE}\n" for n in (1, 2))
+    text = f"draw frames {written // 128} late 0 dropped 0\n" + "".join(f"deck-{n} phase running written {written} {TROUBLE}\n" for n in (1, 2))
     for was, now in changes:
         assert was in text, was
         text = text.replace(was, now)
@@ -115,7 +115,8 @@ faulty("a kernel error", says("<3>[   13.0] fec: no"), "fec: no")
 faulty("a program's error", says("<15>[   13.0] error: controls: the thread cannot go on"), "the thread cannot go on")
 faulty("a program that died", says("<15>[   13.0] info: supervisor: deck killed by signal 11 (SEGV)"), "signal 11")
 faulty("a program that failed", says("<15>[   13.0] info: supervisor: deck exited with status 4"), "status 4")
-faulty("a late frame", lambda n, t, g: t.update({COUNTS: counts(90000, ("late 0", "late 2"))}), "screen: 620 frames, but late 2")
+faulty("a screen that stands", lambda n, t, g: t.update({COUNTS: counts(90000, ("draw frames 703", "draw frames 0"))}), "screen: 0 frames, but no new frame")
+faulty("a late frame", lambda n, t, g: t.update({COUNTS: counts(90000, ("late 0", "late 2"))}), "screen: 703 frames, but late 2")
 faulty("an underrun", lambda n, t, g: t.update({COUNTS: counts(90000, ("deck-1 phase running written 90000 underruns 0", "deck-1 phase running written 90000 underruns 1"))}), "deck-1: its output, but underruns 1")
 faulty("no network", both(CARRIER, "0\n"), "no link")
 
@@ -126,7 +127,8 @@ unread("counters cut short", lambda n, t, g: t.update({MIXER: "transfers 900\n"}
 unread("a deck not said", lambda n, t, g: t.update({COUNTS: counts(90000, ("deck-2 ", "deck-3 "))}), "deck-2: its output")
 unread("a deck not said at first", lambda n, t, g: n.update({COUNTS: counts(100, ("deck-2 ", "deck-3 "))}), "deck-2: its output")
 unread("a count not in the line", lambda n, t, g: t.update({COUNTS: counts(90000, (f"90000 {TROUBLE}\ndeck-2", "90000 underruns 0\ndeck-2"))}), "deck-1: its output")
-unread("the screen not said", lambda n, t, g: t.update({COUNTS: counts(90000, ("draw frames 620", "draw"))}), "the screen")
+unread("the screen not said at first", lambda n, t, g: n.update({COUNTS: counts(100, ("draw frames 0", "draw"))}), "the screen")
+unread("the screen not said", lambda n, t, g: t.update({COUNTS: counts(90000, ("draw frames 703", "draw"))}), "the screen")
 unread("no carrier to read", gone(CARRIER), "network")
 
 for name, change, good, tools in (
@@ -136,3 +138,7 @@ for name, change, good, tools in (
         ("no awk", lambda n, t, g: None, 1, {"awk": "exit 2"})):
     got = run(change, **tools)
     assert got.returncode == 2 and got.stdout.endswith(f"\nNOT KNOWN: {good} of 11 read and good\n"), (name, got)
+
+# a program that hangs, or was killed: what it last said stands
+got = run(both(COUNTS, counts(90000)))
+assert got.returncode == 1 and got.stdout.count("\nBAD ") == 3 and got.stdout.endswith("\nNOT WELL\n"), got

@@ -1,15 +1,17 @@
 //! What the decks' outputs and the screen are at, as a file any program can read
 //! (`config.heartbeat.counts_path`): written by the main thread at each beat and replaced
-//! whole, so a reader never meets part of one. `tools/health` judges the sound by it, on
-//! every kernel: a release has no /proc/asound. Three lines, every count since the
+//! whole, so a reader never meets part of one. It goes when the program is told to stop
+//! and as the next one starts: only one that was killed or has hung leaves what it last said.
+//! `tools/health` judges the sound by it, on every kernel: a release has no /proc/asound.
+//! Three lines, the screen's once its thread has said something; every count since the
 //! program's start but `written`, which starts again with its stream:
 //!
 //!     draw frames N late N dropped N
 //!     deck-1 phase PHASE written N underruns N suspensions N no-room N over-budget N starved N
 //!     deck-2 ...
 //!
-//! PHASE is `engine.report.Phase`'s name. `written` is the frames the device has taken: it
-//! holds a few blocks at the most, so its going up between two beats is the device playing.
+//! PHASE is `engine.report.Phase`'s name. `written` is the frames written to the device, which
+//! holds `Output.buffer_frames` at the most: going up by more than that, it is playing.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -30,7 +32,7 @@ const Output = struct {
 
 /// What was last read of each: a source met while it is written keeps what it said.
 var outputs: [board.decks]Output = @splat(.{});
-var drawn: Draw.Said = .{};
+var drawn: ?Draw.Said = null;
 /// Whether the last writing failed, so that a failure is said once.
 var failing = false;
 
@@ -48,13 +50,23 @@ pub fn write(decks: []deck_thread.Shared, draw: *Draw.Shared) void {
     var said: Draw.Said = undefined;
     if (draw.said.read(&said) != null) drawn = said;
     var buf: [text_max]u8 = undefined;
-    const wrote = replace(format(&buf, &outputs, &drawn));
+    const wrote = replace(format(&buf, &outputs, if (drawn) |*d| d else null));
+    // counts that no longer move are worse than none
+    if (!wrote) remove();
     if (!wrote and !failing) log.warn("{s} could not be written", .{config.heartbeat.counts_path});
     failing = !wrote;
 }
 
+/// Take the file away: nothing says what it said any more.
+pub fn remove() void {
+    _ = linux.unlink(config.heartbeat.counts_path);
+    _ = linux.unlink(next);
+}
+
+/// The file as it is written, before it takes the place of the last.
+const next = config.heartbeat.counts_path ++ ".next";
+
 fn replace(text: []const u8) bool {
-    const next = config.heartbeat.counts_path ++ ".next";
     const fd = os.sys.open(next, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) orelse return false;
     const whole = switch (os.sys.write(fd, text)) {
         .wrote => |n| n == text.len,
@@ -67,9 +79,9 @@ fn replace(text: []const u8) bool {
 /// The three lines with every number at its longest.
 const text_max = 512;
 
-fn format(buf: *[text_max]u8, of: *const [board.decks]Output, screen: *const Draw.Said) []const u8 {
+fn format(buf: *[text_max]u8, of: *const [board.decks]Output, screen: ?*const Draw.Said) []const u8 {
     var w: std.Io.Writer = .fixed(buf);
-    w.print("draw frames {d} late {d} dropped {d}\n", .{ screen.frames, screen.late, screen.dropped }) catch unreachable;
+    if (screen) |s| w.print("draw frames {d} late {d} dropped {d}\n", .{ s.frames, s.late, s.dropped }) catch unreachable;
     for (std.enums.values(board.Deck), of) |which, *output| {
         const c = &output.counts;
         w.print("{s} phase {t} written {d} underruns {d} suspensions {d} no-room {d} over-budget {d} starved {d}\n", .{
@@ -81,7 +93,7 @@ fn format(buf: *[text_max]u8, of: *const [board.decks]Output, screen: *const Dra
 
 const testing = std.testing;
 
-test "the file is the screen's line and a line a deck, each count by its name; the longest of every number fits" {
+test "the file is the screen's line, once it has said something, and a line a deck, each count by its name; the longest of every number fits" {
     var buf: [text_max]u8 = undefined;
     const of: [board.decks]Output = .{
         .{ .phase = .running, .written = 4608, .counts = .{ .underruns = 1, .suspensions = 2, .no_room = 3, .over_budget = 4, .starved = 5 } },
@@ -93,6 +105,8 @@ test "the file is the screen's line and a line a deck, each count by its name; t
         \\deck-2 phase opened written 0 underruns 0 suspensions 0 no-room 0 over-budget 0 starved 0
         \\
     , format(&buf, &of, &.{ .frames = 620, .late = 6, .dropped = 7 }));
+
+    try testing.expect(std.mem.startsWith(u8, format(&buf, &of, null), "deck-1 "));
 
     const most = std.math.maxInt(u32);
     const longest: Output = .{ .phase = .suspended, .written = std.math.maxInt(u64), .counts = .{ .underruns = most, .suspensions = most, .no_room = most, .over_budget = most, .starved = most } };

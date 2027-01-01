@@ -159,6 +159,8 @@ pub fn run() Exit {
         return .internal;
     };
     defer os.sys.close(told);
+    // a program before this one that was killed has left its own
+    counts_file.remove();
     log.info("build {s}{s}, core {s}", .{ build_version.commit, if (build_version.changed) ", with changes" else "", build_version.core });
     versions = info.readVersions();
     log.info("kernel {s}, boot loader {s} build {s}", .{ versions.kernel.slice(), if (versions.loader) |*l| l.slice() else "not said", if (versions.loader_build) |*b| b.slice() else "not said" });
@@ -390,6 +392,8 @@ pub fn run() Exit {
     var controls_said: Controls.Said = .{};
     // each controller link's count of replies at the last beat, for INFO's replies a second
     var gathered: Gathered = .{};
+    // before the decks fade: no beat comes after it
+    defer counts_file.remove();
     while (true) {
         if (!polling) {
             const poll = io.get_sqe() catch return .event_ring;

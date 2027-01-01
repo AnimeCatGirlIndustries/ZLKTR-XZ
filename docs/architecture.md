@@ -83,8 +83,9 @@ Then, every 1,000 ms, the main thread makes its beat. It ends the program if the
 thread, the controls thread, a deck's thread or the draw thread has ended by itself. It logs
 what each deck counted, gathers the status the settings menu shows, writes the outputs' and
 the screen's counts to `/run/deck.counts` (`src/deck/app/counts.zig`), which `tools/health`
-reads, and drains the decks' traces. It touches `/run/deck.heartbeat` at the first beat, and after that only if each deck
-has published a report since the last beat. The network thread is not watched: a deck that
+reads and which goes when the program is told to stop, and drains the decks' traces. It
+touches `/run/deck.heartbeat` at the first beat, and after that only if each deck has
+published a report since the last beat. The network thread is not watched: a deck that
 cannot serve still plays.
 
 Told to stop, it stops the controls thread first. The machine's owner, on that thread, tells

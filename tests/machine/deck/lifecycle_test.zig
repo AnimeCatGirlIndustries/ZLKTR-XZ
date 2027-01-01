@@ -116,8 +116,8 @@ fn there(path: [*:0]const u8) bool {
     return !os.sys.failed(linux.faccessat(linux.AT.FDCWD, path, linux.F_OK, 0));
 }
 
-/// The frames deck `which`'s line of the counts file says its device has taken, its stream
-/// running; null for no such line.
+/// The frames deck `which`'s line of the counts file says were written to its device, its
+/// stream running; null for no such line.
 fn writtenOf(comptime which: []const u8) ?u64 {
     var buf: [1024]u8 = undefined;
     const text = switch (os.sys.readFile(deck.config.heartbeat.counts_path, &buf)) {
@@ -133,7 +133,7 @@ fn writtenOf(comptime which: []const u8) ?u64 {
     return null;
 }
 
-test "the running program says both outputs running in its counts file, and the frames each has taken go up" {
+test "the running program says both outputs running in its counts file, and more frames written to each than its device holds; stopped, it leaves no such file" {
     _ = linux.unlink(os.heartbeat.beat_path);
     _ = linux.unlink(deck.config.heartbeat.counts_path);
     const pid = try started();
@@ -143,8 +143,8 @@ test "the running program says both outputs running in its counts file, and the 
         var first: ?u64 = null;
         while (true) {
             if (writtenOf(which)) |now| {
-                if (first) |was| if (now > was) break;
-                first = now;
+                if (first) |was| if (now > was + deck.audio.Output.buffer_frames) break;
+                if (first == null or now < first.?) first = now;
             }
             if (os.sys.monotonicNs() >= until) {
                 std.debug.print("{s}'s output did not play on: {?d} frames\n", .{ which, first });
@@ -156,6 +156,7 @@ test "the running program says both outputs running in its counts file, and the 
     }
     try testing.expectEqual(linux.E.SUCCESS, os.process.signal(pid, .TERM));
     try testing.expectEqual(os.process.Ended.How{ .exited = 0 }, (try ended(pid)).how);
+    try testing.expect(!there(deck.config.heartbeat.counts_path));
 }
 
 test "asked by its file, the running program writes each deck's trace into /run and takes the ask away" {
