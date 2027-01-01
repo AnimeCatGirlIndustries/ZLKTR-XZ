@@ -836,11 +836,4 @@ pub const machine = struct {
     /// A choice: how long after the start, or the stop, a part not yet ready is said once in
     /// the log, in milliseconds. It is a report: the part is still waited for.
     pub const say_waiting_after_ms = 1_000;
-
-    /// A choice: how often the utility plan's program reads `/run/deck.machine`, in
-    /// milliseconds: a hold written there takes effect within this.
-    pub const selection_read_ms = 500;
-
-    /// The file the utility plan's program reads its hold from (machine.md, its file in the utility plan).
-    pub const selection_path = "/run/deck.machine";
 };

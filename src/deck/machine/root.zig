@@ -41,42 +41,6 @@ pub const StopStep = enum(u8) {
     lights,
 };
 
-/// What `/run/deck.machine` holds (the utility plan's alone): a state the machine is held
-/// at, and parts held at a setting whatever the state says.
-pub const Selection = struct {
-    /// Held at `starting`: the outputs are not asked open.
-    hold_starting: bool = false,
-    /// The outputs held muted.
-    outputs_muted: bool = false,
-    mixer: Mixer = .settled,
-
-    pub const Mixer = enum(u8) {
-        /// its frame written
-        settled,
-        /// nothing written
-        none,
-    };
-
-    /// The file's text: one word a line, `starting`, `running`, `outputs=muted`,
-    /// `outputs=open`, `mixer=settled`, `mixer=none`. A line it does not know is passed
-    /// over; a later line wins over an earlier.
-    pub fn parse(text: []const u8) Selection {
-        var out: Selection = .{};
-        var lines = std.mem.tokenizeAny(u8, text, "\n\r");
-        while (lines.next()) |raw| {
-            const line = std.mem.trim(u8, raw, " \t");
-            if (std.mem.eql(u8, line, "starting")) out.hold_starting = true;
-            if (std.mem.eql(u8, line, "running")) out.hold_starting = false;
-            if (std.mem.eql(u8, line, "outputs=muted")) out.outputs_muted = true;
-            if (std.mem.eql(u8, line, "outputs=open")) out.outputs_muted = false;
-            if (std.mem.startsWith(u8, line, "mixer=")) {
-                if (std.meta.stringToEnum(Mixer, line["mixer=".len..])) |m| out.mixer = m;
-            }
-        }
-        return out;
-    }
-};
-
 /// What a deck's last report said: null until it has published one.
 pub const DeckSeen = struct {
     phase: ?Phase = null,
@@ -138,8 +102,6 @@ pub const Event = union(enum) {
     outputs_refused,
     /// The mixer's link, which the owner writes to, was opened again mid-run.
     mixer_reopened,
-    /// The selection read from `/run/deck.machine`.
-    selected: Selection,
     /// The program is to stop.
     stop_asked: u64,
     /// Standby asked: the standby key (REC) pressed with a deck's SHIFT held.
@@ -164,14 +126,11 @@ pub const Line = struct {
         power_answered,
         power_waiting,
         mixer_settled,
-        mixer_held,
         mixer_waiting,
         streams,
         streams_waiting,
         screen,
         screen_waiting,
-        held_starting,
-        held_muted,
         release_asked,
         release_refused,
         running,
@@ -192,14 +151,11 @@ pub const Line = struct {
             .power_answered => "power controller: the driver's frame carried, the release not asked; nothing written by the program",
             .power_waiting => "power controller: no frame carried yet; waiting",
             .mixer_settled => "mixer: its frame gone out",
-            .mixer_held => "mixer: held by the selection",
             .mixer_waiting => "mixer: its frame not gone out yet; waiting, the outputs with it",
             .streams => "streams: every deck running silent, the sound processor's clock taking its frames",
             .streams_waiting => "streams: not yet running silent; waiting, the outputs with them",
             .screen => "screen: its first frame shown",
             .screen_waiting => "screen: no frame shown yet",
-            .held_starting => "held at starting by the selection: the mute's release not asked",
-            .held_muted => "the outputs held: the mute's release not asked, by the selection",
             .release_asked => "outputs: the release asked: every deck running silent, the mixer's frame gone out",
             .release_refused => "outputs: the call could not be made; asked again at each tick",
             .running => "running: the mute open, by the driver's word",
@@ -254,7 +210,6 @@ const Part = enum { power, mixer, streams, screen };
 
 pub const Machine = struct {
     state: State = .starting,
-    selection: Selection = .{},
     /// When the start began, and when the stop began.
     began_ms: ?u64 = null,
     stop_ms: u64 = 0,
@@ -269,7 +224,6 @@ pub const Machine = struct {
     asked: ?bool = null,
     release_said: bool = false,
     refused_said: bool = false,
-    held_said: bool = false,
     stop_step: StopStep = .fade,
     fade_waiting_said: bool = false,
     dark_waiting_said: bool = false,
@@ -291,7 +245,6 @@ pub const Machine = struct {
     pub fn next(self: *Machine, event: Event) Effects {
         var effects: Effects = .{};
         switch (event) {
-            .selected => |s| self.selection = s,
             .seen => |seen| switch (self.state) {
                 .starting => self.start(seen, &effects),
                 .stopping => self.stop(seen, &effects),
@@ -369,11 +322,8 @@ pub const Machine = struct {
             effects.add(.{ .say = .{ .what = .starting, .ms = 0 } });
         }
         // the mixer's frame, written until the driver takes it; ready once it has gone out
-        const mixer_ready = switch (self.selection.mixer) {
-            .none => true,
-            .settled => self.mixer_settled and seen.mixer_gone,
-        };
-        if (self.selection.mixer == .settled and !self.mixer_settled) effects.add(.{ .write = .mixer_settled });
+        const mixer_ready = self.mixer_settled and seen.mixer_gone;
+        if (!self.mixer_settled) effects.add(.{ .write = .mixer_settled });
         var streams_ready = true;
         for (seen.decks) |deck| streams_ready = streams_ready and deck.ready();
         // the streams begun once the mixer holds its frame: told at each tick while a deck has
@@ -384,12 +334,7 @@ pub const Machine = struct {
         if (mixer_ready and waiting) effects.add(.start);
 
         self.part(.power, seen.power_carried, .power_answered, .power_waiting, now, effects);
-        if (self.selection.mixer == .none) {
-            if (!self.ready_said.contains(.mixer)) {
-                self.ready_said.insert(.mixer);
-                effects.add(.{ .say = .{ .what = .mixer_held, .ms = self.since(now) } });
-            }
-        } else self.part(.mixer, mixer_ready, .mixer_settled, .mixer_waiting, now, effects);
+        self.part(.mixer, mixer_ready, .mixer_settled, .mixer_waiting, now, effects);
         self.part(.streams, streams_ready, .streams, .streams_waiting, now, effects);
         self.part(.screen, seen.screen_shown, .screen, .screen_waiting, now, effects);
 
@@ -404,14 +349,6 @@ pub const Machine = struct {
         // the outputs asked at the first tick on which the audio is running and silent and
         // the mixer holds its frame, and asked again at each tick until the call is made
         if (!streams_ready or !mixer_ready) return;
-        if (self.selection.hold_starting or self.selection.outputs_muted) {
-            if (!self.held_said) {
-                self.held_said = true;
-                effects.add(.{ .say = .{ .what = if (self.selection.hold_starting) .held_starting else .held_muted, .ms = self.since(now) } });
-            }
-            return;
-        }
-        self.held_said = false;
         if (!self.release_said) {
             self.release_said = true;
             effects.add(.{ .say = .{ .what = .release_asked, .ms = self.since(now) } });
@@ -603,38 +540,6 @@ test "a refused call is said once and asked again at each tick" {
     try testing.expect(!said(m.next(.outputs_refused), .release_refused));
     s.now_ms = 40;
     try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = true }));
-}
-
-test "the selection: held at starting, the outputs held muted, the mixer's frame held" {
-    var m: Machine = .{};
-    _ = m.next(.{ .selected = Selection.parse("starting\n") });
-    var s: Seen = .{ .now_ms = 0, .power_open = true, .power_carried = true, .mixer_gone = true, .decks = all_ready };
-    var held: u32 = 0;
-    var t: u64 = 0;
-    while (t < 2_000) : (t += config.control.tick_ms) {
-        s.now_ms = t;
-        for (m.next(.{ .seen = s }).slice()) |e| switch (e) {
-            .write => |f| _ = m.next(.{ .taken = f }),
-            .outputs => return error.TestUnexpectedResult,
-            .say => |l| if (l.what == .held_starting) {
-                held += 1;
-            },
-            .fade, .start, .dark, .power_off => {},
-        };
-    }
-    try testing.expectEqual(@as(u32, 1), held);
-    _ = m.next(.{ .selected = Selection.parse("running\n") });
-    s.now_ms = t;
-    try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = true }));
-
-    var muted: Machine = .{};
-    _ = muted.next(.{ .selected = Selection.parse("outputs=muted\nmixer=none\n") });
-    s.mixer_gone = false;
-    s.now_ms = 0;
-    const first = muted.next(.{ .seen = s });
-    try testing.expect(!has(first, .{ .write = .mixer_settled }) and said(first, .mixer_held) and said(first, .held_muted));
-    try testing.expect(!has(first, .{ .outputs = true }));
-    try testing.expectEqualDeep(Selection{ .hold_starting = false, .outputs_muted = false, .mixer = .settled }, Selection.parse("starting\nrunning\noutputs=muted\noutputs=open\nmixer=bogus\n"));
 }
 
 test "the stop: every deck told to fade; once each says it is done, the screen and the jogs dark, waited for; then the lights, asked again until taken; then off" {

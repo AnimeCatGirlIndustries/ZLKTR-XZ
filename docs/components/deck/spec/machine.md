@@ -60,8 +60,8 @@ The backlight: at the draw thread's first frame a level of 0, which a stop of th
 
 The streams are begun by the owner. A deck's thread opens its device and its jog and is
 `opened`: it writes nothing, so its stream has not begun, and it reads its jog
-and its ring and publishes its report. Once the mixer holds its frame (gone out, or held
-`none` by the selection) the owner tells every deck's thread to begin its stream
+and its ring and publishes its report. Once the mixer's frame has
+gone out the owner tells every deck's thread to begin its stream
 (`deck_phase.Told`, outside the deck's ring: [deck.md](deck.md), "What a deck's thread is
 told outside its ring"), again at each tick while a deck is still `opened`: it keeps no
 word of having told, and what a thread is told stays told. Each then writes silence, and the streams part above waits for them to run silent. A
@@ -88,14 +88,7 @@ it looks at its signals' descriptor, so a TERM or INT ends the start at once, sa
 `told to stop (TERM) while starting: ending with status 0`; the threads already started are
 stopped as above.
 
-## Selecting a state
-
-In the utility plan (`dev` on the kernel's line) `/run/deck.machine` is read every
-`config.machine.selection_read_ms`: `starting` holds the machine short of asking the
-outputs; `outputs=muted` the same, said as the outputs held; `mixer=none` the mixer's frame
-not written; `running`, `outputs=open` and `mixer=settled` undo them. The release plan reads
-no such file. The mixer's node opened again mid-run is written its settled frame, once it
-was taken.
+The mixer's node opened again mid-run is written its settled frame, once it was taken.
 
 ## The outputs, by the firmware
 
@@ -118,7 +111,7 @@ power-off.
 
 | Kind | Where | Checks |
 |---|---|---|
-| Pure | `src/deck/machine/root.zig` | the start: the mixer's frame written until taken, the outputs asked at the first tick the decks run silent and the mixer's frame has gone out, asked again until made, `running` on the driver's word; the screen holding nothing; a mixer whose frame never goes out holding the outputs, said once, never passed on a time; a deck no longer ready; a refused call; the selection; the stop's fade, lights and off; standby refused while a deck plays, else asked of the supervisor once; a stop with nothing to darken; a deck that never says done, said once and waited for; the mixer's node coming back |
+| Pure | `src/deck/machine/root.zig` | the start: the mixer's frame written until taken, the outputs asked at the first tick the decks run silent and the mixer's frame has gone out, asked again until made, `running` on the driver's word; the screen holding nothing; a mixer whose frame never goes out holding the outputs, said once, never passed on a time; a deck no longer ready; a refused call; the stop's fade, lights and off; standby refused while a deck plays, else asked of the supervisor once; a stop with nothing to darken; a deck that never says done, said once and waited for; the mixer's node coming back |
 | Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner: the outputs down while a deck is not running silent or its clock has taken no frames, up once both are; at the stop each deck told to fade once, then the outputs down; the standby key alone doing nothing, and with SHIFT held asking standby |
 | The emulator, `boot`, `restart`, `root` | `zbuild/emulator.zig` | the program started, stopped at the switch, told to stop and killed, each time started again by the supervisor and beating |
 

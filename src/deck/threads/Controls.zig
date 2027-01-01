@@ -243,10 +243,6 @@ screen: *rt.Published(Draw.Said),
 /// What it last said whole: whether it has shown a frame, and whether the panel is dark. One
 /// that cannot be read whole this time leaves it as it was, but that a frame was shown.
 screen_seen: struct { shown: bool = false, dark: bool = false } = .{},
-/// The utility plan's: `dev` on the kernel's command line, so `/run/deck.machine` is read.
-dev: bool = false,
-/// When `/run/deck.machine` was last read.
-selection_read_ns: u64 = 0,
 /// Each deck as its last report said, for the owner: its phase, whether its block was
 /// silent, and whether the sound processor's clock has taken frames of its stream, which is
 /// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
@@ -330,8 +326,6 @@ fn run(self: *Controls, thread: *Thread) !void {
     if (!self.touch.open()) log.warn("no input device \"{s}\" opens: touches are not read until it does", .{config.touch.name});
     self.touch_sought_ns = os.sys.monotonicNs();
     defer self.touch.close();
-    self.dev = utilityPlan();
-    self.readSelection();
     self.viewJogs();
     self.publish();
     self.publishPreferences();
@@ -611,7 +605,6 @@ fn onTick(self: *Controls) void {
         self.touch_sought_ns = now;
         if (self.touch.open()) log.info("the touch screen's device is open", .{});
     }
-    if (self.dev and now -% self.selection_read_ns >= config.machine.selection_read_ms * std.time.ns_per_ms) self.readSelection();
     self.look();
     self.publish();
 }
@@ -880,32 +873,6 @@ fn writeMixer(self: *Controls) bool {
             return false;
         },
     }
-}
-
-/// Whether the kernel's command line has the word `dev`: the utility plan, whose program
-/// reads `/run/deck.machine`. The release plan reads no such file.
-fn utilityPlan() bool {
-    var text: [4096]u8 = undefined;
-    const line = switch (os.sys.readFile("/proc/cmdline", &text)) {
-        .whole => |t| t,
-        .too_long, .err => return false,
-    };
-    var words = std.mem.tokenizeAny(u8, line, " \n");
-    while (words.next()) |word| if (std.mem.eql(u8, word, "dev")) return true;
-    return false;
-}
-
-/// `/run/deck.machine`, read in the utility plan: what the machine is held at.
-fn readSelection(self: *Controls) void {
-    self.selection_read_ns = os.sys.monotonicNs();
-    if (!self.dev) return;
-    var text: [512]u8 = undefined;
-    const selected: machine.Selection = switch (os.sys.readFile(config.machine.selection_path, &text)) {
-        .whole => |t| .parse(t),
-        .too_long, .err => .{},
-    };
-    if (!std.meta.eql(selected, self.owner.selection)) machine_log.info("{s}: held at starting {}, the outputs muted {}, the mixer {t}", .{ config.machine.selection_path, selected.hold_starting, selected.outputs_muted, selected.mixer });
-    _ = self.owner.next(.{ .selected = selected });
 }
 
 /// An event onto its deck's ring. A ring with no room is a deck whose thread has not turned
