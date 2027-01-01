@@ -1388,16 +1388,17 @@ test "each key that is its deck's own to read: a press is its event on that deck
         // that does not hold the key passes over its let-go
         try expectNothing(step(&state, level(key.key, 1)));
         try expectLetGo(deck, key, step(&state, level(key.key, 0)));
-        for ([_]bool{ false, true }) |shift| {
-            if (shift) for ([_]*State{ &state, &untouched }) |s| {
-                try expectCommand(deck, .{ .shift = true }, step(s, changedAt(.{ .shift = deck }, 1, 10)));
+        // SHIFT not touched, then down, then just let go, in its cool-down
+        for ([_]?u16{ null, 1, 0 }) |shift| {
+            if (shift) |value| for ([_]*State{ &state, &untouched }) |s| {
+                try expectCommand(deck, .{ .shift = value != 0 }, step(s, changedAt(.{ .shift = deck }, value, 10)));
             };
             try expectCommand(deck, key.down, step(&state, changedAt(key.key, 1, 20)));
             // the hold is the deck's to time
             for ([_]*State{ &state, &untouched }) |s| try expectNothing(step(s, tickAt(1 << 30)));
+            try testing.expectEqual(untouched, state);
             try expectLetGo(deck, key, step(&state, changedAt(key.key, 0, 30)));
         }
-        try testing.expectEqual(untouched, state);
     };
 }
 
