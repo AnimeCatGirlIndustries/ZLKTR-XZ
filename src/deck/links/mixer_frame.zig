@@ -1,9 +1,10 @@
 //! The frame written to the mixer, 96 bytes (docs/components/deck/spec/links.md, "The
 //! mixer"), made from its fields. Based on the firmware analysis every field is named: the
 //! stock host's builder of the frame names each, and the mixer's own code says where it
-//! keeps each and, for all but the MIDI messages' mode, what it does with it. The seven
-//! settings of `Settings` are the deck's to set and were each seen to move alone on the unit
-//! under the stock software's utility menu; the other settings are sent as the unit had them
+//! keeps each and what it does with it, which for the MIDI messages' mode is read in part
+//! (the spec's row of byte 5). The seven settings of `Settings` are the deck's to set and
+//! were each seen to move alone on the unit under the stock software's utility menu; the
+//! other settings are sent as the unit had them
 //! (`as_recorded`), players 1 and 2 are sent with no track, and no beat record is sent. With
 //! the defaults the frame is the one the stock program settles on after its start, as
 //! recorded on the unit in two traced starts, which a test holds it to.
