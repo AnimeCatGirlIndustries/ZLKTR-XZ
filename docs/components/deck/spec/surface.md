@@ -1,15 +1,18 @@
 # The control surface on the XDJ-XZ
 
-**Proposed; nothing here is in code.** What this program supplies to Core's interface
+**Proposed.** What is built of it is said where it stands. What this program supplies to Core's interface
 (`docs/spec/ui.md` in ZLKTR-Core): the devices that make its inputs, the thread that runs
 its step, the display that shows its model and the lights and levels it writes. The
 findings it answers are in Core's `docs/ui-audit.md` and the order of work in Core's
-`docs/ui-plan.md`. It replaces an earlier, unlanded surface proposal.
+`docs/ui-plan.md`.
 
 The files `threads/Controls.zig`, `control/step.zig`, `links/control_map.zig`,
-`threads/Draw.zig` and `threads/screen_model.zig` are also the deck's work's. Whose each
-part is, is in the table under "The controls thread"; each line of work reviews the other's
-change to a file both use before it lands.
+`threads/Draw.zig` and `threads/screen_model.zig` are also the deck's work's, whose order is
+the [foundation plan](../foundation-plan.md): its stage 2 takes a deck's controls and their
+key rules to Core and leaves the step the menu, the browser, the touch screen, the mixer and
+pairing, which are this surface's; its stage 4 gives each deck's light state, which the
+lights module here routes. Whose each part is, is in the table under "The controls thread";
+each line of work reviews the other's change to a file both use before it lands.
 
 ## The contract
 
@@ -25,7 +28,7 @@ change to a file both use before it lands.
 
 | Source | Node | Read by | Becomes |
 |---|---|---|---|
-| The decks' controller's reply (keys, pads, sliders, SHIFT) | `/dev/mcu-power` | the controls thread, on readiness, at most `config.control.records_a_wake` | controls through `links/control_map.zig`, the only file with a reply's bytes; then `ui.Input.action` |
+| The erp controller's reply (keys, pads, sliders, SHIFT) | `/dev/mcu-erp` | the controls thread, on readiness, at most `config.control.records_a_wake` | controls through `links/control_map.zig`, the only file with a reply's bytes; then `ui.Input.action` |
 | The mixer's reply (the browse encoder, LOAD, the mixer's keys) | `/dev/mcu-mixer` | the same | the same |
 | A jog's reply | `/dev/mcu-jog-l`, `-r` | its deck's thread, each audio turn | the deck's own; not the interface's |
 | The touch panel | the input node named by `config.control.touch` | the controls thread | `ui.Input.touch`, after the panel's settling |
@@ -61,7 +64,7 @@ One thread, one wait, four values each with one turn.
 | Value | Owns | Wakes on |
 |---|---|---|
 | The surface | the links' readers, the touch and input nodes, the decoder and `ui.Model`; `ui.step`, and the calls that drive the deck's controls' step, whose state is the deck's | a node readable; the timer |
-| The machine | start, the mute's release, stop, standby | the decks' controller's node writable, while it waits |
+| The machine | start, the mute's release, stop, standby | the erp controller's node writable, while it waits |
 | The jogs' output | each jog's frame: its face from the deck's view and the model's settings | a view changed or a fragment owed, then the node writable |
 | The lights | every light and level: see below | a deck's light message; a setting; a blink's next edge |
 
@@ -92,9 +95,9 @@ Each reviews the other's change to a file both use before it lands.
 |---|---|
 | A frame | is built and painted when the card's frame event comes and what is drawn would differ from the last frame: the model's generation moved; a deck's view, compared with the one last drawn, differs; a deck is moving (it plays or is scrubbed), so its lane is placed anew; a waveform's generation moved; a blink's edge is due. A deck's report alone is no cause: a deck publishes every turn |
 | Nothing changed | a vertical-blank event is asked in place of a frame, so the thread stays on the display's clock and paints nothing |
-| Stop and dark | the thread's eventfd; no timer while dark |
+| Stop and dark | the thread's wake counter, which a stop adds to, lit or dark. Built for the dark panel, which waits on it alone with no timer; while lit the stop is a flag looked at once a turn |
 | Liveness | judged at the program's one-second beat from the count of frames and blanks: none in `config.display.lost_ms` (proposed 2,000; today's limit is 2,079) ends the program with the display's status |
-| The card | opened non-blocking; an error on it is the display lost |
+| The card | opened non-blocking; an error on it is the display lost. Built |
 | Cost | the paint's and the commit's largest a beat, reset each beat, with the frames painted and skipped |
 | The cursor and the focus's mark | draw commands at the list's end, from the model |
 
@@ -105,31 +108,35 @@ refresh; a frame not ready is shown one refresh late and counted.
 
 One module is the only writer of every light and level. Its inputs are each deck's light
 messages, the model and the settings; its outputs are bytes, written when they change.
+The module is `src/deck/lights/`: built, it holds each deck's rule, the levels and the
+stop's dark, and says a jog's header fields and the mixer's buttons' level. The other
+carriers below, the levels' settings and the write on change are proposed. Every field
+named here is stated in [links.md](links.md) from the firmware's analysis.
 
 | Carrier | Holds | Written by |
 |---|---|---|
-| The decks' controller's state | both decks' panel and pad lights; the standby light; the lights' level | the driver's state call |
+| The erp controller's state | both decks' twelve colour lights (the pads and the pad mode keys), their sixteen key lights and two USB STOP lights; the REC light, which is the standby light; the key lights' level | the driver's state call |
 | A jog's frame, header 4 to 7 | PLAY, CUE, LOOP IN and LOOP OUT; their level; the ring; the display's backlight | the jogs' output |
 | The mixer's frame | the mixer section's buttons' level | the mixer's frame, from named fields |
-| Twelve LED-class lights | QUANTIZE, USB 1 and 2, LOAD 1 and 2, BROWSE, TAG LIST, INFO, MENU and the rest | each LED's brightness file, opened once |
+| Twelve LED-class lights | QUANTIZE, USB 1 and 2, MIDI, rekordbox, BROWSE, TAG LIST, INFO, MENU, the rotary selector's, LOAD 1 and 2 | each LED's brightness file (`/sys/class/leds/xz:<name>/brightness`), opened once |
 | The backlight | the main panel's level | the backlight's file, opened once |
 
 | Setting | Reaches |
 |---|---|
-| `display.brightness`, 1 to 1,000 | the backlight: mapped in `board/` onto the driver's `max_brightness`, read at the start, by a curve and from a lowest value that the backlight trial on the unit gives. The output has about 1,318 counts at its 50 kHz; the tree gives the driver 249 today |
+| `display.brightness`, 1 to 1,000 | the backlight: mapped in `board/` onto the driver's `max_brightness`, read at the start, by a curve and from a lowest value that the backlight trial on the unit gives. The kernel's tree gives the driver 3,300 levels that rise with the light |
 | `jog.brightness`, 1 to 5 | each jog's header 5, high four bits: the level less one |
-| `lights.brightness` | the decks' controller's level field; each jog's header 4 low four bits and its ring; the mixer's frame's two bits. Not the twelve LED-class lights: each is a plain output pin, on or off |
+| `lights.brightness` | the erp controller's level, which reaches its sixteen key lights; each colour light's own dim flag; each jog's header 4 low four bits and its ring; the mixer's frame's two bits. Not the USB STOP lights or REC, which the level does not reach, nor the twelve LED-class lights: each is a plain output pin, on or off |
 | At a start | the program sets every level from the settings in force: the driver puts its state back to unheld, the level with it, when the last writer closes, so no level outlives the program and none needs to |
 
 Based on the firmware's analysis: a jog's key lights are full at two values of their field
 and half at every other; its ring is off, dim or bright; its display has five levels and
-its backlight is on only with header 7 bit 7; the decks' controller ignores light data for
+its backlight is on only with header 7 bit 7; the erp controller ignores light data for
 its first 7 s after it starts the machine and while a switch-off waits; no controller
 blinks a light for the host but for its own fault flash. So a blink is the module's, two
 writes a period, and no timer waits out the 7 s: the standing state is what the driver
 sends when the window ends.
 
-Never written: the decks' controller's frame byte 111 other than its standby request, byte
+Never written: the erp controller's frame byte 111 other than its standby request, byte
 110, or the mixer's and jogs' own standby requests, each one-way until a supply cycle.
 
 ## What the interface needs of the links
@@ -151,25 +158,19 @@ Stated here once; the links' pacing is the kernel project's
 The last is not what the driver does for the mixer and the jogs today: each written frame
 goes out once, in order, and a write is refused while one waits, which a paced send of
 artwork or a waveform relies on. A write that says whether it replaces or follows is asked
-of the kernel project (its task `mculink.write-replace`), not worked around here. The
-driver's queue is not emptied at an open, against the third need: its task
-`mculink.open-queue`. Each record carries its stamp, so until that is fixed a reader can
-pass over a record older than its own open. Both tasks, with `mculink.light-level` and
-`mculink.node-names`, are recorded at the kernel project's `ed23ff3e`, later than the kernel
-this tree pins.
+of the kernel project (its task `mculink.write-replace`), not worked around here. The third
+need is met: at an open the driver passes over what was queued before it, tells the state
+first and queues the next good reply.
 
 ## Names
 
 | Now | Proposed | Why |
 |---|---|---|
-| the power controller, `mcu-power`, `Id.power` | `mcu-erp`, described as the decks' and power controller; or `mcu-decks` | by the firmware's analysis it scans both decks' keys, pads and sliders and lights both decks, and it switches the supply, holds the resets, times the mute and takes the standby request. The schematic's nets are `ERP_`, and the emulator's model is already named so; `decks` says the larger part and hides the supply |
+| "the power controller", in comments and documents | the erp controller, described as the decks' and power controller | by the firmware's analysis it scans both decks' keys, pads and sliders and lights both decks, and it switches the supply, holds the resets, times the mute and takes the standby request. The node, the calls and every identifier are `erp`, the schematic's name for its nets |
 | `outputs`, `Outputs`, `Said.outputs` | mute release | the call sets the one bit that asks it |
 | `os/power.zig` | `os/reboot.zig` | the kernel's reboot call; unrelated to the controller |
-| `board.links.power_second_key_byte` | `standby_key_byte` | the key it is |
+| `board.links.erp_second_key_byte` | `standby_key_byte` | the key it is |
 | `jog_mode` | `vinyl_key` | the key printed VINYL |
-
-The node's name is the kernel's and the emulator's as well: one landing across the
-projects, with the kernel key that adds the lights' level.
 
 ## Which clock
 
@@ -201,9 +202,8 @@ an event (a reader's node open, a node gone) and means hung when it runs out, ne
 | Gap | What closes it |
 |---|---|
 | A second device on the owner's hub is bound by the HID driver and makes no input node | whether it matters: what the device is |
-| Which byte of a deck's light block is which light; what each value of the level field looks like | a sitting, each set alone |
-| The lights' level is not in the driver's call, and what each of its four values lights is not read from the firmware: only the running frame's value is known | the kernel project's task `mculink.light-level`; a sitting |
+| A deck's light block and each level are stated from the firmware's analysis ([links.md](links.md)) and have not been looked at on the unit | the confirmation [links.md](links.md) lists, "What a look at the unit confirms" |
+| The key lights' level is not in the driver's call. From the analysis it has two levels that differ | the kernel project's task `mculink.light-level`; the confirmation |
 | A vertical-blank event without a flip: available by the display driver's source, not run | the emulator, if its display model raises the end-of-frame interrupt; then the unit |
 | The rate a playing deck's jog display needs | the display looked at on the unit at lower rates |
-| The emulator plugs no keyboard or pointer | the emulator's launcher |
 | A deck key's delay through a thread of the default class | the deck's trace, which holds the driver's stamp and the wake |
