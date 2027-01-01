@@ -375,7 +375,7 @@ or the unit's files is here:
 
 | File | What it is |
 |---|---|
-| `Net.init`'s values | what discovery is given for a deck: the kind (`deck`), the host label's prefix (`deck`), the name (`net.name`), the port, the table's size and the browse period (`net.peers`, `net.browse_every_s`) |
+| `threads/Net.zig`'s `Discovery` | core's at a deck's numbers, the table's size and the browse period (`net.peers`, `net.browse_every_s`); `init` gives it the uid, the kind (`deck`), the host label's prefix (`deck`), the name (`net.name`) and the port |
 | `net/pairing.zig` | what the screen draws of a pairing: core's view with times as a frame's clock has them, and the name, which the thread fills from discovery |
 | `net/tree.zig` | the host behind the tree: `device`, the pairing, and the time, the random bytes and the count of free connections, which are the thread's to set |
 | `net/identity.zig` | the supervisor's record read; a controller's uid is core's rule (`ids.controllerUid`) |

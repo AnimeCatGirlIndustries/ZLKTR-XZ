@@ -666,8 +666,8 @@ with the same code: a file's formats and header (`audio`), its decoding and its 
 (`audio.decoding`, `audio.convert`, the module `zlktr_mp3`), its waveforms, an op's
 vocabulary and a file written whole (`files.op`, `files.flights`, `files.whole`), and a
 folder's page (`listing.Window`). Here are the disk thread and its helper,
-`files/Files.zig`, a drive's life (`volume.zig`, `drive.zig`, `Mounter.zig`), the loader
-(`disk/Loader.zig`), and the settings' keeper (`disk/preferences.zig`, which maps this
+`files/Files.zig`, a drive's life (`volume.zig`, `drive.zig`, `Mounter.zig`), the navigator
+(`disk/browser.zig`), the loader (`disk/Loader.zig`), and the settings' keeper (`disk/preferences.zig`, which maps this
 controller's fields). `tests/encoded/`, the reference encoders' files, is a check here.
 
 ## Open
