@@ -373,11 +373,13 @@ What is counted is the reader's and the link's: replies read, lost, malformed an
 frames written; the decoder's `ok`, `bad_check` and `uncharted`. The controls
 thread publishes the replies and frames written per link in its `Said`, and for the two
 links it reads, the power controller's and the mixer's, the reader's lost, malformed and
-unknown (`Said.trouble`). When one of those moves the program says a line a link at its
-next beat: `controls: mixer: replies lost 3, reads that were no record 0, records of a kind
-not known 1`. A jog's replies are read by its deck's thread, which counts those lost
-(`jog_lost`) and the gaps in their numbers; its reader's malformed and unknown are counted
-and not published.
+unknown (`Said.trouble`). When one of those moves the program says, at its next beat, the
+line of the link it moved at and no other link's: `controls: mixer: replies lost 3, reads
+that were no record 0, records of a kind not known 1`. Every count is a running total from
+the program's start, kept when a link is opened again, and wraps at 2^32. A jog's replies
+are read by its deck's thread, which counts the gaps in their numbers (`jog_gaps`); its
+reader's lost, malformed and unknown are counted and not published
+([deck-thread.md](deck-thread.md)).
 
 ## The lights and the mixer's settings
 
@@ -659,6 +661,8 @@ What the analysis leaves, and why:
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
 | `tests/machine/far/chart_test.zig` (`far`) | the charting probe's lines; steps of its confirmation as the frame each link is sent |
+| `tests/system/deck/links_reader_test.zig` (`deck-system`) | a read a record, a gap in the numbers as replies lost, what is no record counted and passed over, a node ended, a count wrapping |
+| `tests/system/deck/controls_test.zig` (`deck-system`) | the trouble at the two links the controls read published a link each, a jog's left out; each count and each drop alone a reason to speak, an uncharted reply not; a link's line said when its own counts moved, and its text |
 | `src/probes/links-chart/lights.zig` (pure) | the confirmation's steps set, one by one, the bytes the analysis states, each alone, and its end is the rest; a line that is no command changes nothing |
 
 ## Open

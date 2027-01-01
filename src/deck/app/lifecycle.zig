@@ -544,19 +544,20 @@ fn gather(g: *Gathered) void {
 
 /// Say what the controls thread has dropped and what went wrong at the links it reads, when
 /// any of it has moved since it was last said (`Controls.Said.movedSince`): the events past
-/// those kept for a full ring, the requests a ring had no room for, and each link's replies
-/// lost, reads that were no record and records of a kind not known; with the replies so far
-/// with a change no row of the map reads, which moves with any unbound key and so is not
-/// itself a reason to speak.
+/// those kept for a full ring and the requests a ring had no room for, with the replies so
+/// far with a change no row of the map reads, which moves with any unbound key and so is not
+/// itself a reason to speak; then, for each link whose counts moved and no other, its
+/// replies lost, reads that were no record and records of a kind not known.
 fn sayControls(last: *Controls.Said) void {
     var now: Controls.Said = undefined;
     if (controls_shared.said.read(&now) == null) return;
     if (!now.movedSince(last)) return;
-    last.* = now;
     log.info("controls: events dropped {d}, requests dropped {d}, replies with an uncharted change {d}", .{ now.events_dropped, now.requests_dropped, now.uncharted });
-    for (now.trouble, Controls.Said.read_links) |trouble, id| {
-        log.info("controls: {s}: replies lost {d}, reads that were no record {d}, records of a kind not known {d}", .{ board.links.of(id).label, trouble.lost, trouble.malformed, trouble.unknown });
+    var line: [Controls.Said.trouble_line_max]u8 = undefined;
+    for (0..Controls.Said.read_links.len) |i| {
+        if (now.troubleMoved(last, i)) log.info("{s}", .{now.troubleLine(&line, i)});
     }
+    last.* = now;
 }
 
 /// Say what the draw thread has counted and timed, when a count of trouble or a longest time

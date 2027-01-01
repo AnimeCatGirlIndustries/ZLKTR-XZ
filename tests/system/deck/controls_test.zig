@@ -1,6 +1,7 @@
 //! What the controls thread carries out of what its step says, with no thread running and
 //! no link read: an input fed, and what lands on a deck's ring and on the
-//! disk thread's ring.
+//! disk thread's ring; and what it publishes of the trouble at the links it reads, with the
+//! lines said of it.
 //! The thread's wait and its links are its machine case's (tests/machine/far/); the step's
 //! own rules are beside it (src/deck/control/step.zig).
 const std = @import("std");
@@ -555,17 +556,39 @@ test "what went wrong at the links the controls read is published, a link each, 
     try testing.expect(made.shared.said.read(&then) != null);
     try testing.expectEqual([2]Said.Trouble{ .{ .malformed = 2 }, .{ .lost = 3, .unknown = 1 } }, then.trouble);
 
-    // each count alone is a reason to speak, as a drop is; an uncharted reply is not
+    // each count alone, at either link, is a reason to speak and to say that link's line
+    // and not the other's
     try testing.expect(then.movedSince(&first));
+    try testing.expect(then.troubleMoved(&first, 0));
+    try testing.expect(then.troubleMoved(&first, 1));
     try testing.expect(!then.movedSince(&then));
     inline for (.{ "lost", "malformed", "unknown" }) |count| {
-        var more = then;
-        @field(more.trouble[1], count) += 1;
-        try testing.expect(more.movedSince(&then));
+        inline for (.{ 0, 1 }) |link| {
+            var more = then;
+            @field(more.trouble[link], count) += 1;
+            try testing.expect(more.movedSince(&then));
+            try testing.expect(more.troubleMoved(&then, link));
+            try testing.expect(!more.troubleMoved(&then, 1 - link));
+        }
     }
+    // a drop of either kind alone is a reason to speak, and no link's line goes with it; an
+    // uncharted reply is not a reason
     var more = then;
     more.uncharted += 1;
     try testing.expect(!more.movedSince(&then));
     more.requests_dropped += 1;
     try testing.expect(more.movedSince(&then));
+    more = then;
+    more.events_dropped += 1;
+    try testing.expect(more.movedSince(&then));
+    try testing.expect(!more.troubleMoved(&then, 0));
+    try testing.expect(!more.troubleMoved(&then, 1));
+
+    // the lines as they are said, and the longest fits
+    var line: [Said.trouble_line_max]u8 = undefined;
+    try testing.expectEqualStrings("controls: erp: replies lost 0, reads that were no record 2, records of a kind not known 0", then.troubleLine(&line, 0));
+    try testing.expectEqualStrings("controls: mixer: replies lost 3, reads that were no record 0, records of a kind not known 1", then.troubleLine(&line, 1));
+    const most = std.math.maxInt(u32);
+    more.trouble = @splat(.{ .lost = most, .malformed = most, .unknown = most });
+    try testing.expectEqualStrings("controls: mixer: replies lost 4294967295, reads that were no record 4294967295, records of a kind not known 4294967295", more.troubleLine(&line, 1));
 }

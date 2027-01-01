@@ -134,8 +134,9 @@ pub const Said = struct {
     replies: [board.links.count]u32 = @splat(0),
     /// Frames written, a link.
     written: [board.links.count]u32 = @splat(0),
-    /// What went wrong at each link this thread reads (`read_links`), by its reader's count.
-    /// Said at the beat when one moves.
+    /// What went wrong at each link this thread reads (`read_links`), by its reader's counts:
+    /// running totals from the program's start, which wrap. A link's line is said at the beat
+    /// when one of its counts moves.
     trouble: [read_links.len]Trouble = @splat(.{}),
 
     /// The links this thread reads: the power controller's and the mixer's. A jog's replies
@@ -156,8 +157,24 @@ pub const Said = struct {
     /// or a count of a link's trouble. The uncharted replies move with any unbound key and
     /// are not a reason to speak.
     pub fn movedSince(now: *const Said, last: *const Said) bool {
-        return now.events_dropped != last.events_dropped or now.requests_dropped != last.requests_dropped or
-            !std.meta.eql(now.trouble, last.trouble);
+        if (now.events_dropped != last.events_dropped or now.requests_dropped != last.requests_dropped) return true;
+        for (0..read_links.len) |i| if (now.troubleMoved(last, i)) return true;
+        return false;
+    }
+
+    /// Whether a count of trouble at link `i` of `read_links` has moved since `last`: its
+    /// line is said then, and no other link's.
+    pub fn troubleMoved(now: *const Said, last: *const Said, i: usize) bool {
+        return !std.meta.eql(now.trouble[i], last.trouble[i]);
+    }
+
+    /// The most bytes of a link's line: its longest label and every count at its most.
+    pub const trouble_line_max = 128;
+
+    /// The line said of the trouble at link `i` of `read_links`.
+    pub fn troubleLine(now: *const Said, buf: *[trouble_line_max]u8, i: usize) []const u8 {
+        const trouble = now.trouble[i];
+        return std.fmt.bufPrint(buf, "controls: {s}: replies lost {d}, reads that were no record {d}, records of a kind not known {d}", .{ board.links.of(read_links[i]).label, trouble.lost, trouble.malformed, trouble.unknown }) catch unreachable;
     }
 };
 
@@ -981,7 +998,8 @@ fn askPowerOff(self: *Controls) void {
     if (e != .SUCCESS) machine_log.err("standby: the supervisor (pid {d}) could not be asked for the power-off ({t})", .{ pid, e });
 }
 
-/// What this thread says of itself, published whole.
+/// What this thread says of itself, published whole. The published value has one writer:
+/// this is the thread's own to call while it runs, and a test's with no thread running.
 pub fn publish(self: *Controls) void {
     var said: Said = .{
         .overlays = undefined,

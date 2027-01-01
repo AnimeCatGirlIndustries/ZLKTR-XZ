@@ -16,7 +16,8 @@ link: board.links.Id,
 expect: ?u32 = null,
 /// The device's state as the driver last said; null until it has said since `begin`.
 state: ?record.State = null,
-/// Replies read.
+/// Replies read. This and the three counts after it are running totals from the program's
+/// start, kept through `begin`, and wrap.
 frames: u32 = 0,
 /// Replies the driver dropped because they were not read in time: gaps in `seq`.
 lost: u32 = 0,
@@ -62,18 +63,18 @@ pub fn next(self: *Reader, fd: i32) Next {
                             .frame => |frame| {
                                 if (self.expect) |expected| self.lost +%= frame.seq -% expected;
                                 self.expect = frame.seq +% 1;
-                                self.frames += 1;
+                                self.frames +%= 1;
                             },
                             .state => |said| self.state = said.now,
                         }
                         return .{ .record = r };
                     },
                     .malformed => {
-                        self.malformed += 1;
+                        self.malformed +%= 1;
                         return .skipped;
                     },
                     .unknown => {
-                        self.unknown += 1;
+                        self.unknown +%= 1;
                         return .skipped;
                     },
                 }
