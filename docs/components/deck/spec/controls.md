@@ -438,7 +438,7 @@ deck and gives it the thread's tick.
 
 | | |
 |---|---|
-| Which load | the `arena.Loaded` the deck's own report names, and by which the disk thread knows its lane's. A load asked for, or sent and not yet taken by the deck, is heard for nothing |
+| Which load | the `arena.Loaded` the deck's own report names, and by which the disk thread knows its lane's. A load asked for, or ready in its lane and not yet taken by the deck, is heard for nothing |
 | Being played | the deck's thread `running`, its transport playing and its step not 0 (`Controls.seeDecks`). A paused track turned by a hand is no play, nor is a playing one held still; one scratched while it plays is |
 | On air | `Control.on_air`, a deck each: the mixer's own judgment that the channel is heard, by its trim, the master level, its fader, the isolator and the crossfader (xz-linux `xz/docs/mculink/spec/mixer.md`, "A channel's on-air flag"). Before the mixer's first reply, and while its link's driver says that it does not answer or its node is gone, a deck being played is heard. A mixer whose ready line stays away is not told of, as its driver cannot tell it from one at rest: its last word stands |
 | The right deck | counts whatever its channel's byte says (`on_air_sure`), as byte 25 has not been seen moving alone at the unit ([links.md](links.md), its sitting steps). Until it has, a track cued on the right deck's headphones for 30 s is a play |
