@@ -303,9 +303,6 @@ lights: Lights = .{},
 erp: deck_lights.Erp = .{},
 /// The twelve key lights on the SoC's lines, as they were last written.
 lines: deck_lights.Lines = .{},
-/// Each deck's SHIFT held, as the erp controller's reply last had it: what makes the
-/// standby key standby.
-shift: [board.decks]bool = @splat(false),
 /// Standby was asked: published.
 standby_asked: bool = false,
 /// The mixer's settings its frame last carried, taken by the driver: null until the
@@ -522,22 +519,16 @@ fn readTouch(self: *Controls) void {
 }
 
 /// Whether a change is the machine's owner's and not the step's: the standby key. Pressed
-/// with a deck's SHIFT held it asks standby; alone it does nothing. SHIFT itself is the
-/// step's too: its level is only noted here.
+/// with a deck's SHIFT held it asks standby; alone it does nothing. SHIFT is the step's: the
+/// hold it keeps for each deck is what is read here.
 fn takenByMachine(self: *Controls, change: control_map.Change) bool {
-    switch (change.control) {
-        .shift => |deck| self.shift[@backingInt(deck)] = change.value != 0,
-        .standby => {
-            const pressed = !change.level and change.value != 0;
-            const shifted = for (self.shift) |held| {
-                if (held) break true;
-            } else false;
-            if (pressed and shifted) self.runMachine(.{ .standby_key = change.t_ns / std.time.ns_per_ms });
-            return true;
-        },
-        else => {},
-    }
-    return false;
+    if (change.control != .standby) return false;
+    const pressed = !change.level and change.value != 0;
+    const shifted = for (&self.state.controls) |*deck| {
+        if (deck.down()) break true;
+    } else false;
+    if (pressed and shifted) self.runMachine(.{ .standby_key = change.t_ns / std.time.ns_per_ms });
+    return true;
 }
 
 /// One input to the step, and what it says carried out: the one way anything this thread
@@ -809,7 +800,7 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
     const mode = self.state.jog_display;
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     var frame: [jog_display.frame_len]u8 = undefined;
-    jog_display.frame(record, deck, mode, self.lights.jogAt(deck, now_ms), jog_of.deck.slip_on, &frame);
+    jog_display.frame(record, deck, mode, self.lights.jogAt(deck, now_ms), &frame);
     switch (link.write(&frame)) {
         .wrote => {
             jog_of.pending = null;

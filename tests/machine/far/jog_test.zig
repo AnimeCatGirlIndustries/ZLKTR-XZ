@@ -9,7 +9,6 @@
 //! the next, it waits for that (`far.replied`). How a case starts a deck and waits for it:
 //! tests/emulator/seat.zig.
 const std = @import("std");
-const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
@@ -318,42 +317,23 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     var running_deck: Running = undefined;
     const d = try running_deck.begin(0, 500);
     defer d.end();
-    // the controls thread with the deck's own ring and report, the disk's as stubs
-    const Disk = struct {
-        requests: deck.disk.request.Ring = .{},
-        lanes: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Said) = @splat(.{}),
-        read: rt.Published(deck.disk.preferences.Preferences) = .{},
-        overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
-        artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
-        marks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Marks) = @splat(.{}),
-        browser: rt.Published(deck.disk.browser.View) = .{},
-    };
-    var disk: Disk = .{};
-    const disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
-    defer os.sys.close(disk_wake);
-    var other: deck.threads.deck.Shared = .{};
-    var shared: Controls.Shared = undefined;
-    try shared.init();
-    defer shared.deinit();
-    // the draw thread's state as the machine reads it: never published, there being no screen here
-    var screen: rt.Published(deck.threads.Draw.Said) = .{};
+    // the controls thread with the deck's own ring and report; the other deck's, the disk's
+    // and the draw thread's as stubs, none ever published
+    var made: far.controls.Made = .{};
+    made.decks[@backingInt(board.Deck.left)] = .{ .commands = &running_deck.shared.commands, .told = &running_deck.shared.told, .report = &running_deck.shared.report, .points = &running_deck.shared.points };
+    try made.begin();
+    defer made.end();
     // the erp controller's far end at rest, nothing held, before the controls thread reads
     // it: a key an earlier binary left down (SHIFT makes a touch a scrub) is not this case's
     try erpAtRest();
-    var controls: Controls = undefined;
-    controls.init(&shared, .{
-        .{ .commands = &running_deck.shared.commands, .told = &running_deck.shared.told, .report = &running_deck.shared.report, .points = &running_deck.shared.points },
-        .{ .commands = &other.commands, .told = &other.told, .report = &other.report, .points = &other.points },
-    }, .{ .requests = &disk.requests, .wake = disk_wake, .lanes = &disk.lanes, .read = &disk.read, .overviews = &disk.overviews, .artworks = &disk.artworks, .marks = &disk.marks, .browser = &disk.browser }, &screen);
-    try controls.start();
-    defer controls.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, controls.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try made.start();
+    defer made.controls.stop();
 
     // the deck's replies read, and the display written, while both hold the node
     d.look();
     const replies_before = d.counts.jog_replies;
     var said: Controls.Said = undefined;
-    try far.readWhole(&shared.said, &said);
+    try far.readWhole(&made.shared.said, &said);
     const written_before = said.written[@backingInt(board.links.Id.jog_l)];
     // untouched first: the link's first reply's touch is a level and not an edge
     var platter: jog_far.Platter = .{ .count = 500 };
@@ -369,7 +349,7 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     const wait: far.Wait = .within(patience_ms);
     while (true) {
         d.look();
-        const now = if (shared.said.read(&said) != null) said.written[@backingInt(board.links.Id.jog_l)] else written_before;
+        const now = if (made.shared.said.read(&said) != null) said.written[@backingInt(board.links.Id.jog_l)] else written_before;
         if (d.counts.jog_replies > replies_before and now > written_before) break;
         wait.again(5) catch |e| {
             std.debug.print("the deck read {d} replies (were {d}); the display was written {d} frames (were {d})\n", .{ d.counts.jog_replies, replies_before, now, written_before });

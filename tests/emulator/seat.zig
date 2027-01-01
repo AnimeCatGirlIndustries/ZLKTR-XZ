@@ -31,7 +31,7 @@ pub const patience_ms = 20_000;
 /// simple mode, SLIP off. A jog answers with its platter's inputs only once it is written one.
 pub fn unloaded(which: board.Deck) [deck.links.jog_display.frame_len]u8 {
     var out: [deck.links.jog_display.frame_len]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, which, .simple, (deck.lights.Lights{}).jogAt(which, 0), false, &out);
+    deck.links.jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, which, .simple, (deck.lights.Lights{}).jogAt(which, 0), &out);
     return out;
 }
 

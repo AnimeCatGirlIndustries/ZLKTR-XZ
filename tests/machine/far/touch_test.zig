@@ -54,7 +54,6 @@ test "a touch at the far end: a held report at its place, a move, and one lift a
     const pressed = (try device.next()).held;
     try testing.expectEqual(@as(u16, 1000), pressed.x);
     try testing.expectEqual(@as(u16, 2000), pressed.y);
-    try testing.expect(pressed.pressure < deck.config.touch.pressure_max);
     // by the measured line: 799.3 - 0.20062 * 1000 across, 0.12107 * 2000 - 12.7 down
     try testing.expectEqual(touch.Point{ .x = 599, .y = 229 }, touch.calibrate(pressed.x, pressed.y));
 
@@ -69,9 +68,6 @@ test "a touch at the far end: a held report at its place, a move, and one lift a
     var report = try device.next();
     // a report still on its way from before the release is a held one; the report at the
     // limit, which the driver gives here as the plates part, is none
-    while (report == .held) {
-        try testing.expect(report.held.pressure < deck.config.touch.pressure_max);
-        report = try device.next();
-    }
+    while (report == .held) report = try device.next();
     try testing.expectEqual(touch.Report.lifted, report);
 }

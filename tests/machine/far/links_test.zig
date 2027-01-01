@@ -28,14 +28,14 @@ const reply_ms = 2000;
 const jog_start_ms = 6000;
 
 /// The link's next reply, waited for up to `within_ms`; what the driver says of the
-/// device's state meanwhile is passed over.
-fn awaitFrame(link: *Link, within_ms: u64) !record.Frame {
+/// device's state meanwhile is kept in the case's `said` and passed over.
+fn awaitFrame(link: *Link, within_ms: u64, said: *?record.State) !record.Frame {
     const wait: far.Wait = .within(within_ms);
     while (!wait.over()) {
         switch (link.next()) {
             .record => |r| switch (r) {
                 .frame => |frame| return frame,
-                .state => {},
+                .state => |state| said.* = state.now,
             },
             .skipped => {},
             .nothing => far.sleepMs(1),
@@ -45,7 +45,7 @@ fn awaitFrame(link: *Link, within_ms: u64) !record.Frame {
             },
         }
     }
-    std.debug.print("{s}: no reply in {d} ms; {d} told since the open, {d} lost, its state {any}\n", .{ links.of(link.reader.link).label, within_ms, link.reader.frames, link.reader.lost, link.reader.state });
+    std.debug.print("{s}: no reply in {d} ms; {d} told since the open, {d} lost, its state {any}\n", .{ links.of(link.reader.link).label, within_ms, link.reader.frames, link.reader.lost, said.* });
     return error.TestUnexpectedResult;
 }
 
@@ -91,7 +91,7 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     // opening writes nothing; the program's owner of the machine writes the mixer its frame,
     // refused as busy only while a frame an earlier case wrote still waits for its transfer,
     // which is the same frame
-    switch (link.write(&deck.links.mixer_frame.of(.{}, deck.config.lights.levels.mixer_buttons_less_one))) {
+    switch (link.write(&far.controls.mixerAtRest())) {
         .wrote, .busy => {},
         .failed => return error.TestUnexpectedResult,
     }
@@ -111,7 +111,7 @@ test "the mixer: a reply at its far end is told once; the same again is not; a c
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
 
     // and the frame written after the open is what the mixer was sent
-    far.sent(.mixer, &deck.links.mixer_frame.of(.{}, deck.config.lights.levels.mixer_buttons_less_one));
+    far.sent(.mixer, &far.controls.mixerAtRest());
 }
 
 test "the erp controller: a slider moved at its far end is a change of that deck's tempo control" {
@@ -120,8 +120,10 @@ test "the erp controller: a slider moved at its far end is a change of that deck
     defer link.close();
     var decoder: control_map.Decoder = .{};
     var out: [control_map.max_changes]control_map.Change = undefined;
+    // the device's state as the driver says it meanwhile, said where a reply does not come
+    var said: ?record.State = null;
     // the reply standing: every control on the link as it stands, the sliders first, all at 0
-    const standing = try awaitFrame(&link, reply_ms);
+    const standing = try awaitFrame(&link, reply_ms, &said);
     const levels = decoder.feed(.erp, standing, link.reader.fresh, &out);
     try testing.expectEqual(@as(usize, control_map.max_changes), levels.len);
     for (levels) |level| try testing.expect(level.level and level.value == 0);
@@ -130,7 +132,7 @@ test "the erp controller: a slider moved at its far end is a change of that deck
     // controller's 01 00 at bytes 28 and 29, as every reply of its carries (`far.replyOf`)
     const moved = far.replyOf(.erp, &.{ .{ 14, 0x12 }, .{ 15, 0x34 } });
     far.reply(.erp, &moved);
-    const frame = try awaitFrame(&link, reply_ms);
+    const frame = try awaitFrame(&link, reply_ms, &said);
     try testing.expectEqualSlices(u8, &moved, frame.bytes);
     const changes = decoder.feed(.erp, frame, link.reader.fresh, &out);
     try testing.expectEqual(@as(usize, 1), changes.len);
@@ -141,6 +143,8 @@ test "the erp controller: a slider moved at its far end is a change of that deck
 
 test "the left jog's first open, read as its deck reads it and written as its display is: the reply standing at the open is told first, then each one sent, in order; the display's frame is what it was sent" {
     try far.rebound(.jog_l);
+    // the device's state as the driver last said it while a reply was awaited
+    var said: ?record.State = null;
     // a reader's open, as the deck's, and the display's, write-only, as the program has it
     var link = Link.init(.jog_l, .read_write);
     try testing.expect(link.open());
@@ -170,7 +174,7 @@ test "the left jog's first open, read as its deck reads it and written as its di
     far.reply(.jog_l, &standing);
     const wait: far.Wait = .within(15_000);
     var seq = while (true) {
-        const frame = awaitFrame(&link, jog_start_ms + reply_ms) catch |e| {
+        const frame = awaitFrame(&link, jog_start_ms + reply_ms, &said) catch |e| {
             std.debug.print("jog-l: the reply standing was never told\n", .{});
             return e;
         };
@@ -189,7 +193,7 @@ test "the left jog's first open, read as its deck reads it and written as its di
 
     // each read as the deck reads it, through the jog's own table, one after the other
     for ([_]*const [links.of(.jog_l).read]u8{ &a, &b, &c }, [_]u16{ 289, 150, 77 }) |want, period| {
-        const frame = try awaitFrame(&link, reply_ms);
+        const frame = try awaitFrame(&link, reply_ms, &said);
         try testing.expectEqualSlices(u8, want, frame.bytes);
         try testing.expectEqual(seq + 1, frame.seq);
         seq = frame.seq;
@@ -198,6 +202,6 @@ test "the left jog's first open, read as its deck reads it and written as its di
     try testing.expectEqual(frames + 3, link.reader.frames);
     try testing.expectEqual(@as(u32, 0), link.reader.lost);
     // with a device that asks, the frame written went out: it is answering
-    try testing.expectEqual(record.State.answering, link.reader.state.?);
+    try testing.expectEqual(record.State.answering, said.?);
     far.sent(.jog_l, &shown);
 }

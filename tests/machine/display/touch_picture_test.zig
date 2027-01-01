@@ -13,39 +13,18 @@ const rt = deck.core.rt;
 const testing = std.testing;
 const Controls = deck.threads.Controls;
 const Draw = deck.threads.Draw;
-const engine = deck.engine;
 const targets = deck.scene.targets;
 
 /// What the controls thread is given in place of the decks and the disk thread: nothing
-/// is loaded and nothing answers.
-var rings: [board.decks]engine.command.Ring = @splat(.{});
-var told: [board.decks]deck.threads.deck_phase.Told = @splat(.{});
-var reports: [board.decks]rt.Published(engine.Report) = @splat(.{});
-var points: [board.decks]rt.Published(engine.report.Points) = @splat(.{});
-var requests: deck.disk.request.Ring = .{};
-var lanes: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Said) = @splat(.{});
-var marks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Marks) = @splat(.{});
-var read: rt.Published(deck.disk.preferences.Preferences) = .{};
-var overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Overview) = @splat(.{});
-var artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{});
+/// is loaded and nothing answers. The draw thread reads the same, and its word is the
+/// controls thread's screen.
+var made: far.controls.Made = .{ .drawn = &draw_shared.said };
 var details: [deck.arena.Deck.lanes]rt.Published(deck.waveform.Detail) = @splat(.{});
-var browser: rt.Published(deck.disk.browser.View) = .{};
 var peer: rt.Published(deck.net.Outgoing) = .{};
-var controls_shared: Controls.Shared = undefined;
-var controls: Controls = undefined;
 var versions: deck.info.Versions = .{ .build = .cut("0123456789ab"), .changed = false, .kernel = .cut("test"), .loader = null };
 var status: rt.Published(deck.info.Status) = .{};
 var draw_shared: Draw.Shared = undefined;
 var drawing: Draw = undefined;
-
-/// The touch controller's raw X and Y for a pixel of the panel: the measured line run
-/// backwards.
-fn rawOf(x: i32, y: i32) struct { u16, u16 } {
-    const t = deck.config.touch;
-    const raw_x: u16 = @intFromFloat(@round((@as(f32, @floatFromInt(x)) - t.x_at_zero) / t.x_per_raw));
-    const raw_y: u16 = @intFromFloat(@round((@as(f32, @floatFromInt(y)) - t.y_at_zero) / t.y_per_raw));
-    return .{ raw_x, raw_y };
-}
 
 /// The draw thread's frames given to the display.
 fn frames() !u32 {
@@ -57,39 +36,30 @@ fn frames() !u32 {
 /// Whether the left deck's panel is all there, by what the controls thread last said.
 fn panelWhole() !bool {
     var said: Controls.Said = undefined;
-    try far.readWhole(&controls_shared.said, &said);
+    try far.readWhole(&made.shared.said, &said);
     return said.overlays[@backingInt(board.Deck.left)].overlay.whole(os.sys.monotonicNs());
 }
 
 test "a finger on the left deck's flank block opens its panel on the picture, through the controls and draw threads" {
     try os.sched.lockPresentMemory();
 
-    try controls_shared.init();
-    defer controls_shared.deinit();
     try draw_shared.init();
     defer draw_shared.deinit();
-    const disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
-    defer os.sys.close(disk_wake);
-    var of_decks: [board.decks]Controls.Deck = undefined;
-    for (&of_decks, &rings, &told, &reports, &points) |*d, *ring, *of_told, *report, *of_points| d.* = .{ .commands = ring, .told = of_told, .report = report, .points = of_points };
-    controls.init(&controls_shared, of_decks, .{ .requests = &requests, .wake = disk_wake, .lanes = &lanes, .read = &read, .overviews = &overviews, .artworks = &artworks, .marks = &marks, .browser = &browser }, &draw_shared.said);
-    try controls.start();
-    if (controls.thread.awaitInPlace(5 * std.time.ns_per_s) != .in_place) {
-        controls.stop();
-        return error.TestUnexpectedResult;
-    }
+    try made.begin();
+    defer made.end();
+    try made.start();
 
     var from_decks: [board.decks]Draw.FromDeck = undefined;
-    for (&from_decks, &reports, &points) |*d, *report, *of_points| d.* = .{ .report = report, .points = of_points };
-    drawing.init(&draw_shared, from_decks, .{ .lanes = &lanes, .marks = &marks, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls_shared.said, .{ .versions = &versions, .status = &status }, null);
+    for (&from_decks, &made.reports, &made.points) |*d, *report, *of_points| d.* = .{ .report = report, .points = of_points };
+    drawing.init(&draw_shared, from_decks, .{ .lanes = &made.lanes, .marks = &made.marks, .overviews = &made.overviews, .details = &details, .browser = &made.browser, .peer = &peer }, &made.shared.said, .{ .versions = &versions, .status = &status }, null);
     drawing.start() catch |e| {
-        controls.stop();
+        made.controls.stop();
         return e;
     };
     // stopped as the program stops them: the controls first, whose stop darkens the screen
     // and waits for the draw thread to say so; then the draw thread
     defer {
-        controls.stop();
+        made.controls.stop();
         drawing.stop();
     }
     try testing.expectEqual(deck.Thread.Placed.in_place, drawing.thread.awaitInPlace(5 * std.time.ns_per_s));
@@ -97,7 +67,7 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
     // the finger down on the block's middle, and held: the panel grows, and stays while the
     // finger is there
     const block = targets.opener(.left);
-    const raw = rawOf(block.x + @as(i32, block.w / 2), block.y + @as(i32, block.h / 2));
+    const raw = far.controls.touchRaw(block.x + @as(i32, block.w / 2), block.y + @as(i32, block.h / 2));
     far.touch(raw[0], raw[1], 300);
     const growing: far.Wait = .within(15_000);
     while (!try panelWhole()) try growing.again(2);

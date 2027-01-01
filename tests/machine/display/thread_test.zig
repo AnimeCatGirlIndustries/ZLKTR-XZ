@@ -58,6 +58,19 @@ fn awaitFrames(from: u32, more: u32) !void {
     }
 }
 
+/// A pixel of the machine's picture and the colour it is to be, red in its highest byte.
+const Pixel = struct { u16, u16, u24 };
+
+/// The machine's picture taken `more` frames on from now, when what was published before
+/// this is shown (`awaitFrames`), and each of `pixels` judged in it. Returns once the runner
+/// has taken it: it is asked for, not waited for, so nothing more is published before that.
+fn pictured(more: u32, pixels: []const Pixel) !void {
+    try awaitFrames(try frames(), more);
+    far.picture();
+    for (pixels) |pixel| far.pixel(pixel[0], pixel[1], pixel[2]);
+    try far.caughtUp();
+}
+
 /// A level of the kernel's backlight, from its file at `path`: read here, not by the
 /// program's reader, which is what the case judges.
 fn level(path: [*:0]const u8) !u32 {
@@ -108,8 +121,6 @@ fn wakes() !u64 {
 
 test "the draw thread: in place with its first frame shown, each frame begun before the refresh after the last was shown, from what the decks say, stopped when asked" {
     try os.sched.lockPresentMemory();
-    try shared.init();
-    defer shared.deinit();
 
     const left = lane.of(.left);
     const first: Loaded = .{ .lane = left, .load = 1 };
@@ -127,85 +138,81 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
-    make();
     try putOut();
-    try thread.start();
-    defer if (thread.thread.current() != .ended) thread.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try begin();
+    defer end();
     // the light found out is lit: the default's share of the greatest level this kernel's
     // tree gives, to the nearest
     const share = deck.config.lights.panel.default;
     const max: u64 = try level(deck.config.lights.panel.max_path);
     try testing.expectEqual((max * share.level + share.of / 2) / share.of, try level(deck.config.lights.panel.path));
 
-    // frames go on, each after the last was shown
-    try awaitFrames(try frames(), 4);
     const label = 0xE0E0E0;
     const column = 0x202020;
-    // the band's second line says PAUSE: the second letter's top left, an A's, is not lit.
-    // (A glyph's box sits at the pen, two pixels in from the band's corner, its strokes
-    // starting on its third row, the pen 8 on a glyph: the P's corner is at 122, 22 and the
-    // second letter's at 130, 22.)
-    far.picture();
-    far.pixel(122, 22, label);
-    far.pixel(130, 22, column);
-    // the left deck's flank block, the controls thread not heard from: a cell, unlocked
-    far.pixel(10, 62, 0x3C3C3C);
-    try far.caughtUp();
+    // frames go on, each after the last was shown
+    try pictured(4, &.{
+        // the band's second line says PAUSE: the second letter's top left, an A's, is not lit.
+        // (A glyph's box sits at the pen, two pixels in from the band's corner, its strokes
+        // starting on its third row, the pen 8 on a glyph: the P's corner is at 122, 22 and the
+        // second letter's at 130, 22.)
+        .{ 122, 22, label },
+        .{ 130, 22, column },
+        // the left deck's flank block, the controls thread not heard from: a cell, unlocked
+        .{ 10, 62, 0x3C3C3C },
+    });
 
     // the deck plays now, a little fast: the panel follows within a few frames
     reports[0].publish(&reported(first, .playing, 25_000));
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    // the band's first line: the name's T, two pixels in from the band's corner: its top
-    // stroke, its third row, is all eight
-    far.pixel(122, 4, label);
-    far.pixel(129, 4, label);
-    // at the line's right end what the deck's pads do, as its report says it, dim: HOT
-    // CUE, seven characters ending two pixels from the band's edge, its H's two stems lit
-    // on its third row and the band's ink between them
-    far.pixel(342, 4, 0x686868);
-    far.pixel(347, 4, 0x686868);
-    far.pixel(344, 4, column);
-    // the second line says PLAY now: the second letter's top left, an L's, is lit, and its
-    // stem down to its foot
-    far.pixel(122, 22, label);
-    far.pixel(130, 22, label);
-    far.pixel(130, 30, label);
-    // and the right deck, which holds nothing, has no text in its band
-    far.pixel(402, 4, column);
-    far.pixel(402, 22, column);
-    // the left deck's overview down its strip, 120 to 139 under the band, in its ink; the
-    // playhead's mark at its top, the playhead being at the track's start; nothing of a
-    // strip on the right deck
     const overview_ink = 0x909090;
     const position = 0xFFB300;
-    far.pixel(120, 300, overview_ink);
-    far.pixel(139, 479, overview_ink);
-    far.pixel(140, 300, 0x101010);
-    far.pixel(130, 56, position);
-    far.pixel(130, 57, position);
-    far.pixel(130, 58, overview_ink);
-    far.pixel(670, 300, 0x101010);
-    // the left deck's lane, 142 to 397 under the band, time running up: at the playhead's
-    // line (row 360) the track's start; above it rows 1 to 299, made, full bars in the
-    // lane's colour, up to the picture's row 61; rows 300 to 305 above that, not made, the
-    // faint band; below the line the time before the track, nothing; the line white
     const lane_ink = 0x43A047;
-    far.pixel(142, 359, lane_ink);
-    far.pixel(397, 100, lane_ink);
-    far.pixel(270, 61, lane_ink);
-    // the faint band: the lane's colour at 48 of 255 over the background, by the core's
-    // rounding as the emulator's model of it gives: (67 * 48 + 16 * 207 + 127) / 255 = 26,
-    // (160 * 48 + 16 * 207 + 127) / 255 = 43, (71 * 48 + 16 * 207 + 127) / 255 = 26
-    far.pixel(270, 56, 0x1A2B1A);
-    far.pixel(270, 60, 0x1A2B1A);
-    far.pixel(270, 360, 0xFFFFFF);
-    far.pixel(270, 362, 0x101010);
-    far.pixel(270, 479, 0x101010);
-    far.pixel(141, 200, 0x101010);
-    far.pixel(398, 200, 0x101010);
-    try far.caughtUp();
+    try pictured(3, &.{
+        // the band's first line: the name's T, two pixels in from the band's corner: its top
+        // stroke, its third row, is all eight
+        .{ 122, 4, label },
+        .{ 129, 4, label },
+        // at the line's right end what the deck's pads do, as its report says it, dim: HOT
+        // CUE, seven characters ending two pixels from the band's edge, its H's two stems lit
+        // on its third row and the band's ink between them
+        .{ 342, 4, 0x686868 },
+        .{ 347, 4, 0x686868 },
+        .{ 344, 4, column },
+        // the second line says PLAY now: the second letter's top left, an L's, is lit, and its
+        // stem down to its foot
+        .{ 122, 22, label },
+        .{ 130, 22, label },
+        .{ 130, 30, label },
+        // and the right deck, which holds nothing, has no text in its band
+        .{ 402, 4, column },
+        .{ 402, 22, column },
+        // the left deck's overview down its strip, 120 to 139 under the band, in its ink; the
+        // playhead's mark at its top, the playhead being at the track's start; nothing of a
+        // strip on the right deck
+        .{ 120, 300, overview_ink },
+        .{ 139, 479, overview_ink },
+        .{ 140, 300, 0x101010 },
+        .{ 130, 56, position },
+        .{ 130, 57, position },
+        .{ 130, 58, overview_ink },
+        .{ 670, 300, 0x101010 },
+        // the left deck's lane, 142 to 397 under the band, time running up: at the playhead's
+        // line (row 360) the track's start; above it rows 1 to 299, made, full bars in the
+        // lane's colour, up to the picture's row 61; rows 300 to 305 above that, not made, the
+        // faint band; below the line the time before the track, nothing; the line white
+        .{ 142, 359, lane_ink },
+        .{ 397, 100, lane_ink },
+        .{ 270, 61, lane_ink },
+        // the faint band: the lane's colour at 48 of 255 over the background, by the core's
+        // rounding as the emulator's model of it gives: (67 * 48 + 16 * 207 + 127) / 255 = 26,
+        // (160 * 48 + 16 * 207 + 127) / 255 = 43, (71 * 48 + 16 * 207 + 127) / 255 = 26
+        .{ 270, 56, 0x1A2B1A },
+        .{ 270, 60, 0x1A2B1A },
+        .{ 270, 360, 0xFFFFFF },
+        .{ 270, 362, 0x101010 },
+        .{ 270, 479, 0x101010 },
+        .{ 141, 200, 0x101010 },
+        .{ 398, 200, 0x101010 },
+    });
 
     // the deck says its track's fourth hot cue, half way through the track: a tick across
     // the strip half way down it, 2 tall (211 of the strip's 422 rows under its band, the
@@ -215,18 +222,17 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     var marked: engine.report.Points = .{ .of = first };
     marked.hot[3] = 22_050;
     points[0].publish(&marked);
-    try awaitFrames(try frames(), 3);
-    far.picture();
     const hot_ink = 0xAB47BC;
-    far.pixel(130, 266, overview_ink);
-    far.pixel(120, 267, hot_ink);
-    far.pixel(139, 268, hot_ink);
-    far.pixel(130, 269, overview_ink);
-    far.pixel(270, 309, lane_ink);
-    far.pixel(270, 310, hot_ink);
-    far.pixel(397, 310, hot_ink);
-    far.pixel(270, 311, lane_ink);
-    try far.caughtUp();
+    try pictured(3, &.{
+        .{ 130, 266, overview_ink },
+        .{ 120, 267, hot_ink },
+        .{ 139, 268, hot_ink },
+        .{ 130, 269, overview_ink },
+        .{ 270, 309, lane_ink },
+        .{ 270, 310, hot_ink },
+        .{ 397, 310, hot_ink },
+        .{ 270, 311, lane_ink },
+    });
 
     // a loop kept from 0.3 s to 0.4 s of the track's second: its span down the strip, 127
     // to 169 of its 424 rows (the picture's rows 183 to 224), the loop's ink at 32 of 255
@@ -241,43 +247,40 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // second in and a bar's first: its line whole in the beats' ink ten rows above the
     // playhead's, the lane's bars above and below
     marks[left].publish(&.{ .of = first, .marks = .{ .grid = .{ .grid = try .of(&.{4_410}, &.{0}, deck.core.units.beatFramesFromMicroBpm(44_100, 120_000_000), 0) } } });
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(130, 182, overview_ink);
-    far.pixel(130, 183, 0x7E9496);
-    far.pixel(130, 224, 0x7E9496);
-    far.pixel(130, 225, overview_ink);
-    far.pixel(270, 330, 0x21A684);
-    far.pixel(270, 320, 0x21A684);
-    far.pixel(270, 325, lane_ink);
     const beat_ink = 0xB0BEC5;
-    far.pixel(270, 349, lane_ink);
-    far.pixel(270, 350, beat_ink);
-    far.pixel(397, 350, beat_ink);
-    far.pixel(270, 351, lane_ink);
     // the picture is taken before anything more is published: it is asked for, not waited for
-    try far.caughtUp();
+    try pictured(3, &.{
+        .{ 130, 182, overview_ink },
+        .{ 130, 183, 0x7E9496 },
+        .{ 130, 224, 0x7E9496 },
+        .{ 130, 225, overview_ink },
+        .{ 270, 330, 0x21A684 },
+        .{ 270, 320, 0x21A684 },
+        .{ 270, 325, lane_ink },
+        .{ 270, 349, lane_ink },
+        .{ 270, 350, beat_ink },
+        .{ 397, 350, beat_ink },
+        .{ 270, 351, lane_ink },
+    });
     // another load's points are not this track's: nothing of them is drawn
     marked.of = .{ .lane = left, .load = 2 };
     points[0].publish(&marked);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(120, 267, overview_ink);
-    far.pixel(270, 310, lane_ink);
-    far.pixel(130, 200, overview_ink);
-    far.pixel(270, 330, lane_ink);
-    try far.caughtUp();
+    try pictured(3, &.{
+        .{ 120, 267, overview_ink },
+        .{ 270, 310, lane_ink },
+        .{ 130, 200, overview_ink },
+        .{ 270, 330, lane_ink },
+    });
 
     // the lane has committed another track and the next is not yet ready: the first is let
     // go, its pages the next's, and reads as silence though the report still names it. The
     // band is a deck's loading the next: the next's name, dim, on the first line, its N's
     // top row lit at either side
     lanes[left].publish(&.{ .asked = .{ .loading = .{ .name = .cut("NEXT.WAV") } } });
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(122, 4, 0x686868);
-    far.pixel(127, 4, 0x686868);
-    try far.caughtUp();
+    try pictured(3, &.{
+        .{ 122, 4, 0x686868 },
+        .{ 127, 4, 0x686868 },
+    });
 
     // the left deck's brake and start locked, its panel whole for half a minute: drawn dark
     // but for the lock's toggle, and its flank's block dark. The background's ink at the
@@ -288,30 +291,28 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     var said: Controls.Said = .{};
     said.overlays[0] = .{ .vinyl = .{ .times = .{ .brake_ms = 700, .start_ms = 700 }, .locked = true }, .overlay = .{ .shown_ns = now -| std.time.ns_per_s, .adjusted_ns = now + 30 * std.time.ns_per_s } };
     controls.publish(&said);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(122, 62, 0x191919);
-    far.pixel(130, 70, 0x1E1E1E);
-    far.pixel(10, 62, 0x1E1E1E);
-    // the lock's cell, beside LIFT, as it is, and its mark along its foot; a fraction's cell
-    // dark; the right deck's block as it is
-    far.pixel(258, 118, 0x3C3C3C);
-    far.pixel(300, 155, 0xFFB300);
-    far.pixel(258, 310, 0x1E1E1E);
-    far.pixel(690, 62, 0x3C3C3C);
-    try far.caughtUp();
+    try pictured(3, &.{
+        .{ 122, 62, 0x191919 },
+        .{ 130, 70, 0x1E1E1E },
+        .{ 10, 62, 0x1E1E1E },
+        // the lock's cell, beside LIFT, as it is, and its mark along its foot; a fraction's cell
+        // dark; the right deck's block as it is
+        .{ 258, 118, 0x3C3C3C },
+        .{ 300, 155, 0xFFB300 },
+        .{ 258, 310, 0x1E1E1E },
+        .{ 690, 62, 0x3C3C3C },
+    });
 
     // the overlay's times as they start, never adjusted: the panel is gone whatever the
     // machine's clock (this case may run seconds after its boot), the lane's ground under it
     // again; the block stays, dark while locked
     said.overlays[0].overlay = .{};
     controls.publish(&said);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(200, 200, 0x101010);
-    far.pixel(258, 310, 0x101010);
-    far.pixel(10, 62, 0x1E1E1E);
-    try far.caughtUp();
+    try pictured(3, &.{
+        .{ 200, 200, 0x101010 },
+        .{ 258, 310, 0x101010 },
+        .{ 10, 62, 0x1E1E1E },
+    });
 
     // the settings menu open on INFO, as the controls thread says it:
     // its ground between the side columns under the bands, the INFO tab marked along its
@@ -319,111 +320,86 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     status.publish(&.{ .temperature_mc = 48_250 });
     said.menu = .{ .tab = .info };
     controls.publish(&said);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(122, 300, 0x2C2C2C);
-    far.pixel(500, 103, 0xFFB300);
-    far.pixel(190, 103, 0x3C3C3C);
-    far.pixel(10, 62, 0x1E1E1E);
-    // INFO's first row is a heading, on the menu's ground
-    far.pixel(130, 114, 0x2C2C2C);
-    try far.caughtUp();
+    try pictured(3, &.{
+        .{ 122, 300, 0x2C2C2C },
+        .{ 500, 103, 0xFFB300 },
+        .{ 190, 103, 0x3C3C3C },
+        .{ 10, 62, 0x1E1E1E },
+        // INFO's first row is a heading, on the menu's ground
+        .{ 130, 114, 0x2C2C2C },
+    });
 
     // on DECK: its JOG DISPLAY row a cell to touch
     said.menu = .{ .tab = .deck };
     said.jog_display = .artwork;
     controls.publish(&said);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(130, 114, 0x3C3C3C);
-    try far.caughtUp();
+    try pictured(3, &.{.{ 130, 114, 0x3C3C3C }});
 
     // The outgoing connection's NETWORK tab, then the navigator's second row selected.
     // The disk and controller publish independently, as they do in the program.
     peer.publish(&.{ .state = .present, .port = 5640, .address = .{ 192, 0, 2, 1 } });
     said.menu = .{ .tab = .network };
     controls.publish(&said);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(600, 103, 0xFFB300);
-    // FILES, its fifth row, a cell to touch: row 4 at y 208
-    far.pixel(130, 210, 0x3C3C3C);
-    try far.caughtUp();
+    try pictured(3, &.{
+        .{ 600, 103, 0xFFB300 },
+        // FILES, its fifth row, a cell to touch: row 4 at y 208
+        .{ 130, 210, 0x3C3C3C },
+    });
     // SYSTEM's PAIR: a pairing publication with no snapshot yet (a start pending or failed)
     // says NOT SERVING in dim ink, not WITH THE DESKTOP in the label's. The value's first
     // glyph's top-left stroke: the value starts at x 224 (the label's 12 characters of 8 from
     // x 128), row 0's text at y 116, a glyph's strokes from its third row
     said.menu = .{ .tab = .system };
     controls.publish(&said);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(224, 118, 0x686868);
-    try far.caughtUp();
+    try pictured(3, &.{.{ 224, 118, 0x686868 }});
     pairing.publish(&.{});
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(224, 118, label);
-    try far.caughtUp();
+    try pictured(3, &.{.{ 224, 118, label }});
     // MIXER's EQ CURVE, its fifth row: EQUALIZER in the label's ink, the E's top stroke, one
     // in from where the value starts, on the third row of its text 4 under the row's top
     said.menu = .{ .tab = .mixer };
     controls.publish(&said);
-    try awaitFrames(try frames(), 3);
-    far.picture();
     const eq = deck.scene.targets.rowBox(@backingInt(deck.control.menu.MixerRow.eq_curve));
     const value_x: u16 = @intCast(@as(i32, eq.x) + deck.config.screen.menu_label_chars * deck.scene.face.advance + 1);
     const value_y: u16 = @intCast(@as(i32, eq.y) + 6);
-    far.pixel(value_x, value_y, label);
-    try far.caughtUp();
+    try pictured(3, &.{.{ value_x, value_y, label }});
     var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .place = .peer, .path = .cut("DESKTOP/library/audio"), .count = 2 };
     file_page.rows[0] = .{ .name = .cut("FIRST.WAV"), .what = .file };
     file_page.rows[1] = .{ .name = .cut("CHOSEN.WAV"), .what = .file };
     browser.publish(&file_page);
     said.browser = .{ .generation = 7, .selected = 1 };
     controls.publish(&said);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    // the chosen row, the second (176 to 215), has the mark along its foot; the first's
-    // foot is its cell's grey
-    far.pixel(129, 214, 0xFFB300);
-    far.pixel(129, 174, 0x3C3C3C);
-    try far.caughtUp();
+    try pictured(3, &.{
+        // the chosen row, the second (176 to 215), has the mark along its foot; the first's
+        // foot is its cell's grey
+        .{ 129, 214, 0xFFB300 },
+        .{ 129, 174, 0x3C3C3C },
+    });
     file_page.generation += 1;
     browser.publish(&file_page);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(129, 214, 0x3C3C3C);
-    try far.caughtUp();
+    try pictured(3, &.{.{ 129, 214, 0x3C3C3C }});
     said.browser = null;
 
     // closed: the decks' view again
     said.menu = null;
     controls.publish(&said);
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(122, 300, 0x101010);
-    try far.caughtUp();
+    try pictured(3, &.{.{ 122, 300, 0x101010 }});
 
     // a pairing code standing, as the deck-net thread says it: its box across both decks
     // under the bands, the first figure an eight, its top stroke lit; the second a one, its
     // right stroke lit and its top not; CANCEL's cell
     const in_a_minute = os.sys.monotonicNs() + 60 * std.time.ns_per_s;
     pairing.publish(&.{ .code = .{ 8, 1, 2, 3, 4, 5 }, .until_ns = in_a_minute, .tries = 3 });
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(162, 158, 0x2C2C2C);
-    far.pixel(260, 198, 0xE0E0E0);
-    far.pixel(332, 210, 0xE0E0E0);
-    far.pixel(310, 198, 0x2C2C2C);
-    far.pixel(322, 334, 0x3C3C3C);
-    try far.caughtUp();
+    try pictured(3, &.{
+        .{ 162, 158, 0x2C2C2C },
+        .{ 260, 198, 0xE0E0E0 },
+        .{ 332, 210, 0xE0E0E0 },
+        .{ 310, 198, 0x2C2C2C },
+        .{ 322, 334, 0x3C3C3C },
+    });
 
     // no code, and none ended: no box, the decks' view under it again
     pairing.publish(&.{});
-    try awaitFrames(try frames(), 3);
-    far.picture();
-    far.pixel(162, 158, 0x101010);
-    try far.caughtUp();
+    try pictured(3, &.{.{ 162, 158, 0x101010 }});
 
     // the stop's dark step: the ground alone, where the band was, and once it is shown no
     // frame more
@@ -466,6 +442,23 @@ fn make() void {
     thread.init(&shared, .{ .{ .report = &reports[0], .points = &points[0] }, .{ .report = &reports[1], .points = &points[1] } }, .{ .lanes = &lanes, .marks = &marks, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls, .{ .versions = &versions, .status = &status }, &pairing);
 }
 
+/// The case's thread made anew (`make`) and started, and in its place, its first frame
+/// shown; stopped again if it is not. `end` ends it.
+fn begin() !void {
+    try shared.init();
+    errdefer shared.deinit();
+    make();
+    try thread.start();
+    errdefer if (thread.thread.current() != .ended) thread.stop();
+    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+}
+
+/// The thread stopped, unless the case saw it end, and what `begin` opened closed.
+fn end() void {
+    if (thread.thread.current() != .ended) thread.stop();
+    shared.deinit();
+}
+
 /// Whether the program has a card's memory mapped, which holds the card open.
 fn cardMapped() !bool {
     const fd = os.sys.open("/proc/self/maps", .{ .ACCMODE = .RDONLY }, 0) orelse return error.NoMaps;
@@ -493,13 +486,9 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
     // given just before it
     var judged: u32 = 0;
     for (0..16) |eighth| {
-        try shared.init();
-        defer shared.deinit();
         controls.publish(&.{});
-        make();
-        try thread.start();
-        errdefer if (thread.thread.current() != .ended) thread.stop();
-        try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+        try begin();
+        defer end();
         // the late periods counted before the last frames asked for: one counted since may be
         // of the frame the stop finds on its way
         var before: Draw.Said = undefined;
@@ -543,13 +532,9 @@ test "told to be dark and stopped at any place in its start, it leaves the light
 
 test "the display lost after a frame was shown: the light is put out and the panel said to be dark, which the machine's stop waits for" {
     try os.sched.lockPresentMemory();
-    try shared.init();
-    defer shared.deinit();
     controls.publish(&.{});
-    make();
-    try thread.start();
-    defer if (thread.thread.current() != .ended) thread.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try begin();
+    defer end();
     try awaitFrames(try frames(), 3);
     // the card's descriptor made another's, which takes no flip and has no events to read
     const other = os.sys.open("/dev/null", .{ .ACCMODE = .RDWR }, 0) orelse return error.NoNull;
@@ -563,13 +548,9 @@ test "the display lost after a frame was shown: the light is put out and the pan
 
 test "started with the dark word given, it leaves the light out" {
     try os.sched.lockPresentMemory();
-    try shared.init();
-    defer shared.deinit();
     controls.publish(&.{ .dark = true });
-    make();
-    try thread.start();
-    defer thread.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try begin();
+    defer end();
     try awaitDark();
     try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
 }

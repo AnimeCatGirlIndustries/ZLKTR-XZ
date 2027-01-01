@@ -8,6 +8,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const far = @import("far");
 
 const testing = std.testing;
 const rt = deck.core.rt;
@@ -15,46 +16,15 @@ const engine = deck.engine;
 const lane = deck.disk.lane;
 const Controls = deck.threads.Controls;
 
-/// The thread's value with what it is handed, as the program's start will hand it.
-pub const Made = struct {
-    rings: [board.decks]engine.command.Ring = @splat(.{}),
-    /// What each deck's thread would be told of its stream.
-    told: [board.decks]deck.threads.deck_phase.Told = @splat(.{}),
-    reports: [board.decks]rt.Published(engine.Report) = @splat(.{}),
-    points: [board.decks]rt.Published(engine.report.Points) = @splat(.{}),
-    requests: deck.disk.request.Ring = .{},
-    lanes: [deck.arena.Deck.lanes]rt.Published(lane.Said) = @splat(.{}),
-    read: rt.Published(deck.disk.preferences.Preferences) = .{},
-    overviews: [deck.arena.Deck.lanes]rt.Published(deck.waveform.overview.Overview) = @splat(.{}),
-    artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
-    marks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Marks) = @splat(.{}),
-    browser: rt.Published(deck.disk.browser.View) = .{},
-    disk_wake: i32 = undefined,
-    shared: Controls.Shared = undefined,
-    /// The draw thread's state as the machine reads it: no draw thread runs here, so there is
-    /// no screen for the stop to darken but in the case that publishes one.
-    screen: rt.Published(deck.threads.Draw.Said) = .{},
-    controls: Controls = undefined,
+/// The thread's value with what it is handed, as the program's start will hand it
+/// (tests/emulator/controls.zig).
+const Made = far.controls.Made;
 
-    pub fn begin(self: *Made) !void {
-        try self.shared.init();
-        self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
-        var decks: [board.decks]Controls.Deck = undefined;
-        for (&decks, &self.rings, &self.told, &self.reports, &self.points) |*d, *ring, *told, *report, *points| d.* = .{ .commands = ring, .told = told, .report = report, .points = points };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .marks = &self.marks, .browser = &self.browser }, &self.screen);
-    }
-
-    pub fn end(self: *Made) void {
-        os.sys.close(self.disk_wake);
-        self.shared.deinit();
-    }
-
-    /// The next command on a deck's ring, or null when it holds none.
-    fn sent(self: *Made, of: board.Deck) ?engine.Command {
-        var event: engine.command.Sent = undefined;
-        return if (self.rings[@backingInt(of)].pop(&event)) event.command else null;
-    }
-};
+/// The next command on a deck's ring, or null when it holds none.
+fn sent(made: *Made, of: board.Deck) ?engine.Command {
+    var event: engine.command.Sent = undefined;
+    return if (made.rings[@backingInt(of)].pop(&event)) event.command else null;
+}
 
 /// A control's change as the decoder tells it.
 fn changed(control: deck.links.control_map.Control, value: u16) deck.control.step.Input {
@@ -263,7 +233,7 @@ test "an event a deck's ring has no room for is dropped and counted, and every o
     controls.look();
     try testing.expectEqual(engine.command.Ring.capacity, made.rings[0].len());
     const levels = deck.control.step.levels(&controls.state, .left);
-    for (0..levels.len) |_| try testing.expectEqual(@as(?engine.Command, filler.command), made.sent(.left));
+    for (0..levels.len) |_| try testing.expectEqual(@as(?engine.Command, filler.command), sent(&made, .left));
     controls.look();
     controls.feed(changed(.{ .tempo_reset = .left }, 1));
     controls.feed(changed(.{ .tempo_reset = .left }, 0));
@@ -272,19 +242,19 @@ test "an event a deck's ring has no room for is dropped and counted, and every o
 
     // the deck's thread takes what its ring held; at the next look it is told to let go
     // what it holds, then every level: SHIFT down and the slider where it stands among them
-    while (made.sent(.left) != null) {}
+    while (sent(&made, .left) != null) {}
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, .released), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, .released), sent(&made, .left));
     const want = [_]engine.Command{ .{ .shift = true }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize = true }, .{ .slide = -1_000_000 } };
-    for (want) |level| try testing.expectEqual(@as(?engine.Command, level), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    for (want) |level| try testing.expectEqual(@as(?engine.Command, level), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&made, .left));
     // once; a key pressed after it is sent as ever, and nothing more is dropped
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&made, .left));
     controls.feed(changed(.{ .tempo_reset = .left }, 1));
-    try testing.expectEqual(@as(?engine.Command, .tempo_reset), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, .tempo_reset), sent(&made, .left));
     try testing.expectEqual(@as(u32, 5), controls.events_dropped);
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&made, .right));
 }
 
 test "a level's event dropped does not stay wrong: SHIFT let go and the slider moved with no room for their events are sent the deck as they stand once there is room" {
@@ -302,12 +272,12 @@ test "a level's event dropped does not stay wrong: SHIFT let go and the slider m
     controls.feed(changed(.{ .tempo = .left }, 17));
     try testing.expectEqual(@as(u32, 2), controls.events_dropped);
 
-    while (made.sent(.left) != null) {}
+    while (sent(&made, .left) != null) {}
     controls.look();
     const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize = true }, .{ .slide = 1_000_000 } };
-    for (want) |told| try testing.expectEqual(@as(?engine.Command, told), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
+    for (want) |told| try testing.expectEqual(@as(?engine.Command, told), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&made, .right));
 }
 
 test "the settings kept on a drive: published, and the disk thread woken, at a hand's change and not at a level; a drive's file applied while no hand has changed anything, once" {
@@ -321,7 +291,7 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     // the knob's first reading, at 0, a level: on the brake it holds, so caught, and nothing
     // moved: no event, nothing published
     controls.feed(.{ .control = .{ .control = knob, .value = 0, .t_ns = 1, .level = true } });
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&made, .left));
     var held: deck.disk.preferences.Preferences = undefined;
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
     try testing.expectEqual(@as(u64, 0), os.sys.taken(made.disk_wake));
@@ -336,18 +306,18 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     file.tempo_range[1] = 3;
     made.read.publish(&file);
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, .{ .brake_ms = 700 }), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, .{ .start_ms = 700 }), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, .{ .quantize = true }), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 1 }), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, .{ .quantize = true }), made.sent(.right));
-    try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 3 }), made.sent(.right));
+    try testing.expectEqual(@as(?engine.Command, .{ .brake_ms = 700 }), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, .{ .start_ms = 700 }), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, .{ .quantize = true }), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 1 }), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, .{ .quantize = true }), sent(&made, .right));
+    try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 3 }), sent(&made, .right));
     try testing.expect(controls.state.controls[1].vinyl.locked);
     // applying it is no hand's change: nothing published for the drive
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
     // read again at the next tick, the same generation: nothing more
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&made, .left));
 
     // the knob turned: it catches up to the file's 700 first, then sets the brake, a hand's
     // change: published, and the disk thread woken
@@ -356,7 +326,7 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     try testing.expectEqual(@as(u32, deck.config.control.vinyl_most_ms), held.deck[0].times.brake_ms);
     try testing.expect(held.deck[1].locked);
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
-    try testing.expectEqual(@as(?engine.Command, .{ .brake_ms = deck.config.control.vinyl_most_ms }), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, .{ .brake_ms = deck.config.control.vinyl_most_ms }), sent(&made, .left));
 
     // another drive's file now: not applied, a hand has changed something
     file.deck[0].times.brake_ms = 0;
@@ -399,13 +369,13 @@ test "TEMPO RANGE's press that took its ring's last place is not undone by what 
     controls.feed(changed(.{ .tempo_reset = .left }, 1));
     try testing.expectEqual(@as(u32, 1), controls.events_dropped);
     // the deck takes what its ring held, the press last
-    for (0..engine.command.Ring.capacity - 1) |_| try testing.expectEqual(@as(?engine.Command, filler.command), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, .tempo_range), made.sent(.left));
+    for (0..engine.command.Ring.capacity - 1) |_| try testing.expectEqual(@as(?engine.Command, filler.command), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, .tempo_range), sent(&made, .left));
     // and is told to let go and sent its levels: nothing of its range, which is its own
     controls.look();
     const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize = true } };
-    for (want) |told| try testing.expectEqual(@as(?engine.Command, told), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.left));
+    for (want) |told| try testing.expectEqual(@as(?engine.Command, told), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&made, .left));
 }
 
 test "a drive's kept tempo range dropped by a full ring is owed the deck: sent with its levels once there is room, once, and not after its key was pressed" {
@@ -421,15 +391,15 @@ test "a drive's kept tempo range dropped by a full ring is owed the deck: sent w
     file.tempo_range[1] = 3;
     made.read.publish(&file);
     controls.look();
-    try testing.expectEqual(@as(?engine.Command, .{ .quantize = true }), made.sent(.left));
-    try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 1 }), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, .{ .quantize = true }), sent(&made, .left));
+    try testing.expectEqual(@as(?engine.Command, .{ .tempo_range_kept = 1 }), sent(&made, .left));
     try testing.expectEqual(@as(u32, 2), controls.events_dropped);
     // room: released, its levels, and the range it is owed; then nothing more of it
-    while (made.sent(.right) != null) {}
+    while (sent(&made, .right) != null) {}
     controls.look();
     const want = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize = true }, .{ .tempo_range_kept = 3 } };
-    for (want) |told| try testing.expectEqual(@as(?engine.Command, told), made.sent(.right));
-    try testing.expectEqual(@as(?engine.Command, null), made.sent(.right));
+    for (want) |told| try testing.expectEqual(@as(?engine.Command, told), sent(&made, .right));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&made, .right));
     try testing.expectEqual(@as(?u8, null), controls.state.owed_range[1]);
 
     // again, with TEMPO RANGE pressed while the range is owed: the key's is the later word,
@@ -441,11 +411,11 @@ test "a drive's kept tempo range dropped by a full ring is owed the deck: sent w
     again.read.publish(&file);
     again.controls.look();
     again.controls.feed(changed(.{ .tempo_range = .right }, 1));
-    while (again.sent(.right) != null) {}
+    while (sent(&again, .right) != null) {}
     again.controls.look();
     const kept = [_]engine.Command{ .released, .{ .shift = false }, .{ .brake_ms = 0 }, .{ .start_ms = 0 }, .{ .lift_ms = (deck.core.control.vinyl.Times{}).lift_ms }, .{ .quantize = true } };
-    for (kept) |told| try testing.expectEqual(@as(?engine.Command, told), again.sent(.right));
-    try testing.expectEqual(@as(?engine.Command, null), again.sent(.right));
+    for (kept) |told| try testing.expectEqual(@as(?engine.Command, told), sent(&again, .right));
+    try testing.expectEqual(@as(?engine.Command, null), sent(&again, .right));
 }
 
 test "TEMPO RANGE's change is kept as its deck reports it, the left deck's and the right's each its own; gone all the way round, what is held is kept after the wait" {
@@ -460,7 +430,7 @@ test "TEMPO RANGE's change is kept as its deck reports it, the left deck's and t
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
     // the left deck's key: nothing is kept until the deck says what it made of it
     controls.feed(changed(.{ .tempo_range = .left }, 1));
-    try testing.expectEqual(@as(?engine.Command, .tempo_range), made.sent(.left));
+    try testing.expectEqual(@as(?engine.Command, .tempo_range), sent(&made, .left));
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
     made.reports[0].publish(&reportOf(2));
     controls.look();
@@ -499,7 +469,7 @@ test "QUANTIZE's change is kept as the left deck reports it, and is what an over
     for (&made.reports) |*report| report.publish(&turned);
     controls.look();
     controls.feed(changed(.quantize, 1));
-    for (std.enums.values(board.Deck)) |which| try testing.expectEqual(@as(?engine.Command, .{ .quantize = !began }), made.sent(which));
+    for (std.enums.values(board.Deck)) |which| try testing.expectEqual(@as(?engine.Command, .{ .quantize = !began }), sent(&made, which));
     // not yet as either deck has it, nor by the right deck's word
     turned.view.quantize = !began;
     made.reports[1].publish(&turned);
@@ -513,10 +483,10 @@ test "QUANTIZE's change is kept as the left deck reports it, and is what an over
     const filler: engine.command.Sent = .at(0, .reloop);
     while (made.rings[1].push(&filler)) {}
     controls.feed(changed(.{ .tempo_range = .right }, 1));
-    while (made.sent(.right) != null) {}
+    while (sent(&made, .right) != null) {}
     controls.look();
     var said: ?bool = null;
-    while (made.sent(.right)) |command| switch (command) {
+    while (sent(&made, .right)) |command| switch (command) {
         .quantize => |on| said = on,
         else => {},
     };

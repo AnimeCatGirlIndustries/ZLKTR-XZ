@@ -11,12 +11,13 @@ const board = @import("board");
 const linux = std.os.linux;
 
 const ack = @import("ack.zig");
-/// A hand at a deck's jog, the tones the cases listen for, the seat at a deck's thread, and
-/// the network as a case changes it.
+/// A hand at a deck's jog, the tones the cases listen for, the seat at a deck's thread, the
+/// network as a case changes it, and the controls thread's value with what it is handed.
 pub const jog = @import("jog.zig");
 pub const tone = @import("tone.zig");
 pub const seat = @import("seat.zig");
 pub const network = @import("network.zig");
+pub const controls = @import("controls.zig");
 
 fn say(comptime format: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;

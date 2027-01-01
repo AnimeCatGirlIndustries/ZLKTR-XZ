@@ -28,9 +28,9 @@ const abs_x: u16 = 0x00;
 const abs_y: u16 = 0x01;
 const abs_pressure: u16 = 0x18;
 
-/// One report: the finger at raw X and Y with a pressure, or lifted.
+/// One report: the finger at raw X and Y, or lifted.
 pub const Report = union(enum) {
-    held: struct { x: u16, y: u16, pressure: u16 },
+    held: struct { x: u16, y: u16 },
     lifted,
 };
 
@@ -67,7 +67,7 @@ pub const Decoder = struct {
                 if (self.touching) {
                     if (self.pressure >= config.touch.pressure_max) return null;
                     self.told = true;
-                    return .{ .held = .{ .x = self.x, .y = self.y, .pressure = self.pressure } };
+                    return .{ .held = .{ .x = self.x, .y = self.y } };
                 }
                 if (self.told) {
                     self.told = false;
@@ -109,10 +109,10 @@ test "a press, reports that carry only what changed, and a lift" {
     _ = d.feed(ev(ev_abs, abs_x, 3855));
     _ = d.feed(ev(ev_abs, abs_y, 327));
     _ = d.feed(ev(ev_abs, abs_pressure, 900));
-    try testing.expectEqual(Report{ .held = .{ .x = 3855, .y = 327, .pressure = 900 } }, d.feed(ev(ev_syn, syn_report, 0)).?);
+    try testing.expectEqual(Report{ .held = .{ .x = 3855, .y = 327 } }, d.feed(ev(ev_syn, syn_report, 0)).?);
     // the input layer leaves out what did not change: Y and the pressure stand
     _ = d.feed(ev(ev_abs, abs_x, 3860));
-    try testing.expectEqual(Report{ .held = .{ .x = 3860, .y = 327, .pressure = 900 } }, d.feed(ev(ev_syn, syn_report, 0)).?);
+    try testing.expectEqual(Report{ .held = .{ .x = 3860, .y = 327 } }, d.feed(ev(ev_syn, syn_report, 0)).?);
     _ = d.feed(ev(ev_key, btn_touch, 0));
     _ = d.feed(ev(ev_abs, abs_pressure, 0));
     try testing.expectEqual(Report.lifted, d.feed(ev(ev_syn, syn_report, 0)).?);
@@ -130,6 +130,9 @@ test "a report at the greatest pressure is not a point: not at a release, not as
     try testing.expect(d.feed(ev(ev_syn, syn_report, 0)) != null);
     // the plates parting: one report at the greatest, then the lift
     _ = d.feed(ev(ev_abs, abs_pressure, max));
+    try testing.expect(d.feed(ev(ev_syn, syn_report, 0)) == null);
+    // the pressure stands while the input layer leaves it out: a move then is no point either
+    _ = d.feed(ev(ev_abs, abs_x, 2010));
     try testing.expect(d.feed(ev(ev_syn, syn_report, 0)) == null);
     _ = d.feed(ev(ev_key, btn_touch, 0));
     _ = d.feed(ev(ev_abs, abs_pressure, 0));

@@ -67,11 +67,11 @@ pub const Settings = struct {
 /// prepared, and some 80 ms later holds its sound processor in reset, which nothing releases
 /// but a power cycle; the kernel asks it at its power-off. Bit 6 re-arms the mixer's link on
 /// a 0 to 1 change, and bit 4 asks for its test mode.
-pub const flags_at = 0;
+const flags_at = 0;
 /// Byte 0 bit 5, the startup flag: with it set, once its own clock has run 7 s, the mixer
 /// starts its tasks; it touches neither the sound processor's reset nor the converters, and
 /// clearing it later does nothing.
-pub const startup: u8 = 0x20;
+const startup: u8 = 0x20;
 
 // Bytes 1 and 2 are sent zero. Byte 1: bits 0 to 2 the test pattern, 3 and 4 the
 // host's port state, 6 and 7 a computer's controller on channel 1 and on channel 2. Byte 2:
@@ -82,29 +82,29 @@ pub const startup: u8 = 0x20;
 /// equalizer on the booth too, 2 the peak limiter (these three `Settings`), 3 the
 /// microphones to the booth, 4 the talkover's mode, 5 the headphones in stereo, 6 and 7
 /// CH3's and CH4's control tone.
-pub const settings_at = 4;
+const settings_at = 4;
 /// Byte 5, bits 0 and 1: the mixer's MIDI messages.
-pub const midi_at = 5;
+const midi_at = 5;
 /// Byte 6, two bits each: the channel faders' curve, the crossfader's, the master's and the
 /// booth's attenuation (all four `Settings`).
-pub const curves_at = 6;
+const curves_at = 6;
 /// Byte 7, two bits each: the talkover's level, the USB output's level, the buttons'
 /// brightness less one (`of`'s `buttons`), the FX quantize mode.
-pub const levels_at = 7;
+const levels_at = 7;
 
 /// Byte 10, bits 0 to 3: a link flag for each player, from player 1. Bytes 8 and 9 before
 /// it are the counter, the driver's.
-pub const linked_at = 10;
+const linked_at = 10;
 /// Byte 11: bits 4 to 7 which players' records this frame carries, from player 1; bits 0 to
 /// 3 which players' beat records are new.
-pub const carried_at = 11;
+const carried_at = 11;
 /// Four players' records of 12 bytes from byte 12, each three big-endian words: the play
 /// state, the track's BPM times 100 before the slider, and the tempo as a ratio, 2^20 the
 /// track's own speed. The mixer uses them for its beat effects' quantize and tempo alone.
 /// After them, from byte 60, four beat records of 8 bytes: the BPM times 100, and the time
 /// from this beat to the next in milliseconds at the track's own speed. None is sent.
-pub const players_at = 12;
-pub const player_len = 12;
+const players_at = 12;
+const player_len = 12;
 
 /// The settings nobody sets under this program yet, as the unit had them when the stock
 /// program's frame was recorded, and the players as the stock program says them with no

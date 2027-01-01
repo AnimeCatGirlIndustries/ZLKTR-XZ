@@ -37,19 +37,18 @@ pub const rest = layout.rest;
 const Colour = layout.Colour;
 const Keys = deck.lights.jog.Keys;
 
-/// A jog's levels and its four key lights, as the lights module has them for its frame's
-/// header: at rest the program's own levels and no key light.
-pub const Jog = struct {
-    levels: deck.lights.jog.Levels = .{},
-    keys: Keys = .{},
+/// A jog's lights, the lights module's: its levels and its four key lights, as its frame's
+/// header carries them.
+const Jog = deck.lights.jog.Jog;
+/// A jog at rest: lit, at the program's own levels, with no key light and its deck's SLIP off.
+pub const jog_rest: Jog = .lit(.{}, false, .{});
 
-    /// The jog's frame with these, on a deck with no track.
-    pub fn frame(jog: Jog, side: board.Deck) [jog_display.frame_len]u8 {
-        var out: [jog_display.frame_len]u8 = undefined;
-        jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, side, .info, .lit(jog.keys, jog.levels), false, &out);
-        return out;
-    }
-};
+/// A jog's frame with its lights as `jog` has them, on a deck with no track.
+pub fn jogFrame(jog: Jog, side: board.Deck) [jog_display.frame_len]u8 {
+    var out: [jog_display.frame_len]u8 = undefined;
+    jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, side, .info, jog, &out);
+    return out;
+}
 
 /// The mixer's frame as the program writes it, with the buttons' level (byte 7, bits 4 and 5).
 pub fn mixerFrame(buttons: u2) [mixer_frame.frame_len]u8 {
@@ -154,7 +153,7 @@ comptime {
 /// Every light field the probe sets, as it stands.
 pub const Held = struct {
     erp: State = rest,
-    jogs: [2]Jog = @splat(.{}),
+    jogs: [2]Jog = @splat(jog_rest),
     mixer: u2 = mixer_rest,
     walk: ?Walk = null,
 
@@ -293,7 +292,7 @@ test "what is seen is never taken for a command" {
 /// The header of a jog's frame that the lights are in: byte 4 (the key lights' level in its
 /// low half), byte 5 (the ring's in its low half), byte 6 (the four key lights).
 fn jogLights(jog: Jog, side: board.Deck) [3]u8 {
-    const frame = jog.frame(side);
+    const frame = jogFrame(jog, side);
     return .{ frame[4] & 0x0f, frame[5] & 0x0f, frame[6] };
 }
 
@@ -325,7 +324,7 @@ test "the confirmation sets, step by step, the bytes the analysis states, each a
             21, 30, 33, 1, 21, 30, 33, 1, 21, 30, 33, 1, 21, 30, 33, 1,
         },
     };
-    const rest_jog = jogLights(.{}, .left);
+    const rest_jog = jogLights(jog_rest, .left);
     try testing.expectEqual(0, rest_jog[2]);
     const Want = struct { erp: State = rest, jogs: [2][3]u8, mixer: u2 = mixer_rest };
     const still: Want = .{ .jogs = @splat(rest_jog) };
@@ -354,8 +353,8 @@ test "the confirmation sets, step by step, the bytes the analysis states, each a
         try testing.expectEqual(step.jogs, [2][3]u8{ jogLights(held.jogs[0], .left), jogLights(held.jogs[1], .right) });
         try testing.expectEqual(step.mixer, held.mixer);
         // never the jog's standby, nor its test pattern
-        try testing.expectEqual(0, held.jogs[0].frame(.left)[0]);
-        try testing.expectEqual(0, held.jogs[1].frame(.right)[0]);
+        try testing.expectEqual(0, jogFrame(held.jogs[0], .left)[0]);
+        try testing.expectEqual(0, jogFrame(held.jogs[1], .right)[0]);
         _ = held.apply("as stated");
     }
     try testing.expectEqual(Held{}, held);
@@ -402,7 +401,7 @@ test "the confirmation goes back a step or to one, says what to expect, and is e
         _ = held.apply(":step 13");
         try testing.expectEqual(Result.set, held.apply(by_hand.line));
         try testing.expectEqual(null, held.walk);
-        try testing.expectEqual(@as([2]Jog, @splat(.{})), held.jogs);
+        try testing.expectEqual(@as([2]Jog, @splat(jog_rest)), held.jogs);
         try testing.expectEqual(mixer_rest, held.mixer);
         try testing.expectEqual(by_hand.rec, held.erp.standby_light);
         try testing.expectEqual(by_hand.byte, held.erp.lights[1][0]);

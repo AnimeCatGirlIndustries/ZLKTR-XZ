@@ -16,8 +16,6 @@ expect: ?u32 = null,
 /// Whether nothing is known of the reply before the one last read: it is the first since
 /// `begin`, or replies were lost before it. What it holds is then taken as it stands.
 fresh: bool = true,
-/// The device's state as the driver last said; null until it has said since `begin`.
-state: ?record.State = null,
 /// Replies read. This and the three counts after it are running totals from the program's
 /// start, kept through `begin`, and wrap.
 frames: u32 = 0,
@@ -47,7 +45,6 @@ pub const Next = union(enum) {
 /// what was read before.
 pub fn begin(self: *Reader) void {
     self.expect = null;
-    self.state = null;
 }
 
 /// The next record of the node open at `fd`.
@@ -68,7 +65,7 @@ pub fn next(self: *Reader, fd: i32) Next {
                                 self.expect = frame.seq +% 1;
                                 self.frames +%= 1;
                             },
-                            .state => |said| self.state = said.now,
+                            .state => {},
                         }
                         return .{ .record = r };
                     },

@@ -41,7 +41,6 @@ fn await(link: *Link, ms: u64) Reader.Next {
 /// An open's first record: the device's state.
 fn expectAnswering(link: *Link) !void {
     try testing.expectEqual(State.answering, (await(link, 500)).record.state.now);
-    try testing.expectEqual(State.answering, link.reader.state.?);
 }
 
 test "the erp controller's node: an open is told the state, then the present reply alone, whatever an earlier open left unread, then nothing" {
@@ -160,7 +159,7 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
     defer link.close();
     // an open writes nothing; the machine's owner writes the mixer its frame
     try testing.expectEqual(@as(u32, 0), link.written);
-    try testing.expectEqual(Link.Wrote.wrote, link.write(&deck.links.mixer_frame.of(.{}, deck.config.lights.levels.mixer_buttons_less_one)));
+    try testing.expectEqual(Link.Wrote.wrote, link.write(&far.controls.mixerAtRest()));
     try testing.expectEqual(@as(u32, 1), link.written);
     try expectAnswering(&link);
     // the mixer as its firmware is takes its ready line low within milliseconds of its reset
@@ -168,10 +167,7 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
     // and check, which the program left zero
     switch (await(&link, 800)) {
         .record => |r| switch (r) {
-            .frame => |got| {
-                try testing.expectEqual(@as(usize, board.links.of(.mixer).read), got.bytes.len);
-                try testing.expectEqual(State.answering, link.reader.state.?);
-            },
+            .frame => |got| try testing.expectEqual(@as(usize, board.links.of(.mixer).read), got.bytes.len),
             .state => return error.TestUnexpectedResult,
         },
         .nothing, .skipped, .gone => return error.TestUnexpectedResult,

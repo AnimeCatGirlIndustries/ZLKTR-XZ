@@ -24,8 +24,8 @@ const thread = &running.thread;
 var buffer: [msize]u8 = undefined;
 // Placed with the network thread: this case uses the real controls adapter without
 // opening its hardware links. No fixture publishes pairing on the network's behalf.
-var pair_controls: @import("controls_test.zig").Made = .{};
-var failed_controls: @import("controls_test.zig").Made = .{};
+var pair_controls: far.controls.Made = .{};
+var failed_controls: far.controls.Made = .{};
 
 fn connect() !i32 {
     const rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);

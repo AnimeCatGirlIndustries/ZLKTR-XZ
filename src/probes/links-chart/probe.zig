@@ -22,10 +22,6 @@ const linux = std.os.linux;
 const links = board.links;
 const Link = deck.links.Link;
 
-/// Records taken from one link at one wake: the rest wait for the next, so that one busy
-/// link does not keep the others from being read.
-const records_a_wake = 32;
-
 /// What is polled: each link by its place, then the input, then the signals.
 const input_tag = links.count;
 const signal_tag = links.count + 1;
@@ -72,8 +68,7 @@ pub fn run(in: i32, out_fd: i32) void {
         // jogs theirs, so that nothing a program left on them is taken for a step's
         if (opened) switch (of.id) {
             .mixer => _ = link.write(&lights.mixerFrame(lights.mixer_rest)),
-            .jog_l => _ = link.write(&(lights.Jog{}).frame(.left)),
-            .jog_r => _ = link.write(&(lights.Jog{}).frame(.right)),
+            .jog_l, .jog_r => _ = link.write(&lights.jogFrame(lights.jog_rest, links.deckOf(of.id).?)),
             .erp => {},
         };
         out.say(said.note(&buf, of.id, os.sys.monotonicNs(), if (opened) "open" else "not open"));
@@ -130,8 +125,10 @@ pub fn run(in: i32, out_fd: i32) void {
             } else {
                 const link = &all[@intCast(cqe.user_data)];
                 const id = link.reader.link;
+                // to the program's count a wake: the rest wait for the next, so that one busy
+                // link does not keep the others from being read
                 var taken: u32 = 0;
-                while (taken < records_a_wake) : (taken += 1) {
+                while (taken < deck.config.control.records_a_wake) : (taken += 1) {
                     switch (link.next()) {
                         .record => |r| switch (r) {
                             .frame => |frame| {
@@ -167,7 +164,7 @@ fn light(out: Out, all: *[links.count]Link, before: *const lights.Held, held: *c
     const e = all[@backingInt(links.Id.erp)].erpSet(&held.erp);
     if (e != .SUCCESS) out.print("links-chart: the lights were not set ({t})\n", .{e});
     for (std.enums.values(board.Deck), before.jogs, held.jogs) |side, was, now| {
-        if (!std.meta.eql(was, now)) level(out, &all[@backingInt(links.jogOf(side))], &now.frame(side));
+        if (!std.meta.eql(was, now)) level(out, &all[@backingInt(links.jogOf(side))], &lights.jogFrame(now, side));
     }
     if (before.mixer != held.mixer) level(out, &all[@backingInt(links.Id.mixer)], &lights.mixerFrame(held.mixer));
 }
@@ -180,14 +177,9 @@ fn openWithin(link: *Link) bool {
     const limit = os.sys.monotonicNs() + open_within_ms * std.time.ns_per_ms;
     while (!link.open()) {
         if (os.sys.monotonicNs() > limit) return false;
-        aMoment();
+        os.sys.sleepNs(std.time.ns_per_ms);
     }
     return true;
-}
-
-fn aMoment() void {
-    const moment: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-    _ = linux.nanosleep(&moment, null);
 }
 
 /// How long a frame may wait for the one written before it to go out: some transfers of the
@@ -201,7 +193,7 @@ fn level(out: Out, link: *Link, frame: []const u8) void {
         .wrote => return,
         .busy => {
             if (os.sys.monotonicNs() > limit) return out.print("links-chart: {s}: the level was not set (the frame before it never went out)\n", .{links.of(link.reader.link).label});
-            aMoment();
+            os.sys.sleepNs(std.time.ns_per_ms);
         },
         .failed => |e| return out.print("links-chart: {s}: the level was not set ({t})\n", .{ links.of(link.reader.link).label, e }),
     };

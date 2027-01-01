@@ -202,7 +202,7 @@ test "the charting probe's confirmation: each step is what the link is sent, the
                 while (try transfers(id) < before + 2) wait.again(1) catch return error.NoTransfer;
                 switch (id) {
                     .erp => far.sent(id, &far.erpFrame(&held.erp.lights, held.erp.standby_light, false)),
-                    .jog_l => far.sent(id, &held.jogs[0].frame(.left)),
+                    .jog_l => far.sent(id, &lights.jogFrame(held.jogs[0], .left)),
                     else => far.sent(id, &lights.mixerFrame(held.mixer)),
                 }
             },
