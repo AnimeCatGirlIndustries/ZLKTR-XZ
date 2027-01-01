@@ -10,6 +10,9 @@ updating this page.
 The [deck foundation plan](components/deck/foundation-plan.md) says what of a
 deck is still to move to Core, and lists the readings owed at the unit in one
 place.
+The [control surface](components/deck/spec/surface.md) is proposed: a keyboard
+and a pointer, each level from a setting, and a frame only when
+something changed, in the order of ZLKTR-Core's `docs/ui-plan.md`.
 
 | Area | Implemented | Next decision or check |
 |---|---|---|
