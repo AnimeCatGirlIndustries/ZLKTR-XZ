@@ -143,7 +143,7 @@ pub fn mountedAt(dir: []const u8) bool {
 
 /// The arena's tables: one for every case, made again by each.
 var tracks: deck.arena.Deck = undefined;
-/// The arena's pages' memory, and the load region: mapped by the first case and kept, as
+/// The arena's pages' memory, and the load regions: mapped by the first case and kept, as
 /// the program keeps its own to its end.
 var pages: ?[]u8 = null;
 var region: ?[]u8 = null;
@@ -181,7 +181,7 @@ pub const Running = struct {
 
     pub fn beginWith(self: *Running, with: With) !void {
         if (pages == null) pages = os.sys.mapAnonymous(deck.arena.Deck.memory_bytes).?;
-        if (region == null) region = os.sys.mapAnonymous(deck.config.load.window_bytes).?;
+        if (region == null) region = os.sys.mapAnonymous(deck.disk.Loader.region_bytes).?;
         tracks.init(pages.?);
         try self.shared.init();
         self.reports = @splat(.{});

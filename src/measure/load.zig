@@ -40,8 +40,8 @@ pub fn run() bool {
         return false;
     };
     tracks.init(pages);
-    const region = os.sys.mapAnonymous(deck.config.load.window_bytes) orelse {
-        log.err("the load region's {d} MiB could not be mapped", .{deck.config.load.window_bytes / (1024 * 1024)});
+    const region = os.sys.mapAnonymous(deck.disk.Loader.region_bytes) orelse {
+        log.err("the load regions' {d} MiB could not be mapped", .{deck.disk.Loader.region_bytes / (1024 * 1024)});
         return false;
     };
     shared.init() catch {

@@ -12,9 +12,8 @@ const sockets = board.usb.sockets;
 pub const Who = union(enum) {
     /// The read of a block device's first sector, for this socket.
     check: Socket,
-    /// An op of a lane's load. `epoch` is the lane's count of loads and unloads when it
-    /// was asked: a result for a lane since unloaded is known for one.
-    lane: struct { lane: u8, epoch: u16, what: What },
+    /// An op of a load's, by its place among the loader's.
+    load: struct { at: u8, what: What },
     /// An op of the settings' write to a drive (`preferences.zig`).
     preferences,
     /// The file navigator's one outstanding directory operation.

@@ -266,8 +266,8 @@ wait for the whole.
    until its waveform is whole. This load has the desktop's converting in it.
 3. Load B on the left deck and wait until its waveform is whole, then load A there again.
    The desktop holds A converted now.
-4. Load B on the right deck and wait until its waveform is whole: loads run one at a time,
-   and a load's time counts from when it was asked. Play B. Load A on the left once more and
+4. Load B on the right deck and wait until its waveform is whole: two loads at once share the
+   link, and each takes longer for it. Play B. Load A on the left once more and
    wait until it is whole. Stop the right deck.
 5. Load A from the stick on the left deck.
 6. At once, since the kernel's log keeps only its newest lines, in a shell on the unit (SSH

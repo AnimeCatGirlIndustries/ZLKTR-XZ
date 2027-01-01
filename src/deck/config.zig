@@ -587,15 +587,15 @@ pub const files = struct {
     /// the unit with one stick).
     pub const drive_in_flight = 1;
 
-    /// A choice: a peer's requests in flight at once, and its files held open: one load
-    /// at a time reads one file, a read and a listing at most; a round trip is a request's
-    /// cost, so a few more are allowed.
+    /// A choice: a peer's requests in flight at once, and its files held open: the loads'
+    /// one, a listing, a play's report and a close. The files are the loads' four, a
+    /// directory, a play's and two being closed.
     pub const peer_in_flight = 4;
-    pub const peer_files = 4;
+    pub const peer_files = 8;
 
-    /// A choice: files held open at once: a lane's each, a directory, a first sector's
-    /// node a socket.
-    pub const open = 8;
+    /// A choice: files held open at once: the loads' four, two of them being closed, a
+    /// directory, a first sector's node a socket, and two for a drive's settings.
+    pub const open = 11;
 };
 
 /// What is drawn of a track's audio (src/deck/waveform/).
@@ -614,9 +614,9 @@ pub const load = struct {
     /// the conversion's reach either side (a test in `disk/root.zig` holds it to that).
     pub const source_frames = 9 * 1024;
 
-    /// The load region: a window of a file's bytes, read ahead of the decoder, one load at
-    /// a time. Room for sixteen reads, and for a header whose chunks
-    /// before the audio (a picture in its metadata) are a few MiB.
+    /// A load's region: a window of its file's bytes, read ahead of the decoder. Room for
+    /// sixteen reads, and for a header whose chunks before the audio (a picture in its
+    /// metadata) are a few MiB.
     pub const window_bytes = 4 * 1024 * 1024;
 
     /// A choice: bytes of a file asked for in one read. Two of the kernel's 128 KiB

@@ -156,7 +156,7 @@ const Check = struct {
 shared: *Shared,
 /// The arena, placed by the program: this thread is its one writer.
 tracks: *arena.Deck,
-/// The load region, mapped by the program: a file's bytes, one load at a time.
+/// The loads' regions, mapped by the program: a window of each one's file.
 region: []u8,
 loader: Loader = undefined,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.disk.stack_bytes }),
@@ -207,7 +207,7 @@ plays_dropped: u32 = 0,
 browser_said: ?struct { generation: u32, state: core.browser.State } = null,
 
 /// Make the thread's value, in place: `tracks` is the arena, placed by the program and
-/// this thread's alone to write; `region` the load region (`config.load.region_bytes`),
+/// this thread's alone to write; `region` the loads' regions (`Loader.region_bytes`),
 /// mapped by the program. Nothing runs until `start`.
 pub fn init(self: *Disk, shared: *Shared, tracks: *arena.Deck, region: []u8) void {
     self.* = .{ .shared = shared, .tracks = tracks, .region = region };
@@ -962,7 +962,7 @@ fn done(self: *Disk, all: *Files, who: Who, result: files.Done) !void {
         .preferences => self.kept(self.keeper.done(result)),
         .browser => self.browser.done(result),
         .play => self.reported(self.plays.done(result, os.sys.monotonicNs())),
-        .lane => |of| self.loader.done(of.lane, of.epoch, of.what, result),
+        .load => |of| self.loader.done(of.at, of.what, result),
         .check => |socket| {
             const s = @backingInt(socket);
             const check = &self.checks[s];

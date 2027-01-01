@@ -32,6 +32,7 @@ const board = @import("board");
 const config = @import("config");
 const arena = @import("../arena/root.zig");
 const engine = @import("../engine/root.zig");
+const Loader = @import("../disk/Loader.zig");
 const Disk = @import("../threads/Disk.zig");
 const Controls = @import("../threads/Controls.zig");
 const deck_thread = @import("../threads/deck.zig");
@@ -174,10 +175,10 @@ pub fn run() Exit {
         return .internal;
     };
     tracks.init(pages);
-    // the load region, a window of a file's bytes: mapped the same way, its pages had while
-    // a track loads and given back when it is whole
-    const region = os.sys.mapAnonymous(config.load.window_bytes) orelse {
-        log.err("the load region's {d} MiB cannot be mapped", .{config.load.window_bytes / (1024 * 1024)});
+    // the loads' regions, a window of each one's file: mapped the same way, a region's pages
+    // had while a track loads and given back when it is whole
+    const region = os.sys.mapAnonymous(Loader.region_bytes) orelse {
+        log.err("the load regions' {d} MiB cannot be mapped", .{Loader.region_bytes / (1024 * 1024)});
         return .internal;
     };
 

@@ -9,7 +9,7 @@
 //!   request what the disk thread is asked, and the ring it is asked on
 //!   io      who asks an op of the thread's files, which volume is which, and where a file is read from
 //!   browser the file navigator: the sources, then a source's folders, a page at a time
-//!   Loader  a lane's load: the file chosen, read through the load region, its pages made in the arena, its overview and rows, what it says
+//!   Loader  a lane's load: the file chosen, read through its load region, its pages made in the arena, its overview and rows, what it says
 //!   decode  a file's frames for a page, from the bytes of it that have arrived: unpacked, or decoded in order
 //!   preferences a DJ's settings kept on a drive's deck.conf: written 5 s after the last change a hand made, at once at an eject
 pub const drive = @import("drive.zig");
@@ -38,6 +38,7 @@ test {
     _ = request;
     _ = io;
     _ = Loader;
+    _ = @import("order.zig");
     _ = preferences;
     _ = browser;
 }

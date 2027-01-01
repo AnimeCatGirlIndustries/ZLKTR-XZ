@@ -417,6 +417,52 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
+test "two decks load side by side: the second is ready while the first is still being made, and a file refused on the first ends nothing of the track it holds" {
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left);
+    const right = lane.of(.right);
+    const arena = running.arena();
+
+    far.stickPlug(.usb_1);
+    errdefer far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .present);
+    try bench.clearRoot("/run/stick/1");
+    try bench.putFile("/run/stick/1/a tone.wav", makeWav(&file_bytes, 44_100, tone_frames));
+    try bench.putFile("/run/stick/1/notes.txt", "not a wave file");
+    try bench.putFile("/run/stick/1/a long tone.wav", makeWav(&file_bytes, 44_100, long_frames));
+    // the long tone takes 14 s at this rate, and what is asked beside it a few
+    const rate = 100_000;
+    try bench.slowStick(.usb_1, "/run/stick/1/a long tone.wav", rate);
+
+    try bench.loadNamed(shared, .left, 21, .{ .drive = .usb_1 }, "a long tone.wav");
+    const first = (try awaitLane(shared, left, .ready, 21)).held.ready;
+    try bench.loadNamed(shared, .right, 22, .{ .drive = .usb_1 }, "a tone.wav");
+    const second = (try awaitLane(shared, right, .ready, 22)).held.ready;
+    try testing.expect(!resident(arena, first.loaded, 86));
+
+    try bench.loadNamed(shared, .left, 23, .{ .drive = .usb_1 }, "notes.txt");
+    _ = try awaitLane(shared, left, .refused, 23);
+    try testing.expectEqual(first.loaded, saidOf(shared, left).?.held.ready.loaded);
+    try testing.expect(!resident(arena, first.loaded, 86));
+
+    // both are made to their ends, each of its own file
+    try bench.freeStick(.usb_1, "/run/stick/1/a long tone.wav", rate);
+    _ = try awaitOverview(shared, left, null);
+    _ = try awaitOverview(shared, right, null);
+    try testing.expectEqual(first.loaded, saidOf(shared, left).?.held.ready.loaded);
+    try expectToneThenSilence(arena, first.loaded, long_frames, long_frames);
+    try expectToneThenSilence(arena, second.loaded, tone_frames, tone_frames);
+
+    try bench.takeFile("/run/stick/1/a long tone.wav");
+    try bench.takeFile("/run/stick/1/notes.txt");
+    try bench.takeFile("/run/stick/1/a tone.wav");
+    far.stickPull(.usb_1);
+    _ = try bench.awaitState(shared, .usb_1, .absent);
+}
+
 /// The sector of a mounted drive's disk, from the disk's start, that holds a file's byte at
 /// `offset`: the file system's block for it (the kernel's FIBMAP), in the partition the
 /// drive is, whose start the kernel says.
@@ -741,7 +787,7 @@ fn expectToneThenSilence(arena: *Arena, of: deck.arena.Loaded, track_frames: u32
     }
 }
 
-test "files whose bytes end where the loader did not look for them: an empty file is refused at once and the other deck's load waits no longer; audio that begins past the first read is read to; a WAV that ends long before its header says is the file's frames, then silence" {
+test "files whose bytes end where the loader did not look for them: an empty file is refused at once and the other deck's load goes on; audio that begins past the first read is read to; a WAV that ends long before its header says is the file's frames, then silence" {
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
@@ -756,8 +802,8 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     _ = try bench.awaitState(shared, .usb_1, .present);
     try bench.clearRoot("/run/stick/1");
 
-    // an empty file and the tone, both decks asked at once, the right's load waiting for the
-    // left's: the empty file is refused with nothing to read, and the tone loads after it
+    // an empty file and the tone, both decks asked at once: the empty file is refused with
+    // nothing to read, and the tone loads
     try bench.putFile("/run/stick/1/0-empty", "");
     try bench.putFile("/run/stick/1/a tone.wav", makeWav(&file_bytes, 44_100, tone_frames));
     const view = try bench.browseTo(shared, .{ .drive = .usb_1 });

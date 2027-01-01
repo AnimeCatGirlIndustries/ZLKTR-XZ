@@ -34,7 +34,7 @@ waits: an act on a file is a value handed over (`Op`) and a result taken later (
 | File | a file held open: a slot of the files' table and the count it was opened under, so a handle to a file since closed reaches nothing |
 | Path | names separated by `/`, from the volume's root; the empty path is the root. Well formed when no name is empty, `.` or `..`, holds a zero byte, or is longer than `op.name_bytes` (765: exFAT's 255 UTF-16 units), and the whole is at most `op.path_bytes` (4,096). The rule and both numbers are zlktr-core's (`files.op.wellFormed`, `constants.files`); its 9P client holds a path to the same rule and to UTF-8 |
 | Op, Done | what is asked, and its one result. An op's memory (path, bytes written, buffer read into) is the asker's and stays untouched from `submit` to its result |
-| Who | the asker, by which a result is routed. `io.Who`: `check` (a socket's first sector), `lane` (a load's op, `open` or `read`, with the lane's epoch), `preferences`, `browser`, `closed` |
+| Who | the asker, by which a result is routed. `io.Who`: `check` (a socket's first sector), `load` (a load's op, `open` or `read`, with the load's place), `preferences`, `browser`, `closed` |
 | Source | where a track or a folder is read from: a socket's drive or the peer (`io.Source`); `Source.all` lists them, each socket's drive, then the peer |
 
 ### Ops and faults
@@ -126,7 +126,7 @@ socket's bytes on the ring, the table of files, and the flight each op is.
 
 `threads/Disk.zig`: `deck-disk`, the scheduler's default class, on `board.cores.program`,
 stack `config.disk.stack_bytes` (256 KiB), a ring of 32. `app/lifecycle.zig` starts it
-after the arena and the load region are mapped and waits for it to be in place; if it
+after the arena and the loads' regions are mapped and waits for it to be in place; if it
 cannot start or ends by itself the program ends with status 7. It is the arena's one writer.
 
 | On its ring | Wakes it for |
@@ -227,12 +227,12 @@ it as it was. The thread loads nothing unasked, and only a deck's stem 0.
 |---|---|---|
 | `none` | nothing a deck can play: nothing loaded, or a track committed and not yet ready | |
 | `ready` | the track can be played and jumped in | `Track`: the request's number, its `arena.Loaded`, its length in the arena's frames, its name (the file's last name, cut to `lane.Name.max`, 64 bytes, at the end of a character) |
-| `gone` | as `ready`; nothing more of it is read (its volume left, its reads failed to the end of their tries, another load took the region before it was whole, or a refill's file did not open or was another one); what is resident still reads | the same |
+| `gone` | as `ready`; nothing more of it is read (its volume left, its reads failed to the end of their tries, or a refill's file did not open or was another one); what is resident still reads | the same |
 
 | `asked` | Is | Carries |
 |---|---|---|
 | `none` | none since the last was held, or let go | |
-| `loading` | under way: waiting for the region, opened, its header read, its first pages made | the request's number and the file's last name |
+| `loading` | under way: waiting for a place, opened, its header read, its first pages made | the request's number and the file's last name |
 | `refused` | not made; what is held is as it was | the request's number and why, a zlktr-core `Refusal` |
 
 ## How LOAD chooses a file
@@ -243,21 +243,22 @@ LOAD uses the navigator selection ([library.md](library.md)).
 |---|---|
 | the navigator closed | opens it, on the source last used (the first page when that source is gone), and loads nothing (the controls' step) |
 | the navigator open on its first page, or on a folder | nothing |
-| the navigator open on a file | exactly that file, from that source. Unloadable: `refused` with why, and no other is tried. A row of an older page: `refused` `unknown_item`. Its source gone by the lane's turn for the load region: `refused` `no_stick` |
+| the navigator open on a file | exactly that file, from that source. Unloadable: `refused` with why, and no other is tried. A row of an older page: `refused` `unknown_item`. Its source gone when its load begins: `refused` `no_stick` |
 
 ## The loader
 
-`disk/Loader.zig`. One load at a time holds the load region, a window of
-`config.load.window_bytes` (4 MiB) mapped by the program; another lane's load waits its
-turn, first asked first. The region's pages are given back to the kernel
-(`os.sys.forgetPages`) when the load ends.
+`disk/Loader.zig`. Loads go on side by side, each in a place of its own (`Work`): a region,
+which is a window of `config.load.window_bytes` (4 MiB) of its file mapped by the program, a
+decoder and its frames, a picture and a page of scratch. A lane has two places: one for the
+track it holds, still being made or refilled, and one for the file asked after it. A place's
+region is given back to the kernel (`os.sys.forgetPages`) when its load ends.
 
 A lane has a load asked, not yet committed (`asked`), and a track committed (`holds`):
 
 | The load asked is | Says | Until |
 |---|---|---|
 | `none` | `asked` `none`, or the last `refused` | a load is asked |
-| `waiting` | `loading` | the region is free and its turn comes, its file's source still there |
+| `waiting` | `loading` | a place of the lane's is free (one let go of keeps its own until its op in flight is back), its file's source still there |
 | `opening` | `loading` | the file is open. Not opened: `refused` `open_failed`, the log saying the fault; of no bytes: `refused` `empty` |
 | `reading` | `loading` | the header's parser, run over what has arrived each time more has, gives the file's facts and the lane is committed: the track held is let go, the new one's pages reserved; or `refused` by name, the track held staying |
 
@@ -280,14 +281,14 @@ A lane has a load asked, not yet committed (`asked`), and a track committed (`ho
 | When | The lane |
 |---|---|
 | A read fails | asked again from the same byte. After `config.load.read_tries` (3) in a row: before commit `refused` `read_failed`; after it, what arrived is made into pages and the lane is `gone` at the first page whose bytes are missing |
-| Its drive or the peer leaves before commit, the lane holding the region | `refused` `no_stick`; the track held stays |
-| It leaves after commit, the lane holding the region | nothing more is read; as a read failed to the end |
+| Its drive or the peer leaves before commit | `refused` `no_stick`; the track held stays |
+| It leaves after commit, the track not whole | nothing more is read; as a read failed to the end |
 | It leaves once the track is whole | `gone` |
 | A FLAC frame does not decode, or is not where the last ended; the window is full of bytes that make no page | `gone` |
 | Every page made, its picture not yet found | the load reads on, the window kept from the audio's end (a WAV's or an AIFF's tag lies after the audio), until the picture is found or no more of the file will come; the window full of what follows the audio ends it without the picture |
-| Another load is asked | the load asked before is let go; the track held stays until the new one is committed. One still being made stops being made: kept as `gone` if it was ready, else let go |
+| Another load is asked | the load asked before is let go; the track held stays until the new one is committed, and one that is ready goes on being made meanwhile: a file refused takes nothing from it. One committed and not yet ready is let go at once |
 | A row of a page the browser no longer shows is chosen | `refused` `unknown_item`, the track held staying |
-| Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the next load begins |
+| Its load ends with an op in flight | the op is abandoned at the loader's next turn (`Files.abandon`). The region and the path stay the op's until its result, which a peer gives at once and a drive when the kernel or the helper lets go; a file that result opened is closed; then the place is free |
 
 ### A track longer than its lane's share
 
@@ -297,10 +298,10 @@ share, and the pages it keeps follow the deck's playhead.
 
 | Part | Does |
 |---|---|
-| The first pass | the load as any other: the whole file read front to back, ready after its first pages. The pages of the share, `0` to `share - 1`, are made and kept. Every later page is made into the loader's own page, taken into the overview and the detail rows, and not kept: the overview is the whole track's when the pass ends |
+| The first pass | the load as any other: the whole file read front to back, ready after its first pages. The pages of the share, `0` to `share - 1`, are made and kept. Every later page is made into the load's own page, taken into the overview and the detail rows, and not kept: the overview is the whole track's when the pass ends |
 | Resume points | as the pass decodes, each page's point is noted (`disk.Decoding`): where its frames can be had again without the frames before. A WAV's or an AIFF's needs none (a frame's bytes are worked from its number). A FLAC's is the frame at or before the page's first frame needed. An MP3's is a frame eight of the largest frames before it (a frame's data begins at most 511 bytes back, six of the smallest frames), so minimp3's bit reservoir, its overlap and its synthesis are whole again by then, with that frame's first frame of the track. A point is two 32-bit numbers, a page each, in a table of the longest track's pages for each lane |
 | The window | what a streamed lane keeps: the cue's pages, `config.load.stream_cue_pages` (323, half a minute) from the deck's cue point (its report's `cue`, the track's first frame at a load), so CUE finds them resident; the pages round each point the deck says (`engine.report.Points`: its hot cues and its stored loops' starts, the file's and those set on the deck), `config.load.stream_point_pages` (162, fifteen seconds) from `stream_point_lead_pages` (11, a second) before the point, so a pad or CALL finds them resident; and the playhead's window, its share less the cue's pages and sixteen points' (8,007 pages, about twelve minutes, whether or not the track has the points), from `config.load.stream_behind_pages` (646, a minute) behind the deck's playhead, held inside the track |
-| A refill | once the first pass has ended (`Loader.follow`, at each look at the playheads): when the playhead's window has moved `config.load.stream_refill_pages` (1,292, two minutes) from the one last aimed at, the playhead stands on a page the lane does not hold, or a page of the cue's or of a point's is not held, a refill is asked for that window. It waits for the region as a load does, first asked first. Its turn: the file is opened again; when it is the one loaded, the pages held outside the window, the cue's pages and the points' are given up (`arena.giveUp`), and the run of the window's missing pages from the playhead on (then the cue's first missing run, then each point's, then the window's behind the playhead) is read from its first page's resume point and made; the file is let go and the region freed. Each run is a turn of its own, until the window is whole |
+| A refill | once the first pass has ended (`Loader.follow`, at each look at the playheads): when the playhead's window has moved `config.load.stream_refill_pages` (1,292, two minutes) from the one last aimed at, the playhead stands on a page the lane does not hold, or a page of the cue's or of a point's is not held, a refill is asked for that window. It waits for the lane's place for the track it holds. The file is opened again; when it is the one loaded, the pages held outside the window, the cue's pages and the points' are given up (`arena.giveUp`), and the run of the window's missing pages from the playhead on (then the cue's first missing run, then each point's, then the window's behind the playhead) is read from its first page's resume point and made; the file is let go. Each run is a load of its own, until the window is whole |
 | The points | read by the disk thread from what the deck's thread publishes (`Disk.Shared.points`), when its generation has moved and the deck's report is of the lane's load (`Loader.mark`); those of another load are none of the lane's, and a load committed has none until its deck says them. A point set, moved or cleared changes what is kept at the next refill: a point newly said whose pages are not held asks one |
 | What a deck hears | the window, the cue's pages and the points' as any held track. A page not held (a jump beyond them, or played to before its refill comes) is silence until it is made, as a jump into a track still loading |
 | The MP3 decoder | a frame found whose bit reservoir it cannot make (the frames before a resume point) is silence of the frame's length, so a resumed decoding counts its frames as one from the start does |
@@ -341,19 +342,46 @@ read to its end, as with a WAV's. The waveform lies between the two and takes up
 the load window a picture is looked for in, so one behind several MB of others is missed sooner
 than in a WAV without it.
 
-### Loads side by side, and several reads in flight
+### Loads side by side
 
-**Proposed.** Not built. Two changes, each of its own; the first is useful without the second.
-They answer the reading in "Measured on the unit": a track is ready 0.2 s after it is asked and
-whole after 16 s, and a second deck's load waits for the whole of the first.
+What the loads share is a source's requests and the disk thread's turn. One order
+(`disk/order.zig`) gives both:
+
+| First | Which load |
+|---|---|
+| 1 | one whose deck plays with less than `ready_pages` (two seconds) resident from its playhead on, where the next page missing is ahead of what has been made, will be kept, and is the one it makes next |
+| 2 | one not yet ready, or a refill for a page its playing deck stands on |
+| 3 | any other load or refill |
+
+In one row, the one asked first. A refill keeps the time it was first asked through its runs.
+
+- **Requests.** A source has one request of the loads' in flight, an open or a read. It goes to
+  the first load in the order that has one to make: the second asks when the first's window is
+  full or its file is read to the end. A request already sent is not called back.
+- **Row 1 and requests.** A load in row 1 goes first for a request only while its window lacks the
+  next page's bytes; with them there, the request is the next load's in the order. So a deck that
+  plays from the moment it is ready, at the edge of `ready_pages` at every page, does not send a
+  stick back and forth.
+- **Pages.** The first load that has a page's bytes makes it, and the next has what is left of the
+  turn. A page is begun and finished in its own load's place, whatever goes on between.
+- **Ready.** A track that has just become ready goes to row 3, behind a load asked before it.
+- **A jump** past what a first pass has made is not row 1: what is heard there is silence until
+  the pass arrives, and it holds back no other deck.
+
+The four places take 16 MiB of regions, had only as far as their files are read, and about
+1.9 MiB of decoders, pictures and scratch. Not measured on the unit: how soon a second deck is
+ready beside a first load, what turning between two files costs a stick, and whether a playing
+deck ever starves (`blocks starved`) with a load asked of the other deck again and again.
+
+### Several reads in flight from a peer
+
+**Proposed.** Not built. It answers the reading in "Measured on the unit": a track is ready
+0.2 s after it is asked and whole after 16 s.
 
 | What costs it | How it comes |
 |---|---|
-| The second deck's wait | one load region, held by one lane until its track is whole |
-| The link idle between requests | one read in flight a load, and within it one `Tread` at a time: each waits for the round trip and the desktop's answer, and the read after it for the disk thread's next turn too (the longest 8.6 ms) |
+| The link idle between requests | one read in flight a source, and within it one `Tread` at a time: each waits for the round trip and the desktop's answer, and the read after it for the disk thread's next turn too (the longest 8.6 ms) |
 | A fifth request in each read | `read_bytes` is 262,144 and a message of 65,536 bytes carries 65,525 of a file, so 44 bytes are asked for alone |
-
-#### 1. Several reads in flight from a peer
 
 | Rule | |
 |---|---|
@@ -371,7 +399,7 @@ What it needs beside the loader:
 |---|---|
 | `io.Who` | the read's place, since a result carries a count alone. A load holds a set of them where it holds one, and gives each up |
 | Core's `files.Peer` | says what a read of the session carries, when it is opened. The client machine needs nothing: it takes several requests at once and their replies in any order |
-| `config.files` | `peer_in_flight` 6: the four reads, and two for a listing, an open or a close. `in_flight` 10: those, a stick's one each and two first sectors; the ring of 32 entries has room for 11. `peer_files` 6: two loads, a directory, a play's file and two being closed. `open` 10: those, two first sectors, and two for a drive's settings |
+| `config.files` | `peer_in_flight` 6: the four reads, and two for a listing, an open or a close. `in_flight` 10: those, a stick's one each and two first sectors; the ring of 32 entries has room for 11. `peer_files` and `open` as now |
 
 The desktop holds 8 requests before it answers `busy`. Reads given up hold their places in both
 tables until their flush is answered, so a load asked just then may find them `full` and asks
@@ -382,47 +410,12 @@ How fast it can be: no faster than the greater of two times. The wire's is about
 stored as it came lessens, with the seal's opening and the copies beside it, which are not
 counted. The thread takes at most one message a turn from the socket.
 
-#### 2. A region for each lane
-
-Each lane has its own of what a load has one of: the region (`window_bytes`, 4 MiB), the decoder
-and its frames (about 400 KiB, and the MP3 decoder's state) and a picture (32 KiB). That is about 4.5 MiB more. A lane has one load or refill at a time, so none
-waits for a region. What the lanes share is the disk thread's turn and the source's requests, and
-one order gives both:
-
-| First | Which lane |
-|---|---|
-| 1 | one whose deck plays with less than `ready_pages` (two seconds) resident from its playhead on, where the next page missing is ahead of what has been made, will be kept, and is the one its load makes next |
-| 2 | one whose load is not ready, or whose playing deck stands on a page that a refill is to bring |
-| 3 | any other load or refill |
-
-In one row, the one asked first. A refill keeps the time it was first asked through its runs.
-
-- **Requests.** A source's free place goes to the first lane in the order that can use it: an
-  open, a read or a look for a picture alike. So the first lane has all four of a peer's, and the
-  second asks when the first's window is full or its file is asked to the end. A stick's one
-  place goes the same way, and its head turns to the other file only when the order changes or
-  the first lane wants nothing. Requests already sent are not called back: at most 22 ms of them.
-- **Row 1 and requests.** A lane in row 1 goes first for a request only while its window lacks the
-  next page's bytes; with them there, the request is the next lane's in the order. So a deck that
-  plays from the moment it is ready, at the edge of `ready_pages` at every page, does not send a
-  stick back and forth.
-- **Pages.** The first lane that has a page's bytes makes it. A page begun is finished before
-  another lane's is, so one page being made serves both.
-- **Ready.** A lane that has just become ready goes to row 3, behind a load asked before it.
-- **A jump** past what a first pass has made is not row 1: what is heard there is silence until
-  the pass arrives, as now, and it holds back no other deck.
-
-What it should give: the second deck ready about as soon after it is asked as the first was,
-0.2 s in the reading, and the first whole that much later. Both together take as long as now.
-
 #### What settles it
 
 | Open | By |
 |---|---|
 | Where a load's time goes | the same two files with the page form stored as it came, and the desktop's times for each request and reply; on the deck, the seal's time counted, and turns, messages received and requests sent for each load |
-| Whether 4 reads are enough, and whether the kernel's receive buffer holds them through a turn | the first change on the unit with 2, 4 and 8 |
-| What turning between two files costs a stick | two loads from one stick, side by side and one after the other |
-| Whether a playing deck ever starves | `blocks starved` of a deck that plays from the moment it is ready, with a load asked of the other deck again and again |
+| Whether 4 reads are enough, and whether the kernel's receive buffer holds them through a turn | this change on the unit with 2, 4 and 8 |
 
 #### Tests first
 
@@ -430,8 +423,6 @@ What it should give: the second deck ready about as soon after it is asked as th
 |---|---|
 | Four replies in every order: the same bytes in the window, `arrived` never past a gap, the end said only once it is reached | pure |
 | A short, a failed and a `gone` reply at each place: tries a place, and nothing ended by one cause that failed four reads; a drive that answers `gone` and never leaves ends its load after `read_tries` | pure |
-| The order: a table of two lanes' states to which goes first, each row and each tie, a jump past what is made and a deck that has just become ready among them | pure |
-| Two FLACs made a page at a time in turn, and a converted page with the order changed in the middle of it: each track's pages the same as alone | pure |
 | A load ended with four replies already sent: none of it reaches the next load's region | the area `drive` |
 | A peer that leaves with four reads in flight before the header is whole: `no_stick`, and the track held stays | the area `drive` |
 | The second lane is ready while the far end goes on answering the first: from the second's open answered to its `ready`, the far end is asked for at most `peer_reads` more reads of the first's, those given places while the second had none to ask; the second needs about nine. Then both are whole. No time is asserted | the area `drive` |
@@ -690,14 +681,14 @@ converts with core's own converter ("A file already in the page form").
 
 Defects:
 
-- A lane that holds the load region with every byte read, its pages still being made, goes on saying `ready` after its drive leaves and never says `gone` (`Loader.left`).
+- A lane whose load has every byte read, its pages still being made, goes on saying `ready` after its drive leaves and never says `gone` (`Loader.left`).
 - A first sector's read in flight when the thread stops leaves its descriptor open to the program's end.
 - The drive the settings are kept on is the first with a file to be looked at: with both sticks in at the start that is whichever mounts first, and a drive that comes later is not looked at.
 
 Unbuilt, or a stand-in:
 
 - A track's first pass makes its pages in the file's own order, whatever points it has: a jump to a point the pass has not reached is silence until it does (a 240 s track at 96,000 Hz took 89 s to load on the unit). Making a point's pages first would need the file read out of order before its resume points are noted, which a FLAC or an MP3 has no way to do, and a WAV's or an AIFF's tag, with its points, often follows the audio. Not planned.
-- A streamed track keeps fifteen seconds at each point (`stream_point_pages`), half a minute at the cue: a deck that jumps to a point and plays on hears silence after that if its refill has not come, as when the other deck's load holds the region. The numbers are first values; a stored loop longer than fifteen seconds is held only so far.
+- A streamed track keeps fifteen seconds at each point (`stream_point_pages`), half a minute at the cue: a deck that jumps to a point and plays on hears silence after that if its refill has not come, as when the other deck's loads go first. The numbers are first values; a stored loop longer than fifteen seconds is held only so far.
 - A streamed track's window gives up room for sixteen points whether or not the track has them.
 - A jump in a streamed track beyond its window, its cue's pages and its points' (a jump of beats, a needle's search) is silence until its refill makes it.
 - A streamed track's first pass plays as any load: played past the share before the pass ends, the pages past it are silence until the first refill, which waits for the pass.

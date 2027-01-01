@@ -212,7 +212,10 @@ test "a stick browsed and LOAD pressed on both decks, PLAY on both: each heard a
     _ = try log.await("lane 0: a first.wav", 1);
     _ = try log.await("lane 0: ready", 1);
     _ = try log.await("lane 1: b second.wav", 1);
-    _ = try log.await("lane 1: ready", 1);
+    const second_ready = try log.await("lane 1: ready", 1);
+    // the second deck does not wait for the whole of the first's
+    const first_whole = log.find("lane 0: the whole track", 1);
+    try testing.expect(first_whole == null or first_whole.? > second_ready);
 
     try jog.pressPlay(.left);
     try jog.pressPlay(.right);
