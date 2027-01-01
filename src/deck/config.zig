@@ -435,7 +435,7 @@ pub const control = struct {
 };
 
 /// The lights: the blinks' times, the levels each controller is sent, and the panel's
-/// backlight. `lights/root.zig` is their one reader.
+/// backlight. `lights/` reads them.
 pub const lights = struct {
     /// The jog's PLAY, CUE and LOOP IN lights' blinks, each the time a light stays on and
     /// then off: the stock program's, read from a jog's byte 6 against its display's
@@ -457,18 +457,21 @@ pub const lights = struct {
         pub const looping_ms = 500;
     };
 
-    /// The levels sent until a setting gives them, each in its controller's own form.
+    /// The levels sent, each in its controller's own form and at the value the recorded
+    /// frames carry. What each does is the kernel's spec's (xz-linux,
+    /// xz/docs/mculink/spec/jog.md, "The header").
     pub const levels = struct {
-        /// A jog's pads' and buttons' brightness less one (its header byte 4, low half). By
-        /// the firmware's analysis 2 and 3 light the four key lights fully, any other value
-        /// half.
+        /// A jog's pads' and buttons' brightness less one (its header byte 4, low half): 2 or
+        /// 3 light the four key lights fully, any other value half.
         pub const jog_buttons_less_one = 2;
-        /// A jog's display's brightness less one (header byte 5, high half), of five. A choice.
+        /// A jog's display's brightness less one (header byte 5, high half): the backlight's
+        /// level is this plus one, of five.
         pub const jog_display_less_one = 2;
-        /// A jog's ring's brightness (header byte 5, low half): 0 off, then three. A choice.
+        /// A jog's ring's brightness (header byte 5, low half): 0 off, 1 dim, 2 or more
+        /// bright.
         pub const jog_ring = 2;
         /// The mixer section's buttons' brightness less one (its frame's byte 7, bits 4 and
-        /// 5), agreeing with the jogs'. A choice.
+        /// 5).
         pub const mixer_buttons_less_one = 2;
     };
 

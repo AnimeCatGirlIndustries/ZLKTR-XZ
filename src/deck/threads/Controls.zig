@@ -265,10 +265,9 @@ lights: Lights = .{},
 shift: [board.decks]bool = @splat(false),
 /// Standby was asked: published.
 standby_asked: bool = false,
-/// The mixer's settings and its buttons' level its frame last carried, taken by the driver:
-/// null until the machine's start has written it. Either changed since is written again at
-/// the tick.
-mixer_sent: ?MixerSent = null,
+/// The mixer's settings its frame last carried, taken by the driver: null until the
+/// machine's start has written it. A setting changed since is written again at the tick.
+mixer_sent: ?control_links.mixer_frame.Settings = null,
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -619,7 +618,7 @@ fn onTick(self: *Controls) void {
     }
     // a mixer setting changed since its frame was taken: written again, one write that the
     // driver then repeats; one not taken yet is tried again at the next tick
-    if (self.mixer_sent) |sent| if (!std.meta.eql(sent, self.mixerNow())) {
+    if (self.mixer_sent) |sent| if (!std.meta.eql(sent, self.state.mixer)) {
         _ = self.writeMixer();
     };
     self.viewJogs();
@@ -866,21 +865,14 @@ fn runMachine(self: *Controls, event: machine.Event) void {
     };
 }
 
-const MixerSent = struct { settings: control_links.mixer_frame.Settings, buttons: u2 };
-
-/// What the mixer's frame is to carry now: the step's settings and the lights' level.
-fn mixerNow(self: *const Controls) MixerSent {
-    return .{ .settings = self.state.mixer, .buttons = self.lights.mixerButtons() };
-}
-
-/// The mixer written its frame with the step's settings and the lights' level, never waiting: true when the driver
-/// took it, and those settings are then the ones it carries. A refusal other than the frame
-/// before still waiting is said.
+/// The mixer written its frame with the step's settings and the lights' level for its
+/// buttons, never waiting: true when the driver took it, and those settings are then the ones
+/// it carries. A refusal other than the frame before still waiting is said.
 fn writeMixer(self: *Controls) bool {
     const link = &self.links[@backingInt(board.links.Id.mixer)];
     if (!link.isOpen()) return false;
-    const now = self.mixerNow();
-    switch (link.write(&control_links.mixer_frame.of(now.settings, now.buttons))) {
+    const now = self.state.mixer;
+    switch (link.write(&control_links.mixer_frame.of(now, self.lights.mixerButtons()))) {
         .wrote => {
             self.mixer_sent = now;
             return true;

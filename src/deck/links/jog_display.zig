@@ -308,10 +308,12 @@ const header_1: u8 = 0;
 // (`lights/jog.zig`): byte 4 bits 0 to 3 the pads' and buttons' brightness less one; byte 5
 // the display's brightness less one (bits 4 to 7) and the ring's brightness (bits 0 to 3);
 // byte 6 bits 0 to 3 the PLAY, CUE, LOOP IN and LOOP OUT lights; byte 7 the JogRing light
-// (bit 0), the Vinyl light (bit 1), the deck's SLIP on (bit 2, where the lights say it is
-// said) and the "RT display" flag (bit 7), which the jog takes for its backlight's gate.
+// (bit 0), the Vinyl light (bit 1), the deck's SLIP on (bit 2) and the "RT display" flag
+// (bit 7), which the jog takes for its backlight's gate; the whole byte clear when the
+// lights say the jog is not on.
 fn header7(lights: Lights, slip: bool) u8 {
-    return @as(u8, @intFromBool(lights.ring)) | @as(u8, @intFromBool(lights.vinyl)) << 1 | @as(u8, @intFromBool(slip and lights.slip_said)) << 2 | @as(u8, @intFromBool(lights.gate)) << 7;
+    if (!lights.on) return 0;
+    return 0x01 | 0x02 | 0x80 | @as(u8, @intFromBool(slip)) << 2;
 }
 
 /// The first record's header, documented.

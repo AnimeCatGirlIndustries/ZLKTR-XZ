@@ -186,7 +186,7 @@ test "the mixer's first open: the state, nothing written; its frame, asked, take
 /// The right jog display's first frame with nothing loaded.
 fn displayFirst() [board.links.of(.jog_r).write]u8 {
     var frame: [board.links.of(.jog_r).write]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .right, .simple, (deck.lights.Lights{}).jogAt(.left, 0), false, &frame);
+    deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, .right, .simple, (deck.lights.Lights{}).jogAt(.right, 0), false, &frame);
     return frame;
 }
 

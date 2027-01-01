@@ -158,7 +158,7 @@ pub fn build(b: *std.Build) void {
     const native = b.graph.host;
     const native_core = core.module(b, native, .ReleaseSafe);
     // The jog's pure modules on the native host: core's tracker, platter, deck model and
-    // control, and this program's reply, display records, jog view and deck
+    // control, and this program's reply, display records, jog view, lights and deck
     // (src/deck/jog_tests.zig). The same cases remain reachable in the complete Linux suites.
     // Core's cases are chosen by its namespaces' names, about 150 of them: a summary with far
     // fewer means core renamed one.

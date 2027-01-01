@@ -81,8 +81,8 @@ pub const settings_at = 4;
 /// booth's attenuation (all four `Settings`).
 pub const curves_at = 6;
 /// Byte 7: bits 0 and 1 the talkover's level (−24, −18, −12, −6 dB), 4 and 5 the buttons'
-/// brightness less one (`of`'s `buttons`), 6 and 7 the FX quantize mode as sent (the host's first mode 2, its
-/// second 3). Bits 2 and 3 not known.
+/// brightness less one (`of`'s `buttons`), 6 and 7 the FX quantize mode as sent (the host's
+/// first mode 2, its second 3). Bits 2 and 3 not known.
 pub const levels_at = 7;
 
 /// Bytes 8 and 9, the counter: the driver's.
@@ -123,8 +123,8 @@ pub fn of(settings: Settings, buttons: u2) [frame_len]u8 {
 }
 
 const testing = std.testing;
-/// The buttons' level the recorded frame carries.
-const recorded_buttons: u2 = 2;
+/// The buttons' level the program sends, which is the recorded frame's.
+const recorded_buttons: u2 = @import("config").lights.levels.mixer_buttons_less_one;
 
 test "the defaults make the frame as recorded: its flags the startup alone; no computer's controller; the settings and levels as the unit had them; its counter and check left zero" {
     const f = of(.{}, recorded_buttons);

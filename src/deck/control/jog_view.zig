@@ -7,8 +7,6 @@
 //! A deck stopped where its cue is, is `cued`; stopped elsewhere, `paused`. Its loop is
 //! shown once it has both ends, set or looping: a start alone (IN with no OUT yet) shows
 //! nothing. The track's tempo is its grid's where the deck is heard, and none with no grid.
-//!
-//! The jog's lights are not here: the lights' value says them (`lights/root.zig`).
 const std = @import("std");
 const config = @import("config");
 const engine = @import("../engine/root.zig");

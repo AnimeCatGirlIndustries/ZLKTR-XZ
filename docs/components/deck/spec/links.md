@@ -24,6 +24,7 @@ is [controls.md](controls.md), "The jog's reply".
 | `src/deck/links/hex.zig` | a recorded frame or reply written as hexadecimal, as its bytes |
 | `src/deck/links/control_map.zig` | which bytes of the power controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
 | `src/deck/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
+| `src/deck/lights/` | the lights' value and what each carrier of a light is sent ("The lights module") |
 | `src/deck/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel |
 | `src/deck/links/TouchDevice.zig` | the touch controller's input device, found by its name, read, closed |
 | `src/deck/threads/Controls.zig` | the thread that opens the power controller's and the mixer's links to read and write, each jog's to write, and the touch device |
@@ -194,8 +195,9 @@ deck's block, on and off every quarter second for some 5 s, then on.
 
 The frame the stock program settles on, as recorded with the unit's settings as they were,
 with the seven validated settings written over it from the deck's (`mixer_frame.of`,
-`Settings`; below, "The mixer's settings") and the buttons' level from the lights' value. What else is known of its bytes is named in
-`mixer_frame.zig`, and its test holds the recording to those names. Written by the owner of
+`Settings`; below, "The mixer's settings") and the buttons' level from the lights' value.
+What else is known of its bytes is named in `mixer_frame.zig`, and its test holds the
+recording to those names. Written by the owner of
 the machine's state at the start, and by the controls thread again whenever a setting changes.
 
 | Bytes | Name in the code | Written | Is | Standing |
@@ -316,24 +318,25 @@ stock program's at rest; no GPIO line is written.
 
 ### The lights module
 
-`src/deck/lights/` is the one place the program says what a light shows. Its value
+`src/deck/lights/` is the one place the program says what a light it sets shows. Its value
 (`lights.Lights`) is the controls thread's, which is its one writer: each deck's view is
 handed in as it is seen at a tick, and the stop's dark once. It says what each carrier is
 sent, and the code that makes a carrier's bytes takes the lights from it and holds none of
-its own.
+its own. The power controller's lights are not set light by light: the outputs call lights
+and darkens them whole, and is the machine's ([machine.md](machine.md), "The stop").
 
 | Carrier | What the value says | Where it is written |
 |---|---|---|
 | A jog's frame | `jogAt`: the four key lights by Core's rule, the ring and Vinyl lights, the backlight's gate, and the three levels (`lights/jog.zig`) | `links/jog_display.zig`, `frame`, header bytes 4 to 7 |
 | The mixer's frame | `mixerButtons`: the buttons' level | `links/mixer_frame.zig`, `of`, byte 7 bits 4 and 5; written again at the tick after it changes |
-| The power controller's frame | nothing yet: `lights/deck_block.zig` holds a deck's block's layout and its dark, which the charting probe sets lights by | not written by the program |
+| The power controller's frame | no light of it: `lights/deck_block.zig` holds a deck's block's layout and its dark, which the charting probe sets lights by | by the driver, from the outputs call: the running frame and the wound-down one |
 | The panel's backlight | dark, by the word the controls thread publishes (`Controls.Said.dark`) | `lights/Backlight.zig`, held and written by the draw thread, which orders the light with the frames it gives |
-| The SoC's twelve lines | nothing yet | not written |
+| The SoC's twelve lines | nothing | not written |
 
-The levels are `config.lights.levels` until a setting gives them; the blinks' times are
-`config.lights.blinks`; the backlight's files and its default are `config.lights.panel`.
-Dark turns every jog's key lights, ring and Vinyl lights and backlight's gate off, whatever
-its deck does, and is not undone. The jog's own standby (its header's byte 0 bit 7) is not a
+The levels are `config.lights.levels`; the blinks' times are `config.lights.blinks`; the
+backlight's files and its default are `config.lights.panel`. Dark turns every jog's key
+lights, ring and Vinyl lights and backlight's gate off, whatever its deck does, and is not
+undone; the power controller's lights go dark at the stop's next step. The jog's own standby (its header's byte 0 bit 7) is not a
 light and no caller of the module can set it.
 
 ### The patterns
@@ -558,6 +561,7 @@ Under this program, with the charting probe:
 | Test | Shows |
 |---|---|
 | `record.zig`, `control_map.zig`, `mixer_frame.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every control at its byte and bit, held to a table written out apart from the map, told alone when it moves, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame as recorded, held to its names, its counter and check left zero for the driver; the touch decoder and the line |
+| `src/deck/lights/root.zig`, `jog.zig`, `deck_block.zig`, `Backlight.zig` (pure) | a deck walked through its states with its jog's byte 6 written out at each, every pattern of the rule and each blink counted from when its state began; each jog its own deck's lights; dark, whatever the deck does, with the levels sent as they are; the dark block; the backlight's default share |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the outputs call, one reader, a write-only open beside a reader, the mixer's first frame taken and answered, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |

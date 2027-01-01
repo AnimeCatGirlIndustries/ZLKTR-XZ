@@ -180,8 +180,8 @@ count. A stretcher that cannot meet the budget does not land.
 
 1. Core gives each deck a light state: for every light above, off, dim or
    lit, a colour where it has one, and a blink period. The patterns for
-   PLAY, CUE and the loop lights are Core's already (`lights/root.zig` hands them on). Pad
-   modes take stock's colours.
+   PLAY, CUE and the loop lights are Core's (`deck.lights`). Pad modes take
+   stock's colours.
 2. This program routes the state: the jog header, the erp frame's
    groups and flags through `MCULINK_IOC_ERP_SET`, and the GPIO lights.
    One encoder turns a colour into a group with stock's scaling.
