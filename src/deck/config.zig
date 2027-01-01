@@ -459,7 +459,7 @@ pub const lights = struct {
 
     /// The levels sent, each in its controller's own form and at the value the recorded
     /// frames carry. What each does is the kernel's spec's (xz-linux,
-    /// xz/docs/mculink/spec/jog.md, "The header").
+    /// xz/docs/mculink/spec/jog.md, "The header", and mixer.md for the mixer's).
     pub const levels = struct {
         /// A jog's pads' and buttons' brightness less one (its header byte 4, low half): 2 or
         /// 3 light the four key lights fully, any other value half.

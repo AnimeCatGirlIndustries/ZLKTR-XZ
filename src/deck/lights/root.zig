@@ -98,7 +98,7 @@ fn byte6(lights: *const Lights, now_ms: u64) u8 {
     return @bitCast(lights.jogWith(.left, odd, now_ms).keys);
 }
 
-test "a deck's states in order, its jog's byte 6 written out at each: every pattern of the rule, each blink counted from when its state began" {
+test "a deck's states in order, its jog's byte 6 written out at each: each pattern of the rule, a cue marked beside a loop, a load over a track held, each blink counted from when its state began" {
     var lights: Lights = .{};
     const track: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1_000_000 };
     // no track: LOOP IN and LOOP OUT, steady
@@ -114,6 +114,7 @@ test "a deck's states in order, its jog's byte 6 written out at each: every patt
     on_cue.on_cue = true;
     lights.seen(.left, &on_cue, false, 3_000);
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 3_000 + odd.loop_in_ms));
+    try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 3_000 + odd.play_stopped_ms));
     try testing.expectEqual(@as(u8, cue | loop_in | loop_out), byte6(&lights, 3_000 + odd.play_at_cue_ms));
     // playing from 4,000: all four, steady
     var playing = track;
@@ -157,6 +158,29 @@ test "a deck's states in order, its jog's byte 6 written out at each: every patt
     looping.loop.state = .set;
     lights.seen(.left, &looping, false, 23_000);
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 23_000 + odd.looping_ms));
+    // stopped with a loop started at 30,000, then on its cue point at 30,100, a cue marked:
+    // the loop's blink is LOOP IN's, not the mark's, which is lit at this instant
+    var marked = moved;
+    marked.on_cue = false;
+    marked.loop = .{ .state = .started, .in = 100 };
+    lights.seen(.left, &marked, false, 30_000);
+    marked.on_cue = true;
+    lights.seen(.left, &marked, false, 30_100);
+    try testing.expectEqual(@as(u8, play | cue | loop_out), byte6(&lights, 30_000 + odd.loop_in_ms));
+    // played round from 31,000, then on its cue point at 31,100, a cue marked: the loop's
+    // blink again, both lights off where the mark's is lit
+    marked.on_cue = false;
+    marked.transport = .playing;
+    marked.loop = .{ .state = .looping, .in = 100, .out = 200 };
+    lights.seen(.left, &marked, false, 31_000);
+    marked.on_cue = true;
+    marked.transport = .stopped;
+    lights.seen(.left, &marked, false, 31_100);
+    try testing.expectEqual(@as(u8, cue), byte6(&lights, 31_100 + 2 * odd.loop_in_ms));
+    // its lane loading from 40,000 while it holds the track and plays: the load's pattern
+    lights.seen(.left, &playing, true, 40_000);
+    try testing.expectEqual(@as(u8, play | loop_in | loop_out), byte6(&lights, 40_000));
+    try testing.expectEqual(@as(u8, play | loop_out), byte6(&lights, 40_000 + odd.loop_in_ms));
 }
 
 test "each jog is sent its own deck's lights, with the levels" {
@@ -185,6 +209,14 @@ test "dark: every jog's key lights off and its header's byte 7 clear, whatever i
     }
     lights.seen(.left, &playing, false, 10);
     try testing.expectEqual(Jog.dark(levels), lights.jogAt(.left, 20));
+}
+
+test "the levels sent are the configuration's" {
+    const lights: Lights = .{};
+    try testing.expectEqual(@as(u4, config.lights.levels.jog_buttons_less_one), lights.levels.jog.buttons);
+    try testing.expectEqual(@as(u4, config.lights.levels.jog_display_less_one), lights.levels.jog.display);
+    try testing.expectEqual(@as(u4, config.lights.levels.jog_ring), lights.levels.jog.ring);
+    try testing.expectEqual(@as(u2, config.lights.levels.mixer_buttons_less_one), lights.mixerButtons());
 }
 
 test {
