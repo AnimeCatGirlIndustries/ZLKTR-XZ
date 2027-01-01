@@ -334,7 +334,7 @@ pub fn Arena(comptime shape: Shape) type {
         }
 
         /// Begin on a page a lane's entry named: null when the page is not readable.
-        pub fn beginOn(self: *const Self, page: Page) ?Reading {
+        fn beginOn(self: *const Self, page: Page) ?Reading {
             const at = self.generation[page].begin() orelse return null;
             return .{ .page = page, .at = at };
         }

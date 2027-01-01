@@ -699,7 +699,7 @@ test "a playing deck's report: its load, its length, where its next block starts
     try testing.expectEqual(deck.Transport.stopped, stopped.view.transport);
 }
 
-test "a deck that missed frames says which stem; the counts take each cut by its kind and what each block found" {
+test "a deck that missed frames says so; the counts take each cut by its kind and what each block found" {
     var a: Small = undefined;
     a.init(&memory);
     // a track of 200 frames with nothing of it resident

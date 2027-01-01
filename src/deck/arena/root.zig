@@ -23,8 +23,7 @@ pub const Page = arena.Page;
 pub const Ticket = arena.Ticket;
 pub const Loaded = arena.Loaded;
 
-/// The deck's arena: the one the program places, at the sizes of `config`. A lane for each
-/// stem of each deck.
+/// The deck's arena: the one the program places, at the sizes of `config`. A lane a deck.
 pub const Deck = Arena(.{
     .pages = config.arena.bytes / (config.arena.page_frames * sample.frame_bytes),
     .page_bytes = config.arena.page_frames * sample.frame_bytes,

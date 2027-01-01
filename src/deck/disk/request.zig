@@ -10,7 +10,7 @@ const browser = @import("browser.zig");
 pub const Request = union(enum) {
     /// Load the file a row of the browser's page names into the deck's lane: exactly that
     /// file, or a refusal with why. `request` is the asker's number for it, and comes back in
-    /// the lane's state. A lane that holds a track lets it go first.
+    /// the lane's state. The track a lane holds stays until the file is known to load.
     load: struct { deck: board.Deck, request: u32, choice: browser.Selection },
     /// Move the browser: its sources, then a source's folders. A row names the page shown.
     browse: browser.Action,

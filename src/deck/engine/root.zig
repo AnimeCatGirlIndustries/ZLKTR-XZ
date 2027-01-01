@@ -2,7 +2,7 @@
 //! pure: a deck's thread hands in what it has and publishes what comes back; nothing here
 //! stores an atomic, reads a clock or writes a device.
 //!
-//!   block     a track deck's block: a set's stems read from the arena, summed, and made the block by the sinc engine
+//!   block     a deck's block: its track's frames read from the arena and made the block by the sinc engine
 //!   command   what a deck's thread is sent: one union, and the ring it comes by
 //!   deck      a deck's state: a command applied, a tempo made a step, a block made of the deck
 //!   platter   the platter's state machine, core's (`zlktr_core.jog.platter`)

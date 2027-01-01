@@ -111,7 +111,7 @@ pub fn Of(comptime A: type) type {
         /// loader once a load (`disk/lane.zig`, `Marks`).
         file_marks: *rt.Published(lane.Marks),
         /// The marks of the track the deck holds: the thread's own, read by every event and
-        /// changed by the edits the deck asks. Kept here, not on the thread's stack.
+        /// changed as the deck takes one that sets or clears a point. Kept here, not on the thread's stack.
         track: Track = .{},
         thread: Thread,
 

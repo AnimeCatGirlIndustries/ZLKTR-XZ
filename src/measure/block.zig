@@ -210,7 +210,7 @@ noinline fn used() ?usize {
 /// How far two calls' regions of the stack may lie apart.
 const slack = 4096;
 
-/// The stack one block uses, at the greatest step with every stem: its two spans at their
+/// The stack one block uses, at the greatest step: its two spans at their
 /// longest. False when it could not be read.
 fn stack() bool {
     var out: [engine.block_frames][2]f32 = undefined;

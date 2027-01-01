@@ -22,7 +22,7 @@ const core = @import("zlktr_core");
 const draw = core.draw;
 const rt = core.rt;
 const config = @import("config");
-/// The arena's lanes: a stem of a deck each.
+/// The arena's lanes, one a deck.
 const lane_count = @import("../arena/root.zig").Deck.lanes;
 const Thread = @import("../app/Thread.zig");
 const engine = @import("../engine/root.zig");

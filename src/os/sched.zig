@@ -49,8 +49,3 @@ pub fn setDefault(tid: u32) Error!void {
 pub fn lockPresentMemory() Error!void {
     if (sys.failed(linux.mlockall(.{ .CURRENT = true }))) return error.Mlock;
 }
-
-/// Lock every current and future page of the process. Needs RLIMIT_MEMLOCK unlimited.
-pub fn lockAllMemory() Error!void {
-    if (sys.failed(linux.mlockall(.{ .CURRENT = true, .FUTURE = true }))) return error.Mlock;
-}

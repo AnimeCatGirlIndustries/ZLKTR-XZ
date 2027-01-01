@@ -110,7 +110,7 @@ fn wakes() !u64 {
 }
 
 test "the draw thread: in place with its first frame shown, each frame begun before the refresh after the last was shown, from what the decks say, stopped when asked" {
-    try os.sched.lockAllMemory();
+    try os.sched.lockPresentMemory();
     try shared.init();
     defer shared.deinit();
 
@@ -490,7 +490,7 @@ fn cardMapped() !bool {
 }
 
 test "stopped while it draws, at any place in a refresh, it ends with no frame on its way, and holds nothing of the display" {
-    try os.sched.lockAllMemory();
+    try os.sched.lockPresentMemory();
     // stops an eighth of a refresh apart over the watch's two, every other with the dark word
     // given just before it
     var judged: u32 = 0;
@@ -527,7 +527,7 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
 }
 
 test "told to be dark and stopped at any place in its start, it leaves the light out" {
-    try os.sched.lockAllMemory();
+    try os.sched.lockPresentMemory();
     for (0..8) |step| {
         try shared.init();
         defer shared.deinit();
@@ -543,7 +543,7 @@ test "told to be dark and stopped at any place in its start, it leaves the light
 }
 
 test "the display lost after a frame was shown: the light is put out and the panel said to be dark, which the machine's stop waits for" {
-    try os.sched.lockAllMemory();
+    try os.sched.lockPresentMemory();
     try shared.init();
     defer shared.deinit();
     controls.publish(&.{});
@@ -563,7 +563,7 @@ test "the display lost after a frame was shown: the light is put out and the pan
 }
 
 test "started with the dark word given, it leaves the light out" {
-    try os.sched.lockAllMemory();
+    try os.sched.lockPresentMemory();
     try shared.init();
     defer shared.deinit();
     controls.publish(&.{ .dark = true });

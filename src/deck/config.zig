@@ -497,7 +497,7 @@ pub const audio = struct {
     /// A choice: what a deck's turn may take, from its thread's wake to its report
     /// published, in microseconds: a turn over it is counted. Both decks' turns fall in
     /// one period of 2,902 us on one core, so two at this are 2,000 us and leave 900 for
-    /// their wakes. A first value: nothing of this program's is timed on the unit yet
+    /// their wakes. A first value, to be held against the turns read on the unit
     /// (spec/deck-thread.md, "What a turn costs on the unit").
     pub const turn_budget_us = 1000;
 

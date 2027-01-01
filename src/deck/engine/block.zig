@@ -195,7 +195,7 @@ test "a block's working memory is two spans; a deck is still below a thousandth 
     try testing.expectEqual(@as(u64, 1 << 22), still);
 }
 
-test "one stem at a level of 1 is the sinc engine's block of the track: any step, either way, round a loop" {
+test "a block is the sinc engine's block of the track: any step, either way, round a loop" {
     var a: Small = undefined;
     a.init(&memory);
     const file = noise(1);

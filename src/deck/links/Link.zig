@@ -170,7 +170,7 @@ pub fn outputsState(self: *const Link) ?OutputsState {
 }
 
 /// Every field of the power controller's frame the driver lets its holder set
-/// (`struct mculink_power_state`, the argument of `MCULINK_IOC_POWER_SET` and `_GET`): the
+/// (`struct mculink_power_state`, the argument of `MCULINK_IOC_POWER_SET`): the
 /// driver composes the frame from them, with its check.
 pub const PowerState = extern struct {
     /// Each deck's lights, the frame's bytes 0 to 51 and 52 to 103: 48 levels, a byte not
@@ -187,7 +187,6 @@ pub const PowerState = extern struct {
 };
 
 const ioc_power_set = os.ioctl.number(.write, 0xd8, 3, @sizeOf(PowerState));
-const ioc_power_get = os.ioctl.number(.read, 0xd8, 4, @sizeOf(PowerState));
 
 /// Every field of the power controller's frame at once. The kernel's error: SUCCESS when
 /// the state is what the link is sent from its next transfer.
@@ -197,19 +196,8 @@ pub fn powerSet(self: *Link, state: *const PowerState) std.os.linux.E {
     return os.sys.ioctl(fd, ioc_power_set, @intFromPtr(state));
 }
 
-/// The fields as the driver holds them. Null when the node is not open or the driver does
-/// not say.
-pub fn powerGet(self: *const Link) ?PowerState {
-    std.debug.assert(self.reader.link == .power);
-    const fd = self.node orelse return null;
-    var state: PowerState = undefined;
-    if (os.sys.ioctl(fd, ioc_power_get, @intFromPtr(&state)) != .SUCCESS) return null;
-    return state;
-}
-
 test "the power controller's calls are the link driver's request numbers" {
     try std.testing.expectEqual(@as(u32, 0x4004d801), ioc_outputs);
     try std.testing.expectEqual(@as(u32, 0x8004d802), ioc_outputs_state);
     try std.testing.expectEqual(@as(u32, 0x406cd803), ioc_power_set);
-    try std.testing.expectEqual(@as(u32, 0x806cd804), ioc_power_get);
 }

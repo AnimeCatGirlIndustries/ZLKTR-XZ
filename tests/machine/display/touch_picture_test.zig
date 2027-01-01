@@ -76,7 +76,7 @@ fn panelWhole() bool {
 }
 
 test "a finger on the left deck's flank block opens its panel on the picture, through the controls and draw threads" {
-    try os.sched.lockAllMemory();
+    try os.sched.lockPresentMemory();
 
     try controls_shared.init();
     defer controls_shared.deinit();

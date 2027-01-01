@@ -31,7 +31,7 @@ const rt = @import("zlktr_core").rt;
 const MonoNs = @import("zlktr_core").units.MonoNs;
 const Grid = @import("zlktr_core").model.grid.Grid;
 const config = @import("config");
-/// The arena's lanes: a stem of a deck each.
+/// The arena's lanes, one a deck.
 const lanes = @import("../arena/root.zig").Deck.lanes;
 const Loaded = @import("../arena/root.zig").Loaded;
 const Thread = @import("../app/Thread.zig");

@@ -289,19 +289,13 @@ fn transportOf(track: Track) u8 {
 // The header, bytes 0 to 7 (xz-linux, xz/docs/mculink/spec/jog.md, "The header"): each
 // field named, its value what the program sends.
 
-/// Header byte 0 bit 7: the jog's standby. One way: the jog then puts out its backlight, its
-/// ring and its four lights and ends its display's task, and nothing brings the display back
-/// short of the jog's reset, which is a power cycle. Nothing in this program asks it.
-pub const JogStandby = enum(u1) { not_asked = 0, before_power_down = 1 };
-const jog_standby: JogStandby = .not_asked;
-
-/// Header byte 0: the standby (bit 7). Bit 6, a change of which re-arms the jog's link, is
-/// never set; the test pattern (bit 4) and the screen saver (bit 2) are off; bit 1, the Jog
-/// light has a value, is 0 (the stock program sets it in its first few frames only); bit 0,
-/// a display mode, 0.
-fn header0() u8 {
-    return @as(u8, @backingInt(jog_standby)) << 7;
-}
+/// Header byte 0, all of it 0. Bit 7 is the jog's standby and is never set: the jog then puts
+/// out its backlight, its ring and its four lights and ends its display's task, and nothing
+/// brings the display back short of the jog's reset, which is a power cycle. Bit 6, a change
+/// of which re-arms the jog's link, is never set; the test pattern (bit 4) and the screen saver
+/// (bit 2) are off; bit 1, the Jog light has a value, is 0 (the stock program sets it in its
+/// first few frames only); bit 0, a display mode, 0.
+const header_0: u8 = 0;
 
 /// Header byte 1: PC control, the PC's application certified, USB-B connected, PC control's
 /// deck 3 or 4, the calibration's save, the test pattern's number: all 0, as the stock
@@ -528,8 +522,8 @@ fn writeStatus(r: *[frame_len]u8, view: View, slip: bool) void {
                 r[50..52].* = no_bpm_50;
                 r[59..61].* = no_bpm_59;
             }
-            // 67 to 69, 70, 71: the cue marker's place, kind and colour; zeros, as the stock
-            // program sent them with no cue set by hand, until CUE is bound
+            // 67 to 69, 70, 71: the cue marker's place, kind and colour; zeros, as with no cue
+            // set by hand
         },
     }
 }
@@ -545,7 +539,7 @@ fn writeOneFragment(r: *[frame_len]u8) void {
 /// SLIP as `slip` says; its counter and check left zero, for the driver.
 pub fn frame(record: Record, deck: board.Deck, mode: Mode, lights: Lights, slip: bool, out: *[frame_len]u8) void {
     out.* = @splat(0);
-    out[0] = header0();
+    out[0] = header_0;
     out[1] = header_1;
     out[4] = button_brightness_less_one | modeOf(mode) << 4;
     out[5] = display_brightness_less_one << 4 | ring_brightness;
