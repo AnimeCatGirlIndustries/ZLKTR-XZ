@@ -109,7 +109,7 @@ runner that is a jump about 150 ms late; a late runner begins its take later by 
 | Kind | Where | Checks |
 |---|---|---|
 | At compile time | `pcm.zig` | the records and requests, for the deck and for the machine the pure tests run on |
-| Pure, in the `deck` binary | `pcm.zig`, `words.zig`, `Output.zig` | what a device is asked for; what it settled on; how a stream is run; a period's end; the words (the arena's 24-bit samples back as themselves, the nearer word, clips, what is not a number, a moving level); the kernel's errors as what the device said; the count unwound from its boundary; the buffer's frames |
+| Pure, in the `deck` binary | `pcm.zig`, `words.zig`, `Output.zig` | what a device is asked for; what it settled on; how a stream is run; a period's end; the words (the arena's 24-bit samples back as themselves, clips and what is not a number counted, a moving level); the kernel's errors as what the device said; the count unwound from its boundary; the buffer's frames |
 | Machine, `deck-machine`, the runner at the far end of the links | `tests/machine/deck/output_test.zig` | a device found, opened and prepared, and a second open of it refused; a 1 kHz tone written to deck 1's device heard at link 1 to within half a hertz at its level, with the device's own account of how far it is; deck 2's device at link 2 with a tone a tenth up; a write with no room; a stream left to run empty, refused until prepared, then a new stream; a link's clock held, the stream suspended, and playing again once the clock runs and it is prepared |
 
 No machine case says that no underrun or suspension happened: the emulator's machine

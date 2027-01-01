@@ -91,55 +91,26 @@ fn quiet() [len]u8 {
     return @splat(0);
 }
 
-test "a reply with nothing set: no key down, counting up, untouched, at count 0, no period" {
-    try testing.expectEqual(Reply{ .play = false, .cue = false, .down = false, .touch = false, .count = 0, .period = null }, read(&quiet()));
-}
-
-test "PLAY is byte 4, CUE byte 5, each down while nonzero" {
-    var play = quiet();
-    play[4] = 1;
-    try testing.expect(read(&play).play and !read(&play).cue);
-    var cue = quiet();
-    cue[5] = 0x80;
-    try testing.expect(read(&cue).cue and !read(&cue).play);
-}
-
-test "byte 6 is the direction: nonzero is counting down, the speed's sign" {
-    var down = quiet();
-    down[6] = 1;
-    try testing.expect(read(&down).down);
-    try testing.expect(!read(&down).touch);
-}
-
-test "byte 7 is the touch" {
-    var touched = quiet();
-    touched[7] = 1;
-    try testing.expect(read(&touched).touch);
-    try testing.expect(!read(&touched).down);
-}
-
-test "the count is bytes 8 and 9, high byte first" {
-    var counted = quiet();
-    counted[8] = 0x12;
-    counted[9] = 0x34;
-    try testing.expectEqual(@as(u16, 0x1234), read(&counted).count);
-    counted[8] = 0xff;
-    counted[9] = 0xff;
-    try testing.expectEqual(@as(u16, 0xffff), read(&counted).count);
-}
-
-test "the period is bytes 10 and 11, high byte first; 0 and ffff are none" {
-    var timed = quiet();
-    // 289 ticks: the record's own speed (spec/controls.md, "The jog's reply")
-    timed[10] = 0x01;
-    timed[11] = 0x21;
-    try testing.expectEqual(@as(?u16, 289), read(&timed).period);
-    timed[10] = 0xff;
-    timed[11] = 0xff;
-    try testing.expectEqual(@as(?u16, null), read(&timed).period);
-    timed[10] = 0;
-    timed[11] = 0;
-    try testing.expectEqual(@as(?u16, null), read(&timed).period);
+test "each field of a reply is read from its own bytes and from no other: PLAY 4, CUE 5, the direction 6, the touch 7, the count 8 and 9 and the period 10 and 11, high byte first; a period of 0 or ffff is none" {
+    const none: Reply = .{ .play = false, .cue = false, .down = false, .touch = false, .count = 0, .period = null };
+    try testing.expectEqual(none, read(&quiet()));
+    for ([_]struct { usize, []const u8, Reply }{
+        .{ 4, &.{1}, .{ .play = true, .cue = false, .down = false, .touch = false, .count = 0, .period = null } },
+        // down while nonzero, whatever the bit
+        .{ 5, &.{0x80}, .{ .play = false, .cue = true, .down = false, .touch = false, .count = 0, .period = null } },
+        .{ 6, &.{1}, .{ .play = false, .cue = false, .down = true, .touch = false, .count = 0, .period = null } },
+        .{ 7, &.{1}, .{ .play = false, .cue = false, .down = false, .touch = true, .count = 0, .period = null } },
+        .{ 8, &.{ 0x12, 0x34 }, .{ .play = false, .cue = false, .down = false, .touch = false, .count = 0x1234, .period = null } },
+        .{ 8, &.{ 0xff, 0xff }, .{ .play = false, .cue = false, .down = false, .touch = false, .count = 0xffff, .period = null } },
+        // 289 ticks: the record's own speed (spec/controls.md, "The jog's reply")
+        .{ 10, &.{ 0x01, 0x21 }, .{ .play = false, .cue = false, .down = false, .touch = false, .count = 0, .period = 289 } },
+        .{ 10, &.{ 0xff, 0xff }, none },
+    }) |case| {
+        const at_byte, const set, const want = case;
+        var bytes = quiet();
+        @memcpy(bytes[at_byte..][0..set.len], set);
+        try testing.expectEqual(want, read(&bytes));
+    }
 }
 
 test "the first reply's keys are levels, not edges: PLAY still down at the next is no press; let go and pressed again, it is" {

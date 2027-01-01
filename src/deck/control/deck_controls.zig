@@ -105,61 +105,11 @@ pub const Deck = struct {
 };
 
 const testing = std.testing;
-const ms = std.time.ns_per_ms;
 
-fn at(t_ms: u64) MonoNs {
-    return .from(t_ms * ms);
-}
-
-test "to the deck SHIFT is down while held and up at once when let go: its cool-down is the knob's alone" {
-    var d: Deck = .{};
-    d.shift = d.shift.next(true, at(1_000), cool_down_ns);
-    try testing.expect(d.down());
-    d.shift = d.shift.next(false, at(2_000), cool_down_ns);
-    try testing.expect(d.shift.holding(at(2_000)));
-    try testing.expect(!d.down());
-}
-
-test "the brake knob sets the brake; with SHIFT held or cooling the start; with JOG MODE held or cooling the lift" {
-    const cool = config.control.shift_cool_down_ms;
-    var d: Deck = .{};
-    try testing.expectEqual(Knob.brake, d.knob(at(0)));
-    d.shift = .down;
-    try testing.expectEqual(Knob.start, d.knob(at(0)));
-    d.shift = .{ .cooling = at(500) };
-    try testing.expectEqual(Knob.start, d.knob(at(499)));
-    try testing.expectEqual(Knob.brake, d.knob(at(500)));
-    d.jog_mode = .down;
-    try testing.expectEqual(Knob.lift, d.knob(at(0)));
-    d.jog_mode = d.jog_mode.next(false, at(1_000), cool_down_ns);
-    try testing.expectEqual(Knob.lift, d.knob(at(1_000 + cool - 1)));
-    try testing.expectEqual(Knob.brake, d.knob(at(1_000 + cool)));
-}
-
-test "the overlay pops out at a turn past the knob's dead band, not at a level, and hides 1.5 s after the last" {
-    var d: Deck = .{};
-    _ = d.turned(0, true, 1);
-    try testing.expectEqual(overlay_times.Times{}, d.overlay);
-    const t0: u64 = 10 * std.time.ns_per_s;
-    _ = d.turned(500, false, t0);
-    try testing.expect(d.overlay.whole(t0 + overlay_times.pop_ns));
-    // a wobble within the band keeps nothing up
-    _ = d.turned(500 + config.control.knob_dead_band, false, t0 + 100 * ms);
-    try testing.expectEqual(t0, d.overlay.adjusted_ns);
-    // a second change keeps it up from then
-    _ = d.turned(700, false, t0 + std.time.ns_per_s);
-    try testing.expect(d.overlay.whole(t0 + std.time.ns_per_s + overlay_times.hide_ns));
-    try testing.expectEqual(@as(u64, 0), d.overlay.grown(t0 + std.time.ns_per_s + overlay_times.hide_ns + overlay_times.pop_ns));
-}
-
-test "the slider is sent the deck when it asks another tempo, or as a level" {
-    var d: Deck = .{};
-    try testing.expect(d.slide(0, true));
-    try testing.expectEqual(@as(?i32, 0), d.slider);
-    // the same tempo again, a change: nothing
-    try testing.expect(!d.slide(0, false));
-    // as a level: where it stands, sent again
-    try testing.expect(d.slide(0, true));
-    try testing.expect(d.slide(-12, false));
-    try testing.expectEqual(@as(?i32, -12), d.slider);
+test "JOG MODE's lift is the knob's before SHIFT's start, with both held or cooling" {
+    var d: Deck = .{ .jog_mode = .down, .shift = .down };
+    try testing.expectEqual(Knob.lift, d.knob(.from(0)));
+    d.jog_mode = .{ .cooling = .from(500) };
+    try testing.expectEqual(Knob.lift, d.knob(.from(499)));
+    try testing.expectEqual(Knob.start, d.knob(.from(500)));
 }

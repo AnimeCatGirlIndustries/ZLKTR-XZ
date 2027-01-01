@@ -421,7 +421,7 @@ Rules, beside those of the loop keys:
 Checked by pure tests beside the code (`control/step.zig`: each mode's pads, a level, a
 let-go, a mode changed with pads down, each hold made once and not when let go early or
 begun on a looping deck, QUANTIZE, SLIP, the right deck; `links/control_map.zig`: each row;
-`disk/preferences.zig`: QUANTIZE's line), and on the emulator at the links' far end, which
+`disk/preferences.zig`: every setting's line), and on the emulator at the links' far end, which
 sets any bit of a reply (`tests/machine/far/controls_test.zig`): a pad in two modes and
 TEMPO RANGE, read from each deck's ring. No deck's thread runs in those cases: for TEMPO
 RANGE the test publishes the deck's report, and the jog's frames and what is published for
@@ -499,7 +499,7 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 
 | Tests | Binary | Check |
 |---|---|---|
-| `src/deck/jog/reply.zig` | `deck` | each field from a reply with that field alone set; the sample; the keys levels at the first reply, CUE's edges, CUE let go at a loss |
+| `src/deck/jog/reply.zig` | `deck` | each field read from its own bytes and no other; the sample; the keys levels at the first reply, CUE's edges, CUE let go at a loss |
 | core's `src/jog/tracker.zig` | core's `core-test` | the speed of a period both ways; no period; ten turns through the wrap; the first reply (in a jog described by the test); the touch's edges; due and the fall; sparse steady replies; the wait held to 10 ms; replies with the count standing; a gap in which the platter came to rest; a gap in the numbers; the link not answering; a turn-round; a time between two replies; past the newest |
 | core's `src/jog/platter.zig` | core's `core-test` | the follow point and the band; the correction; a count's frames; the nudge's bend; a load and CUE; every transition compiled |
 | core's `src/deck/model.zig` | core's `core-test` | every transition through `next` and a block's step and what the block leaves: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |

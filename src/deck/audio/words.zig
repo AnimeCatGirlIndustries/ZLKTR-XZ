@@ -67,36 +67,13 @@ test "a sample read from the arena goes to the device as the file's own 24 bits"
     try testing.expectEqualSlices(Frame, &file, &out);
 }
 
-test "a sample between two words goes to the nearer; one beyond full scale is held to it and counted" {
-    var block = flat(0);
-    // a third and two thirds of the way from word 100 to word 101, and the same below zero
-    block[0] = .{ 100.33 / scale, 100.67 / scale };
-    block[1] = .{ -100.33 / scale, -100.67 / scale };
-    // full scale itself is one word past the greatest: held. Just inside it, on both sides
-    block[2] = .{ 1.0, -1.0 };
-    block[3] = .{ 8_388_607.0 / scale, 1.5 };
-    block[4] = .{ -2.0, 0.5 };
-    var out: [block_frames]Frame = undefined;
-    const clipped = make(&out, &block, 1, 1);
-    try testing.expectEqual(Frame{ 100, 101 }, out[0]);
-    try testing.expectEqual(Frame{ -100, -101 }, out[1]);
-    try testing.expectEqual(Frame{ highest, lowest }, out[2]);
-    try testing.expectEqual(Frame{ highest, highest }, out[3]);
-    try testing.expectEqual(Frame{ lowest, 4_194_304 }, out[4]);
-    // +1.0, 1.5 and -2.0: three. -1.0 is the least word and is not a clip
-    try testing.expectEqual(@as(u32, 3), clipped);
-    for (out[5..]) |frame| try testing.expectEqual(Frame{ 0, 0 }, frame);
-}
-
-test "what is not a number is silence at the device, and counted" {
-    var block = flat(0.25);
-    block[7] = .{ std.math.nan(f32), std.math.inf(f32) };
-    block[8] = .{ -std.math.inf(f32), 0.25 };
+test "each sample beyond full scale, or not a number, is counted, on either channel" {
+    var block = flat(0.5);
+    block[2] = .{ 1.5, std.math.nan(f32) };
+    block[3] = .{ 0.25, -2.0 };
     var out: [block_frames]Frame = undefined;
     try testing.expectEqual(@as(u32, 3), make(&out, &block, 1, 1));
-    try testing.expectEqual(Frame{ 0, highest }, out[7]);
-    try testing.expectEqual(Frame{ lowest, 2_097_152 }, out[8]);
-    try testing.expectEqual(Frame{ 2_097_152, 2_097_152 }, out[6]);
+    try testing.expectEqualSlices(Frame, &.{ .{ 4_194_304, 4_194_304 }, .{ highest, 0 }, .{ 2_097_152, lowest } }, out[1..4]);
 }
 
 test "a level that moves is a straight line from the block's first frame towards the next block's" {

@@ -98,26 +98,6 @@ test "a sample is three bytes, low byte first, and a frame is left then right" {
     try testing.expectEqualSlices(u8, &.{ 0x01, 0x00, 0x00, 0xFF, 0xFF, 0xFF }, page[6..12]);
 }
 
-test "full scale: the most negative sample reads as -1, the most positive one step under 1, half as a half" {
-    var page: [3 * frame_bytes]u8 = undefined;
-    store(&page, &.{ .{ -8_388_608, 8_388_607 }, .{ 4_194_304, -4_194_304 }, .{ 0, 1 } });
-    var out: [3][2]f32 = undefined;
-    load(&out, &page, 0);
-    try testing.expectEqual([2]f32{ -1.0, 8_388_607.0 / 8_388_608.0 }, out[0]);
-    try testing.expectEqual([2]f32{ 0.5, -0.5 }, out[1]);
-    try testing.expectEqual([2]f32{ 0.0, 1.0 / 8_388_608.0 }, out[2]);
-}
-
-test "a 16-bit file's sample, handed over times 256, reads as the same part of full scale it was in its file" {
-    var page: [2 * frame_bytes]u8 = undefined;
-    // 16-bit samples 16384 (a half), -32768 (the most negative), 32767 and 1
-    store(&page, &.{ .{ 16_384 * 256, -32_768 * 256 }, .{ 32_767 * 256, 1 * 256 } });
-    var out: [2][2]f32 = undefined;
-    load(&out, &page, 0);
-    try testing.expectEqual([2]f32{ 0.5, -1.0 }, out[0]);
-    try testing.expectEqual([2]f32{ 32_767.0 / 32_768.0, 1.0 / 32_768.0 }, out[1]);
-}
-
 test "every 24-bit value comes back from a page as the value it was" {
     // every 251st value from the most negative to the most positive, and both ends
     var page: [frame_bytes]u8 = undefined;

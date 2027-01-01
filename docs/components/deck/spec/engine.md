@@ -131,9 +131,8 @@ the block is checked in `src/deck/engine/deck.zig` ([deck.md](deck.md#how-it-is-
 | Checks | |
 |---|---|
 | A track | the block is the sinc engine's block of the whole track held as floats, value for value: any step, either way, with no loop and round one; and the same for a step that moves: a spin down to rest and up from it, a turn of the hand |
-| A speed of 1 | from a whole frame the block is the track's frames and reads none beside them; between two frames at exactly 1 forwards it begins on the nearest whole frame |
 | What is not resident | silence and counted; the position moves all the same; a load that is over is silence |
-| Still, and the ends | under the still step: silence, the position moved; at a step of 0 it stays; a step past the greatest held and said; an end of the track ends the block; a track longer than the arena's longest cut to it |
+| Still, and the ends | under the still step: silence, the position moved; at a step of 0 it stays; a track longer than the arena's longest cut to it. A speed of 1, the greatest step and a track's end are the resampler's, in core's tests |
 
 ## Cues and loops
 

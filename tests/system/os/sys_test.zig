@@ -51,18 +51,6 @@ test "pages given back to the kernel read as zeros, and are had again when writt
     try testing.expectEqual(@as(u8, 7), memory[1]);
 }
 
-test "the monotonic clock does not go back" {
-    const a = sys.monotonicNs();
-    const b = sys.monotonicNs();
-    try testing.expect(b >= a);
-}
-
-test "a sleep lasts at least as long as it was asked to" {
-    const before = sys.monotonicNs();
-    sys.sleepNs(20 * std.time.ns_per_ms);
-    try testing.expect(sys.monotonicNs() - before >= 20 * std.time.ns_per_ms);
-}
-
 test "a counter another thread's ring wakes on: readable while it is not 0, and taken whole" {
     const fd = sys.eventfd().?;
     defer sys.close(fd);

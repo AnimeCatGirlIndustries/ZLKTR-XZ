@@ -518,39 +518,81 @@ fn brake(ms: u16) Preferences {
     return p;
 }
 
-test "the held settings as deck.conf's lines: what is not the default, a deck's own with its deck; and back" {
-    var p: Preferences = .{};
-    p.deck[1].brake_ms = 700;
-    p.deck[0].locked = true;
-    p.deck[1].locked = true;
-    const values = p.values();
-    const defaults: Table.Values = .defaults();
-    var out: [256]u8 = undefined;
-    const text = Codec.write(&values, &defaults, &out).?;
-    // in the table's order: the brake differs between the decks, the lock is both decks'
-    try testing.expectEqualStrings("deck2.vinyl.brake_ms = 700\nvinyl.locked = on\n", text);
-    var back: Table.Values = undefined;
-    try testing.expectEqual(core.config_file.Result{ .loaded = 2 }, Codec.parse(text, .drive, &defaults, &back));
-    try testing.expectEqualDeep(values, back);
-    try testing.expectEqual(p, Preferences.of(&back));
-    // the defaults write nothing
-    const plain = (Preferences{}).values();
-    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
+/// Fails unless every value in `given`, each field's and each deck's, is not `default`'s.
+fn expectEachChanged(given: anytype, default: @TypeOf(given)) !void {
+    switch (@typeInfo(@TypeOf(given))) {
+        .@"struct" => inline for (comptime std.meta.fieldNames(@TypeOf(given))) |name| {
+            errdefer std.debug.print("in {s}\n", .{name});
+            try expectEachChanged(@field(given, name), @field(default, name));
+        },
+        .array => for (given, default) |g, d| try expectEachChanged(g, d),
+        else => try testing.expect(given != default),
+    }
 }
 
-test "a deck's lift ramp is a line of its own, its default writing nothing; and back" {
-    var p: Preferences = .{};
-    p.deck[0].lift_ms = 250;
+/// Fails unless `p` is one line of deck.conf, beginning as `begins`, and comes back as it was.
+fn expectOneLine(p: Preferences, begins: []const u8) !void {
     const values = p.values();
     const defaults: Table.Values = .defaults();
     var out: [256]u8 = undefined;
     const text = Codec.write(&values, &defaults, &out).?;
-    try testing.expectEqualStrings("deck1.vinyl.lift_ms = 250\n", text);
+    try testing.expectStringStartsWith(text, begins);
     var back: Table.Values = undefined;
     try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse(text, .drive, &defaults, &back));
     try testing.expectEqual(p, Preferences.of(&back));
-    // the other deck's at the table's default, a tenth of a second
-    try testing.expectEqual(@as(u32, 100), Preferences.of(&back).deck[1].lift_ms);
+}
+
+test "every setting, each away from its default, is its own line of deck.conf and comes back as it was; the defaults write nothing" {
+    const given: Preferences = .{
+        .deck = .{
+            .{ .brake_ms = 700, .start_ms = 300, .lift_ms = 250, .locked = true },
+            .{ .brake_ms = 1500, .start_ms = 50, .lift_ms = 400, .locked = true },
+        },
+        .jog_display = .artwork,
+        .mixer = .{ .channel_fader_curve = .curve1, .crossfader_curve = .curve3, .master_attenuator = .minus12db, .booth_attenuator = .minus6db, .eq_curve = .isolator, .master_eq = .master_out_and_booth, .peak_limiter = false },
+        .quantize = false,
+        .tempo_range = .{ 3, 0 },
+    };
+    // a setting added is given here too: at its default it could be forgotten in `values` or `of`
+    try expectEachChanged(given, .{});
+    const values = given.values();
+    const defaults: Table.Values = .defaults();
+    var out: [core.config_file.max_bytes]u8 = undefined;
+    const text = Codec.write(&values, &defaults, &out).?;
+    try testing.expectEqualStrings(
+        \\deck1.vinyl.brake_ms = 700
+        \\deck2.vinyl.brake_ms = 1500
+        \\deck1.vinyl.start_ms = 300
+        \\deck2.vinyl.start_ms = 50
+        \\deck1.vinyl.lift_ms = 250
+        \\deck2.vinyl.lift_ms = 400
+        \\vinyl.locked = on
+        \\jog.display = artwork
+        \\mixer.channel_fader_curve = curve1
+        \\mixer.crossfader_curve = curve3
+        \\mixer.master_attenuator = -12db
+        \\mixer.booth_attenuator = -6db
+        \\mixer.eq_curve = isolator
+        \\mixer.master_eq = master_out_and_booth
+        \\mixer.peak_limiter = off
+        \\quantize = off
+        \\deck1.tempo.range = 50
+        \\deck2.tempo.range = 6
+        \\
+    , text);
+    var back: Table.Values = undefined;
+    try testing.expect(Codec.parse(text, .drive, &defaults, &back) == .loaded);
+    try testing.expectEqual(given, Preferences.of(&back));
+    // and each of these alone: two that are on or off could trade places unseen above
+    inline for (comptime std.meta.fieldNames(mixer_frame.Settings)) |name| {
+        var alone: Preferences = .{};
+        @field(alone.mixer, name) = @field(given.mixer, name);
+        try expectOneLine(alone, "mixer." ++ name ++ " = ");
+    }
+    try expectOneLine(.{ .quantize = false }, "quantize = off\n");
+    try expectOneLine(.{ .jog_display = .info }, "jog.display = info\n");
+    const plain = (Preferences{}).values();
+    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
 }
 
 test "the start's value writes nothing; a change is written whole to USB 1 the wait after it, and nothing more until the next" {
@@ -919,74 +961,4 @@ test "a file longer than the most core's codec takes is refused as too long" {
     says = &long;
     const op = k.next(1 * sec, usb_1_only, none).?;
     try testing.expectEqual(Ended{ .refused = .{ .socket = .usb_1, .line = 0, .why = .too_long } }, try through(&k, op, 1 * sec, usb_1_only, &hasFile));
-}
-
-test "the mixer's settings are lines for the machine, by core's option names; the defaults write nothing; and back" {
-    var p: Preferences = .{};
-    const defaults: Table.Values = .defaults();
-    var out: [512]u8 = undefined;
-    const plain = p.values();
-    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
-    p.mixer = .{ .crossfader_curve = .curve3, .master_attenuator = .minus12db, .eq_curve = .isolator, .master_eq = .master_out_and_booth, .peak_limiter = false };
-    const values = p.values();
-    const text = Codec.write(&values, &defaults, &out).?;
-    for ([_][]const u8{ "mixer.crossfader_curve = curve3\n", "mixer.master_attenuator = -12db\n", "mixer.eq_curve = isolator\n", "mixer.master_eq = master_out_and_booth\n", "mixer.peak_limiter = off\n" }) |line| {
-        try testing.expect(std.mem.indexOf(u8, text, line) != null);
-    }
-    try testing.expect(std.mem.indexOf(u8, text, "channel_fader_curve") == null);
-    var back: Table.Values = undefined;
-    try testing.expectEqual(core.config_file.Result{ .loaded = 5 }, Codec.parse(text, .drive, &defaults, &back));
-    try testing.expectEqual(p.mixer, Preferences.of(&back).mixer);
-}
-
-test "the jogs' display is one line for the machine, by its option's name; simple, the default, writes nothing; and back" {
-    var p: Preferences = .{};
-    const defaults: Table.Values = .defaults();
-    var out: [256]u8 = undefined;
-    const plain = p.values();
-    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
-    p.jog_display = .artwork;
-    const values = p.values();
-    const text = Codec.write(&values, &defaults, &out).?;
-    try testing.expectEqualStrings("jog.display = artwork\n", text);
-    var back: Table.Values = undefined;
-    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse(text, .drive, &defaults, &back));
-    try testing.expectEqual(jog_display.Mode.artwork, Preferences.of(&back).jog_display);
-    // info, and a word that is no option, refused by name
-    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse("jog.display = info\n", .drive, &defaults, &back));
-    try testing.expectEqual(jog_display.Mode.info, Preferences.of(&back).jog_display);
-    try testing.expectEqual(core.config_file.Result{ .refused = .{ .line = 1, .why = .wrong_value } }, Codec.parse("jog.display = big\n", .drive, &defaults, &back));
-}
-
-test "QUANTIZE is one line for the machine; on, the default, writes nothing; off, and back" {
-    var p: Preferences = .{};
-    const defaults: Table.Values = .defaults();
-    var out: [256]u8 = undefined;
-    try testing.expect(p.quantize);
-    const plain = p.values();
-    try testing.expectEqualStrings("", Codec.write(&plain, &defaults, &out).?);
-    p.quantize = false;
-    const values = p.values();
-    const text = Codec.write(&values, &defaults, &out).?;
-    try testing.expectEqualStrings("quantize = off\n", text);
-    var back: Table.Values = undefined;
-    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse(text, .drive, &defaults, &back));
-    try testing.expect(!Preferences.of(&back).quantize);
-    try testing.expectEqual(core.config_file.Result{ .loaded = 1 }, Codec.parse("quantize = on\n", .drive, &defaults, &back));
-    try testing.expect(Preferences.of(&back).quantize);
-}
-
-test "a deck's tempo range is its own line; 10, the default, writes nothing; each deck's is read back as its range's place" {
-    const defaults = Table.Values.defaults();
-    var out: [core.config_file.max_bytes]u8 = undefined;
-    var p: Preferences = .{};
-    try testing.expectEqual([board.decks]u8{ 1, 1 }, p.tempo_range);
-    p.tempo_range = .{ 3, 0 };
-    const values = p.values();
-    const text = Codec.write(&values, &defaults, &out).?;
-    try testing.expectEqualStrings("deck1.tempo.range = 50\ndeck2.tempo.range = 6\n", text);
-    var back: Table.Values = undefined;
-    try testing.expectEqual(core.config_file.Result{ .loaded = 2 }, Codec.parse(text, .drive, &defaults, &back));
-    try testing.expectEqual(p.tempo_range, Preferences.of(&back).tempo_range);
-    for (Preferences.of(&back).tempo_range, [_]u32{ 500_000, 60_000 }) |range, ppm| try testing.expectEqual(ppm, core.control.tempo.ranges_ppm[range]);
 }

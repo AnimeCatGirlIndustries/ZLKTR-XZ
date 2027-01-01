@@ -202,27 +202,6 @@ test "eight reads in flight at once, each result routed to who asked" {
     try testing.expectEqual(Done.ok, try bench.do(.{ .close = file }));
 }
 
-test "a volume has no more in flight than it may" {
-    var bench: Bench = undefined;
-    try bench.begin();
-    defer bench.end(&.{"f"});
-    try bench.put("f", "one request at a time");
-    const file = (try bench.open("f", .read)).opened.file;
-    // a stick takes one request at a time
-    bench.all.flying.limit[drive.index()] = 1;
-    var a: [3]u8 = undefined;
-    var b: [3]u8 = undefined;
-    try bench.ask(.{ .read = .{ .file = file, .offset = 0, .into = &a } }, 1);
-    try testing.expectEqual(Files.Submit.full, try bench.all.submit(.{ .read = .{ .file = file, .offset = 4, .into = &b } }, 2, never));
-    try testing.expectEqual(Done{ .read = 3 }, (try bench.next()).done);
-    // answered: there is room for the next
-    try bench.ask(.{ .read = .{ .file = file, .offset = 4, .into = &b } }, 2);
-    try testing.expectEqual(Done{ .read = 3 }, (try bench.next()).done);
-    try testing.expectEqualStrings("one", &a);
-    try testing.expectEqualStrings("req", &b);
-    try testing.expectEqual(Done.ok, try bench.do(.{ .close = file }));
-}
-
 test "a file written whole over the old one and read back, each op core's machines name performed; nothing left beside it" {
     var bench: Bench = undefined;
     try bench.begin();

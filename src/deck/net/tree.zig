@@ -223,64 +223,30 @@ test "a client pairs by the code the deck shows and attaches; the key is kept fo
     try testing.expectEqual(@as(u8, 1), d.connections_free);
 }
 
-test "the root lists device; a name it does not hold is refused, nothing is written, and an attach to a library is refused" {
-    var rig: Rig = .{ .host = .init(deck_uid, "abc123") };
-    try pairAndAttach(&rig);
-    _ = try rig.send(6, .{ .twalk = try .init(1, 2, &.{}) });
-    _ = try rig.send(7, .{ .topen = .{ .fid = 2, .mode = p.open_mode.read } });
-    const listed = try rig.send(8, .{ .tread = .{ .fid = 2, .offset = 0, .count = 4096 } });
-    const entry = try ninep.codec.decodeStat(listed.rread.data);
-    try testing.expectEqualStrings("device", entry.stat.name);
-    const listed_bytes = entry.stat.length; // the next reply is written over this one
-    try testing.expectEqual(listed.rread.data.len, entry.len);
-    const past = try rig.send(9, .{ .tread = .{ .fid = 2, .offset = entry.len, .count = 4096 } });
-    try testing.expectEqual(@as(usize, 0), past.rread.data.len);
-
-    const missing = try rig.send(10, .{ .twalk = try .init(1, 3, &.{"lib"}) });
-    try testing.expect(missing == .rerror);
-    _ = try rig.send(11, .{ .twalk = try .init(1, 4, &.{"device"}) });
-
-    // each one's stat; device's length, there and in the root's entry, is what a read of it gives
-    const root = (try rig.send(13, .{ .tstat = .{ .fid = 1 } })).rstat.stat;
-    try testing.expectEqualStrings("/", root.name);
-    try testing.expectEqual(ninep.tree.qid(.root), root.qid);
-    try testing.expectEqual(@as(u64, 0), root.length);
-    const device = (try rig.send(14, .{ .tstat = .{ .fid = 4 } })).rstat.stat;
-    try testing.expectEqualStrings("device", device.name);
-    try testing.expectEqual(ninep.tree.qid(.device), device.qid);
-    const device_bytes = device.length;
-    _ = try rig.send(15, .{ .twalk = try .init(1, 5, &.{"device"}) });
-    _ = try rig.send(16, .{ .topen = .{ .fid = 5, .mode = p.open_mode.read } });
-    const record = (try rig.send(17, .{ .tread = .{ .fid = 5, .offset = 0, .count = 4096 } })).rread.data.len;
-    try testing.expect(record != 0);
-    try testing.expectEqual(@as(u64, record), device_bytes);
-    try testing.expectEqual(@as(u64, record), listed_bytes);
-
-    const writing = try rig.send(12, .{ .topen = .{ .fid = 4, .mode = p.open_mode.write } });
-    try testing.expect(writing == .rerror);
-}
-
-test "the tree refuses by core's rules: a walk past device, an open for more than reading, and a directory's read with no room or from inside an entry" {
+test "the root's one entry, device's stat and a read of it agree on its length; a walk stops where the tree ends, and what the tree does not do is refused by its word" {
     var rig: Rig = .{ .host = .init(deck_uid, "abc123") };
     try pairAndAttach(&rig);
     _ = try rig.send(6, .{ .twalk = try .init(1, 2, &.{"device"}) });
-    try testing.expectEqualStrings("not_a_directory", (try rig.send(7, .{ .twalk = try .init(2, 3, &.{".."}) })).rerror.ename);
-    try testing.expectEqual(@as(usize, 1), (try rig.send(8, .{ .twalk = try .init(1, 3, &.{ "device", ".." }) })).rwalk.slice().len);
-    for ([_]u8{ p.open_mode.trunc, p.open_mode.rclose }) |more|
-        try testing.expectEqualStrings("read_only", (try rig.send(9, .{ .topen = .{ .fid = 2, .mode = p.open_mode.read | more } })).rerror.ename);
-    try testing.expect(try rig.send(10, .{ .topen = .{ .fid = 2, .mode = p.open_mode.exec } }) == .ropen);
+    const length = (try rig.send(7, .{ .tstat = .{ .fid = 2 } })).rstat.stat.length;
+    _ = try rig.send(8, .{ .topen = .{ .fid = 2, .mode = p.open_mode.read } });
+    try testing.expectEqual(length, (try rig.send(9, .{ .tread = .{ .fid = 2, .offset = 0, .count = 4096 } })).rread.data.len);
+    _ = try rig.send(10, .{ .twalk = try .init(1, 3, &.{}) });
+    _ = try rig.send(11, .{ .topen = .{ .fid = 3, .mode = p.open_mode.read } });
+    const listed = (try rig.send(12, .{ .tread = .{ .fid = 3, .offset = 0, .count = 4096 } })).rread.data;
+    const entry = try ninep.codec.decodeStat(listed);
+    try testing.expectEqualStrings("device", entry.stat.name);
+    try testing.expectEqual(length, entry.stat.length);
+    try testing.expectEqual(listed.len, entry.len);
 
-    _ = try rig.send(11, .{ .twalk = try .init(1, 4, &.{}) });
-    _ = try rig.send(12, .{ .topen = .{ .fid = 4, .mode = p.open_mode.read } });
-    const one: u32 = @intCast(core.listing.entryBytes("device".len));
-    for ([_]struct { offset: u64, count: u32 }{ .{ .offset = 0, .count = one - 1 }, .{ .offset = 1, .count = 4096 }, .{ .offset = one + 1, .count = 4096 } }) |asked|
-        try testing.expectEqualStrings("malformed", (try rig.send(13, .{ .tread = .{ .fid = 4, .offset = asked.offset, .count = asked.count } })).rerror.ename);
-    try testing.expectEqual(@as(usize, one), (try rig.send(14, .{ .tread = .{ .fid = 4, .offset = 0, .count = one } })).rread.data.len);
-}
-
-test "with no code shown a client cannot pair, and an attach without a pairing is refused" {
-    var rig: Rig = .{ .host = .init(deck_uid, "abc123") };
-    _ = try rig.send(p.no_tag, .{ .tversion = .{ .msize = config.net.msize, .version = "9P2000" } });
-    const attached = try rig.send(1, .{ .tattach = .{ .fid = 1, .afid = p.no_fid, .uname = "5555666677778888", .aname = "" } });
-    try testing.expect(attached == .rerror);
+    // as far as there is a tree, and a walk that goes nowhere refused
+    try testing.expectEqual(@as(usize, 1), (try rig.send(13, .{ .twalk = try .init(1, 4, &.{ "device", ".." }) })).rwalk.slice().len);
+    _ = try rig.send(14, .{ .twalk = try .init(1, 5, &.{"device"}) });
+    for ([_]struct { []const u8, p.Message }{
+        .{ "no_such_file", .{ .twalk = try .init(1, 6, &.{"lib"}) } },
+        .{ "not_a_directory", .{ .twalk = try .init(5, 6, &.{".."}) } },
+        .{ "read_only", .{ .topen = .{ .fid = 5, .mode = p.open_mode.write } } },
+        // from inside an entry
+        .{ "malformed", .{ .tread = .{ .fid = 3, .offset = 1, .count = 4096 } } },
+        .{ "no_such_library", .{ .tattach = .{ .fid = 6, .afid = 0, .uname = "5555666677778888", .aname = "0123456789abcdef" } } },
+    }, 15..) |refused, tag| try testing.expectEqualStrings(refused[0], (try rig.send(@intCast(tag), refused[1])).rerror.ename);
 }

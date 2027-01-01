@@ -594,7 +594,7 @@ machine tests, one binary each; `-Dtest-area=deck` the system tests at 32 bits.
 | Paths, ops, flights | zlktr-core's `src/files/` |
 | The kernel's errors, the ring | `files/Files.zig` |
 | The ring against real files: open, read, write whole, refusals, counts, a deadline, a volume leaving; a directory listed a buffer at a time to its end, a list ended by its drive leaving, a directory not closed under a list | `tests/system/deck/files_test.zig` |
-| A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned, a session's flushes gone with it, one let go before it sent anything | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
+| A peer's session through the ring: opened, read, refused, ended, late and flushed, an op abandoned by its asker alone, one let go before it sent anything | `tests/system/deck/peer_test.zig`; the session itself is zlktr-core's, tested there |
 | A first sector; a drive's life | `disk/drive.zig`, `disk/volume.zig` |
 | The helper: mount, unmount held and made, sweep | `tests/machine/drive/mounter_test.zig` |
 | The thread: a stick plugged, pulled, already in, two sticks, ejected as asked; device events dropped while the thread is held, with nothing changed, a pull, a plug, and a pull and plug in one hold; `deck.conf` written after the wait and at the stop, turned back to the defaults, and a save a pull cut finished; a drive still present given as `leaving` while a slow save holds the stop; a save to a full stick said to have failed for that, and one made once there is room | `tests/machine/drive/disk_test.zig` |

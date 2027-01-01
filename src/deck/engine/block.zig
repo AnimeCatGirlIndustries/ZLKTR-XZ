@@ -212,28 +212,6 @@ test "a block is the sinc engine's block of the track: any step, either way, rou
     }
 }
 
-test "at a speed of 1 from a whole frame the block is the track's frames, and reads none beside them" {
-    var a: Small = undefined;
-    a.init(&memory);
-    const file = noise(2);
-    // only the second page of the track is resident: frames 256 to 511
-    place(&a, 0, &file, 1, 2);
-    const track = floats(&file);
-    const of = a.loaded(0);
-    var out: [block_frames][2]f32 = undefined;
-    // from that page's first frame, a block of its own frames: nothing is asked of the page before
-    var made = steady(&a, &out, of, .{ .frame = 256 }, unit, null, track_frames);
-    try testing.expectEqualSlices([2]f32, track[256..][0..block_frames], &out);
-    try testing.expectEqual(Made{ .at = .{ .frame = 256 + block_frames }, .made = block_frames, .ended = false, .held = false, .still = false, .missing = 0 }, made);
-    // in reverse from its last frame, the same
-    made = steady(&a, &out, of, .{ .frame = 511 }, -unit, null, track_frames);
-    for (out, 0..) |frame, i| try testing.expectEqual(track[511 - i], frame);
-    try testing.expectEqual(@as(u32, 0), made.missing);
-    // between two frames, at any other step, the kernel reaches sixteen frames back, fifteen of them in the page that is not there
-    made = steady(&a, &out, of, .{ .frame = 256, .part = 1 }, unit - 1, null, track_frames);
-    try testing.expectEqual(@as(u32, 15), made.missing);
-}
-
 test "audio that is not resident is silence and counted; the position moves all the same" {
     var a: Small = undefined;
     a.init(&memory);
@@ -270,31 +248,6 @@ test "audio that is not resident is silence and counted; the position moves all 
     try testing.expectEqual(asked.count, over.missing);
 }
 
-test "back at exactly its own speed forwards between two frames, a deck begins on the nearest whole frame and plays the track's frames" {
-    var a: Small = undefined;
-    a.init(&memory);
-    const file = noise(9);
-    // only the second page of the track is resident: frames 256 to 511
-    place(&a, 0, &file, 1, 2);
-    const track = floats(&file);
-    const of = a.loaded(0);
-    var out: [block_frames][2]f32 = undefined;
-    // under half a frame past frame 300: frame 300, and the block is the frames themselves, nothing else read
-    var made = steady(&a, &out, of, .{ .frame = 300, .part = 0x7fff_ffff }, unit, null, track_frames);
-    try testing.expectEqualSlices([2]f32, track[300..][0..block_frames], &out);
-    try testing.expectEqual(Made{ .at = .{ .frame = 300 + block_frames }, .made = block_frames, .ended = false, .held = false, .still = false, .moved = true, .missing = 0 }, made);
-    // half a frame or more: the frame above
-    made = steady(&a, &out, of, .{ .frame = 300, .part = 0x8000_0000 }, unit, null, track_frames);
-    try testing.expectEqualSlices([2]f32, track[301..][0..block_frames], &out);
-    try testing.expectEqual(Position{ .frame = 301 + block_frames }, made.at);
-    // in reverse the position is left as it is
-    made = steady(&a, &out, of, .{ .frame = 450, .part = 5 }, -unit, null, track_frames);
-    try testing.expectEqual(Position{ .frame = 450 - block_frames, .part = 5 }, made.at);
-    // with nothing to play, the position is moved the same: it is the deck's, not the sound's
-    made = steady(&a, &out, null, .{ .frame = 300, .part = 9 }, unit, null, track_frames);
-    try testing.expectEqual(Position{ .frame = 300 + block_frames }, made.at);
-}
-
 test "a deck slower than the still step makes silence and its position still moves; at a step of 0 it stays" {
     var a: Small = undefined;
     a.init(&memory);
@@ -323,27 +276,15 @@ test "a deck slower than the still step makes silence and its position still mov
     try testing.expectEqual(Made{ .at = at, .made = block_frames, .ended = false, .held = false, .still = true, .missing = 0 }, made);
 }
 
-test "a step past the greatest is held and said; an end of the track ends the block; a set longer than the arena's longest track is cut to it" {
+test "a length past the arena's longest track is cut to it: the walk ends there, and nothing is asked past it" {
     var a: Small = undefined;
     a.init(&memory);
     const file = noise(8);
     place(&a, 0, &file, 0, 16);
-    const track = floats(&file);
-    const of = a.loaded(0);
     var out: [block_frames][2]f32 = undefined;
-    var want: [block_frames][2]f32 = undefined;
-    // held
-    const made = steady(&a, &out, of, .{ .frame = 500 }, 20 * unit, null, track_frames);
-    _ = straight(&want, &track, .{ .frame = 500 }, 8 * unit, null);
-    try testing.expectEqualSlices([2]f32, &want, &out);
-    try testing.expect(made.held);
-    // the end of the track: 26 frames, then silence, and it is said
-    const end = steady(&a, &out, of, .{ .frame = track_frames - 26 }, unit, null, track_frames);
-    try testing.expectEqual(Made{ .at = .{ .frame = track_frames }, .made = 26, .ended = true, .held = false, .still = false, .missing = 0 }, end);
-    for (out[26..]) |frame| try testing.expectEqual([2]f32{ 0, 0 }, frame);
-    // a length past what the arena holds (64 pages of 256 frames): the walk ends at the arena's, and nothing is asked past it
+    // 64 pages of 256 frames
     const longest = 64 * page_frames;
-    const long = steady(&a, &out, of, .{ .frame = longest - 4 }, unit, null, std.math.maxInt(u32));
+    const long = steady(&a, &out, a.loaded(0), .{ .frame = longest - 4 }, unit, null, std.math.maxInt(u32));
     try testing.expectEqual(@as(u32, 4), long.made);
     try testing.expect(long.ended);
     try testing.expectEqual(Position{ .frame = longest }, long.at);

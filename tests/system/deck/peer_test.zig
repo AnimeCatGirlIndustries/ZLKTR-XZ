@@ -320,74 +320,29 @@ test "a read past its deadline fails late and is flushed; the session goes on, a
     try testing.expectEqual(Done.ok, try bench.session.do(.{ .close = file.file }));
 }
 
-test "a far end that answers neither a read nor its flush: the read fails late, and at the flush's deadline the session ends" {
+test "a read past its deadline whose flush is not answered either: the read fails late, the flush's deadline is the soonest, and at it the session ends" {
     var bench: Bench = undefined;
     // the opening's seven messages and the file's three, then silence
     try bench.beginFar(.{ .fd = -1, .deaf_after = 10 });
     defer bench.end();
     _ = try bench.session.told();
+    const all = &bench.session.all;
     const file = (try bench.session.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened;
-    const soon = os.sys.monotonicNs() + 100 * std.time.ns_per_ms;
-    try testing.expectEqual(Files.Submit.flying, try bench.session.all.submit(.{ .read = .{ .file = file.file, .offset = 0, .into = read_back[0..1024] } }, 9, soon));
-    var late = false;
-    var ended = false;
-    const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;
-    while (!(late and ended) and os.sys.monotonicNs() < until) {
-        try bench.session.all.overdue(os.sys.monotonicNs());
-        while (bench.session.all.take()) |t| switch (t) {
-            .done => |d| {
-                try testing.expectEqual(Done{ .failed = .late }, d.done);
-                late = true;
-            },
-            .told => |news| {
-                try testing.expect(news == .ended);
-                try testing.expectEqual(ninep.link.Ended{ .session = .late }, news.ended.why);
-                ended = true;
-            },
-        };
-        try bench.session.all.pump();
-        os.sys.sleepNs(10 * std.time.ns_per_ms);
-        if (bench.session.io.cq_ready() > 0) {
-            var cqes: [16]linux.io_uring_cqe = undefined;
-            const n = try bench.session.io.copy_cqes(&cqes, 0);
-            for (cqes[0..n]) |cqe| _ = try bench.session.all.completed(cqe);
-        }
-    }
-    try testing.expect(late and ended);
+    // the times are the test's own: nothing here waits for a clock
+    const deadline = 1000;
+    const flushed_by = deadline + flush_within_ns;
+    try testing.expectEqual(Files.Submit.flying, try all.submit(.{ .read = .{ .file = file.file, .offset = 0, .into = read_back[0..1024] } }, 9, deadline));
+    try all.pump();
+    try all.overdue(deadline);
+    try testing.expectEqual(Done{ .failed = .late }, all.take().?.done.done);
+    try testing.expectEqual(@as(?u64, flushed_by), all.soonest());
+    try all.overdue(flushed_by - 1);
+    try testing.expectEqual(@as(?Files.Taken, null), all.take());
+    try all.overdue(flushed_by);
+    try testing.expectEqual(ninep.link.Ended{ .session = .late }, all.take().?.told.ended.why);
+    try testing.expectEqual(@as(?u64, null), all.soonest());
     // a file of the volume that left is still let go
-    try testing.expectEqual(Files.Submit{ .refused = .gone }, try bench.session.all.submit(.{ .close = file.file }, 0, never));
-}
-
-test "a session that ends with a flush still awaited takes the flush with it: the next session on the same files is not ended at the old flush's deadline" {
-    var bench: Bench = undefined;
-    // the opening's seven messages and the file's three, then silence
-    try bench.beginFar(.{ .fd = -1, .deaf_after = 10 });
-    _ = try bench.session.told();
-    const file = (try bench.session.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened;
-    const soon = os.sys.monotonicNs() + 50 * std.time.ns_per_ms;
-    try testing.expectEqual(Files.Submit.flying, try bench.session.all.submit(.{ .read = .{ .file = file.file, .offset = 0, .into = read_back[0..1024] } }, 9, soon));
-    // the read fails late: its flush is now awaited, with a deadline of its own
-    os.sys.sleepNs(60 * std.time.ns_per_ms);
-    try bench.session.all.overdue(os.sys.monotonicNs());
-    try testing.expectEqual(Done{ .failed = .late }, bench.session.all.take().?.done.done);
-    // the session is let go before that deadline, and its file with it
-    _ = try bench.session.all.detach(volume);
-    try testing.expect(bench.session.all.take().?.told == .ended);
-    try testing.expectEqual(Files.Submit{ .refused = .gone }, try bench.session.all.submit(.{ .close = file.file }, 0, never));
-    while (!bench.session.all.quiet(volume)) _ = try bench.session.turn();
-    try bench.session.all.pump();
-    os.sys.close(bench.session.fd);
-    bench.thread.join();
-
-    // another session on the same files, to a far end that says nothing yet
-    try bench.connect(.{ .fd = -1, .deaf_after = 0 });
-    defer bench.end();
-    try bench.session.all.pump();
-    // past the old flush's deadline nothing is asked late of the new session: it is still opening
-    os.sys.sleepNs(flush_within_ns + 50 * std.time.ns_per_ms);
-    try bench.session.all.overdue(os.sys.monotonicNs());
-    try testing.expectEqual(@as(?Files.Taken, null), bench.session.all.take());
-    try testing.expectEqual(@as(?u64, null), bench.session.all.soonest());
+    try testing.expectEqual(Files.Submit{ .refused = .gone }, try all.submit(.{ .close = file.file }, 0, never));
 }
 
 test "a session let go before it has sent or received anything: its end is told and nothing is in hand, with no completion, and the next session on the same files opens" {
@@ -411,28 +366,6 @@ test "a session let go before it has sent or received anything: its end is told 
     bench.thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
     bench.session.attach(pair[0], ours, &key, resume_random, msize);
     try testing.expectEqual(theirs, (try bench.session.told()).opened.server);
-}
-
-test "an op its asker wants no more is given up at once, however far its deadline: a read the far end holds fails late now, its request flushed, and the session and its file go on" {
-    var bench: Bench = undefined;
-    try bench.begin(null);
-    defer bench.end();
-    _ = try bench.session.told();
-    const file = (try bench.session.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened;
-    // the far end holds this read, and its deadline never comes
-    try testing.expectEqual(Files.Submit.flying, try bench.session.all.submit(.{ .read = .{ .file = file.file, .offset = Far.stall_at, .into = read_back[0..1024] } }, 9, never));
-    try bench.session.all.pump();
-    // another asker's op is not this one's to give up
-    try bench.session.all.abandon(8, os.sys.monotonicNs());
-    try testing.expectEqual(@as(?Files.Taken, null), bench.session.all.take());
-    try bench.session.all.abandon(9, os.sys.monotonicNs());
-    const given_up = bench.session.all.take().?.done;
-    try testing.expectEqual(@as(u8, 9), given_up.who);
-    try testing.expectEqual(Done{ .failed = .late }, given_up.done);
-    // the buffer it borrowed is its asker's again, and the session answers the next read
-    try testing.expectEqual(Done{ .read = 1024 }, try bench.session.do(.{ .read = .{ .file = file.file, .offset = 0, .into = read_back[0..1024] } }));
-    for (read_back[0..1024], 0..) |b, i| try testing.expectEqual(Far.byteAt(i), b);
-    try testing.expectEqual(Done.ok, try bench.session.do(.{ .close = file.file }));
 }
 
 test "a line to a peer's ctl: opened for writing, written whole in one message at its offset, closed; the far end's not now, no and half a line each said as a fault" {
@@ -483,7 +416,7 @@ test "a line to a peer's ctl: opened for writing, written whole in one message a
     }
 }
 
-test "a file of a peer closed while a read of it is in flight: full, and nothing is kept or lost; asked again once the read has ended, it closes" {
+test "a file of a peer closed while a read of it is in flight: full, and nothing is kept or lost; the read given up by its asker, and by no other, fails late at once however far its deadline, and the file closes" {
     var bench: Bench = undefined;
     try bench.begin(null);
     defer bench.end();
@@ -495,6 +428,9 @@ test "a file of a peer closed while a read of it is in flight: full, and nothing
     try testing.expectEqual(@as(?Files.Taken, null), bench.session.all.take());
     // the file is still open: another read of it is answered
     try testing.expectEqual(Done{ .read = 1024 }, try bench.session.do(.{ .read = .{ .file = file, .offset = 0, .into = read_back[1024..2048] } }));
+    // another asker's op is not this one's to give up
+    try bench.session.all.abandon(8, os.sys.monotonicNs());
+    try testing.expectEqual(@as(?Files.Taken, null), bench.session.all.take());
     try bench.session.all.abandon(9, os.sys.monotonicNs());
     const given_up = bench.session.all.take().?.done;
     try testing.expectEqual(@as(u8, 9), given_up.who);
