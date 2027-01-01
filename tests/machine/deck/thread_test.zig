@@ -76,7 +76,7 @@ const Running = struct {
         // the jog's far end from a known reply, untouched at count 1000, before the deck opens
         // it: what an earlier binary left there is not this case's
         jog.play(which, false);
-        try far.replied(jog.linkOf(which));
+        try far.replied(board.links.jogOf(which));
         self.cache.init(&memory[@backingInt(which)]);
         self.thread.init(which, &self.shared, &self.cache, &self.lane, &self.marks);
         try self.thread.start();
@@ -110,7 +110,7 @@ const Running = struct {
     /// The jog's display opened and written its first frame with nothing loaded, as the
     /// controls thread does at the start.
     fn show(self: *Running) !void {
-        self.display = deck.links.Link.init(jog.linkOf(self.which), .write);
+        self.display = deck.links.Link.init(board.links.jogOf(self.which), .write);
         try testing.expect(self.display.open());
         var shown: [board.links.of(.jog_l).write]u8 = undefined;
         deck.links.jog_display.frame(.{ .number = 0, .held = false, .body = .{ .status = .{} } }, self.which, .simple, (deck.lights.Lights{}).jogAt(self.which, 0), false, &shown);

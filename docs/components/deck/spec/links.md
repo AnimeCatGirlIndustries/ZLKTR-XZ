@@ -16,11 +16,11 @@ is [controls.md](controls.md), "The jog's reply".
 
 | Path | Holds |
 |---|---|
-| `src/board/links.zig` | the table of links (`Id`, node, read and write lengths, pacing, label), `check`, `checked`, `stamp`, `power_switch_byte`, `max_read`, `max_write` |
+| `src/board/links.zig` | the table of links (`Id`, node, read and write lengths, pacing, label), `check`, `stamp`, `power_switch_byte`, `max_read`, `max_write`, a deck's jog link and a jog link's deck (`jogOf`, `deckOf`) |
 | `src/deck/links/record.zig` | one read of a node as a `Record`: a reply (`Frame`) or the device's `State` |
 | `src/deck/links/Reader.zig` | reading a node: `next`, and what is counted of the reads |
 | `src/deck/links/Link.zig` | a node owned: `open` by its `Use`, `next`, `write`, `close`, the erp controller's state call and what the driver holds of the mute |
-| `src/deck/links/mixer_frame.zig` | the mixer's frame made from its fields (`of`), each named |
+| `src/deck/links/mixer_frame.zig` | the mixer's frame made from its fields (`of`) |
 | `src/deck/links/hex.zig` | a recorded frame or reply written as hexadecimal, as its bytes |
 | `src/deck/links/control_map.zig` | which bytes of the power controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
 | `src/deck/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
@@ -81,7 +81,7 @@ nanoseconds, its number, the payload's length, the kind), then the payload (`rec
 | Kind | Payload | Means |
 |---|---|---|
 | 0, a frame | the reply, the link's read length, its check included | the device's reply, numbered: a gap in the numbers is replies the reader was too slow for |
-| 1, a state | 4 bytes: answering or not, why, two zeros | `answering`, or `not_answering` with a reason: 2 the transfer failed. Reason 1 is reserved and not sent: a ready line that stays away produces no record, the written frame keeps waiting and the node is not writable until it goes. The program still decodes 1 under its former name (`record.Reason.ready_timeout`, and its test) and a deck takes any `not_answering` on its jog as the link lost |
+| 1, a state | 4 bytes: answering or not, why, two zeros | `answering`, or `not_answering` with a reason: 2 the transfer failed. Reason 1 is reserved and not sent: a ready line that stays away produces no record, the written frame keeps waiting and the node is not writable until it goes. A deck takes any `not_answering` on its jog as the link lost |
 
 Anything else is `malformed`; a kind not known is passed over and counted `unknown`.
 
@@ -276,7 +276,7 @@ mixer's for which no writer was found. No key of the mixer section proper (a cha
 CUE, the effects' keys, the microphones') reaches the program: the mixer's controller acts
 on them itself.
 
-### Written (96 bytes), at each open
+### Written (96 bytes)
 
 Made from its fields (`mixer_frame.of`): the seven validated settings from the deck's
 (`Settings`; below, "The mixer's settings"), the buttons' level from the lights' value, and
@@ -287,12 +287,12 @@ whenever a setting changes. This table is the one place the frame's fields are s
 
 | Bytes | Name in the code | Written | Is | Standing |
 |---:|---|---|---|---|
-| 0, bit 7 | `standby` | 0 | the request to stand by. Not a pause or a mute: the mixer then shuts its USB side, says it is prepared, and some 80 ms later holds its sound processor in reset, which nothing releases but a power cycle. The kernel asks it at its power-off; the program never does | read |
-| 0, bit 6 | `rearm` | 0 | a change from 0 to 1 re-arms the mixer's link; the stock host never sets it, nor does this program | read |
+| 0, bit 7 | none | 0 | the request to stand by. Not a pause or a mute: the mixer then shuts its USB side, says it is prepared, and some 80 ms later holds its sound processor in reset, which nothing releases but a power cycle. The kernel asks it at its power-off; the program never does | read |
+| 0, bit 6 | none | 0 | a change from 0 to 1 re-arms the mixer's link; the stock host never sets it, nor does this program | read |
 | 0, bit 5 | `startup` | 1 | the startup flag: the mixer starts its tasks once it is set and its own clock has run 7 s. It touches neither the sound processor nor the converters; clearing it later does nothing. The stock host sets it once its engine is up and never clears it | read |
-| 0, bit 4 | `test_mode` | 0 | asks for the mixer's test mode | read |
-| 1, bits 0–2, 3–4, 6, 7 | `host_at` | 0 | the test pattern; the host's port state; a computer's controller on channel 1, on channel 2 | read |
-| 2, bits 7, 6 | `shift_at` | 0 | SHIFT held on deck 2 (bit 7), on deck 1 (bit 6): with byte 1's bit for that channel under a computer's control, the mixer locks the channel CUE keys and holds their lights lit | read |
+| 0, bit 4 | none | 0 | asks for the mixer's test mode | read |
+| 1, bits 0–2, 3–4, 6, 7 | none | 0 | the test pattern; the host's port state; a computer's controller on channel 1, on channel 2 | read |
+| 2, bits 7, 6 | none | 0 | SHIFT held on deck 2 (bit 7), on deck 1 (bit 6): with byte 1's bit for that channel under a computer's control, the mixer locks the channel CUE keys and holds their lights lit | read |
 | 4, bit 0 | `Settings.eq_curve` | `equalizer` by default | 0 EQUALIZER, 1 ISOLATOR | validated |
 | 4, bit 1 | `Settings.master_eq` | `master_out` by default | 0 MASTER OUT, 1 MASTER OUT and BOOTH | validated |
 | 4, bit 2 | `Settings.peak_limiter` | on by default | the peak limiter, 1 on | validated |
@@ -307,11 +307,11 @@ whenever a setting changes. This table is the one place the frame's fields are s
 | 7, bits 2–3 | `as_recorded.usb_level` | 0 | the USB output's level, −19, −15, −10, −5 dB as 0 to 3 | read |
 | 7, bits 4–5 | `levels_at` | 2 | the brightness of the mixer section's lights, which the mixer passes to the panel's controller. Two levels: 0 and 1 light them in 11 counts of 21, about half; 2 and 3 in every count. Every light and meter of the mixer section but MIC ON, the microphones' CLIP and input lights | read |
 | 7, bits 6–7 | `as_recorded.fx_quantize` | 2 | the FX quantize mode: the host's first mode is 2, its second 3 | read |
-| 8–9 | `counter_at` | zero | the driver's; the mixer reads bytes 10–91 only from a frame whose counter moved | the driver's |
+| 8–9 | none | zero | the driver's; the mixer reads bytes 10–91 only from a frame whose counter moved | the driver's |
 | 10, bits 0–3 | `linked_at` | `03` | a link flag for each player, from player 1: players 1 and 2 | read |
 | 11 | `carried_at` | `30` | bits 4 to 7 which players' records this frame carries, bits 0 to 3 which players' beat records are new: players 1's and 2's records, no beat | read |
 | 12–59 | `players_at` | players 1 and 2 with no track, the rest zero | four players' records of 12 bytes, three big-endian words each: the play state, the track's BPM × 100 before the slider (`7fffffff` none; the mixer drops the top bit), the tempo as a ratio, 2^20 the track's own speed (seen filling at a load: an 83 BPM track read `8000206c`). The states by the host's names: 0 no track, 2 track search, 3 playing, 4 looping, 5 paused, 6 standing at the cue, 7 and 8 the cue's and the jog's sampler, 9 scan, 10 stopped, 14 an error, 16 a computer's, 17 the end, 18 the emergency loop. The mixer takes 3, 4 and 7 as running, and 5 too in one of its modes, and tests no other | read |
-| 60–91 | `beats_at` | zero | four beat records of 8 bytes, which the stock host leaves zero but at a new beat: the BPM × 100, and the time from this beat to the next in milliseconds at the track's own speed (`ffffffff` none; the unit is inferred from the host's sum and the mixer's division by the ratio). The mixer takes a record only when its bit in byte 11 is set and the counter moved, and uses the players' and the beats' records for its beat effects' quantize and tempo alone: [The mixer's settings](#the-mixers-settings) | read |
+| 60–91 | none | zero | four beat records of 8 bytes, which the stock host leaves zero but at a new beat: the BPM × 100, and the time from this beat to the next in milliseconds at the track's own speed (`ffffffff` none; the unit is inferred from the host's sum and the mixer's division by the ratio). The mixer takes a record only when its bit in byte 11 is set and the counter moved, and uses the players' and the beats' records for its beat effects' quantize and tempo alone: [The mixer's settings](#the-mixers-settings) | read |
 | 92–95 | | zero | the check, two zeros | the driver's |
 
 No field of the frame mutes the mixer's converters.
@@ -347,11 +347,13 @@ At rest the stock left jog's frame differs from the right's only in bytes 12, 16
 
 `map` is the one place a control's bytes are declared: a row is a link, an offset, a field
 (bits of a byte, a byte, or a big-endian word) and what it reads (a `Control`, or `charted`:
-known and bound to nothing). `Decoder.feed` takes one reply of a link:
+known and bound to nothing). `Decoder.feed` takes one reply of a link from its reader. The
+driver queues no reply that failed its check and the reader gives none that is not the
+link's length, so neither is looked at again here; the reader alone follows the replies'
+numbers and says when one is the first or follows a gap (`Reader.fresh`):
 
 | | |
 |---|---|
-| A reply that fails its check, or is not the link's length | counted in `bad_check`; changes nothing |
 | The link's first reply, or the first after a gap in the numbers | every control of the link told as a level, its value as it stands |
 | Any other | each control whose own bytes changed told as a change, with the reply's time, in the map's order (SHIFT before VINYL SPEED ADJUST, so one reply with both tells SHIFT first) |
 | A changed bit no row reads | counted once a reply in `uncharted` |
@@ -379,7 +381,7 @@ panel's edges.
 
 What is counted is the reader's and the link's: replies read, lost, malformed and unknown;
 frames written, and for the erp controller, whose frame is the driver's, the states its
-driver took; the decoder's `ok`, `bad_check` and `uncharted`. The controls
+driver took; the decoder's `uncharted`. The controls
 thread publishes the replies and frames written per link in its `Said`, and for the two
 links it reads, the power controller's and the mixer's, the reader's lost, malformed and
 unknown (`Said.trouble`). When one of those moves the program says, at its next beat, the
@@ -545,9 +547,9 @@ are `config.lights.blinks`, the one place they are written: core has no default.
 just set or returned to" is the deck stopped on its cue point from playing or from
 elsewhere, or the same track's cue point moved, by a frame or more.
 
-### Proposed: the loop's lights
+### The loop's lights
 
-Built, for physical verification: no capture has a loop played, so these are a
+For physical verification: no capture has a loop played, so these are a
 choice, not the stock program's. On a deck that holds a track, from its report's loop
 (`Report.view.loop.state`), each blink begun lit when the loop's state begins:
 
@@ -572,7 +574,7 @@ dark.
 ### The mixer's settings
 
 The frame's fields, what each is written and its standing are the table of
-[Written](#written-96-bytes-at-each-open).
+[Written](#written-96-bytes).
 
 Each validated setting moved in its bits within 2 ms of the utility menu's encoder being
 turned, and nothing else moved; the mixer echoes nothing.
@@ -595,7 +597,7 @@ is, so a flagged record would be handed over again at the link's rate. The flag 
 
 The stock utility menu's MIXER group has fifteen settings: the seven above and eight more.
 None of the eight has been seen moving on the unit: their bits are read from the host's and
-the mixer's firmware ([Written](#written-96-bytes-at-each-open)) and match the recorded
+the mixer's firmware ([Written](#written-96-bytes)) and match the recorded
 frame. Each is to be stepped and heard on the unit.
 
 | Setting | Values, the first sent as 0 | At rest |
@@ -648,8 +650,9 @@ bytes stay here.
 | The lights' names (PLAY, CUE, the jog's light, LOAD, the key lights) as a fixed list | each light's route on this unit |
 
 The line: core answers "what does PLAY show now", and this program answers "which byte lights
-PLAY on an XDJ-XZ". The settings' table goes to core's `settings.zig` beside `jog.display`;
-the patterns arrive as a plan on a branch of core first (core's `docs/design.md`).
+PLAY on an XDJ-XZ". The settings' table is in core's `settings.zig` beside `jog.display`;
+the patterns are core's `deck.lights` (`src/deck/lights.zig`), which takes each blink's time
+from this program.
 
 ### What a look at the unit confirms
 
@@ -718,7 +721,7 @@ What the analysis leaves, and why:
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
 | `tests/machine/far/controls_test.zig` (`far`), the lights' case | with the runner at the erp controller's far end: both decks' blocks as their lights, sent with the mute's release, a deck handed another load's hot cues lighting no pad; no state given while nothing changes, and one more after the controller's device is unbound and bound again; the kernel's LED devices read back, lit for QUANTIZE, MENU and BROWSE as each is shown, QUANTIZE's out when it is turned off, and every one dark after the stop; the stop's dark state sent with the release still asked |
 | `tests/machine/far/chart_test.zig` (`far`) | the charting probe's lines; steps of its confirmation as the frame each link is sent |
-| `tests/system/deck/links_reader_test.zig` (`deck-system`) | a read a record, a gap in the numbers as replies lost, what is no record counted and passed over, a node ended, a count wrapping |
+| `tests/system/deck/links_reader_test.zig` (`deck-system`) | a read a record, a gap in the numbers as replies lost, `fresh` at the first reply, after a gap and after `begin` and not at a reply that follows the last, what is no record counted and passed over, a node ended, a count wrapping |
 | `tests/system/deck/controls_test.zig` (`deck-system`) | the trouble at the two links the controls read published a link each, a jog's left out; each count and each drop alone a reason to speak, an uncharted reply not; a link's line said when its own counts moved, and its text |
 | `src/probes/links-chart/lights.zig` (pure) | the confirmation's steps set, one by one, the bytes the analysis states, each alone, and its end is the rest; a line that is no command changes nothing |
 
@@ -726,7 +729,6 @@ What the analysis leaves, and why:
 
 - The jog's standby (header byte 0 bit 7) is one way, until the jog's reset: it is a named
   setting nothing in the program sets.
-- `Reader.next` loops without a count on malformed records.
 - Physically verify the seven configurable mixer fields in the MIXER tab.
 - The rows marked read have not been seen on the unit; "What a look at the unit confirms"
   lists the look for each that a control or a light of the unit can show. The versions
@@ -740,8 +742,5 @@ What the analysis leaves, and why:
 - The standby light is a field of the state call the program always writes 0.
 - No light the program sets on the erp controller or the SoC's lines has been looked at on
   the unit under it: "What a look at the unit confirms" lists the look for the fields.
-- The mixer's standby, startup and test bits, and the reply's standby prepared, are read from
-  the stock host's code and not tried on the unit. The program never asks standby; when it
-  does, only before a power-down.
 - The mixer's players' and beat records are not written from the decks: players 1 and 2
   are sent with no track, which the beat effects' quantize and tempo follow.

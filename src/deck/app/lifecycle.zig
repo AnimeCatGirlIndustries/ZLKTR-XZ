@@ -495,7 +495,7 @@ fn gather(g: *Gathered) void {
         }
         // each jog's display frames, which the controls thread writes
         for (std.enums.values(board.Deck), &g.drawn) |deck, *drawn| {
-            const link = @backingInt(board.links.Id.jog_l) + @backingInt(deck);
+            const link = @backingInt(board.links.jogOf(deck));
             drawn.* = info.perSecond(said.written[link], g.written[link], elapsed);
         }
         g.written = said.written;

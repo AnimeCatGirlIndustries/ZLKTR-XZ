@@ -291,7 +291,7 @@ test "the controls thread: a slider moved at the power controller's far end is w
     try testing.expectEqual(engine.command.Ring.capacity, full.len());
     running.take();
     for (&running.events) |*events| try testing.expectEqual(@as(u32, 0), events.len);
-    // no control here asks the disk thread anything: no row of the map is LOAD yet
+    // no control here asks the disk thread anything
     try testing.expectEqual(@as(u32, 0), running.requests.len());
     running.shared.deinit();
     os.sys.close(running.disk_wake);
@@ -366,20 +366,6 @@ fn loadAsked(running: *Running, of: board.Deck) bool {
 }
 
 test "LOAD pressed at its link's far end opens the browser when it is closed, and with it open on a file is a load asked of the disk thread, with its wake: for every row the map binds to it" {
-    var bound: u32 = 0;
-    for (deck.links.control_map.map) |row| {
-        if (row.reads != .control) continue;
-        switch (row.reads.control) {
-            .load => bound += 1,
-            .tempo, .browse, .browse_push, .browse_open, .menu, .shift, .jog_mode, .tempo_reset, .tempo_range, .loop_in, .loop_out, .reloop, .slip, .vinyl_speed, .standby, .on_air => {},
-            .pad_mode, .pad, .four_beat, .call_next, .call_previous, .memory, .delete, .quantize, .reverse, .search_forward, .search_back => {},
-        }
-    }
-    if (bound == 0) {
-        std.debug.print("no row of the control map is bound to LOAD yet: it is bound from the sitting's log\n", .{});
-        return error.TestUnexpectedResult;
-    }
-
     var running: Running = .{};
     // a page of files for the browser to open on
     var page: deck.disk.browser.View = .{ .generation = 6, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };

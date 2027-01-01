@@ -14,6 +14,9 @@ const Reader = @This();
 link: board.links.Id,
 /// The number the next reply should carry, once one has been read.
 expect: ?u32 = null,
+/// Whether nothing is known of the reply before the one last read: it is the first since
+/// `begin`, or replies were lost before it. What it holds is then taken as it stands.
+fresh: bool = true,
 /// The device's state as the driver last said; null until it has said since `begin`.
 state: ?record.State = null,
 /// Replies read. This and the three counts after it are running totals from the program's
@@ -61,6 +64,7 @@ pub fn next(self: *Reader, fd: i32) Next {
                     .record => |r| {
                         switch (r) {
                             .frame => |frame| {
+                                self.fresh = if (self.expect) |expected| frame.seq != expected else true;
                                 if (self.expect) |expected| self.lost +%= frame.seq -% expected;
                                 self.expect = frame.seq +% 1;
                                 self.frames +%= 1;

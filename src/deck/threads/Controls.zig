@@ -346,8 +346,8 @@ pub fn start(self: *Controls) std.Thread.SpawnError!void {
     try self.thread.start(Controls, self, body);
 }
 
-/// Ask the thread to stop and wait for it: the outputs are taken down first, once the
-/// decks have said they are done or the stop's limit has passed.
+/// Ask the thread to stop and wait for it: the outputs are taken down first, once every
+/// deck has said its fade is done.
 pub fn stop(self: *Controls) void {
     self.thread.askToStop();
     os.sys.signal(self.shared.wake);
@@ -407,7 +407,7 @@ fn run(self: *Controls, thread: *Thread) !void {
         for (std.enums.values(board.Deck), &self.jogs) |deck, *jog_of| {
             const tag = jog_write_tag + @as(usize, @backingInt(deck));
             if (armed.poll[tag] or jog_of.budget == 0) continue;
-            const node = self.links[@backingInt(jog_display.linkOf(deck))].node orelse continue;
+            const node = self.links[@backingInt(board.links.jogOf(deck))].node orelse continue;
             _ = try io.poll_add(tag, node, linux.POLL.OUT);
             armed.poll[tag] = true;
         }
@@ -508,7 +508,7 @@ fn read(self: *Controls, i: usize) void {
             .record => |r| switch (r) {
                 .frame => |frame| {
                     var changes: [control_map.max_changes]control_map.Change = undefined;
-                    for (self.decoder.feed(of.id, frame, &changes)) |change| {
+                    for (self.decoder.feed(of.id, frame, link.reader.fresh, &changes)) |change| {
                         if (!self.takenByMachine(change)) self.feed(.{ .control = change });
                     }
                 },
@@ -654,7 +654,7 @@ fn onTick(self: *Controls) void {
         if (!link.isOpen() and link.open()) switch (link.reader.link) {
             // a jog opened again is told what its deck holds afresh, its records numbered on
             .jog_l, .jog_r => |id| {
-                const jog_of = &self.jogs[@backingInt(deckOfJog(id))];
+                const jog_of = &self.jogs[@backingInt(board.links.deckOf(id).?)];
                 // a record never sent keeps its number, whichever of the link's polls answered first
                 // field by field: the value holds a picture, never to be copied on the stack
                 const number = if (jog_of.pending) |kept| kept.number else jog_of.sender.number;
@@ -737,7 +737,7 @@ pub fn look(self: *Controls) void {
     // every jog whose node is open written a dark frame, as the stop's dark step asks
     var jogs_dark = true;
     for (self.jogs, std.enums.values(board.Deck)) |j, deck| {
-        if (self.links[@backingInt(jog_display.linkOf(deck))].isOpen() and !j.dark_written) jogs_dark = false;
+        if (self.links[@backingInt(board.links.jogOf(deck))].isOpen() and !j.dark_written) jogs_dark = false;
     }
     self.runMachine(.{ .seen = .{
         .now_ms = now_ms,
@@ -819,21 +819,13 @@ fn useOf(id: board.links.Id) Link.Use {
     };
 }
 
-fn deckOfJog(id: board.links.Id) board.Deck {
-    return switch (id) {
-        .jog_l => .left,
-        .jog_r => .right,
-        .erp, .mixer => unreachable,
-    };
-}
-
 /// The deck's jog's node has said it takes a frame: the next one, from the view as it
 /// stands, written without waiting. One refused because the last still waits is kept and
 /// written first next time; each try spends one of the tick's frames, so a node that keeps
 /// refusing costs the thread a count of wakes a tick and no more.
 fn writeJog(self: *Controls, deck: board.Deck) void {
     const jog_of = &self.jogs[@backingInt(deck)];
-    const link = &self.links[@backingInt(jog_display.linkOf(deck))];
+    const link = &self.links[@backingInt(board.links.jogOf(deck))];
     if (jog_of.budget == 0) return;
     jog_of.budget -= 1;
     const picture: ?jog_display.Picture = if (jog_of.art.of) |of| .{ .of = @bitCast(of), .serial = jog_of.art_taken, .jpeg = jog_of.art.jpeg() } else null;
@@ -885,16 +877,8 @@ fn apply(self: *Controls, effects: step.Effects, ns: u64) void {
 fn runMachine(self: *Controls, event: machine.Event) void {
     const effects = self.owner.next(event);
     for (effects.slice()) |effect| switch (effect) {
-        .write => |frame| {
-            const link = &self.links[
-                @backingInt(switch (frame) {
-                    .mixer_settled => board.links.Id.mixer,
-                })
-            ];
-            if (!link.isOpen()) continue;
-            // one the driver did not take yet is asked again at the next tick
-            if (self.writeMixer()) self.runMachine(.{ .taken = frame });
-        },
+        // one the driver did not take yet is asked again at the next tick
+        .write_mixer => if (self.writeMixer()) self.runMachine(.mixer_taken),
         .outputs => |open| self.outputs(open),
         .fade => for (self.decks) |deck| deck.told.fade(),
         .start => for (self.decks) |deck| deck.told.start(),

@@ -160,7 +160,7 @@ pub fn Of(comptime A: type) type {
             defer io.deinit();
             // its jog's node opened before it is in place, so that a reply that comes once it
             // is is read, and not met as the level of a node newly opened
-            var jog: Jog = .{ .reader = .{ .link = jogLink(self.which) } };
+            var jog: Jog = .{ .reader = .{ .link = board.links.jogOf(self.which) } };
             defer jog.close();
             var counts: engine.report.Counts = .{};
             jog.open(os.sys.monotonicNs(), &counts);
@@ -374,14 +374,6 @@ fn stateTraced(shared: *Shared, counts: *engine.report.Counts, said: *?engine.re
 fn episodeEnded(shared: *Shared, counts: *engine.report.Counts, ended: ?engine.report.Episode) void {
     const e = ended orelse return;
     if (!shared.episodes.push(&e)) counts.episodes_dropped +%= 1;
-}
-
-/// The jog link of a deck: its own, which its thread alone reads.
-fn jogLink(which: board.Deck) board.links.Id {
-    return switch (which) {
-        .left => .jog_l,
-        .right => .jog_r,
-    };
 }
 
 /// The track a deck holds, which is the track its lane holds, and its marks (spec/deck.md,

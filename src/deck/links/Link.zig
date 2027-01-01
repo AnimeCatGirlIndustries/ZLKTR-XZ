@@ -141,9 +141,6 @@ pub const OutputsState = struct {
     /// The controller's mute open, by its firmware's rule as the driver follows it (bit 2):
     /// the driver's word, valid from the node's existence.
     mute_open: bool,
-    /// A warm start: the controller kept its state across this boot's reset, the mute as the
-    /// last run left it (bit 3).
-    warm: bool,
 };
 
 /// What the driver holds of the mute's release. Null when the node is not open or the driver
@@ -153,7 +150,7 @@ pub fn outputsState(self: *const Link) ?OutputsState {
     const fd = self.node orelse return null;
     var value: i32 = 0;
     if (os.sys.ioctl(fd, ioc_mute_state, @intFromPtr(&value)) != .SUCCESS) return null;
-    return .{ .up = value & 1 != 0, .carried = value & 2 != 0, .mute_open = value & 4 != 0, .warm = value & 8 != 0 };
+    return .{ .up = value & 1 != 0, .carried = value & 2 != 0, .mute_open = value & 4 != 0 };
 }
 
 /// Every field of the power controller's frame the driver lets its holder set

@@ -45,12 +45,20 @@ test "each read is a record; a gap in the numbers is replies lost; then nothing 
     const first = reader.next(fds[0]).record.frame;
     try testing.expectEqual(@as(u32, 4), first.seq);
     try testing.expectEqual(@as(u8, 0x7a), first.bytes[10]);
+    // the first reply: nothing is known of the one before
+    try testing.expect(reader.fresh);
     try testing.expectEqual(record.State.answering, reader.next(fds[0]).record.state.now);
     try testing.expectEqual(record.State.answering, reader.state.?);
     try testing.expectEqual(@as(u8, 0x7b), reader.next(fds[0]).record.frame.bytes[10]);
     try testing.expectEqual(Reader.Next.nothing, reader.next(fds[0]));
-    // 5 and 6 were never read
+    // 5 and 6 were never read: nothing is known of the reply before 7
     try testing.expectEqual(@as(u32, 2), reader.frames);
+    try testing.expectEqual(@as(u32, 2), reader.lost);
+    try testing.expect(reader.fresh);
+    // 8 follows 7: the reply before it is the one last read
+    try send(fds[1], 8, 0, 24, 0x7c);
+    try testing.expectEqual(@as(u8, 0x7c), reader.next(fds[0]).record.frame.bytes[10]);
+    try testing.expect(!reader.fresh);
     try testing.expectEqual(@as(u32, 2), reader.lost);
 
     // a descriptor begun again: the numbers start where the driver starts them
@@ -58,6 +66,16 @@ test "each read is a record; a gap in the numbers is replies lost; then nothing 
     try testing.expectEqual(@as(?record.State, null), reader.state);
     try send(fds[1], 0, 0, 24, 0);
     _ = reader.next(fds[0]);
+    try testing.expectEqual(@as(u32, 2), reader.lost);
+    try testing.expect(reader.fresh);
+    // and the reply after a begin is the first whatever its number: 2 here, after 0 and 1
+    try send(fds[1], 1, 0, 24, 0);
+    _ = reader.next(fds[0]);
+    try testing.expect(!reader.fresh);
+    reader.begin();
+    try send(fds[1], 2, 0, 24, 0);
+    _ = reader.next(fds[0]);
+    try testing.expect(reader.fresh);
     try testing.expectEqual(@as(u32, 2), reader.lost);
 }
 

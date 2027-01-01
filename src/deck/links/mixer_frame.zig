@@ -9,7 +9,8 @@
 //! the defaults the frame is the one the stock program settles on after its start, as
 //! recorded on the unit in two traced starts, which a test holds it to.
 //!
-//! What the mixer does with the start, standby and test bits has not been tried on the unit.
+//! The start, standby and test bits are stated from the mixer's firmware. The program sets the
+//! start bit alone: the standby is the kernel's to ask, at its power-off.
 //!
 //! The counter (8 and 9) and the check are the link driver's: it stamps both on every
 //! transfer, so they are left zero here (links.md, "The driver, as the program meets it").
@@ -53,29 +54,21 @@ pub const Settings = struct {
     peak_limiter: bool = true,
 };
 
-/// Byte 0, the mixer's flags.
+/// Byte 0, the mixer's flags. Of them the program sets `startup` alone. Bit 7 is a standby,
+/// not a pause and not a mute: once the mixer has it, it shuts its USB side, says it is
+/// prepared, and some 80 ms later holds its sound processor in reset, which nothing releases
+/// but a power cycle; the kernel asks it at its power-off. Bit 6 re-arms the mixer's link on
+/// a 0 to 1 change, and bit 4 asks for its test mode.
 pub const flags_at = 0;
-/// Byte 0 bit 7, a standby: not a pause and not a mute. Once the mixer has it, it shuts its
-/// USB side, says it is prepared, and some 80 ms later holds its sound processor in reset,
-/// which nothing releases but a power cycle. The kernel asks it at its power-off; the
-/// program never does.
-pub const standby: u8 = 0x80;
-/// Byte 0 bit 6: the mixer re-arms its link on a 0 to 1 change; the stock host never sets it.
-pub const rearm: u8 = 0x40;
 /// Byte 0 bit 5, the startup flag: with it set, once its own clock has run 7 s, the mixer
 /// starts its tasks; it touches neither the sound processor's reset nor the converters, and
 /// clearing it later does nothing.
 pub const startup: u8 = 0x20;
-/// Byte 0 bit 4: asks the mixer for its test mode.
-pub const test_mode: u8 = 0x10;
 
-/// Byte 1: bits 0 to 2 the test pattern, 3 and 4 the host's port state, 6 and 7 a
-/// computer's controller on channel 1 and on channel 2. None of them is sent.
-pub const host_at = 1;
-
-/// Byte 2: bit 6 SHIFT held on deck 1, bit 7 on deck 2, which with byte 1's bit for the
-/// channel locks the channel CUE keys under a computer's control. Not sent.
-pub const shift_at = 2;
+// Bytes 1 and 2 are sent zero. Byte 1: bits 0 to 2 the test pattern, 3 and 4 the
+// host's port state, 6 and 7 a computer's controller on channel 1 and on channel 2. Byte 2:
+// bit 6 SHIFT held on deck 1, bit 7 on deck 2, which with byte 1's bit for the channel
+// locks the channel CUE keys under a computer's control.
 
 /// Byte 4, the utility settings, a bit each: 0 the equalizer's curve, 1 the master
 /// equalizer on the booth too, 2 the peak limiter (these three `Settings`), 3 the
@@ -91,10 +84,8 @@ pub const curves_at = 6;
 /// brightness less one (`of`'s `buttons`), the FX quantize mode.
 pub const levels_at = 7;
 
-/// Bytes 8 and 9, the counter: the driver's.
-pub const counter_at = 8;
-
-/// Byte 10, bits 0 to 3: a link flag for each player, from player 1.
+/// Byte 10, bits 0 to 3: a link flag for each player, from player 1. Bytes 8 and 9 before
+/// it are the counter, the driver's.
 pub const linked_at = 10;
 /// Byte 11: bits 4 to 7 which players' records this frame carries, from player 1; bits 0 to
 /// 3 which players' beat records are new.
@@ -102,11 +93,10 @@ pub const carried_at = 11;
 /// Four players' records of 12 bytes from byte 12, each three big-endian words: the play
 /// state, the track's BPM times 100 before the slider, and the tempo as a ratio, 2^20 the
 /// track's own speed. The mixer uses them for its beat effects' quantize and tempo alone.
+/// After them, from byte 60, four beat records of 8 bytes: the BPM times 100, and the time
+/// from this beat to the next in milliseconds at the track's own speed. None is sent.
 pub const players_at = 12;
 pub const player_len = 12;
-/// Four beat records of 8 bytes from byte 60: the BPM times 100, and the time from this
-/// beat to the next in milliseconds at the track's own speed. None is sent.
-pub const beats_at = 60;
 
 /// The settings nobody sets under this program yet, as the unit had them when the stock
 /// program's frame was recorded, and the players as the stock program says them with no
@@ -175,7 +165,8 @@ const recorded: [frame_len]u8 = made: {
     var f = @import("hex.zig").hex("200000002c0105a1002d0330000000007fffffff00000000000000007fffffff" ++
         "0000000000000000000000000000000000000000000000000000000000000000" ++
         "00000000000000000000000000000000000000000000000000000000b8a50000");
-    @memset(f[counter_at..][0..2], 0);
+    // the counter, bytes 8 and 9, and the tail are the driver's
+    @memset(f[8..10], 0);
     @memset(f[frame_len - links.tail_len ..], 0);
     break :made f;
 };
@@ -184,8 +175,6 @@ test "the defaults make the frame as recorded: its flags the startup alone; no c
     const f = of(.{}, recorded_buttons);
     try testing.expectEqualSlices(u8, &recorded, &f);
     try testing.expectEqual(startup, f[flags_at]);
-    try testing.expectEqual(@as(u8, 0), f[flags_at] & (standby | rearm | test_mode));
-    try testing.expectEqual(@as(u8, 0), f[host_at] & 0xdf);
     // EQ curve, master EQ on the master out alone, the peak limiter on, the microphones to
     // the booth, the first talkover mode, the headphones in stereo
     try testing.expectEqual(@as(u8, 0x2c), f[settings_at] & 0x3f);
@@ -196,15 +185,11 @@ test "the defaults make the frame as recorded: its flags the startup alone; no c
     try testing.expectEqual(@as(u8, 0x01), f[midi_at]);
     // talkover −18 dB, the USB output −19 dB, brightness 2, FX quantize 2
     try testing.expectEqual(@as(u8, 0xa1), f[levels_at]);
-    // SHIFT on neither deck; players 1 and 2 linked and carried, each with no track, and
-    // nothing of players 3 and 4 or of any beat
-    try testing.expectEqual(@as(u8, 0), f[shift_at]);
+    // players 1 and 2 linked and carried, each with no track, and nothing of players 3 and 4
+    // or of any beat
     try testing.expectEqualSlices(u8, &.{ 0x03, 0x30 }, f[linked_at..][0..2]);
     for (0..2) |n| try testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0, 0x7f, 0xff, 0xff, 0xff, 0, 0, 0, 0 }, f[players_at + n * player_len ..][0..player_len]);
-    try testing.expectEqual(beats_at, players_at + 4 * player_len);
-    for (f[players_at + 2 * player_len .. beats_at]) |byte| try testing.expectEqual(@as(u8, 0), byte);
-    for (f[beats_at..]) |byte| try testing.expectEqual(@as(u8, 0), byte);
-    try testing.expectEqualSlices(u8, &.{ 0, 0 }, f[counter_at..][0..2]);
+    for (f[players_at + 2 * player_len ..]) |byte| try testing.expectEqual(@as(u8, 0), byte);
     try testing.expectEqualSlices(u8, &@as([links.tail_len]u8, @splat(0)), f[frame_len - links.tail_len ..]);
 }
 

@@ -1,8 +1,9 @@
 //! The control map: which bytes of which microcontroller's reply are which control, as one
 //! table, and the one decoder that reads it. A reply carries the state of every control on
 //! its microcontroller, so a reply is a level: the decoder compares each with the link's
-//! last good one and says what changed, and after a gap it says every control as it stands
-//! instead of trusting an edge.
+//! last one and says what changed, and where its reader knows nothing of the reply before
+//! (the link's first, or the first after a gap) it says every control as it stands instead
+//! of trusting an edge.
 //!
 //! The rows are stated from the firmware analysis: each controller's own code says where a
 //! reply's bit comes from, and for every key and control the stock host's reading of the
@@ -128,13 +129,13 @@ pub const map = [_]Row{
     // Left TEMPO slider, Right TEMPO slider: validated
     .{ .link = .erp, .offset = 2, .field = .word, .reads = .{ .control = .{ .tempo = .left } } },
     .{ .link = .erp, .offset = 14, .field = .word, .reads = .{ .control = .{ .tempo = .right } } },
-    // The mixer's standby prepared, 1 once it has done the first of what a standby request asks:
-    // the stock host's own field, read from its code (xz-linux's mculink spec, the mixer's), not
-    // yet seen on the unit. Bound when the program asks standby (spec/links.md, "The mixer")
+    // The mixer's standby prepared, 1 once it has done the first of what a standby request asks,
+    // by its firmware (xz-linux's mculink spec, the mixer's). The kernel asks the standby at its
+    // power-off and waits for this bit; the program never asks it, so the bit is bound to nothing
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x80 }, .reads = .charted },
     // The mixer's test mode entered, its pattern in byte 1 bits 0 to 2; and the mixer idle, the
-    // host then allowed to stand by by itself (0 to 1 after its first reply): the mixer's and
-    // the stock host's fields, read from their code (mixer.md), not seen on the unit
+    // host then allowed to stand by by itself (0 to 1 after its first reply): fields
+    // by the mixer's firmware (mixer.md), bound to nothing
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x10 }, .reads = .charted },
     .{ .link = .mixer, .offset = 0, .field = .{ .bits = 0x08 }, .reads = .charted },
     // DECK QUANTIZE button, 1 while pressed: validated
@@ -308,7 +309,7 @@ pub const map = [_]Row{
     .{ .link = .erp, .offset = links.erp_second_key_byte, .field = .{ .bits = 0x01 }, .reads = .{ .control = .standby } },
     .{ .link = .erp, .offset = 25, .field = .{ .bits = 0x01 }, .reads = .charted },
     // The power switch, 1 on: the link driver's to act on (`board.links.power_switch_byte`)
-    .{ .link = .erp, .offset = 27, .field = .{ .bits = 0x01 }, .reads = .charted },
+    .{ .link = .erp, .offset = links.power_switch_byte, .field = .{ .bits = 0x01 }, .reads = .charted },
     // 01 at byte 28 and 00 at 29 in every reply the controller makes (power-controller.md)
     .{ .link = .erp, .offset = 28, .field = .byte, .reads = .charted },
     // The TEMPO slider's centre trimmer, set at the factory, in the slider's own scale: not
@@ -377,29 +378,21 @@ pub const Change = struct {
 
 pub const Decoder = struct {
     last: [links.count][max_covered]u8 = @splat(@splat(0)),
-    /// The number each link's next reply should carry, once one was decoded.
-    next: [links.count]?u32 = @splat(null),
-    /// Replies whose check passed, and failed, per link. These and `uncharted` are running
-    /// totals, which wrap.
-    ok: [links.count]u32 = @splat(0),
-    bad_check: [links.count]u32 = @splat(0),
-    /// Replies in which a bit no row reads differed from the reply before.
+    /// Replies in which a bit no row reads differed from the reply before: a running total,
+    /// which wraps.
     uncharted: u32 = 0,
 
-    /// One reply of `id`: the controls it changed, written to `out`. A reply that fails its
-    /// check changes nothing, and the link's last good one stands.
-    pub fn feed(self: *Decoder, id: links.Id, frame: record.Frame, out: *[max_changes]Change) []const Change {
+    /// One reply of `id`, as its reader gave it: the controls it changed, written to `out`.
+    /// `level` is the reader's word that nothing is known of the reply before (the link's
+    /// first, or the first after replies were lost: `Reader.fresh`), so every control is
+    /// told as it stands. The driver queues no reply that failed its check, and the reader
+    /// none that is not the link's length.
+    pub fn feed(self: *Decoder, id: links.Id, frame: record.Frame, level: bool, out: *[max_changes]Change) []const Change {
         const l = @backingInt(id);
-        if (frame.bytes.len != links.of(id).read or !links.checked(frame.bytes)) {
-            self.bad_check[l] +%= 1;
-            return out[0..0];
-        }
-        self.ok[l] +%= 1;
+        std.debug.assert(frame.bytes.len == links.of(id).read);
         const n = covered(id);
         const last = self.last[l][0..n];
         const now = frame.bytes[0..n];
-        const level = if (self.next[l]) |expected| frame.seq != expected else true;
-        self.next[l] = frame.seq +% 1;
 
         var count: usize = 0;
         for (map) |row| {
@@ -469,91 +462,62 @@ fn sliders(left: u16, right: u16) [links.of(.erp).read]u8 {
     });
 }
 
-const erp = @backingInt(links.Id.erp);
-
 test "a reply off the unit passes the check and gives both tempo sliders where the capture read them" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     const first = onTheWire(unit_reply);
-    try testing.expect(links.checked(&first));
-    const levels = d.feed(.erp, .{ .t_ns = 5, .seq = 40, .bytes = &first }, &out);
+    const n = covered(.erp);
+    try testing.expectEqual(links.check(first[0..n]), std.mem.readInt(u16, first[n..][0..links.check_len], .big));
+    const levels = d.feed(.erp, .{ .t_ns = 5, .seq = 40, .bytes = &first }, true, &out);
     // the link's first reply: every control on it as it stands, the sliders first
     try testing.expectEqual(@as(usize, 61), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
     // its keys up and its knobs at 0
     for (levels[2..]) |level| try testing.expectEqual(@as(u16, 0), level.value);
-    try testing.expectEqual(@as(u32, 1), d.ok[erp]);
 }
 
 test "a slider moved is told as that slider's change, with its value and the reply's time; the other is not" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     // both at rest near their centres
-    _ = d.feed(.erp, .{ .t_ns = 5, .seq = 40, .bytes = &sliders(8156, 8095) }, &out);
+    _ = d.feed(.erp, .{ .t_ns = 5, .seq = 40, .bytes = &sliders(8156, 8095) }, true, &out);
     // the left one down to its bottom stop's reading, then up to its top stop's: the ends of
     // the 14 bits it uses
-    const lowest = d.feed(.erp, .{ .t_ns = 6, .seq = 41, .bytes = &sliders(20, 8095) }, &out);
+    const lowest = d.feed(.erp, .{ .t_ns = 6, .seq = 41, .bytes = &sliders(20, 8095) }, false, &out);
     try testing.expectEqual(@as(usize, 1), lowest.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 20, .t_ns = 6, .level = false }, lowest[0]);
-    const highest = d.feed(.erp, .{ .t_ns = 7, .seq = 42, .bytes = &sliders(16354, 8095) }, &out);
+    const highest = d.feed(.erp, .{ .t_ns = 7, .seq = 42, .bytes = &sliders(16354, 8095) }, false, &out);
     try testing.expectEqual(@as(usize, 1), highest.len);
     try testing.expectEqual(@as(u16, 16354), highest[0].value);
     // and the right one alone
-    const right = d.feed(.erp, .{ .t_ns = 8, .seq = 43, .bytes = &sliders(16354, 15) }, &out);
+    const right = d.feed(.erp, .{ .t_ns = 8, .seq = 43, .bytes = &sliders(16354, 15) }, false, &out);
     try testing.expectEqual(@as(usize, 1), right.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 15, .t_ns = 8, .level = false }, right[0]);
-    try testing.expectEqual(@as(u32, 4), d.ok[erp]);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
 }
 
-test "a reply that repeats tells nothing; a reply after a gap tells levels" {
+test "a reply that repeats tells nothing; a reply the reader gives after a gap tells levels" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     const same = sliders(8156, 8095);
-    _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &same }, &out);
-    try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &same }, &out).len);
-    // seq 2 was never read: nothing is known of what happened between
-    const after = d.feed(.erp, .{ .t_ns = 3, .seq = 3, .bytes = &same }, &out);
+    _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &same }, true, &out);
+    try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &same }, false, &out).len);
+    // the reader says replies were lost: nothing is known of what happened between
+    const after = d.feed(.erp, .{ .t_ns = 3, .seq = 3, .bytes = &same }, true, &out);
     try testing.expectEqual(@as(usize, 61), after.len);
     for (after) |change| try testing.expect(change.level);
 }
 
-test "a reply that fails its check changes nothing" {
-    var d: Decoder = .{};
-    var out: [max_changes]Change = undefined;
-    _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, &out);
-    // the left slider moved, and a bit of the reply flipped after its check was taken
-    var bad = sliders(20, 8095);
-    bad[3] ^= 1;
-    try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &bad }, &out).len);
-    try testing.expectEqual(@as(u32, 1), d.bad_check[erp]);
-    // the good reply that follows is compared with the last good one, and seq 1 counts as lost
-    const good = sliders(20, 8095);
-    const next = d.feed(.erp, .{ .t_ns = 2, .seq = 2, .bytes = &good }, &out);
-    try testing.expectEqual(@as(u16, 20), next[0].value);
-    try testing.expect(next[0].level);
-    // a reply that is not this link's length is no good reply either
-    try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 3, .seq = 3, .bytes = good[0..33] }, &out).len);
-    try testing.expectEqual(@as(u32, 2), d.bad_check[erp]);
-}
-
-test "the decoder's counts at their most wrap to nothing with one more" {
-    const most = std.math.maxInt(u32);
-    const mixer = @backingInt(links.Id.mixer);
-    var d: Decoder = .{ .ok = @splat(most), .bad_check = @splat(most), .uncharted = most };
+test "the count of uncharted replies at its most wraps to nothing with one more" {
+    var d: Decoder = .{ .uncharted = std.math.maxInt(u32) };
     var out: [max_changes]Change = undefined;
     var f = reply(.mixer, &.{});
-    _ = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
-    try testing.expectEqual(@as(u32, 0), d.ok[mixer]);
+    _ = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, true, &out);
     // byte 18 is one no row reads
     f = reply(.mixer, &.{.{ 18, 0x01 }});
-    _ = d.feed(.mixer, .{ .t_ns = 1, .seq = 1, .bytes = &f }, &out);
+    _ = d.feed(.mixer, .{ .t_ns = 1, .seq = 1, .bytes = &f }, false, &out);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
-    f[3] ^= 1;
-    _ = d.feed(.mixer, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out);
-    try testing.expectEqual(@as(u32, 0), d.bad_check[mixer]);
-    try testing.expectEqual(@as(u32, 1), d.ok[mixer]);
 }
 
 test "the browse encoder, QUANTIZE and a channel on air are told; a bit the map knows and binds to nothing is not uncharted; any other is" {
@@ -562,7 +526,7 @@ test "the browse encoder, QUANTIZE and a channel on air are told; a bit the map 
     var f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 24, 1 } });
     // the link's first reply: each of its controls as it stands, QUANTIZE and the two LOAD
     // keys up, the left channel on air
-    const levels = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
+    const levels = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, true, &out);
     try testing.expectEqual(@as(usize, 9), levels.len);
     try testing.expectEqual(Change{ .control = .quantize, .value = 0, .t_ns = 0, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .browse, .value = 0x8000, .t_ns = 0, .level = true }, levels[1]);
@@ -573,27 +537,27 @@ test "the browse encoder, QUANTIZE and a channel on air are told; a bit the map 
 
     // the browse encoder a step on
     f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 1 } });
-    const turned = d.feed(.mixer, .{ .t_ns = 1, .seq = 1, .bytes = &f }, &out);
+    const turned = d.feed(.mixer, .{ .t_ns = 1, .seq = 1, .bytes = &f }, false, &out);
     try testing.expectEqual(Change{ .control = .browse, .value = 0x8001, .t_ns = 1, .level = false }, turned[0]);
 
     // the left channel's fader down to its stop: off the air; and the mixer idle, byte 0 bit
     // 3, a known bit bound to nothing
     f = reply(.mixer, &.{ .{ 0, 0x08 }, .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 0 } });
-    const down = d.feed(.mixer, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out);
+    const down = d.feed(.mixer, .{ .t_ns = 2, .seq = 2, .bytes = &f }, false, &out);
     try testing.expectEqual(@as(usize, 1), down.len);
     try testing.expectEqual(Change{ .control = .{ .on_air = .left }, .value = 0, .t_ns = 2, .level = false }, down[0]);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
 
     // QUANTIZE pressed, byte 17 bit 7: told, alone
     f = reply(.mixer, &.{ .{ 17, 0x80 }, .{ 20, 0x80 }, .{ 21, 1 } });
-    const pressed = d.feed(.mixer, .{ .t_ns = 3, .seq = 3, .bytes = &f }, &out);
+    const pressed = d.feed(.mixer, .{ .t_ns = 3, .seq = 3, .bytes = &f }, false, &out);
     try testing.expectEqual(@as(usize, 1), pressed.len);
     try testing.expectEqual(Change{ .control = .quantize, .value = 1, .t_ns = 3, .level = false }, pressed[0]);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
 
     // byte 18 is one the mixer never writes: no row reads it
     f = reply(.mixer, &.{ .{ 17, 0x80 }, .{ 18, 0x01 }, .{ 20, 0x80 }, .{ 21, 1 } });
-    try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 4, .seq = 4, .bytes = &f }, &out).len);
+    try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 4, .seq = 4, .bytes = &f }, false, &out).len);
     try testing.expectEqual(@as(u32, 1), d.uncharted);
 }
 
@@ -760,9 +724,9 @@ test "every control is at its byte and bit, told alone when it moves and when it
 
             var d: Decoder = .{};
             var out: [max_changes]Change = undefined;
-            _ = d.feed(id, .{ .t_ns = 1, .seq = 10, .bytes = rest[0..len] }, &out);
+            _ = d.feed(id, .{ .t_ns = 1, .seq = 10, .bytes = rest[0..len] }, true, &out);
             for ([_][]const u8{ moved[0..len], rest[0..len] }, [_]u16{ after, before }, 2..) |bytes, value, t| {
-                const told = d.feed(id, .{ .t_ns = t, .seq = @intCast(9 + t), .bytes = bytes }, &out);
+                const told = d.feed(id, .{ .t_ns = t, .seq = @intCast(9 + t), .bytes = bytes }, false, &out);
                 const want = [_]Change{.{ .control = control orelse .browse, .value = value, .t_ns = t, .level = false }};
                 try testing.expectEqualSlices(Change, if (control == null) &.{} else &want, told);
             }
@@ -778,10 +742,10 @@ test "a deck's pad mode key and its pads down in one reply are told the key firs
     for ([_]board.Deck{ .left, .right }, [_]usize{ 6, 18 }) |deck, at| {
         var d: Decoder = .{};
         var bytes = reply(.erp, &.{});
-        _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &bytes }, &out);
+        _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &bytes }, true, &out);
         bytes[at..][0..2].* = .{ 0x08, 0xff };
         links.stamp(&bytes);
-        const told = d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &bytes }, &out);
+        const told = d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &bytes }, false, &out);
         try testing.expectEqual(@as(usize, 1 + pads), told.len);
         try testing.expectEqual(Control{ .pad_mode = .{ .deck = deck, .key = .beat_jump } }, told[0].control);
         for (told[1..], 0..) |pad, n| try testing.expectEqual(Control{ .pad = .{ .deck = deck, .n = @intCast(n) } }, pad.control);
@@ -791,10 +755,10 @@ test "a deck's pad mode key and its pads down in one reply are told the key firs
 test "SHIFT and VINYL SPEED ADJUST moved in one reply are told SHIFT first" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
-    _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, &out);
+    _ = d.feed(.erp, .{ .t_ns = 0, .seq = 0, .bytes = &sliders(8156, 8095) }, true, &out);
     // the right deck's SHIFT down and its knob at its far stop, the sliders where they were
     const keys = reply(.erp, &.{ .{ 2, 0x1f }, .{ 3, 0xdc }, .{ 12, 0x03 }, .{ 13, 0xff }, .{ 14, 0x1f }, .{ 15, 0x9f }, .{ 23, 0x01 } });
-    const told = d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &keys }, &out);
+    const told = d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &keys }, false, &out);
     try testing.expectEqual(@as(usize, 2), told.len);
     try testing.expectEqual(Change{ .control = .{ .shift = .right }, .value = 1, .t_ns = 1, .level = false }, told[0]);
     try testing.expectEqual(Change{ .control = .{ .vinyl_speed = .right }, .value = 0x3ff, .t_ns = 1, .level = false }, told[1]);

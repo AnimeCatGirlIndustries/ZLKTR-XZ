@@ -28,8 +28,7 @@ never a gate.
 Standby is not a state of the program: it is the power controller's, with the main supply
 off. The owner's part is to refuse it while a deck plays and else to ask the supervisor for
 the power-off, once ([controls.md](controls.md), "Standby and wake"); the stop that follows
-is the one below. The published state's value 2, which a standby with the program running
-had, is not given again.
+is the one below. The published state has no value 2.
 
 ## The start
 

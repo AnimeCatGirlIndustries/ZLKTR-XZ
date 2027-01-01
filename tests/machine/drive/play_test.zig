@@ -91,7 +91,7 @@ const patience_ns = 20 * std.time.ns_per_s;
 /// `deck_of`'s jog's display opened, write-only, and written its first frame with nothing
 /// loaded, as the controls thread does at the start. Closed by the caller.
 fn show(deck_of: board.Deck) !deck.links.Link {
-    var display = deck.links.Link.init(jog.linkOf(deck_of), .write);
+    var display = deck.links.Link.init(board.links.jogOf(deck_of), .write);
     try testing.expect(display.open());
     errdefer display.close();
     var shown: [board.links.of(.jog_l).write]u8 = undefined;

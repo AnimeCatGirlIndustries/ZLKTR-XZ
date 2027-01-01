@@ -12,6 +12,7 @@
 //! not in the deck program, because the emulator's runner speaks for the far end of the
 //! links and must agree with the program without being made of it.
 const std = @import("std");
+const Deck = @import("root.zig").Deck;
 
 pub const Id = enum(u3) {
     erp,
@@ -21,6 +22,23 @@ pub const Id = enum(u3) {
 };
 
 pub const count = std.enums.values(Id).len;
+
+/// The link a deck's jog is on.
+pub fn jogOf(deck: Deck) Id {
+    return switch (deck) {
+        .left => .jog_l,
+        .right => .jog_r,
+    };
+}
+
+/// The deck whose jog a link is; null for a link that is no jog's.
+pub fn deckOf(id: Id) ?Deck {
+    return switch (id) {
+        .jog_l => .left,
+        .jog_r => .right,
+        .erp, .mixer => null,
+    };
+}
 
 /// When the driver transfers with a microcontroller.
 pub const Pacing = enum {
@@ -97,13 +115,6 @@ pub fn check(bytes: []const u8) u16 {
     return std.hash.crc.@"CRC-16/IBM-SDLC".hash(bytes);
 }
 
-/// Whether a whole frame carries the check of its own bytes.
-pub fn checked(frame: []const u8) bool {
-    if (frame.len < tail_len) return false;
-    const covered = frame.len - tail_len;
-    return check(frame[0..covered]) == std.mem.readInt(u16, frame[covered..][0..check_len], .big);
-}
-
 /// Give a whole frame the check of its own bytes.
 pub fn stamp(frame: []u8) void {
     const covered = frame.len - tail_len;
@@ -124,15 +135,11 @@ test "the bytes each reply's check covers are the driver's table's" {
     try testing.expectEqual(@as(u16, 148), max_write);
 }
 
-test "a frame is checked whole: its check, a changed byte, a frame too short to hold one" {
+test "a frame stamped carries the check of the bytes before its tail, high byte first" {
     var frame: [of(.jog_l).read]u8 = @splat(0);
     frame[10] = 0x7a;
     const covered = frame.len - tail_len;
-    try testing.expect(!checked(&frame));
     stamp(&frame);
-    try testing.expectEqual(check(frame[0..covered]), std.mem.readInt(u16, frame[covered..][0..check_len], .big));
-    try testing.expect(checked(&frame));
-    frame[3] ^= 1;
-    try testing.expect(!checked(&frame));
-    try testing.expect(!checked(frame[0..3]));
+    const sum = check(frame[0..covered]);
+    try testing.expectEqualSlices(u8, &.{ @intCast(sum >> 8), @truncate(sum) }, frame[covered..][0..check_len]);
 }

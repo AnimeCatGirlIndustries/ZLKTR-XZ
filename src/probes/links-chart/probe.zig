@@ -157,7 +157,7 @@ pub fn run(in: i32, out_fd: i32) void {
     if (!std.meta.eql(held, .{})) light(out, &all, &held, &.{});
     for (&all, links.table) |*link, of| {
         const l = @backingInt(of.id);
-        out.print("links-chart: {s}: {d} replies, {d} of them changed, {d} lost, {d} failed their check, {d} reads not a record\n", .{ of.label, link.reader.frames, said.changed[l], link.reader.lost, said.bad_check[l], link.reader.malformed });
+        out.print("links-chart: {s}: {d} replies, {d} of them changed, {d} lost, {d} reads not a record\n", .{ of.label, link.reader.frames, said.changed[l], link.reader.lost, link.reader.malformed });
     }
 }
 
@@ -166,8 +166,8 @@ pub fn run(in: i32, out_fd: i32) void {
 fn light(out: Out, all: *[links.count]Link, before: *const lights.Held, held: *const lights.Held) void {
     const e = all[@backingInt(links.Id.erp)].erpSet(&held.erp);
     if (e != .SUCCESS) out.print("links-chart: the lights were not set ({t})\n", .{e});
-    for ([_]links.Id{ .jog_l, .jog_r }, [_]board.Deck{ .left, .right }, before.jogs, held.jogs) |id, side, was, now| {
-        if (!std.meta.eql(was, now)) level(out, &all[@backingInt(id)], &now.frame(side));
+    for (std.enums.values(board.Deck), before.jogs, held.jogs) |side, was, now| {
+        if (!std.meta.eql(was, now)) level(out, &all[@backingInt(links.jogOf(side))], &now.frame(side));
     }
     if (before.mixer != held.mixer) level(out, &all[@backingInt(links.Id.mixer)], &lights.mixerFrame(held.mixer));
 }

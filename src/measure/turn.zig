@@ -161,7 +161,7 @@ fn reading(blocks: u32, frames: u32, ranges: u8, slider: i32, what: []const u8) 
     // jog.md, "No frames at all"), so with none no press of PLAY reaches its deck. Refused
     // as busy, a frame written before still waits to go out, which is a display's frame too
     var displays: [board.decks]deck.links.Link = undefined;
-    for (std.enums.values(board.Deck), &displays) |which, *d| d.* = .init(deck.links.jog_display.linkOf(which), .write);
+    for (std.enums.values(board.Deck), &displays) |which, *d| d.* = .init(board.links.jogOf(which), .write);
     defer for (&displays) |*d| d.close();
     for (std.enums.values(board.Deck), &displays) |which, *d| {
         var shown: [deck.links.jog_display.frame_len]u8 = undefined;

@@ -72,7 +72,8 @@ test "the power controller's node: an open is told the state, then the present r
         else => return error.NoReply,
     };
     try testing.expectEqual(@as(usize, board.links.of(.erp).read), present.bytes.len);
-    try testing.expect(board.links.checked(present.bytes));
+    const covered = present.bytes.len - board.links.tail_len;
+    try testing.expectEqual(board.links.check(present.bytes[0..covered]), std.mem.readInt(u16, present.bytes[covered..][0..board.links.check_len], .big));
     try testing.expectEqual(Reader.Next.nothing, await(&link, quiet_ms));
     try testing.expectEqual(@as(u32, 1), link.reader.frames);
     try testing.expectEqual(@as(u32, 0), link.reader.lost);

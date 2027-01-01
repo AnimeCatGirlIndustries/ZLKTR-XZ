@@ -23,8 +23,6 @@ pub const Chart = struct {
     /// Each link's reply before, once it has given one.
     last: [links.count][links.max_read]u8 = undefined,
     seen: [links.count]bool = @splat(false),
-    /// Replies whose check failed, a link.
-    bad_check: [links.count]u32 = @splat(0),
     /// Replies in which some byte changed, a link.
     changed: [links.count]u32 = @splat(0),
     /// The time the lines' times are counted from: the program's start.
@@ -36,10 +34,9 @@ pub const Chart = struct {
         var line: Line = .{ .buf = buf };
         self.head(&line, frame.t_ns, links.of(id).label);
         line.print("reply {d}", .{frame.seq});
-        // a reply is exactly its link's length (links/record.zig); its check is its tail
+        // a reply is exactly its link's length (links/record.zig) and passed its check, or
+        // the driver had not queued it; the check is its tail
         const covered = frame.bytes.len -| links.tail_len;
-        const sound = links.checked(frame.bytes);
-        if (!sound) self.bad_check[l] += 1;
         if (!self.seen[l]) {
             line.print(" whole {x}", .{frame.bytes});
         } else {
@@ -51,13 +48,8 @@ pub const Chart = struct {
             }
             if (differs) self.changed[l] += 1 else line.print(" same", .{});
         }
-        if (!sound) line.print(" bad-check", .{});
-        // a reply that failed its check is said and not kept: the next is compared with the
-        // last good one, as the control map's decoder does
-        if (sound or !self.seen[l]) {
-            @memcpy(self.last[l][0..frame.bytes.len], frame.bytes);
-            self.seen[l] = true;
-        }
+        @memcpy(self.last[l][0..frame.bytes.len], frame.bytes);
+        self.seen[l] = true;
         return line.end();
     }
 
@@ -160,19 +152,6 @@ test "a reply's check is not a change: a reply that differs only there is the sa
     try testing.expectEqual(@as(u32, 0), chart.changed[@backingInt(links.Id.mixer)]);
 }
 
-test "a reply that fails its check is said to, and the next is compared with the last good one" {
-    var chart: Chart = .{ .origin_ns = 0 };
-    var buf: [line_max]u8 = undefined;
-    const good = replyOf(.jog_r, &.{.{ 11, 0x10 }});
-    var bad = replyOf(.jog_r, &.{.{ 11, 0x99 }});
-    bad[4] ^= 0x40;
-    const next = replyOf(.jog_r, &.{.{ 11, 0x11 }});
-    _ = chart.reply(&buf, .jog_r, .{ .t_ns = 0, .seq = 1, .bytes = &good });
-    try testing.expectEqualStrings("     0.001 jog-r reply 2 4:00>40 11:10>99 bad-check\n", chart.reply(&buf, .jog_r, .{ .t_ns = at(0, 1), .seq = 2, .bytes = &bad }));
-    try testing.expectEqualStrings("     0.002 jog-r reply 3 11:10>11\n", chart.reply(&buf, .jog_r, .{ .t_ns = at(0, 2), .seq = 3, .bytes = &next }));
-    try testing.expectEqual(@as(u32, 1), chart.bad_check[@backingInt(links.Id.jog_r)]);
-}
-
 test "each link's replies are compared with its own" {
     var chart: Chart = .{ .origin_ns = 0 };
     var buf: [line_max]u8 = undefined;
@@ -188,7 +167,7 @@ test "a device's state, a note of a link and a mark are a line each" {
     var chart: Chart = .{ .origin_ns = at(10, 0) };
     var buf: [line_max]u8 = undefined;
     try testing.expectEqualStrings("     0.500 mixer answering\n", chart.state(&buf, .mixer, at(10, 500), .answering));
-    try testing.expectEqualStrings("     1.000 mixer not-answering: its ready line did not come\n", chart.state(&buf, .mixer, at(11, 0), .{ .not_answering = .ready_timeout }));
+    try testing.expectEqualStrings("     1.000 mixer not-answering: the transfer failed\n", chart.state(&buf, .mixer, at(11, 0), .{ .not_answering = .no_answer }));
     try testing.expectEqualStrings("     0.000 jog-l open\n", chart.note(&buf, .jog_l, at(10, 0), "open"));
     try testing.expectEqualStrings("    75.012 mark PLAY, the left deck, three presses\n", chart.mark(&buf, at(85, 12), "PLAY, the left deck, three presses"));
 }
@@ -206,8 +185,7 @@ test "the longest line there is fits: every byte of the longest reply changed" {
     };
     _ = chart.reply(&buf, longest, .{ .t_ns = 0, .seq = std.math.maxInt(u32), .bytes = &zeros });
     const line = chart.reply(&buf, longest, .{ .t_ns = at(99_999, 999), .seq = std.math.maxInt(u32), .bytes = &ones });
-    // its last changed byte is there, and the line ends
+    // its last changed byte is there
     var last: [16]u8 = undefined;
     try testing.expect(std.mem.indexOf(u8, line, try std.fmt.bufPrint(&last, " {d}:00>ff", .{links.max_read - links.tail_len - 1})) != null);
-    try testing.expect(std.mem.endsWith(u8, line, "bad-check\n"));
 }

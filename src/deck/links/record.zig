@@ -36,15 +36,12 @@ pub const Frame = struct {
 
 /// Why a microcontroller is not answering: the driver's numbers.
 pub const Reason = enum(u8) {
-    /// A frame waited for the device's ready line longer than the driver allows.
-    ready_timeout = 1,
     /// The transfer itself failed.
     no_answer = 2,
     _,
 
     pub fn text(self: Reason) []const u8 {
         return switch (self) {
-            .ready_timeout => "its ready line did not come",
             .no_answer => "the transfer failed",
             _ => "for a reason this program does not know",
         };
@@ -123,12 +120,10 @@ test "a state says the device is answering, or why it is not" {
     const got = written(&buf, 5, 0, kind_state, state_len);
     try testing.expectEqual(State.answering, parse(.mixer, got).record.state.now);
     got[header_len] = 1;
-    got[header_len + 1] = 1;
+    got[header_len + 1] = 2;
     const state = parse(.mixer, got).record.state;
     try testing.expectEqual(@as(u64, 5), state.t_ns);
-    try testing.expectEqual(State{ .not_answering = .ready_timeout }, state.now);
-    got[header_len + 1] = 2;
-    try testing.expectEqual(State{ .not_answering = .no_answer }, parse(.mixer, got).record.state.now);
+    try testing.expectEqual(State{ .not_answering = .no_answer }, state.now);
     // a reason the driver may gain is still a device not answering
     got[header_len + 1] = 9;
     const unknown = parse(.mixer, got).record.state.now.not_answering;

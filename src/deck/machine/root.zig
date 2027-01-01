@@ -26,8 +26,8 @@ const board = @import("board");
 const config = @import("config");
 const Phase = @import("../engine/report.zig").Phase;
 
-/// The machine's state. The values are published (the controls thread's `Said`): 2 was a
-/// standby with the program running, which is gone, and is not given again.
+/// The machine's state. The values are published (the controls thread's `Said`); 2 is no
+/// state's.
 pub const State = enum(u8) { starting = 0, running = 1, stopping = 3, off = 4 };
 
 /// The steps of the stop, in their order.
@@ -97,8 +97,8 @@ pub const Seen = struct {
 pub const Event = union(enum) {
     /// The thread's tick, or what it saw after a link's records.
     seen: Seen,
-    /// A frame the owner asked for was taken by the driver.
-    taken: Frame,
+    /// The mixer's frame, which the owner asked written, was taken by the driver.
+    mixer_taken,
     /// The driver took the state: the outputs are as asked.
     outputs_done: struct { open: bool, now_ms: u64 },
     /// The state could not be given: the node not open, or the driver refused.
@@ -109,14 +109,6 @@ pub const Event = union(enum) {
     stop_asked: u64,
     /// Standby asked: the standby key (REC) pressed with a deck's SHIFT held.
     standby_key: u64,
-};
-
-/// A frame the owner asks the thread to write.
-pub const Frame = enum(u8) {
-    /// the mixer's frame: its settings, the startup flag set (byte 0 bit 5), no standby
-    /// asked. The flag only lets the mixer start its tasks, no sooner than 7 s of its own
-    /// clock, and touches neither the DSP nor the converters (the mixer's firmware, as read)
-    mixer_settled,
 };
 
 /// One line of the log: what was done, and how long after the start or the stop began.
@@ -175,7 +167,11 @@ pub const Line = struct {
 };
 
 pub const Effect = union(enum) {
-    write: Frame,
+    /// Write the mixer's frame: its settings, the startup flag set (byte 0 bit 5), no
+    /// standby asked. The flag only lets the mixer start its tasks, no sooner than 7 s of its
+    /// own clock, and touches neither the DSP nor the converters (the mixer's firmware, as
+    /// read).
+    write_mixer,
     /// Ask the outputs open or muted.
     outputs: bool,
     /// Tell every deck to fade: its last blocks, each quieter, then silence, then done.
@@ -224,8 +220,6 @@ pub const Machine = struct {
     mixer_settled: bool = false,
     /// The outputs as last confirmed open.
     open: bool = false,
-    /// The outputs asked open or muted and not yet confirmed: asked again at each tick.
-    asked: ?bool = null,
     release_said: bool = false,
     refused_said: bool = false,
     stop_step: StopStep = .fade,
@@ -259,12 +253,9 @@ pub const Machine = struct {
                 .starting, .running => self.toStandby(now_ms, &effects),
                 .stopping, .off => {},
             },
-            .taken => |frame| switch (frame) {
-                .mixer_settled => self.mixer_settled = true,
-            },
+            .mixer_taken => self.mixer_settled = true,
             .outputs_done => |d| {
                 self.open = d.open;
-                self.asked = null;
                 self.refused_said = false;
                 if (self.state == .stopping and !d.open) self.off(d.now_ms, &effects);
             },
@@ -274,12 +265,11 @@ pub const Machine = struct {
             },
             // a node that went and came back is given its part's setting for the state the
             // machine is in, not the start's frame
-            .mixer_reopened => if (self.mixer_settled) effects.add(.{ .write = .mixer_settled }),
+            .mixer_reopened => if (self.mixer_settled) effects.add(.write_mixer),
             .stop_asked => |now_ms| if (self.state == .starting or self.state == .running) {
                 self.state = .stopping;
                 self.stop_ms = now_ms;
                 self.stop_step = .fade;
-                self.asked = null;
                 effects.add(.{ .say = .{ .what = .stopping, .ms = 0 } });
                 effects.add(.fade);
             },
@@ -327,7 +317,7 @@ pub const Machine = struct {
         }
         // the mixer's frame, written until the driver takes it; ready once it has gone out
         const mixer_ready = self.mixer_settled and seen.mixer_gone;
-        if (!self.mixer_settled) effects.add(.{ .write = .mixer_settled });
+        if (!self.mixer_settled) effects.add(.write_mixer);
         var streams_ready = true;
         for (seen.decks) |deck| streams_ready = streams_ready and deck.ready();
         // the streams begun once the mixer holds its frame: told at each tick while a deck has
@@ -357,7 +347,6 @@ pub const Machine = struct {
             self.release_said = true;
             effects.add(.{ .say = .{ .what = .release_asked, .ms = self.since(now) } });
         }
-        self.asked = true;
         effects.add(.{ .outputs = true });
     }
 
@@ -404,7 +393,6 @@ pub const Machine = struct {
     /// take back.
     fn lights(self: *Machine, seen: Seen, effects: *Effects) void {
         if (!self.open or !seen.erp_open) return self.off(seen.now_ms, effects);
-        self.asked = false;
         effects.add(.{ .outputs = false });
     }
 
@@ -434,16 +422,20 @@ fn said(effects: Effects, what: Line.What) bool {
     return false;
 }
 
-/// The machine run a tick at a time from `from` to `to`, the frames it asks taken at once.
-fn runTo(m: *Machine, s: *Seen, from: u64, to: u64) void {
+/// The machine run a tick at a time from `from` to `to`, the mixer's frame taken as soon
+/// as it is asked: whether the outputs were asked open in that time.
+fn runTo(m: *Machine, s: *Seen, from: u64, to: u64) bool {
+    var asked = false;
     var t = from;
     while (t < to) : (t += config.control.tick_ms) {
         s.now_ms = t;
         for (m.next(.{ .seen = s.* }).slice()) |e| switch (e) {
-            .write => |f| _ = m.next(.{ .taken = f }),
+            .write_mixer => _ = m.next(.mixer_taken),
+            .outputs => |open| asked = asked or open,
             else => {},
         };
     }
+    return asked;
 }
 
 test "the start: the mixer's frame written until taken, the outputs asked at the first tick the decks run silent and the mixer's frame has gone out, running on the driver's word" {
@@ -451,17 +443,16 @@ test "the start: the mixer's frame written until taken, the outputs asked at the
     var s: Seen = .{ .now_ms = 1_000, .erp_open = true, .erp_carried = true };
     const first = m.next(.{ .seen = s });
     try testing.expect(said(first, .starting) and said(first, .erp_answered));
-    try testing.expect(has(first, .{ .write = .mixer_settled }));
+    try testing.expect(has(first, .write_mixer));
     // not taken: asked again at the next tick
     s.now_ms = 1_010;
-    try testing.expect(has(m.next(.{ .seen = s }), .{ .write = .mixer_settled }));
-    _ = m.next(.{ .taken = .mixer_settled });
+    try testing.expect(has(m.next(.{ .seen = s }), .write_mixer));
+    _ = m.next(.mixer_taken);
     s.now_ms = 1_020;
     s.mixer_gone = true;
     try testing.expect(said(m.next(.{ .seen = s }), .mixer_settled));
     // the decks not yet ready: no outputs, however long
-    runTo(&m, &s, 1_030, 20_000);
-    try testing.expect(m.asked == null and !m.open);
+    try testing.expect(!runTo(&m, &s, 1_030, 20_000) and !m.open);
     // ready: asked at once, and again at each tick until the call is made
     s.decks = all_ready;
     s.now_ms = 20_000;
@@ -490,7 +481,7 @@ test "the screen does not hold the outputs: they are asked with no frame ever sh
     while (t < 5_000) : (t += config.control.tick_ms) {
         s.now_ms = t;
         for (m.next(.{ .seen = s }).slice()) |e| switch (e) {
-            .write => |f| _ = m.next(.{ .taken = f }),
+            .write_mixer => _ = m.next(.mixer_taken),
             .outputs => |o| if (o) {
                 asked = true;
             },
@@ -527,8 +518,7 @@ test "a mixer whose frame never goes out holds the outputs, said once, never pas
 test "a deck no longer ready before the call is made stops the asking until it is ready again" {
     var m: Machine = .{};
     var s: Seen = .{ .now_ms = 0, .erp_open = true, .erp_carried = true, .mixer_gone = true, .decks = all_ready };
-    runTo(&m, &s, 0, 30);
-    try testing.expect(m.asked == true);
+    try testing.expect(runTo(&m, &s, 0, 30));
     s.decks[1] = .{ .phase = .trying };
     s.now_ms = 40;
     try testing.expect(!has(m.next(.{ .seen = s }), .{ .outputs = true }));
@@ -540,7 +530,7 @@ test "a deck no longer ready before the call is made stops the asking until it i
 test "a refused call is said once and asked again at each tick" {
     var m: Machine = .{};
     var s: Seen = .{ .now_ms = 0, .erp_carried = true, .mixer_gone = true, .decks = all_ready };
-    runTo(&m, &s, 0, 30);
+    _ = runTo(&m, &s, 0, 30);
     try testing.expect(said(m.next(.outputs_refused), .release_refused));
     try testing.expect(!said(m.next(.outputs_refused), .release_refused));
     s.now_ms = 40;
@@ -609,7 +599,7 @@ test "a deck whose fade never says done is said once and waited for: the stop is
 
 test "the mixer's node coming back mid-run is given its setting, not the start's frame" {
     var m: Machine = .{ .state = .running, .mixer_settled = true };
-    try testing.expect(has(m.next(.mixer_reopened), .{ .write = .mixer_settled }));
+    try testing.expect(has(m.next(.mixer_reopened), .write_mixer));
     var early: Machine = .{};
     try testing.expectEqual(@as(usize, 0), early.next(.mixer_reopened).slice().len);
 }
@@ -668,7 +658,7 @@ test "the streams begun by the owner: no deck told to start before the mixer's f
     var s: Seen = .{ .now_ms = 0, .erp_carried = true, .decks = opened };
     // the mixer's frame written, not yet gone out: no start
     try testing.expect(!has(m.next(.{ .seen = s }), .start));
-    _ = m.next(.{ .taken = .mixer_settled });
+    _ = m.next(.mixer_taken);
     s.now_ms = 10;
     try testing.expect(!has(m.next(.{ .seen = s }), .start));
     // gone out: every deck told, and told again while one is still opened

@@ -147,7 +147,8 @@ test "the power controller: a slider moved at its far end is a change of that de
     var decoder: control_map.Decoder = .{};
     var out: [control_map.max_changes]control_map.Change = undefined;
     // the reply standing: every control on the link as it stands, the sliders first, all at 0
-    const levels = decoder.feed(.erp, try awaitFrame(&link, reply_ms), &out);
+    const standing = try awaitFrame(&link, reply_ms);
+    const levels = decoder.feed(.erp, standing, link.reader.fresh, &out);
     try testing.expectEqual(@as(usize, control_map.max_changes), levels.len);
     for (levels) |level| try testing.expect(level.level and level.value == 0);
 
@@ -157,7 +158,7 @@ test "the power controller: a slider moved at its far end is a change of that de
     far.reply(.erp, &moved);
     const frame = try awaitFrame(&link, reply_ms);
     try testing.expectEqualSlices(u8, &moved, frame.bytes);
-    const changes = decoder.feed(.erp, frame, &out);
+    const changes = decoder.feed(.erp, frame, link.reader.fresh, &out);
     try testing.expectEqual(@as(usize, 1), changes.len);
     try testing.expectEqual(control_map.Control{ .tempo = .right }, changes[0].control);
     try testing.expectEqual(@as(u16, 0x1234), changes[0].value);
