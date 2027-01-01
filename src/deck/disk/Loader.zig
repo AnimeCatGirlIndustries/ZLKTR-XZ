@@ -676,7 +676,11 @@ fn readFailed(self: *Loader, w: *Work, place: u8, why: files.op.Fault) void {
     // nothing more was to be read: its source left while the read was in flight, or the file
     // ended before it. A count that waited for such a read is not begun again on a source
     // that does not answer
-    if (load.reads.ended()) return if (load.info == null) self.refuse(load.lane, .read_failed) else self.readEnded(load);
+    if (load.reads.ended()) {
+        if (load.info != null) return self.readEnded(load);
+        log.warn("lane {d}: a read past its file's end failed ({t})", .{ load.lane, why });
+        return self.refuse(load.lane, .read_failed);
+    }
     log.warn("lane {d}: a read of its file failed ({t}), {d} of its bytes there", .{ load.lane, why, load.reads.arrived });
 }
 
