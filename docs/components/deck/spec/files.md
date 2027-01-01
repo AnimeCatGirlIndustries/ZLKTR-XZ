@@ -344,86 +344,98 @@ than in a WAV without it.
 ### Loads side by side, and several reads in flight
 
 **Proposed.** Not built. Two changes, each of its own; the first is useful without the second.
-
-What was measured (2026-12-31, zlktr-xz da531f1 from flash, a desktop on the same switch, the
-unit's port at 100 Mbit/s, the unit's load average about 6 from another program): a 24-bit FLAC
-served in the page form, 72,613,888 bytes, ready 193 ms after it was asked and whole after
-16,119 ms; another, of 57,007,910 bytes, asked of the other deck while the first loaded, ready
-after 11,544 ms and whole after 24,810 ms. The disk thread counted 5.05 s of work for the
-first. The wire needs about 6.2 s for its bytes. About 4.9 s are neither.
+They answer the reading in "Measured on the unit": a track is ready 0.2 s after it is asked and
+whole after 16 s, and a second deck's load waits for the whole of the first.
 
 | What costs it | How it comes |
 |---|---|
-| The second deck's wait | one load region, held by one lane until its track is whole. A track is ready in about 0.2 s once it has the region, and waits for the whole of the other's first |
-| The link idle between requests | one read in flight a load, and within it one `Tread` at a time: each waits for the round trip (1.0 to 1.5 ms) and the desktop's answer (median 0.17 ms, on a loopback), and the read after it for the disk thread's next turn too (the longest 8.6 ms) |
+| The second deck's wait | one load region, held by one lane until its track is whole |
+| The link idle between requests | one read in flight a load, and within it one `Tread` at a time: each waits for the round trip and the desktop's answer, and the read after it for the disk thread's next turn too (the longest 8.6 ms) |
 | A fifth request in each read | `read_bytes` is 262,144 and a message of 65,536 bytes carries 65,525 of a file, so 44 bytes are asked for alone |
-
-How the 4.9 s divide among these, opening the seal, and the other program is not measured.
 
 #### 1. Several reads in flight from a peer
 
 | Rule | |
 |---|---|
-| A read | of a peer's file, at most what one message carries (`header.maxRead` of the session's message size): one `Tread`, one reply. Of a drive's, `read_bytes`, as now |
-| How many | of a peer's file, up to `config.load.peer_reads` at once, 4 as a first value: 262,100 bytes, 22 ms of a 100 Mbit/s wire, over the longest turn and a round trip together. Of a drive's one, as now: a stick takes one request at a time |
-| Where they land | each at its own place in the window, from `arrived` on without a gap. Replies may come in any order. `arrived` moves over the first bytes that are whole, so the parser and the pages read what they read today |
-| A short reply | with some bytes: the rest of that place is asked again. With none: the file ends there, and replies to reads past it are not used |
-| A failed read | asked again from its own first byte, counted as now (`read_tries`, one after another); the others stand |
-| The window's move | waits until none is in flight, since a read's place is lent to it. The window has room for sixteen such rounds, so it moves as seldom as now |
-| The end of a load | every read in flight is abandoned, and the region stays theirs until each result has come back |
-| The peer's table | `config.files.peer_in_flight` is the loads' reads and two more, 6, so a listing or an open is never refused `full` by a load; the desktop holds 8 (its `pending`) before it answers `busy` |
+| A read | of a peer's file, what one message of the session carries (`header.maxRead`): one `Tread`, one reply. Of a drive's, `read_bytes`, as now |
+| How many | `config.load.peer_reads` a peer, 4 as a first value, whichever lanes they are for: 262,100 bytes, 22 ms of a 100 Mbit/s wire, which is over the longest turn and a round trip together. A drive's one, as now |
+| Where they land | each at its own place in the window, one after another from `arrived`. Replies come in any order; `arrived` moves over the first places that are whole, so the parser and the pages read what they read today |
+| The file's end | found by a reply short of its place. `read_end` is said only when `arrived` has reached it: until then bytes are still coming, and a page that waits for them is not lost |
+| A failed read | its place is asked again, and tries are counted a place: `read_tries` at one place is the load's failure, said once the places before it have landed. `gone` is no try: the source's leaving decides, as now |
+| A window that is full | counts the bytes asked as well as those arrived. It moves, and a load ends for want of room, only with no read in flight |
+| A load ended | every read in flight is abandoned, and the region stays theirs until each result is back. The region's pages are given back to the furthest place asked, not to `arrived` |
 
-The client machine needs no change: it holds several requests at once and takes their replies
-in any order.
+What it needs beside the loader:
 
-What it can reach: the wire's time and no less. 72.6 MB take about 6.2 s at 100 Mbit/s whatever
-the deck does. A whole track in 5 s is one of 58 MB at most, about three minutes forty.
+| Where | What |
+|---|---|
+| `io.Who` | the read's place, since a result carries a count alone. A load holds a set of them where it holds one, and gives each up |
+| Core's `files.Peer` | says what a read of the session carries, when it is opened. The client machine needs nothing: it takes several requests at once and their replies in any order |
+| `config.files` | `peer_in_flight` 6: the four reads, and two for a listing, an open or a close. `in_flight` 10: those, a stick's one each and two first sectors; the ring of 32 entries has room for 11. `peer_files` 6: two loads, a directory, a play's file and two being closed |
+
+The desktop holds 8 requests before it answers `busy`. Reads given up hold their places in both
+tables until their flush is answered, so a load asked just then may find them `full` and asks
+again at the next turn, as now.
+
+How fast it can be: no faster than the greater of two times. The wire's is about 6.2 s for
+72.6 MB at 100 Mbit/s. The disk thread's was 5.05 s of counted work for that track, which a file
+stored as it came lessens, with the seal's opening and the copies beside it, which are not
+counted. The thread takes at most one message a turn from the socket.
 
 #### 2. A region for each lane
 
-Each lane has its own region of `window_bytes`, 4 MiB more in all, given back when its load
-ends. A lane has at most one load or refill, so none waits for a region. What the lanes share is
-the disk thread's turn and the source's reads, and one order decides both, looked at before each
-read is asked and each page is made:
+Each lane has its own of what a load has one of: the region (`window_bytes`, 4 MiB), the decoder
+and its frames (about 400 KiB, and the MP3 decoder's state), a page being made and a picture
+(32 KiB each). That is about 4.5 MiB more. A lane has one load or refill at a time, so none
+waits for a region. What the lanes share is the disk thread's turn and the source's requests, and
+one order gives both:
 
-| First | Which lane | Why |
-|---|---|---|
-| 1 | one whose playhead is within `ready_pages` (two seconds) of a page not yet made that is being loaded | what is heard goes before what is wanted |
-| 2 | one not yet ready | a deck plays as soon as it can |
-| 3 | the rest, first asked first | one file is read through, so a stick is not sent back and forth |
+| First | Which lane |
+|---|---|
+| 1 | one whose deck plays with less than `ready_pages` (two seconds) resident from its playhead on, where the next page missing is ahead of what has been made, will be kept, and is the one its load makes next |
+| 2 | one whose load is not ready, or whose playing deck stands on a page that a refill is to bring |
+| 3 | any other load or refill |
 
-- A lane second in the order is asked for only where the first can use no more: its window is
-  full, or its reads in flight are at their most. So a stick, with one read in flight, turns to
-  the other file when the order changes and not at every read.
-- A lane that has become ready goes to the third place. The load it passed goes on first.
-- Two lanes with files on different sources each have their reads in flight; the order then
-  decides the page making alone.
-- A load asked while that lane's old one has an op in flight still waits for that op, as now.
+In one row, the one asked first. A refill keeps the time it was first asked through its runs.
 
-What it should give: the second deck ready as soon after it is asked as the first, by the
-measurement above about 0.2 s from a desktop, and the first whole that much later. Both whole
-take as long as now.
+- **Requests.** A source's free place goes to the first lane in the order that can use it: an
+  open, a read or a look for a picture alike. So the first lane has all four of a peer's, and the
+  second asks when the first's window is full or its file is asked to the end. A stick's one
+  place goes the same way, and its head turns to the other file only when the order changes or
+  the first lane wants nothing. Requests already sent are not called back: at most 22 ms of them.
+- **Pages.** The first lane that has a page's bytes makes it. A page begun is finished before
+  another lane's is, so a converted page is never left half made for the other.
+- **Ready.** A lane that has just become ready goes to row 3, behind a load asked before it.
+- **A jump** past what a first pass has made is not row 1: what is heard there is silence until
+  the pass arrives, as now, and it holds back no other deck.
+
+What it should give: the second deck ready about as soon after it is asked as the first was,
+0.2 s in the reading, and the first whole that much later. Both together take as long as now.
 
 #### What settles it
 
 | Open | By |
 |---|---|
-| How long a load waits for bytes, by cause | the same two files loaded with the page form stored as it came, and the desktop's times for each request and reply |
-| Whether 4 reads are enough, and whether the kernel's receive buffer holds them while the thread is in a turn | the first change on the unit with 2, 4 and 8 |
-| What opening the seal costs on the disk thread | its time counted in the lane's line, which leaves it out today |
+| Where a load's time goes | the same two files with the page form stored as it came, and the desktop's times for each request and reply; on the deck, the seal's time counted, and turns, messages received and requests sent for each load |
+| Whether 4 reads are enough, and whether the kernel's receive buffer holds them through a turn | the first change on the unit with 2, 4 and 8 |
 | What turning between two files costs a stick | two loads from one stick, side by side and one after the other |
-| Whether a playing deck ever starves | `blocks starved` of a deck that plays from 2 s after its load was ready, with a load asked of the other deck every second |
+| Whether a playing deck ever starves | `blocks starved` of a deck that plays from the moment it is ready, with a load asked of the other deck again and again |
 
 #### Tests first
 
 | Test | Kind |
 |---|---|
-| Replies in every order of four give the same bytes in the window and the same `arrived` at the end; `arrived` never passes a gap | pure |
-| A short, an empty and a failed reply at each of the four places | pure |
-| The order: a table of two lanes' states to which goes first, each row above and each tie | pure |
-| A load ended with four reads in flight writes nothing to the region once the next has it | the area `drive`, a desktop's far end that holds its replies |
-| The second lane is ready while the first is not whole, on a far end that gives the first no more bytes until the second is ready; then both whole | the area `drive`. No time is asserted |
-| A deck that plays a track still loading does not starve while the other loads | the unit: the emulator's clock says nothing of it |
+| Four replies in every order: the same bytes in the window, `arrived` never past a gap, the end said only once it is reached | pure |
+| A short, a failed and a `gone` reply at each place: tries a place, and nothing ended by one cause that failed four reads | pure |
+| The order: a table of two lanes' states to which goes first, each row and each tie, a jump past what is made and a deck that has just become ready among them | pure |
+| Two FLACs made a page at a time in turn, and a converted page with the order changed in the middle of it: each track's pages the same as alone | pure |
+| A load ended with four replies already sent: none of it reaches the next load's region | the area `drive` |
+| A peer that leaves with four reads in flight before the header is whole: `no_stick`, and the track held stays | the area `drive` |
+| The second lane is ready while the far end goes on answering the first: from the second's file opened to its `ready`, the far end is asked for none of the first's file while the second's window has room. Then both are whole. No time is asserted | the area `drive` |
+| A listing asked during two loads is never refused | the area `drive` |
+
+The far end these cases use holds one reply at a time and stops the connection while it does; it
+is to answer `pending` and complete later, in an order the case gives.
 
 ### Formats and conversion
 
@@ -574,8 +586,20 @@ and the move of the frames carried. Only a call that decoded a frame is in it: a
 frame that ends truncated on each stalled turn, and the silence filled for a file that
 ends short, are in the decoding's whole time alone.
 
-No load from the desktop has been timed on the unit: the step is in unit.md, "A converted
-track's load, timed".
+Two loads from the desktop (2026-12-31, zlktr-xz da531f1 from flash, which converted the
+page form like any WAV; the unit's port at 100 Mbit/s, a round trip of 1.0 to 1.5 ms, another
+program on the unit and a load average of about 6), 24-bit FLACs at 44,100 Hz that the desktop
+served in the page form, the second asked of the other deck while the first loaded:
+
+| Bytes | Ready | Whole | The disk thread's counted work |
+|---|---|---|---|
+| 72,613,888 | 193 ms | 16,119 ms | 5,050 ms |
+| 57,007,910 | 11,544 ms | 24,810 ms | 4,342 ms |
+
+The second was ready about 0.2 s after the first was whole. The first's bytes need about 6.2 s
+of the wire. So at least 4.9 s of its time were neither wire nor counted work, and up to 9.9 s
+if the two ran together; how they divide is not measured. A page form stored as it came has not
+been timed: the step is in unit.md, "A converted track's load, timed".
 
 ## Tests
 

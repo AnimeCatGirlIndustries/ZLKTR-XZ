@@ -238,7 +238,7 @@ Check link loss, a new session and a replaced peer separately.
 
 #### A converted track's load, timed
 
-Not taken yet. It answers whether a whole track loads from the desktop in the owner's 2 to
+Not taken yet with a file stored as it came. It answers whether a whole track loads from the desktop in the owner's 2 to
 5 s. The steps write nothing to the unit's flash; the start itself may, as any utility
 image's does. Change no setting while the stick is in: the deck saves settings to it.
 
