@@ -52,6 +52,10 @@ const micro_bpm_a_hundredth = 10_000;
 /// What the jog's display says for each of a deck's ranges, by the range's place
 /// (`config.deck.tempo_ranges_jog`).
 const ranges_said: [core.control.tempo.ranges_ppm.len]jog_display.Range = config.deck.tempo_ranges_jog;
+comptime {
+    // the ranges that list is written for
+    std.debug.assert(std.mem.eql(u32, &core.control.tempo.ranges_ppm, &.{ 60_000, 100_000, 160_000, 500_000 }));
+}
 
 /// The view of the deck `report` describes, its playhead where the deck is heard at `t_ns`
 /// (`engine.Report.heardFrame`, as the main screen draws it); `grid` its track's grid, null
@@ -143,7 +147,6 @@ test "an empty deck: no track, its tempo still shown, in hundredths of a percent
 
 test "a deck's tempo range as its jog says it: 6, 10 and 16 as they are, 50 as WIDE, with a track or none" {
     const said = [_]jog_display.Range{ .six, .ten, .sixteen, .wide };
-    try testing.expectEqualSlices(u32, &.{ 60_000, 100_000, 160_000, 500_000 }, &core.control.tempo.ranges_ppm);
     for (said, 0..) |range, place| {
         var report = reportOf(null, 0, 0, 0, .stopped);
         report.view.range = @intCast(place);
