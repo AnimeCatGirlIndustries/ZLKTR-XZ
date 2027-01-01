@@ -74,9 +74,10 @@ to the core next.
    window are mapped. They are mapped after the lock, so they are not locked.
 3. The unit's identity record is read and the deck's uid made from it.
 4. The threads start in this order: disk, network (only with a uid), the two decks,
-   controls, draw. Each is waited for until it says it is in place: for up to 5 s, but the
-   draw thread, whose start ends by itself, in place with its first frame on the panel
-   within `config.display.first_frame_ms` or ended with why.
+   controls, draw. Each but the draw thread is waited for, up to 5 s, until it says it is
+   in place. The draw thread is waited for with no limit of the main thread's, until it is in
+   place or has ended: its display's calls return, and its first frame's drawing is given
+   `config.display.first_frame_ms` before the thread ends.
 
 Then, every 1,000 ms, the main thread makes its beat. It ends the program if the disk
 thread, the controls thread, a deck's thread or the draw thread has ended by itself. It logs
@@ -337,13 +338,14 @@ The loop then starts what the plan lists: a DHCP client and a link-local address
 `io`; in the utility and recovery plans an SSH server and the serial shell in `system`; and
 the deck program in `rt`. A turn of the loop is two pure decisions (`loop.zig`) carried out
 by `turn.zig`. `begin` takes the children that ended and the deck's last beat, and says
-whether to kick the watchdog and what is due to start. `end` takes the power switch and any
+whether to kick the watchdog, whether a hung program is ended and what is due to start. `end` takes the power switch and any
 signal, and says whether a stop begins or goes on. The loop sleeps 2 s at most, and wakes
 sooner for a child's end, a signal or the switch.
 
 **The heartbeat and the watchdog.** The deck program's beat is the time
-`/run/deck.heartbeat` was last written. A program that is running and whose beat is 10 s
-old or more has hung: the supervisor sends it SIGKILL and goes on kicking the watchdog,
+`/run/deck.heartbeat` was last written. While no stop is under way, a program that is
+running and whose beat is 10 s old or more has hung: the supervisor sends it SIGKILL and
+goes on kicking the watchdog,
 since it is itself well and starts the program again. Only when the program is still running
 1 s after that signal do the kicks stop, said once, and the hardware watchdog resets the
 machine at its own period, which the supervisor never sets. Each run has 10 s of grace from
@@ -359,13 +361,14 @@ asks a restart. SIGUSR1 is refused. A power-off is never turned into a restart.
 
 | | Step | Time |
 |---|---|---|
-| 1 | every running process is sent SIGTERM; nothing starts again | at once |
-| 2 | the deck program is waited for; the services are not | up to 12 s |
-| 3 | a program still there is sent SIGKILL | 1 s more |
+| 1 | every running process, services and program, is asked to stop: SIGTERM, but the serial shell SIGHUP; nothing starts again | at once |
+| 2 | the program and every service are waited for, until none is running | up to 12 s |
+| 3 | what is still there is sent SIGKILL, the program and every service | 1 s more |
 | 4 | everything is written out; what is mounted under `/run/stick/` is unmounted; then `/var/lib/data` and `/var/lib/config` | the kernel's |
 | 5 | the kernel is asked to power off or restart | the kernel's |
 
-With no program running, an end asked is step 4 at once. The watchdog is kicked through
+With nothing running, an end asked is step 4 at once; with no program, the services are
+told and waited for as in steps 1 to 3. The watchdog is kicked through
 steps 1 to 3 and not after, so a step that never ends is ended by the reset.
 
 **The flash root.** A release kernel mounts the `system` volume of the NAND read-only as the
