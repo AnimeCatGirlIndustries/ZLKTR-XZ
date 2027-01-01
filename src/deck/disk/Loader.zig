@@ -219,6 +219,9 @@ const Load = struct {
     /// An MP3 whose start does not say its length: its frames counted as the file arrives,
     /// those counted let go. The file is then read again from its start, when any was.
     counting: ?core.audio.mp3.Counting = null,
+    /// The bytes read of a file that is being read again: the whole of it, more than the
+    /// window holds. 0 for one read once.
+    read_before: u64 = 0,
     /// Its mark, when its file is in the arena's page form already: its pages are its bytes.
     mark: ?form.Mark = null,
     /// No page can be made until more of the file arrives.
@@ -238,6 +241,11 @@ const Load = struct {
     making: ?Making = null,
     /// What the load's work on the disk thread took, for the log.
     spent: Spent = .{},
+
+    /// The bytes read for it, those read twice counted twice.
+    fn read(load: *const Load) u64 {
+        return load.read_before + load.reads.arrived;
+    }
 
     /// Its ops in flight.
     fn flying(load: *const Load) u8 {
@@ -500,7 +508,8 @@ fn finish(self: *Loader, w: *Work) void {
     if (load.file) |file| self.close(file);
     // the pages the window's bytes were had in, to their last whole page: never more than
     // the file's bytes asked, however far the window was moved
-    const used = std.mem.alignForward(usize, @intCast(@min(load.reads.asked, w.region.len)), std.heap.page_size_min);
+    const asked = @max(load.read_before, load.reads.asked);
+    const used = std.mem.alignForward(usize, @intCast(@min(asked, w.region.len)), std.heap.page_size_min);
     if (used != 0) os.sys.forgetPages(w.region[0..@min(used, w.region.len)]);
     w.load = null;
 }
@@ -659,9 +668,13 @@ fn readFailed(self: *Loader, w: *Work, place: u8, why: files.op.Fault) void {
     const load = &w.load.?;
     // a peer that is gone is its session's end, told in the same turn, and what becomes of the
     // load is decided there: no try of these bytes
-    load.reads.failed(place, !(load.source == .peer and why == .gone));
-    // its source left while the read was in flight: nothing more was to be read
-    // or it was past where the file ended
+    const peer_gone = load.source == .peer and why == .gone;
+    load.reads.failed(place, !peer_gone);
+    // a load not committed is not to be by what its session's end gives back: `left` refuses
+    // it, and the track held stays
+    if (peer_gone and load.info == null) return;
+    // its source left while the read was in flight, or the read was past where the file
+    // ended: nothing more was to be read
     if (load.reads.ended()) return self.cameToEnd(w);
     log.warn("lane {d}: a read of its file failed ({t}), {d} of its bytes there", .{ load.lane, why, load.reads.arrived });
 }
@@ -781,6 +794,7 @@ fn parse(self: *Loader, w: *Work) void {
         // the whole file has been read and its start let go: read again, its tags with it,
         // once no read past where a short file ended is still in flight into the window
         if (load.flying() != 0) return;
+        load.read_before = load.reads.arrived;
         load.base = 0;
         load.reads = .begin(0, load.file_bytes);
     }
@@ -808,6 +822,8 @@ fn commit(self: *Loader, w: *Work, info: core.audio.Header) void {
         // the words of the page form are the arena's
         std.debug.assert(core.constants.audio_form.rate_hz == config.arena.rate);
         std.debug.assert(form.frame_bytes == arena_module.sample.frame_bytes);
+        // what its mark is held to, before its audio, is in the window whole
+        std.debug.assert(form.head_bytes + core.constants.audio_form.tags_bytes_max + 32 <= config.load.window_bytes);
     }
     // the file's mark, when it is true of it: its length, where its data is and the audio the
     // header gives. With any other the file is the plain WAV it also is. What the mark is
@@ -975,7 +991,7 @@ fn makePages(self: *Loader, w: *Work, until: u64) void {
             lane.holds = .ready;
             self.tell(l);
             self.showArt(w);
-            log.info("lane {d}: ready {d} ms after it was asked, {d} of the file's bytes read", .{ l, (now - load.asked_ns) / std.time.ns_per_ms, load.reads.arrived });
+            log.info("lane {d}: ready {d} ms after it was asked, {d} bytes read", .{ l, (now - load.asked_ns) / std.time.ns_per_ms, load.read() });
         }
         if (load.refill) {
             if (now >= until) return;
@@ -985,7 +1001,7 @@ fn makePages(self: *Loader, w: *Work, until: u64) void {
             // a streamed track's resume points are all noted: its refills may begin
             if (lane.streamed) lane.indexed = true;
             const ms = @max((now - load.asked_ns) / std.time.ns_per_ms, 1);
-            log.info("lane {d}: the whole track, {s}, {s} {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, if (load.mark != null) "stored as it came" else "converted", if (lane.streamed) "passed, its share resident," else "resident", ms, load.reads.arrived, load.reads.arrived / ms });
+            log.info("lane {d}: the whole track, {s}, {s} {d} ms after it was asked: {d} bytes read, {d} kB/s", .{ l, if (load.mark != null) "stored as it came" else "converted", if (lane.streamed) "passed, its share resident," else "resident", ms, load.read(), load.read() / ms });
             const spent = load.spent;
             log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.decode_frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
             const clipped = load.clipped +| w.decoding.clipped;
@@ -1424,8 +1440,8 @@ fn request(self: *Loader, w: *Work) !bool {
 }
 
 /// Room in the window for the next read, once what no page needs any more is let go: the
-/// bytes from the next page's first are moved to the window's start when a read would not
-/// fit after them, and none is in flight into them. Of an MP3 being counted, the frames
+/// bytes from the next page's first are moved to the window's start when a read, or what is
+/// left of the file, would not fit after them, and none is in flight into them. Of an MP3 being counted, the frames
 /// counted are let go; before any other header is known, nothing is. `step` is what a read
 /// asks at most.
 fn room(_: *const Loader, w: *Work, step: u32) usize {
@@ -1441,7 +1457,7 @@ fn room(_: *const Loader, w: *Work, step: u32) usize {
         std.debug.assert(Arena.page_bytes <= config.load.window_move_most);
     }
     const free = w.region.len - @as(usize, @intCast(load.reads.asked - load.base));
-    if (free >= step or (load.info == null and load.counting == null) or !load.reads.settled()) return free;
+    if (free >= @min(step, load.reads.end -| load.reads.asked) or (load.info == null and load.counting == null) or !load.reads.settled()) return free;
     // the first byte any page from the next on needs: the next's first source frame, or a
     // compressed file's next frame to decode
     // with every page made, what is still read is for the picture and the marks: a WAV's or

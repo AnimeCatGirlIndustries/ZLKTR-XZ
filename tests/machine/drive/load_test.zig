@@ -774,7 +774,7 @@ test "an MP3 on the stick is decoded as it is read: its length is what its tags 
     _ = try bench.awaitState(shared, .usb_1, .absent);
 }
 
-test "files whose bytes end where the loader did not look for them: an empty file is refused at once and the other deck's load goes on; audio that begins past the first read is read to; a WAV that ends long before its header says is the file's frames, then silence" {
+test "files whose bytes end where the loader did not look for them: an empty file is refused at once and the other deck's load goes on; audio that begins past the first read is read to; a WAV that holds less audio than its header says is refused, and the track held stays" {
     var running: bench.Running = undefined;
     try running.begin();
     defer running.end();
@@ -838,19 +838,14 @@ test "files whose bytes end where the loader did not look for them: an empty fil
     try lanes.expectTone(arena, tagged.loaded, 0, tagged.frames, 0);
     try bench.takeFile("/run/stick/1/a tagged mp3.mp3");
 
-    // the tone's WAV whose data chunk says half a minute: its track is that, the tone's three
-    // seconds then silence, the pages past the file's end made though the window holds none
-    // of their bytes
-    const said_frames = 30 * 44_100;
+    // the tone's WAV whose data chunk says half a minute: the file is not whole
     const short = makeWav(&file_bytes, 44_100, tone_frames);
-    std.mem.writeInt(u32, file_bytes[40..44], said_frames * 4, .little);
-    try testing.expect((said_frames - tone_frames) * 4 > deck.config.load.window_bytes);
+    std.mem.writeInt(u32, file_bytes[40..44], 30 * 44_100 * 4, .little);
     try bench.putFile("/run/stick/1/a cut wav.wav", short);
     try bench.loadNamed(shared, .left, 85, .{ .drive = .usb_1 }, "a cut wav.wav");
-    const cut = (try awaitLane(shared, left, .ready, 85)).held.ready;
-    try testing.expectEqual(@as(u32, said_frames), cut.frames);
-    _ = try awaitOverview(shared, left, null);
-    try lanes.expectTone(arena, cut.loaded, 0, said_frames, tone_frames);
+    const cut = try awaitLane(shared, left, .refused, 85);
+    try testing.expectEqual(deck.core.Refusal.incomplete, cut.asked.refused.why);
+    try testing.expectEqual(tagged.loaded, cut.held.ready.loaded);
     try bench.takeFile("/run/stick/1/a cut wav.wav");
 
     far.stickPull(.usb_1);

@@ -80,11 +80,22 @@ const untagged = struct {
 
 /// Wait until the far end keeps as many reads as a load has in flight.
 fn awaitHeld() !void {
-    const until = os.sys.monotonicNs() + lanes.within_ns;
-    while (session.end.far.holding.load(.acquire) != peer_reads) : (far.sleepMs(2)) {
-        if (os.sys.monotonicNs() < until) continue;
-        std.debug.print("{d} reads are kept, not {d}\n", .{ session.end.far.holding.load(.acquire), peer_reads });
-        return error.TestUnexpectedResult;
+    try awaitCount(&session.end.far.holding, peer_reads);
+}
+
+/// Wait until a count of the far end's is this, for as long as it moves.
+fn awaitCount(count: *const std.atomic.Value(u32), want: u32) !void {
+    var last = count.load(.acquire);
+    var moved = os.sys.monotonicNs();
+    while (last != want) : (far.sleepMs(2)) {
+        const now = count.load(.acquire);
+        if (now != last) {
+            last = now;
+            moved = os.sys.monotonicNs();
+        } else if (os.sys.monotonicNs() - moved > lanes.within_ns) {
+            std.debug.print("a count stopped at {d}, not {d}\n", .{ last, want });
+            return error.TestUnexpectedResult;
+        }
     }
 }
 
@@ -188,36 +199,68 @@ test "the desktop gone with four reads in flight after a file's header, its trac
     try testing.expectEqual(lane.Held.none, refused.held);
 }
 
-test "an MP3 no tag says the length of: its frames are counted as it arrives, one longer than the load window is then read again from its start, and its marks are had; so too when it ends short of its length with reads in flight past its end; and one the window holds is read once" {
+test "an MP3 no tag says the length of: one the window holds is read once; one longer is counted, the track held staying, and read again from its start, its marks had; one that ends short of its length waits for the reads past its end, and the desktop gone while it does leaves the track held" {
     untagged.makeTag();
     const len = untagged.tag.len + untagged.count * untagged.frame_bytes;
     // the frames after the encoder's alone: no tag says how many
     const tagged = tracks.makeMp3(&other_bytes, 100, 576, 0);
+    const a_read = deck.config.load.peer_read_bytes;
     const files = [_]desktop.File{
-        .{ .name = "a whole.mp3", .bytes = .{ .made = .{ .len = len, .at = untagged.at } } },
-        .{ .name = "b short.mp3", .bytes = .{ .made = .{ .len = len, .at = untagged.at } }, .grown = .init(8 * deck.config.load.peer_read_bytes) },
-        .{ .name = "c small.mp3", .bytes = .{ .held = tagged[tagged.len - 100 * 417 ..] } },
+        .{ .name = "a small.mp3", .bytes = .{ .held = tagged[tagged.len - 100 * 417 ..] } },
+        .{ .name = "b long.mp3", .bytes = .{ .made = .{ .len = len, .at = untagged.at } } },
+        .{ .name = "c short.mp3", .bytes = .{ .made = .{ .len = len, .at = untagged.at } }, .grown = .init(8 * a_read) },
     };
-    const counts = [_]u32{ untagged.count, untagged.count, 100 };
-    // how often the file's bytes are read
-    const times = [_]u64{ 2, 2, 1 };
+    const short = 2;
     try session.begin(&files);
     defer session.finish();
     const shared = &session.running.shared;
+    const end = &session.end.far;
     const left = lane.of(.left);
     const page = try desktop.enterAudio(shared);
-    for (&files, counts, times, 0..) |*file, count, want_times, row| {
-        errdefer std.debug.print("{s}\n", .{file.name});
-        const request: u32 = @intCast(row + 1);
-        const given = session.end.far.given.load(.acquire);
-        try desktop.load(shared, .left, request, &page, @intCast(row));
-        const ready = (try awaitLane(shared, left, .ready, request)).held.ready;
-        // with no word of the padding, the decoder's own delay alone is taken off
-        try testing.expectEqual(count * 1152 - 529, ready.frames);
-        const marks = try lanes.awaitMarks(shared, left, ready.loaded);
-        try testing.expectEqual(@as(?deck.core.units.Frames, if (row < 2) 44_100 else null), marks.points.hotCue(2));
-        _ = try lanes.awaitOverview(shared, left, ready.loaded);
-        const bytes: u64 = if (row < 2) len else 100 * 417;
-        try testing.expectEqual(want_times * bytes, session.end.far.given.load(.acquire) - given);
+
+    try desktop.load(shared, .left, 1, &page, 0);
+    const small = (try awaitLane(shared, left, .ready, 1)).held.ready;
+    // with no word of the padding, the decoder's own delay alone is taken off
+    try testing.expectEqual(@as(u32, 100 * 1152 - 529), small.frames);
+    _ = try lanes.awaitOverview(shared, left, small.loaded);
+    try testing.expectEqual(@as(u32, 100 * 417), end.given.load(.acquire));
+
+    try desktop.load(shared, .left, 2, &page, 1);
+    try awaitCount(&end.given, @intCast(100 * 417 + 2 * len));
+    const long_one = (try awaitLane(shared, left, .ready, 2)).held.ready;
+    try testing.expectEqual(@as(u32, untagged.count * 1152 - 529), long_one.frames);
+    const marks = try lanes.awaitMarks(shared, left, long_one.loaded);
+    try testing.expectEqual(@as(?deck.core.units.Frames, 44_100), marks.points.hotCue(2));
+    _ = try lanes.awaitOverview(shared, left, long_one.loaded);
+
+    // the reads past the short file's end kept. The one that came short is asked on from
+    // there, which is answered: with those three kept, every read there is has been asked
+    end.held_file = short;
+    end.hold_from = len + 1;
+    const past_end = peer_reads - 1;
+    comptime std.debug.assert(untagged.count * untagged.frame_bytes > deck.config.load.window_bytes);
+    try testing.expect(len % a_read != 0);
+    const whole_reads: u32 = @intCast(len / a_read + 1);
+    for ([_]u32{ 3, 4 }) |request| {
+        const before = end.read_count.load(.acquire);
+        end.hold.store(true, .release);
+        try desktop.load(shared, .left, request, &page, short);
+        try awaitCount(&end.read_count, before + whole_reads + 1 + past_end);
+        try awaitCount(&end.holding, past_end);
+        const said = lanes.saidOf(shared, left) orelse try awaitLane(shared, left, .loading, request);
+        try testing.expectEqual(request, said.asked.loading.request);
+        if (request == 3) {
+            try testing.expectEqual(long_one.loaded, said.held.ready.loaded);
+            end.hold.store(false, .release);
+            const ready = (try awaitLane(shared, left, .ready, 3)).held.ready;
+            try testing.expectEqual(long_one.frames, ready.frames);
+            _ = try lanes.awaitOverview(shared, left, ready.loaded);
+        } else {
+            const held = said.held.ready;
+            _ = linux.shutdown(session.end.connection.load(.acquire), linux.SHUT.RDWR);
+            const refused = try awaitLane(shared, left, .refused, 4);
+            try testing.expectEqual(deck.core.Refusal.no_stick, refused.asked.refused.why);
+            try testing.expectEqual(held.loaded, (try awaitLane(shared, left, .gone, 3)).held.gone.loaded);
+        }
     }
 }

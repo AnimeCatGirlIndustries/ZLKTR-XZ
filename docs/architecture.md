@@ -144,7 +144,7 @@ two, one a deck. The sizes are in `src/deck/config.zig`:
 
 Loads run on the disk thread (`disk/Loader.zig`, [files.md](components/deck/spec/files.md)),
 side by side, each with a window of its own. LOAD pressed is a request on the disk thread's ring. The loader finds a file,
-opens it, and reads it front to back into its window. The core's `audio.parse` reads
+opens it, and reads it front to back into its window. The core's `audio.start` reads
 the header from what has arrived. The loader then commits the lane: the rate must be one
 taken, and the whole track must fit the lane's share, which it reserves. A track that does
 not fit is refused.
