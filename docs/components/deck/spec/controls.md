@@ -431,9 +431,9 @@ Rules:
   with the step's vocabulary ("Open"). The holds are in core's model already; core's
   `control.hold` is a key's cool-down and no hold.
 
-Checked by pure tests beside the code (`control/step.zig`: each key's event going down and
-coming up, a level, a mode's key with nothing kept of it, no tick making anything of a key
-held, QUANTIZE, SLIP, the right deck; the holds and the modes are core's model's tests; `links/control_map.zig`: each row;
+Checked by pure tests beside the code (`control/step.zig`: one table of the keys above, TEMPO RESET
+and SLIP on both decks: each one's event going down and coming up, SHIFT or not, a level, no
+tick making anything of it held and nothing kept of it; QUANTIZE; the holds and the modes are core's model's tests; `links/control_map.zig`: each row;
 `disk/preferences.zig`: every setting's line), and on the emulator at the links' far end, which
 sets any bit of a reply (`tests/machine/far/controls_test.zig`): a pad in two modes and
 TEMPO RANGE, read from each deck's ring. No deck's thread runs in those cases: for TEMPO

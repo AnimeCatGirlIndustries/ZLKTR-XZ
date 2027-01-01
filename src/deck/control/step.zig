@@ -747,23 +747,6 @@ test "JOG MODE pressed gives the deck nothing: held it only turns the brake knob
     try expectNothing(step(&state, changed(.{ .jog_mode = .left }, 0)));
 }
 
-test "TEMPO RESET is sent at a press, after SHIFT's own events in the order they happened; a press found down after a gap is nothing; let go is nothing" {
-    var state: State = .{};
-    try expectCommand(.left, .tempo_reset, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 10)));
-    try expectNothing(step(&state, changedAt(.{ .tempo_reset = .left }, 0, 20)));
-    // SHIFT held: the deck is sent it before the press
-    try expectCommand(.left, .{ .shift = true }, step(&state, changedAt(.{ .shift = .left }, 1, 30)));
-    try expectCommand(.left, .tempo_reset, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 40)));
-    _ = step(&state, changedAt(.{ .tempo_reset = .left }, 0, 50));
-    // SHIFT let go: the deck is sent it up at once, cool-down or not
-    try expectCommand(.left, .{ .shift = false }, step(&state, changedAt(.{ .shift = .left }, 0, 60)));
-    try expectCommand(.left, .tempo_reset, step(&state, changedAt(.{ .tempo_reset = .left }, 1, 70)));
-    // found down after a gap: no press; let go and pressed, one
-    try expectNothing(step(&state, level(.{ .tempo_reset = .right }, 1)));
-    try expectNothing(step(&state, changed(.{ .tempo_reset = .right }, 0)));
-    try expectCommand(.right, .tempo_reset, step(&state, changed(.{ .tempo_reset = .right }, 1)));
-}
-
 test "SHIFT is given the deck down at once and up at once: its cool-down is the knob's alone" {
     var state: State = .{};
     try expectCommand(.right, .{ .shift = true }, step(&state, changedAt(.{ .shift = .right }, 1, 100)));
@@ -1303,25 +1286,6 @@ test "no input leaves more to be done than an input may" {
     }
 }
 
-test "LOOP IN and LOOP OUT going down and coming up are each its event on that deck's ring, SHIFT or not, and RELOOP/EXIT pressed is its; found down after a gap, no press; no tick makes anything of a key held" {
-    var state: State = .{};
-    try expectCommand(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
-    // held however long: the hold is the deck's to time
-    try expectNothing(step(&state, tickAt(1 << 30)));
-    try expectCommand(.left, .loop_in_up, step(&state, changed(.{ .loop_in = .left }, 0)));
-    try expectCommand(.left, .loop_out, step(&state, changed(.{ .loop_out = .left }, 1)));
-    try expectCommand(.left, .loop_out_up, step(&state, changed(.{ .loop_out = .left }, 0)));
-    try expectCommand(.right, .reloop, step(&state, changed(.{ .reloop = .right }, 1)));
-    // SHIFT with IN is the same event: the deck holds SHIFT, sent it before
-    try expectCommand(.left, .{ .shift = true }, step(&state, changed(.{ .shift = .left }, 1)));
-    try expectCommand(.left, .loop_in, step(&state, changed(.{ .loop_in = .left }, 1)));
-    // found down after a gap: no press; found up, its let-go, which a deck that holds no key
-    // makes nothing of
-    try expectNothing(step(&state, level(.{ .loop_out = .right }, 1)));
-    try expectCommand(.right, .loop_out_up, step(&state, level(.{ .loop_out = .right }, 0)));
-    try expectNothing(step(&state, level(.{ .reloop = .left }, 1)));
-}
-
 test "a touch presses at the median of its first reports, once: a half-read first report is outvoted, a held finger's wandering after it presses nothing" {
     var p: Press = .{};
     // the first report has the new X and the old Y; the next two agree
@@ -1376,112 +1340,65 @@ test "a finger held still gives one report: its press is made on the tick once t
     try testing.expectEqual(menus.Tab.info, state.menu.?.tab);
 }
 
-/// A deck's pad, by the number printed on it, from 1.
-fn padOf(deck: board.Deck, printed: u8) control_map.Control {
-    return .{ .pad = .{ .deck = deck, .n = @intCast(printed - 1) } };
-}
+/// A key of one deck that is the deck's own to read: what its press sends, and its let-go
+/// for a key that has one.
+const DeckKey = struct { key: control_map.Control, down: engine.Command, up: ?engine.Command = null };
 
-/// A deck's pad mode key, by what is printed on it.
-fn modeKey(deck: board.Deck, key: control_map.PadKey.Key) control_map.Control {
-    return .{ .pad_mode = .{ .deck = deck, .key = key } };
-}
-
-test "a pad going down and coming up are each its deck's event by its number from 0, after SHIFT's own when SHIFT went down first; found down, nothing; found up, its let-go; each deck its own" {
-    var state: State = .{};
-    try expectCommand(.left, .{ .pad = 0 }, step(&state, changed(padOf(.left, 1), 1)));
-    try expectCommand(.left, .{ .pad_up = 0 }, step(&state, changed(padOf(.left, 1), 0)));
-    // SHIFT down, the pad, SHIFT up, the pad let go: four events, in that order
-    try expectCommand(.left, .{ .shift = true }, step(&state, changedAt(.{ .shift = .left }, 1, 10)));
-    try expectCommand(.left, .{ .pad = 7 }, step(&state, changedAt(padOf(.left, 8), 1, 20)));
-    try expectCommand(.left, .{ .shift = false }, step(&state, changedAt(.{ .shift = .left }, 0, 30)));
-    try expectCommand(.left, .{ .pad_up = 7 }, step(&state, changedAt(padOf(.left, 8), 0, 40)));
-    try expectCommand(.right, .{ .pad = 4 }, step(&state, changedAt(padOf(.right, 5), 1, 70)));
-    try expectCommand(.right, .{ .pad_up = 4 }, step(&state, changedAt(padOf(.right, 5), 0, 80)));
-    // found down at a link's first reply, or after lost replies: no press; found up, the
-    // let-go, which a deck that does not hold the pad passes over
-    try expectNothing(step(&state, level(padOf(.left, 2), 1)));
-    try expectCommand(.left, .{ .pad_up = 1 }, step(&state, level(padOf(.left, 2), 0)));
-    try expectCommand(.left, .{ .pad_up = 1 }, step(&state, changed(padOf(.left, 2), 0)));
-}
-
-test "a pad mode key pressed is its deck's event, the mode the deck's own: no pad is let go here and nothing is kept of the mode; found down, or let go, nothing" {
-    var state: State = .{};
-    const before = state;
-    try expectCommand(.left, .{ .pad = 0 }, step(&state, changed(padOf(.left, 1), 1)));
-    try expectCommand(.left, .{ .pad_mode = .beat_loop }, step(&state, changed(modeKey(.left, .beat_loop), 1)));
-    try expectNothing(step(&state, changed(modeKey(.left, .beat_loop), 0)));
-    // pressed again it is sent again: the deck knows the mode it has
-    try expectCommand(.left, .{ .pad_mode = .beat_loop }, step(&state, changed(modeKey(.left, .beat_loop), 1)));
-    try expectCommand(.right, .{ .pad_mode = .slip_loop }, step(&state, changed(modeKey(.right, .slip_loop), 1)));
-    try expectCommand(.right, .{ .pad_mode = .beat_jump }, step(&state, changed(modeKey(.right, .beat_jump), 1)));
-    try expectCommand(.right, .{ .pad_mode = .hot_cue }, step(&state, changed(modeKey(.right, .hot_cue), 1)));
-    try expectNothing(step(&state, level(modeKey(.left, .slip_loop), 1)));
-    try expectNothing(step(&state, level(modeKey(.left, .slip_loop), 0)));
-    try testing.expectEqual(before, state);
-}
-
-test "REV pressed and REV let go are each its deck's event: the deck turns its direction over or, with SHIFT as the deck holds it, begins a censor the let-go ends; found down, nothing; found up, its let-go, which ends a censor whose let-go a gap lost" {
-    var state: State = .{};
-    try expectNothing(step(&state, level(.{ .reverse = .right }, 1)));
-    try expectCommand(.right, .reverse_up, step(&state, level(.{ .reverse = .right }, 0)));
-    try expectCommand(.right, .reverse, step(&state, changed(.{ .reverse = .right }, 1)));
-    try expectCommand(.right, .reverse_up, step(&state, changed(.{ .reverse = .right }, 0)));
-    try expectCommand(.left, .reverse, step(&state, changed(.{ .reverse = .left }, 1)));
-    try testing.expectEqual(@as(u32, 0), state.changed);
-}
-
-test "a SEARCH key going down and coming up are each its deck's event with its way, the hold's time the deck's; found down, nothing; found up, its let-go" {
-    var state: State = .{};
-    try expectNothing(step(&state, level(.{ .search_back = .left }, 1)));
-    try expectCommand(.left, .{ .search_up = .back }, step(&state, level(.{ .search_back = .left }, 0)));
-    try expectCommand(.right, .{ .search = .forward }, step(&state, changedAt(.{ .search_forward = .right }, 1, 10)));
-    try expectNothing(step(&state, tickAt(10 + 10_000)));
-    try expectCommand(.right, .{ .search_up = .forward }, step(&state, changedAt(.{ .search_forward = .right }, 0, 20)));
-    try expectCommand(.left, .{ .search = .back }, step(&state, changed(.{ .search_back = .left }, 1)));
-    try expectCommand(.left, .{ .search = .forward }, step(&state, changed(.{ .search_forward = .left }, 1)));
-    try expectCommand(.right, .{ .search_up = .back }, step(&state, changed(.{ .search_back = .right }, 0)));
-    try testing.expectEqual(@as(u32, 0), state.changed);
-}
-
-test "SLIP pressed is its deck's event, the deck's own to turn over; found down, or let go, nothing; nothing to keep on a drive" {
-    var state: State = .{};
-    try expectNothing(step(&state, level(.{ .slip = .left }, 1)));
-    try expectNothing(step(&state, changed(.{ .slip = .left }, 0)));
-    try expectCommand(.left, .slip, step(&state, changed(.{ .slip = .left }, 1)));
-    try expectNothing(step(&state, changed(.{ .slip = .left }, 0)));
-    try testing.expectEqual(@as(u32, 0), state.changed);
-    try expectCommand(.left, .slip, step(&state, changed(.{ .slip = .left }, 1)));
-    try expectCommand(.right, .slip, step(&state, changed(.{ .slip = .right }, 1)));
-}
-
-test "4 BEAT going down and coming up are each its event, after SHIFT's own when SHIFT went down first; found down, nothing; no tick makes anything of the key held" {
-    var state: State = .{};
-    try expectCommand(.left, .four_beat, step(&state, changedAt(.{ .four_beat = .left }, 1, 10)));
-    try expectNothing(step(&state, tickAt(10 + 10 * config.deck.loop_hold_ms)));
-    try expectCommand(.left, .four_beat_up, step(&state, changedAt(.{ .four_beat = .left }, 0, 20)));
-    try expectCommand(.right, .{ .shift = true }, step(&state, changedAt(.{ .shift = .right }, 1, 30)));
-    try expectCommand(.right, .four_beat, step(&state, changedAt(.{ .four_beat = .right }, 1, 40)));
-    var found: State = .{};
-    try expectNothing(step(&found, level(.{ .four_beat = .left }, 1)));
-}
-
-test "CALL next and previous, MEMORY and DELETE pressed are each its event on that deck's ring; let go, or found down, nothing" {
-    var state: State = .{};
-    const keys = [_]struct { control_map.Control, engine.Command }{
-        .{ .{ .call_next = .left }, .{ .loop_call = .next } },
-        .{ .{ .call_previous = .left }, .{ .loop_call = .previous } },
-        .{ .{ .memory = .left }, .loop_store },
-        .{ .{ .delete = .left }, .loop_delete },
+/// Every such key of a deck.
+fn deckKeys(deck: board.Deck) [17 + 8]DeckKey {
+    const others = [17]DeckKey{
+        .{ .key = .{ .tempo_reset = deck }, .down = .tempo_reset },
+        .{ .key = .{ .loop_in = deck }, .down = .loop_in, .up = .loop_in_up },
+        .{ .key = .{ .loop_out = deck }, .down = .loop_out, .up = .loop_out_up },
+        .{ .key = .{ .reloop = deck }, .down = .reloop },
+        .{ .key = .{ .four_beat = deck }, .down = .four_beat, .up = .four_beat_up },
+        .{ .key = .{ .slip = deck }, .down = .slip },
+        .{ .key = .{ .reverse = deck }, .down = .reverse, .up = .reverse_up },
+        .{ .key = .{ .search_forward = deck }, .down = .{ .search = .forward }, .up = .{ .search_up = .forward } },
+        .{ .key = .{ .search_back = deck }, .down = .{ .search = .back }, .up = .{ .search_up = .back } },
+        .{ .key = .{ .call_next = deck }, .down = .{ .loop_call = .next } },
+        .{ .key = .{ .call_previous = deck }, .down = .{ .loop_call = .previous } },
+        .{ .key = .{ .memory = deck }, .down = .loop_store },
+        .{ .key = .{ .delete = deck }, .down = .loop_delete },
+        .{ .key = .{ .pad_mode = .{ .deck = deck, .key = .hot_cue } }, .down = .{ .pad_mode = .hot_cue } },
+        .{ .key = .{ .pad_mode = .{ .deck = deck, .key = .beat_loop } }, .down = .{ .pad_mode = .beat_loop } },
+        .{ .key = .{ .pad_mode = .{ .deck = deck, .key = .slip_loop } }, .down = .{ .pad_mode = .slip_loop } },
+        .{ .key = .{ .pad_mode = .{ .deck = deck, .key = .beat_jump } }, .down = .{ .pad_mode = .beat_jump } },
     };
-    for (keys) |key| {
-        try expectCommand(.left, key[1], step(&state, changed(key[0], 1)));
-        try expectNothing(step(&state, changed(key[0], 0)));
-        try expectNothing(step(&state, level(key[0], 1)));
-    }
-    try expectCommand(.right, .{ .loop_call = .previous }, step(&state, changed(.{ .call_previous = .right }, 1)));
-    try expectCommand(.right, .loop_store, step(&state, changed(.{ .memory = .right }, 1)));
-    try expectCommand(.right, .loop_delete, step(&state, changed(.{ .delete = .right }, 1)));
-    try expectCommand(.right, .{ .loop_call = .next }, step(&state, changed(.{ .call_next = .right }, 1)));
+    var pads: [8]DeckKey = undefined;
+    for (&pads, 0..) |*pad, n| pad.* = .{
+        .key = .{ .pad = .{ .deck = deck, .n = @intCast(n) } },
+        .down = .{ .pad = @intCast(n) },
+        .up = .{ .pad_up = @intCast(n) },
+    };
+    return others ++ pads;
+}
+
+fn expectLetGo(deck: board.Deck, key: DeckKey, effects: Effects) !void {
+    if (key.up) |up| try expectCommand(deck, up, effects) else try expectNothing(effects);
+}
+
+test "each key that is its deck's own to read: a press is its event on that deck's ring, SHIFT or not, and a let-go its own or nothing; found down, no press; found up, its let-go; held, no tick makes anything of it; nothing of it is kept" {
+    for (std.enums.values(board.Deck)) |deck| for (deckKeys(deck)) |key| {
+        errdefer std.debug.print("{t} deck, {}\n", .{ deck, key.key });
+        var state: State = .{};
+        // what the same SHIFT and ticks leave with no key touched
+        var untouched: State = .{};
+        // found down at a link's first reply or after lost replies, then found up: a deck
+        // that does not hold the key passes over its let-go
+        try expectNothing(step(&state, level(key.key, 1)));
+        try expectLetGo(deck, key, step(&state, level(key.key, 0)));
+        for ([_]bool{ false, true }) |shift| {
+            if (shift) for ([_]*State{ &state, &untouched }) |s| {
+                try expectCommand(deck, .{ .shift = true }, step(s, changedAt(.{ .shift = deck }, 1, 10)));
+            };
+            try expectCommand(deck, key.down, step(&state, changedAt(key.key, 1, 20)));
+            // the hold is the deck's to time
+            for ([_]*State{ &state, &untouched }) |s| try expectNothing(step(s, tickAt(1 << 30)));
+            try expectLetGo(deck, key, step(&state, changedAt(key.key, 0, 30)));
+        }
+        try testing.expectEqual(untouched, state);
+    };
 }
 
 test "QUANTIZE pressed is each deck's event, the decks' own to turn over, and a hand's change; let go, or found down, nothing; what is kept is as the decks report" {
