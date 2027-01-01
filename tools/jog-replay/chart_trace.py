@@ -19,6 +19,7 @@ RATE = 44_100
 BLOCK_FRAMES = 128  # src/deck/config.zig, audio.block_frames
 BLOCK_NS = BLOCK_FRAMES * 1_000_000_000 // RATE
 TRACK_FRAMES = 10 * 60 * RATE
+BRAKE_MS, START_MS, LIFT_MS = 0, 0, 100  # what a deck begins at: Core's settings, vinyl.*
 
 state = None
 rows = []  # (seconds, the reply's 24 bytes)
@@ -62,7 +63,7 @@ def reply(ns, b, rest, wake):
     return f"r {ns} {count} {period} {on(b[6])} {on(b[7])} {on(b[4])} 0 {wake}"
 
 
-out = [f"s {timed[0][0]} {int(mode == 'playing')} 0 0 1 {TRACK_FRAMES} 0 none 0 0"]
+out = [f"s {timed[0][0]} {int(mode == 'playing')} 0 0 1 {TRACK_FRAMES} 0 none 0 0 0 {BRAKE_MS} {START_MS} {LIFT_MS} none 0 0"]
 wake = timed[0][0] + 1_000_000
 end = timed[-1][0] + 400_000_000
 n = 0

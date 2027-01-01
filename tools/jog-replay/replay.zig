@@ -21,14 +21,7 @@
 //! that reads them (a pad, 4 BEAT, a stored loop; and LOOP IN, LOOP OUT
 //! and RELOOP while QUANTIZE is on) is written and not applied, and the replay follows the
 //! trace again from it, as from a `#` line, until the next block both make with the platter
-//! free. A trace written before the pads has no number after a command's flag: it is
-//! read as 0. A trace written while the controls published a deck its levels has `u` lines
-//! (`u WAKE SHIFT BRAKE START LIFT ADJUST SLIDER READINGS [QUANTIZE [SLIP]]`) and no levels
-//! on its `s` lines: each `u` line is applied as the events that set what it changed, and
-//! SHIFT on its TEMPO RESET and 4 BEAT lines is as the line says. A trace written while the
-//! controls chose what a pad sent has `hot_cue`, `beat_loop`, `slip_loop` and `beat_jump`
-//! lines: each is followed from and not written to the replay's own trace, and a
-//! `hot_cue_up` or `slip_loop_up` is applied as the pad's let-go.
+//! free.
 //!
 //! A block line of its wake alone (`b WAKE`, as `chart_trace.py` writes) asks for a block and
 //! checks nothing. A loaded deck taken from an `s` line before any block says where it is
@@ -98,10 +91,6 @@ const Replay = struct {
     wake: u64 = 0,
     /// Following the trace, not yet comparing with it.
     following: bool = true,
-    /// The trace has `u` lines: written while the controls published a deck its levels.
-    levelled: bool = false,
-    /// The slider's readings as such a trace's last `u` line counted them.
-    readings: ?u32 = null,
     synced_at: ?u32 = null,
     said: ?report.TraceState = null,
     replies: u32 = 0,
@@ -142,33 +131,6 @@ const Replay = struct {
                 try self.write(.{ .lost = self.wake });
                 self.apply(.{ .reply = .{ .edges = self.jog.lost(.from(self.wake)), .pressed = self.keys.lost(), .ns = self.wake } });
             },
-            // a trace written while the controls published a deck its levels: the line's
-            // levels as the events that set them, each that differs from the deck's
-            'u' => {
-                self.wake = try num(u64, &w);
-                self.levelled = true;
-                const shift = try flag(&w);
-                const brake_ms = try num(u16, &w);
-                const start_ms = try num(u16, &w);
-                const lift_ms = try num(u16, &w);
-                const adjust = try tag(engine.command.Adjust, &w);
-                const ppm = w.next() orelse return error.Short;
-                const readings = w.next() orelse return error.Short;
-                const quantize = if (w.peek() != null) try flag(&w) else false;
-                const slip = if (w.peek() != null) try flag(&w) else false;
-                if (brake_ms != self.deck.settings.brake_ms) try self.level(.{ .brake_ms = brake_ms });
-                if (start_ms != self.deck.settings.start_ms) try self.level(.{ .start_ms = start_ms });
-                if (lift_ms != self.deck.settings.lift_ms) try self.level(.{ .lift_ms = lift_ms });
-                if (shift != self.deck.shift) try self.level(.{ .shift = shift });
-                if (adjust != self.deck.holds.adjust()) self.keyed(adjust);
-                if (quantize != self.deck.quantize) try self.level(.{ .quantize_kept = quantize });
-                if (slip != self.deck.slip) try self.level(.slip);
-                if (!std.mem.eql(u8, ppm, "-")) {
-                    const n = try std.fmt.parseInt(u32, readings, 10);
-                    if (self.readings != n) try self.level(.{ .slide = try std.math.mul(i32, older_place, try std.fmt.parseInt(i32, ppm, 10)) });
-                    self.readings = n;
-                }
-            },
             // the thread's phase: no input of a deck
             'p' => {},
             // a key the deck held its time: what it made reads the track's grid
@@ -179,69 +141,21 @@ const Replay = struct {
             },
             'c' => {
                 self.wake = try num(u64, &w);
-                // three events of traces written while the controls timed a hold and said
-                // which loop key was down: the key held, IN's hold, and 4 BEAT's
-                const name = w.peek() orelse return error.Short;
-                if (std.mem.eql(u8, name, "adjust")) {
-                    _ = w.next();
-                    _ = try num(u32, &w);
-                    _ = try flag(&w);
-                    self.keyed(std.enums.fromInt(engine.command.Adjust, try num(i32, &w)) orelse return error.Overflow);
-                    return;
-                }
-                // a pad's events of traces written while the controls chose what a pad sent:
-                // a press reads the track's marks, and a let-go is the pad's. The press is
-                // not written to the replay's trace, which has no line for it: a pad's line
-                // of today is read by the deck's mode, which such a trace does not say
-                if (older_pad.get(name)) |pad| {
-                    _ = w.next();
-                    _ = try num(u32, &w);
-                    _ = try flag(&w);
-                    const value = try num(i32, &w);
-                    switch (pad) {
-                        .press => self.following = true,
-                        .hot_up => self.apply(.{ .command = .{ .pad_up = std.math.cast(u8, value) orelse return error.Overflow } }),
-                        .slip_up => self.apply(.{ .command = .{ .pad_up = std.math.cast(u8, value + 2) orelse return error.Overflow } }),
-                    }
-                    return;
-                }
-                // a deck's thread's stream begun and faded, of traces written while they rode
-                // the deck's ring: no event of a deck, which they never changed
-                if (std.mem.eql(u8, name, "fade") or std.mem.eql(u8, name, "start")) return;
-                // a trace written while the slider's event was the tempo it asked over the one
-                // range there was: the place that asks it over the range a deck begins at
-                if (std.mem.eql(u8, name, "slider")) {
-                    _ = w.next();
-                    _ = try num(u32, &w);
-                    _ = try flag(&w);
-                    try self.level(.{ .slide = try std.math.mul(i32, older_place, try num(i32, &w)) });
-                    return;
-                }
-                const in_held = std.mem.eql(u8, name, "loop_in_held");
-                if (in_held or std.mem.eql(u8, name, "loop_double")) {
-                    try self.write(.{ .held = .{ .wake = self.wake, .four_beat = !in_held, .loop_in = in_held } });
-                    self.following = true;
-                    return;
-                }
                 const which = try tag(std.meta.Tag(engine.Command), &w);
                 const frames = try num(u32, &w);
                 const shift = try flag(&w);
-                const value = if (w.peek() != null) try num(i32, &w) else 0;
+                const value = try num(i32, &w);
                 const said: report.TraceCommand = .{ .wake = self.wake, .kind = which, .frames = frames, .flag = shift, .value = value };
                 try self.write(.{ .command = said });
                 if (readsMarks(which, self.deck.quantize)) {
                     self.following = true;
                     return;
                 }
-                // such a trace's TEMPO RESET and 4 BEAT carry SHIFT as it was at the press
-                const carried = self.levelled and (which == .tempo_reset or which == .four_beat) and shift != self.deck.shift;
-                if (carried) self.apply(.{ .command = .{ .shift = shift } });
                 self.apply(.{ .command = try sent(said) });
-                if (carried) self.apply(.{ .command = .{ .shift = !shift } });
             },
             's' => {
                 self.wake = try num(u64, &w);
-                var s: report.TraceState = .{
+                const s: report.TraceState = .{
                     .wake = self.wake,
                     .playing = try flag(&w),
                     .tempo = try num(i32, &w),
@@ -252,24 +166,20 @@ const Replay = struct {
                     .loop = try tag(std.meta.Tag(engine.deck.Loop), &w),
                     .in = try num(u32, &w),
                     .out = try num(u32, &w),
+                    .shift = try flag(&w),
+                    .brake_ms = try num(u16, &w),
+                    .start_ms = try num(u16, &w),
+                    .lift_ms = try num(u16, &w),
+                    .adjust = try tag(engine.command.Adjust, &w),
+                    .slip = try flag(&w),
+                    .quantize = try flag(&w),
                 };
-                const made: report.TraceState = .of(self.wake, &self.deck);
-                // the deck's levels, which a trace written before they were the deck's does not say
-                const levels = w.peek() != null;
-                if (levels) {
-                    s.shift = try flag(&w);
-                    s.brake_ms = try num(u16, &w);
-                    s.start_ms = try num(u16, &w);
-                    s.lift_ms = try num(u16, &w);
-                    s.adjust = try tag(engine.command.Adjust, &w);
-                    s.slip = try flag(&w);
-                    s.quantize = try flag(&w);
-                } else inline for (.{ "shift", "brake_ms", "start_ms", "lift_ms", "adjust", "slip", "quantize" }) |field| @field(s, field) = @field(made, field);
                 if (self.following) {
                     adopt(&self.deck, s);
                     return;
                 }
                 self.states_compared += 1;
+                const made: report.TraceState = .of(self.wake, &self.deck);
                 if (!made.same(s)) {
                     self.states_differ += 1;
                     self.differs(number, "the deck: the trace's {any}, the replay's {any}", .{ s, made });
@@ -319,25 +229,6 @@ const Replay = struct {
         }
     }
 
-    /// An event the trace's line stands for, written as its own line and applied.
-    fn level(self: *Replay, sent_: engine.Command) !void {
-        try self.write(.{ .command = .of(self.wake, sent_) });
-        self.apply(.{ .command = sent_ });
-    }
-
-    /// The loop key the deck holds down, as an older trace says it: set, and the deck told
-    /// an event that changes nothing else, so that the jog is the loop's or the platter's.
-    fn keyed(self: *Replay, adjust: engine.command.Adjust) void {
-        // a key that is down already keeps what it holds: only a change is made
-        if ((adjust == .in) != self.deck.holds.on(.loop_in)) {
-            if (adjust == .in) self.deck.holds.begin(.loop_in, .down) else self.deck.holds.end(.loop_in);
-        }
-        if ((adjust == .out) != self.deck.holds.on(.loop_out)) {
-            if (adjust == .out) self.deck.holds.begin(.loop_out, .down) else self.deck.holds.end(.loop_out);
-        }
-        self.apply(.{ .command = .{ .shift = self.deck.shift } });
-    }
-
     fn apply(self: *Replay, event: engine.deck.Event) void {
         // the trace holds no marks and no event that reads them is replayed (`readsMarks`)
         var no_marks: engine.deck.TrackMarks = .{};
@@ -380,24 +271,6 @@ const Replay = struct {
         f.len = if (std.fmt.bufPrint(&f.said, fmt, args)) |s| s.len else |_| f.said.len;
     }
 };
-
-/// The pad events an older trace names, by what the replay makes of each.
-const older_pad: std.StaticStringMap(enum { press, hot_up, slip_up }) = .initComptime(.{
-    .{ "hot_cue", .press },
-    .{ "beat_loop", .press },
-    .{ "slip_loop", .press },
-    .{ "beat_jump", .press },
-    .{ "hot_cue_up", .hot_up },
-    .{ "slip_loop_up", .slip_up },
-});
-
-/// What an older trace's slider tempo, parts a million over the one range there was (a
-/// tenth), is times as a place: parts a million of the slider's travel.
-const older_place = @divExact(deck_lib.core.control.tempo.travel, 100_000);
-comptime {
-    // the range such a trace's slider asked over is the one a deck begins at
-    std.debug.assert(deck_lib.core.control.tempo.ranges_ppm[deck_lib.core.control.tempo.range_default] == 100_000);
-}
 
 /// Whether a command reads the track's marks, which the trace does not hold. With QUANTIZE
 /// on, LOOP IN, LOOP OUT and RELOOP read the grid too.
@@ -517,57 +390,21 @@ test "a history as the program writes it: the loop keys are the deck's from thei
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "c 800 loop_in_up 0 0 0\n") != null);
 }
 
-test "a history written while the controls timed the holds: its adjust lines set the key the deck holds, and its loop_in_held and loop_double lines are the holds, followed from" {
-    var buf: [2048]u8 = undefined;
+test "a history's slider is a place over the deck's range, and a range no deck has is refused" {
+    var buf: [1024]u8 = undefined;
     var out: std.Io.Writer = .fixed(&buf);
     var r = try replayed(&.{
         "c 10 load 100000 0 0",
-        "c 20 loop_in 0 0 0",
-        "c 20 adjust 0 0 1",
+        "c 20 slide 0 0 250000",
     }, &out);
-    try testing.expectEqual(engine.command.Adjust.in, r.deck.holds.adjust());
-    r.following = false;
-    try r.take("c 720 loop_in_held 0 0 0", 4);
-    try testing.expect(r.following);
-    try r.take("c 800 adjust 0 0 2", 5);
-    try testing.expectEqual(engine.command.Adjust.out, r.deck.holds.adjust());
-    try r.take("c 900 adjust 0 0 0", 6);
-    try testing.expectEqual(engine.command.Adjust.none, r.deck.holds.adjust());
-    r.following = false;
-    try r.take("c 1700 loop_double 0 0 0", 7);
-    try testing.expect(r.following);
-    try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 720 0 1\n") != null);
-    try testing.expect(std.mem.indexOf(u8, out.buffered(), "h 1700 1 0\n") != null);
-    // an older trace's pads: a press is followed from, a let-go is the pad's
-    r.following = false;
-    try r.take("c 1750 hot_cue_up 0 0 3", 8);
-    try r.take("c 1760 slip_loop_up 0 0 -2", 8);
-    try testing.expect(!r.following);
-    try r.take("c 1770 beat_jump 0 1 2", 8);
-    try testing.expect(r.following);
-    // an older trace's slider, the tempo it asked over the one range there was: the place
-    // that asks it over the range a deck begins at; and this program's, a place
-    try r.take("c 1760 slider 0 0 -40000", 8);
-    try testing.expectEqual(@as(i32, -40_000), r.deck.tempo.ppm);
-    try testing.expectError(error.Overflow, r.take("c 1762 slider 0 0 300000000", 8));
-    try r.take("c 1765 slide 0 0 250000", 8);
     try testing.expectEqual(@as(i32, 25_000), r.deck.tempo.ppm);
-    try r.take("c 1770 tempo_range 0 0 0", 8);
+    try r.take("c 30 tempo_range 0 0 0", 3);
     try testing.expectEqual(@as(i32, 40_000), r.deck.tempo.ppm);
-    try r.take("c 1775 tempo_range_kept 0 0 100000", 8);
+    try r.take("c 40 tempo_range_kept 0 0 100000", 4);
     try testing.expectEqual(@as(i32, 25_000), r.deck.tempo.ppm);
-    // a kept range this program's decks do not have: refused, never read as another
-    try testing.expectError(error.NoSuchRange, r.take("c 1776 tempo_range_kept 0 0 80000", 8));
-    try testing.expectError(error.NoSuchRange, r.take("c 1777 tempo_range_kept 0 0 2", 8));
-    // an older trace's thread's start and fade, which rode the ring, and the thread's phase
-    // of today: passed over
-    const deck_before = r.deck;
-    try r.take("p 1775 running", 8);
-    try r.take("c 1780 start 0 0 0", 8);
-    try r.take("c 1790 fade 0 0 0", 8);
-    try testing.expectEqual(deck_before, r.deck);
-    try testing.expect(std.mem.indexOf(u8, out.buffered(), "start 0") == null and std.mem.indexOf(u8, out.buffered(), "fade") == null);
-    // no line of the older kinds is written: the replay's trace is the program's of today
-    try testing.expect(std.mem.indexOf(u8, out.buffered(), "adjust") == null);
-    try testing.expectError(error.UnknownName, r.take("c 1800 loop_halve 0 0 0", 8));
+    try testing.expectError(error.NoSuchRange, r.take("c 50 tempo_range_kept 0 0 80000", 5));
+    // the thread's phase is no input of the deck's
+    const before = r.deck;
+    try r.take("p 60 running", 6);
+    try testing.expectEqual(before, r.deck);
 }
