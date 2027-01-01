@@ -379,7 +379,8 @@ pub const Decoder = struct {
     last: [links.count][max_covered]u8 = @splat(@splat(0)),
     /// The number each link's next reply should carry, once one was decoded.
     next: [links.count]?u32 = @splat(null),
-    /// Replies whose check passed, and failed, per link.
+    /// Replies whose check passed, and failed, per link. These and `uncharted` are running
+    /// totals, which wrap.
     ok: [links.count]u32 = @splat(0),
     bad_check: [links.count]u32 = @splat(0),
     /// Replies in which a bit no row reads differed from the reply before.
@@ -390,10 +391,10 @@ pub const Decoder = struct {
     pub fn feed(self: *Decoder, id: links.Id, frame: record.Frame, out: *[max_changes]Change) []const Change {
         const l = @backingInt(id);
         if (frame.bytes.len != links.of(id).read or !links.checked(frame.bytes)) {
-            self.bad_check[l] += 1;
+            self.bad_check[l] +%= 1;
             return out[0..0];
         }
-        self.ok[l] += 1;
+        self.ok[l] +%= 1;
         const n = covered(id);
         const last = self.last[l][0..n];
         const now = frame.bytes[0..n];
@@ -415,7 +416,7 @@ pub const Decoder = struct {
         if (!level) {
             for (last, now, charted[l][0..n]) |a, b, known| {
                 if ((a ^ b) & ~known != 0) {
-                    self.uncharted += 1;
+                    self.uncharted +%= 1;
                     break;
                 }
             }
@@ -535,6 +536,24 @@ test "a reply that fails its check changes nothing" {
     // a reply that is not this link's length is no good reply either
     try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 3, .seq = 3, .bytes = good[0..33] }, &out).len);
     try testing.expectEqual(@as(u32, 2), d.bad_check[erp]);
+}
+
+test "the decoder's counts at their most wrap to nothing with one more" {
+    const most = std.math.maxInt(u32);
+    const mixer = @backingInt(links.Id.mixer);
+    var d: Decoder = .{ .ok = @splat(most), .bad_check = @splat(most), .uncharted = most };
+    var out: [max_changes]Change = undefined;
+    var f = reply(.mixer, &.{});
+    _ = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
+    try testing.expectEqual(@as(u32, 0), d.ok[mixer]);
+    // byte 18 is one no row reads
+    f = reply(.mixer, &.{.{ 18, 0x01 }});
+    _ = d.feed(.mixer, .{ .t_ns = 1, .seq = 1, .bytes = &f }, &out);
+    try testing.expectEqual(@as(u32, 0), d.uncharted);
+    f[3] ^= 1;
+    _ = d.feed(.mixer, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out);
+    try testing.expectEqual(@as(u32, 0), d.bad_check[mixer]);
+    try testing.expectEqual(@as(u32, 1), d.ok[mixer]);
 }
 
 test "the browse encoder, QUANTIZE and a channel on air are told; a bit the map knows and binds to nothing is not uncharted; any other is" {

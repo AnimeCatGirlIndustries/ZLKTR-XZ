@@ -374,9 +374,10 @@ frames written; the decoder's `ok`, `bad_check` and `uncharted`. The controls
 thread publishes the replies and frames written per link in its `Said`, and for the two
 links it reads, the power controller's and the mixer's, the reader's lost, malformed and
 unknown (`Said.trouble`). When one of those moves the program says, at its next beat, the
-line of the link it moved at and no other link's: `controls: mixer: replies lost 3, reads
-that were no record 0, records of a kind not known 1`. Every count is a running total from
-the program's start, kept when a link is opened again, and wraps at 2^32. A jog's replies
+line of its drops and then the line of the link it moved at and no other link's: `controls:
+mixer: replies lost 3, reads that were no record 0, records of a kind not known 1`. Every
+count here is a running total from the program's start, kept when a link is opened again,
+and wraps at 2^32. A jog's replies
 are read by its deck's thread, which counts the gaps in their numbers (`jog_gaps`); its
 reader's lost, malformed and unknown are counted and not published
 ([deck-thread.md](deck-thread.md)).

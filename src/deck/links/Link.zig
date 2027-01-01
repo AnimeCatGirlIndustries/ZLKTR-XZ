@@ -19,7 +19,7 @@ reader: Reader,
 use: Use,
 /// The node's descriptor while it is open.
 node: ?i32 = null,
-/// Frames written.
+/// Frames written: a running total, which wraps.
 written: u32 = 0,
 
 /// What an opener does with a node: read and write it, or write it alone. Only an opener
@@ -82,7 +82,7 @@ pub fn write(self: *Link, frame: []const u8) Wrote {
     const fd = self.node orelse return .{ .failed = .BADF };
     switch (os.sys.write(fd, frame)) {
         .wrote => {
-            self.written += 1;
+            self.written +%= 1;
             return .wrote;
         },
         .err => |e| {
