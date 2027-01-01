@@ -142,6 +142,72 @@ test "LOAD pressed is a request on the disk thread's ring and its wake" {
     try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
 }
 
+test "a track loaded by its key and played is asked of the disk thread as a play once, by the load the deck reports, when its ring has room; one the deck is not playing is not" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    var page: deck.disk.browser.View = .{ .generation = 4, .state = .ready, .place = .{ .drive = .usb_1 }, .count = 1 };
+    page.rows[0] = .{ .name = .cut("tone.wav"), .what = .file };
+    made.browser.publish(&page);
+    controls.look();
+    controls.feed(changed(.browse_open, 1));
+    controls.feed(changed(.{ .load = .left }, 1));
+    var request: deck.disk.Request = undefined;
+    try testing.expect(made.requests.pop(&request));
+    const loaded: deck.arena.Loaded = .{ .lane = lane.of(.left), .load = 3 };
+    made.lanes[lane.of(.left)].publish(&.{ .held = .{ .ready = .{ .request = request.load.request, .loaded = loaded, .frames = 441_000, .name = .cut("tone.wav") } } });
+    controls.look();
+    const command = made.sent(.left).?;
+    try testing.expectEqual(loaded, command.load.of);
+
+    // the deck plays what it was sent, as its report says; time passes as the ticks say it
+    const counted = deck.core.constants.play.counted_heard_ms;
+    const Ran = struct {
+        fn ticks(of: *Controls, now: *u64, for_ms: u32) void {
+            for (0..for_ms / deck.config.control.tick_ms) |_| {
+                now.* += deck.config.control.tick_ms;
+                of.seeDecks(now.*);
+            }
+        }
+    };
+    var now: u64 = os.sys.monotonicNs() / std.time.ns_per_ms;
+    var report = reportOf(1);
+    report.view.of = command.load.of;
+    // each of these is a deck that is not being played: paused and turned by a hand, held
+    // still while it plays, and its device's clock away
+    for ([_]struct { transport: @TypeOf(report.view.transport), step: @TypeOf(report.step), phase: engine.report.Phase }{
+        .{ .transport = .stopped, .step = 1 << 32, .phase = .running },
+        .{ .transport = .playing, .step = 0, .phase = .running },
+        .{ .transport = .playing, .step = 1 << 32, .phase = .suspended },
+    }) |still| {
+        report.view.transport = still.transport;
+        report.step = still.step;
+        report.phase = still.phase;
+        made.reports[0].publish(&report);
+        Ran.ticks(controls, &now, counted + 1000);
+        try testing.expect(!made.requests.pop(&request));
+    }
+    report.view.transport = .playing;
+    report.step = 1 << 32;
+    report.phase = .running;
+    made.reports[0].publish(&report);
+    Ran.ticks(controls, &now, counted - 1000);
+    try testing.expect(!made.requests.pop(&request));
+
+    // heard long enough with the ring full: asked when there is room, once
+    const filler: deck.disk.Request = .{ .browse = .{ .up = 0 } };
+    while (made.requests.push(&filler)) {}
+    Ran.ticks(controls, &now, 2000);
+    while (made.requests.pop(&request)) try testing.expectEqual(filler, request);
+    _ = os.sys.taken(made.disk_wake);
+    Ran.ticks(controls, &now, 2 * counted);
+    try testing.expect(made.requests.pop(&request));
+    try testing.expectEqual(deck.disk.Request{ .played = .{ .deck = .left, .loaded = loaded } }, request);
+    try testing.expect(!made.requests.pop(&request));
+    try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
+}
+
 test "a request the disk thread's ring has no room for is counted and wakes nobody" {
     var made: Made = .{};
     try made.begin();

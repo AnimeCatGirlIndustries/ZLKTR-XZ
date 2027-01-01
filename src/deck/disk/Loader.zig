@@ -546,12 +546,12 @@ pub fn left(self: *Loader, source: Source) void {
 /// file was opened by, and the file's version. A view of the lane, valid until its next load.
 pub const Played = struct { holder: core.ids.Uid, audio: core.ninep.tree.Audio, version: u32 };
 
-/// The play of the track `deck` holds, while it is the one `request_id` named and its file
-/// was opened on another device, in a library's audio. Null for a stick's file: the deck
+/// The play of the track `deck` holds, while it is the load `loaded` names and its file was
+/// opened on another device, in a library's audio. Null for a stick's file: the deck
 /// writes no library to a drive.
-pub fn played(self: *const Loader, deck: board.Deck, request_id: u32) ?Played {
+pub fn played(self: *const Loader, deck: board.Deck, loaded: arena_module.Loaded) ?Played {
     const lane = &self.lane[lane_module.of(deck)];
-    if (lane.holds == .none or lane.held_request != request_id) return null;
+    if (lane.holds == .none or lane.loaded != loaded) return null;
     const holder = lane.held_holder orelse return null;
     const audio = core.ninep.tree.parseAudio(lane.held_path[0..lane.held_path_len]) orelse return null;
     return .{ .holder = holder, .audio = audio, .version = lane.held_version };

@@ -185,8 +185,8 @@ deck's block, on and off every quarter second for some 5 s, then on.
 | 17, `0x80` | `quantize` | DECK QUANTIZE, 1 while down | validated |
 | 19, `0x01` | `browse_push` | the rotary selector pushed, 1 while down; bit 7 of the byte also moves for a moment at a push | candidate |
 | 20–21 | `browse` | the rotary selector's counter, around `0x8000`, one a detent, rising clockwise | candidate |
-| 24 | known, bound to nothing | channel 1's on-air flag, 1 when the mixer's own rule says the channel is on air: its fader past the curve's threshold, its EQ knobs, the crossfader and more (mixer.md). The play meter binds it as `on_air` ([controls.md](controls.md)) | validated, with a fader moved alone |
-| 25 | known, bound to nothing | channel 2's | candidate |
+| 24 | `on_air` left | channel 1's on-air flag, 1 when the mixer's own rule says the channel is on air: its fader past the curve's threshold, its EQ knobs, the crossfader and more (mixer.md), for the play meter ([controls.md](controls.md#the-play-meter)) | validated, with a fader moved alone |
+| 25 | `on_air` right | channel 2's. It keeps no play from counting until it is validated | candidate |
 | 26, 27 | | channels 3's and 4's | read |
 | 52–53 | the check | | |
 

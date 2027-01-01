@@ -22,6 +22,7 @@ const control_map = @import("../links/control_map.zig");
 const disk = @import("../disk/root.zig");
 const core = @import("zlktr_core");
 const MonoNs = core.units.MonoNs;
+const Loaded = @import("../arena/root.zig").Loaded;
 const config = @import("config");
 const deck_controls = @import("deck_controls.zig");
 const touch = @import("../links/touch.zig");
@@ -62,7 +63,19 @@ pub const State = struct {
     listing: disk.browser.View = .{},
     browse_count: ?u16 = null,
     pairing: ?net.pairing.Pairing = null,
+    /// Whether each deck's channel is on air, as the mixer last said; null before it has.
+    on_air: [board.decks]?bool = @splat(null),
+    /// How long each deck's load has been heard, and whether it is a play yet.
+    plays: [board.decks]core.plays.Meter = @splat(.{}),
 };
+
+/// A deck as its last report said: the load it holds, and whether its track is being played.
+pub const Playing = struct { of: ?Loaded = null, playing: bool = false };
+
+/// The decks whose on-air byte is known well enough to keep a play from counting. The right
+/// channel's has not been seen alone at the unit: its deck counts whatever it says
+/// (spec/controls.md, "The play meter").
+const on_air_sure: [board.decks]bool = .{ true, false };
 
 /// Where a touch presses: the median, axis by axis, of its first
 /// `config.control.touch_settle` held reports, given once at the last of them. A resistive
@@ -121,8 +134,10 @@ pub const Input = union(enum) {
     /// is the control as it stands and not a change seen.
     control: control_map.Change,
     /// The thread's tick: how long it is since the kernel's start (the monotonic clock, the
-    /// one a reply's time is on).
-    decks: struct { since_start_ms: u64 },
+    /// one a reply's time is on), and each deck as it plays.
+    decks: struct { since_start_ms: u64, playing: [board.decks]Playing = @splat(.{}) },
+    /// The disk thread's ring took the play asked for this deck's load.
+    play_asked: board.Deck,
     /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
     /// (the monotonic clock).
     touch: struct { at: ?touch.Point, t_ns: u64 },
@@ -344,6 +359,7 @@ pub fn step(state: *State, input: Input) Effects {
                     state.changed +%= 1;
                     for (std.enums.values(board.Deck)) |deck| effects.add(.{ .deck = .{ .deck = deck, .command = .quantize } });
                 },
+                .on_air => |deck| state.on_air[@backingInt(deck)] = change.value != 0,
                 // VINYL SPEED ADJUST: the brake, the start or the lift, whichever it sets now,
                 // once it has caught the value; a turn past its dead band shows the overlay.
                 .vinyl_speed => |deck| {
@@ -363,7 +379,13 @@ pub fn step(state: *State, input: Input) Effects {
             for (&state.controls) |*d| d.follow(.from(now_ns));
             // a finger held still past the settling time: its press made where it rests
             if (state.press.due(now_ns)) |at| touched(state, at, true, now_ns, &effects);
+            // a load heard long enough is a play: asked at every tick until the ring takes it
+            for (&state.plays, decks.playing, state.on_air, on_air_sure, std.enums.values(board.Deck)) |*meter, seen, on_air, sure, deck| {
+                meter.tick(if (seen.of) |of| @bitCast(of) else null, .from(now_ns), seen.playing, if (sure) on_air else null);
+                if (meter.due()) |of| effects.add(.{ .disk = .{ .played = .{ .deck = deck, .loaded = @bitCast(of) } } });
+            }
         },
+        .play_asked => |deck| state.plays[@backingInt(deck)].taken(),
         // A finger on a deck's block on its flank opens its overlay or keeps it up, at any
         // time, locked or not. On the overlay while it is whole it keeps it up, and put down
         // on a target it is that target's action: a preset sets brake and start, and the knob
@@ -1488,4 +1510,65 @@ test "a drive's QUANTIZE is sent both decks as kept while no hand has changed an
     // the key pressed: a hand's change; a drive's file after it is not applied
     _ = step(&state, changed(.quantize, 1));
     try expectNothing(step(&state, .{ .preferences = read }));
+}
+
+/// Ticks of `config.control.tick_ms` from `from` for `for_ms`, the decks as given at each:
+/// when the last was, and the plays asked.
+fn playFor(state: *State, from: u64, for_ms: u32, playing: [board.decks]Playing) struct { now: u64, asked: [board.decks]u32 } {
+    var now = from;
+    var plays_asked: [board.decks]u32 = @splat(0);
+    for (0..for_ms / config.control.tick_ms) |_| {
+        now += config.control.tick_ms;
+        const effects = step(state, .{ .decks = .{ .since_start_ms = now, .playing = playing } });
+        for (effects.slice()) |effect| {
+            const play = effect.disk.played;
+            std.debug.assert(play.loaded == playing[@backingInt(play.deck)].of.?);
+            plays_asked[@backingInt(play.deck)] += 1;
+        }
+    }
+    return .{ .now = now, .asked = plays_asked };
+}
+
+const heard_ms = core.constants.play.counted_heard_ms;
+
+test "a deck's load heard long enough is asked of the disk thread as a play by the deck's own name for it, at every tick until the ring takes it, then never" {
+    var state: State = .{};
+    _ = step(&state, level(.{ .on_air = .left }, 1));
+    const left: Loaded = .{ .lane = 0, .load = 7 };
+    const both: [board.decks]Playing = .{ .{ .of = left, .playing = true }, .{} };
+    var ran = playFor(&state, 1000, heard_ms, both);
+    // the tick that found the load credits nothing
+    try testing.expectEqual([board.decks]u32{ 0, 0 }, ran.asked);
+    ran = playFor(&state, ran.now, 3 * config.control.tick_ms, both);
+    try testing.expectEqual([board.decks]u32{ 3, 0 }, ran.asked);
+    try expectNothing(step(&state, .{ .play_asked = .left }));
+    ran = playFor(&state, ran.now, 2 * heard_ms, both);
+    try testing.expectEqual([board.decks]u32{ 0, 0 }, ran.asked);
+    // the next load is another play
+    ran = playFor(&state, ran.now, heard_ms + config.control.tick_ms, .{ .{ .of = .{ .lane = 0, .load = 8 }, .playing = true }, .{} });
+    try testing.expectEqual([board.decks]u32{ 1, 0 }, ran.asked);
+}
+
+test "the left deck off the air or not playing is not heard; before the mixer has said, it is; the right deck counts whatever its channel's byte says" {
+    const loads: [board.decks]Loaded = .{ .{ .lane = 0, .load = 1 }, .{ .lane = 1, .load = 1 } };
+    const on: [board.decks]Playing = .{ .{ .of = loads[0], .playing = true }, .{ .of = loads[1], .playing = true } };
+    const still: [board.decks]Playing = .{ .{ .of = loads[0] }, .{ .of = loads[1] } };
+    const long = heard_ms + config.control.tick_ms;
+    {
+        var state: State = .{};
+        try testing.expectEqual([board.decks]u32{ 1, 1 }, playFor(&state, 1000, long, on).asked);
+    }
+    {
+        var state: State = .{};
+        for (std.enums.values(board.Deck)) |deck| _ = step(&state, level(.{ .on_air = deck }, 0));
+        const ran = playFor(&state, 1000, long, on);
+        try testing.expectEqual([board.decks]u32{ 0, 1 }, ran.asked);
+        // its channel up again, it is heard from there
+        _ = step(&state, changed(.{ .on_air = .left }, 1));
+        try testing.expectEqual(@as(u32, 1), playFor(&state, ran.now, heard_ms, on).asked[0]);
+    }
+    {
+        var state: State = .{};
+        try testing.expectEqual([board.decks]u32{ 0, 0 }, playFor(&state, 1000, 2 * long, still).asked);
+    }
 }

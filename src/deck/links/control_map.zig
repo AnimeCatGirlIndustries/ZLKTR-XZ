@@ -69,6 +69,8 @@ pub const Control = union(enum) {
     standby,
     /// The QUANTIZE key, one for both decks: 1 while pressed, on the mixer's link.
     quantize,
+    /// A deck's channel on air, by the mixer's own rule: not 0 while it is.
+    on_air: board.Deck,
 };
 
 /// The pads a deck has.
@@ -145,9 +147,9 @@ pub const map = [_]Row{
     // Channel 1's, channel 2's on-air flag: 1 when the mixer's own rule says the channel is on
     // air (its fader past the curve's threshold, its EQ knobs, the crossfader and more:
     // xz-linux's mculink spec, mixer.md). Seen on the unit with a fader moved alone: 24
-    // validated, 25 a candidate. Bound as `on_air` by the play meter (controls.md)
-    .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .charted },
-    .{ .link = .mixer, .offset = 25, .field = .byte, .reads = .charted },
+    // validated, 25 a candidate. What the play meter makes of each: controls.md
+    .{ .link = .mixer, .offset = 24, .field = .byte, .reads = .{ .control = .{ .on_air = .left } } },
+    .{ .link = .mixer, .offset = 25, .field = .byte, .reads = .{ .control = .{ .on_air = .right } } },
     // LOAD 1, LOAD 2: validated. Charted under our own program at a sitting at the unit
     // (the charting probe, src/probes/links-chart/): each key pressed three
     // times alone, and again in another order; nothing else of any link changed with them
@@ -477,27 +479,32 @@ test "a reply that fails its check changes nothing" {
     try testing.expectEqual(@as(u32, 2), d.bad_check[erp]);
 }
 
-test "the browse encoder and QUANTIZE are told; a byte the map knows and binds to nothing is not uncharted; any other is" {
+test "the browse encoder, QUANTIZE and a channel on air are told; a bit the map knows and binds to nothing is not uncharted; any other is" {
     var d: Decoder = .{};
     var out: [max_changes]Change = undefined;
     var f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 24, 1 } });
     // the link's first reply: each of its controls as it stands, QUANTIZE and the two LOAD
-    // keys up
+    // keys up, the left channel on air
     const levels = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, &out);
-    try testing.expectEqual(@as(usize, 7), levels.len);
+    try testing.expectEqual(@as(usize, 9), levels.len);
     try testing.expectEqual(Change{ .control = .quantize, .value = 0, .t_ns = 0, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .browse, .value = 0x8000, .t_ns = 0, .level = true }, levels[1]);
-    try testing.expectEqual(Change{ .control = .{ .load = .left }, .value = 0, .t_ns = 0, .level = true }, levels[2]);
-    try testing.expectEqual(Change{ .control = .{ .load = .right }, .value = 0, .t_ns = 0, .level = true }, levels[3]);
+    try testing.expectEqual(Change{ .control = .{ .on_air = .left }, .value = 1, .t_ns = 0, .level = true }, levels[2]);
+    try testing.expectEqual(Change{ .control = .{ .on_air = .right }, .value = 0, .t_ns = 0, .level = true }, levels[3]);
+    try testing.expectEqual(Change{ .control = .{ .load = .left }, .value = 0, .t_ns = 0, .level = true }, levels[4]);
+    try testing.expectEqual(Change{ .control = .{ .load = .right }, .value = 0, .t_ns = 0, .level = true }, levels[5]);
 
     // the browse encoder a step on
     f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 1 } });
     const turned = d.feed(.mixer, .{ .t_ns = 1, .seq = 1, .bytes = &f }, &out);
     try testing.expectEqual(Change{ .control = .browse, .value = 0x8001, .t_ns = 1, .level = false }, turned[0]);
 
-    // a channel fader down to its stop, byte 24: a known byte, no control
-    f = reply(.mixer, &.{ .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 0 } });
-    try testing.expectEqual(@as(usize, 0), d.feed(.mixer, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out).len);
+    // the left channel's fader down to its stop: off the air; and the mixer idle, byte 0 bit
+    // 3, a known bit bound to nothing
+    f = reply(.mixer, &.{ .{ 0, 0x08 }, .{ 20, 0x80 }, .{ 21, 1 }, .{ 24, 0 } });
+    const down = d.feed(.mixer, .{ .t_ns = 2, .seq = 2, .bytes = &f }, &out);
+    try testing.expectEqual(@as(usize, 1), down.len);
+    try testing.expectEqual(Change{ .control = .{ .on_air = .left }, .value = 0, .t_ns = 2, .level = false }, down[0]);
     try testing.expectEqual(@as(u32, 0), d.uncharted);
 
     // QUANTIZE pressed, byte 17 bit 7: told, alone

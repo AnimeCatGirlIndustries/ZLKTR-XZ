@@ -158,8 +158,8 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     // thread says it once: the device the file was read from is told on its ctl, with the
     // library, the file's version as its open gave it and its path under the library's
     // audio. A play of a load the lane no longer holds makes nothing.
-    try testing.expect(shared.requests.push(&.{ .played = .{ .deck = .left, .request = 99 } }));
-    try testing.expect(shared.requests.push(&.{ .played = .{ .deck = .left, .request = 3 } }));
+    try testing.expect(shared.requests.push(&.{ .played = .{ .deck = .left, .loaded = .{ .lane = ready.loaded.lane, .load = ready.loaded.load +% 1 } } }));
+    try testing.expect(shared.requests.push(&.{ .played = .{ .deck = .left, .loaded = ready.loaded } }));
     os.sys.signal(shared.wake);
     {
         const until = os.sys.monotonicNs() + 5 * std.time.ns_per_s;

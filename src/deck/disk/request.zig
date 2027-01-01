@@ -5,6 +5,7 @@ const std = @import("std");
 const board = @import("board");
 const rt = @import("zlktr_core").rt;
 const config = @import("config");
+const Loaded = @import("../arena/root.zig").Loaded;
 const browser = @import("browser.zig");
 
 pub const Request = union(enum) {
@@ -17,10 +18,10 @@ pub const Request = union(enum) {
     /// The socket's drive let go and left in its socket, to be pulled: what is owed it
     /// written first, then its files closed and it unmounted.
     eject: struct { socket: board.usb.Socket },
-    /// The deck's load, the one `request` named, has been heard for as long as counts as
-    /// a play: asked once a load. A file of another device's is reported to that device
-    /// (spec/net.md); a stick's file makes nothing.
-    played: struct { deck: board.Deck, request: u32 },
+    /// The load the deck says it holds has been heard for as long as counts as a play: asked
+    /// once a load. A file of another device's is reported to that device (spec/net.md); a
+    /// stick's file makes nothing.
+    played: struct { deck: board.Deck, loaded: Loaded },
 };
 
 comptime {

@@ -34,7 +34,6 @@ const Loader = @import("../disk/Loader.zig");
 const Mounter = @import("../disk/Mounter.zig");
 const preferences = @import("../disk/preferences.zig");
 const Found = @import("../net/found.zig").Found;
-const reporting = @import("../net/plays.zig");
 const navigator = @import("../disk/browser.zig");
 
 const linux = std.os.linux;
@@ -199,7 +198,7 @@ peer_again: ?MonoNs = null,
 lists_owed: bool = false,
 browser: navigator.Browser = undefined,
 /// Plays of other devices' files, until the device that holds each has answered.
-plays: reporting.Plays(config.net.plays) = .{},
+plays: core.plays.Reports(.{ .most = config.net.plays, .retry_ms = config.net.reconnect_ms }) = .{},
 /// How many plays had given way in a full list when the log last said so.
 plays_dropped: u32 = 0,
 /// The navigator's page as last published: published again when either moves, or a row
@@ -431,18 +430,17 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
             // what is owed is written now, not after its wait
             self.keeper.hurry(r.socket);
         },
-        .played => |r| self.counted(r.deck, r.request),
+        .played => |r| self.counted(r.deck, r.loaded),
     }
 }
 
 /// A deck's load was heard for as long as counts as a play. A file of another device's is
 /// kept to report to that device; a stick's makes nothing.
-fn counted(self: *Disk, deck: board.Deck, request: u32) void {
-    const of = self.loader.played(deck, request) orelse return;
+fn counted(self: *Disk, deck: board.Deck, loaded: lane.Loaded) void {
+    const of = self.loader.played(deck, loaded) orelse return;
     var bits: [8]u8 = undefined;
     fillRandom(&bits);
-    const play = reporting.Play.of(of.holder, of.audio.library, std.mem.readInt(u64, &bits, .little), of.version, of.audio.path);
-    if (play == null or !self.plays.add(&play.?)) {
+    if (!self.plays.add(.{ .holder = of.holder, .library = of.audio.library, .uid = std.mem.readInt(u64, &bits, .little), .version = of.version, .path = of.audio.path })) {
         log.warn("a play of {s} cannot be said in a line: not reported", .{of.audio.path});
         return;
     }
@@ -466,7 +464,7 @@ fn report(self: *Disk, all: *Files) !void {
 }
 
 /// What became of a play's report, for the log.
-fn reported(self: *Disk, outcome: reporting.Outcome) void {
+fn reported(self: *Disk, outcome: core.plays.Outcome) void {
     _ = self;
     switch (outcome) {
         .none => {},

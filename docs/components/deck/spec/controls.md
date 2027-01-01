@@ -362,6 +362,7 @@ waits `control.stop_within_ms` (500) for the decks before the outputs go down wi
 | (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "The start") |
 | `changed` | the changes a hand has made to what is kept on a drive | below |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |
+| `on_air`, `plays` | each channel on air as the mixer last said, and how long each deck's load has been heard | [The play meter](#the-play-meter) |
 
 What a deck does with each event is zlktr-core's `docs/spec/deck.md`,
 felt, for physical verification; this is the controls' half: the bytes
@@ -428,32 +429,22 @@ RANGE the test publishes the deck's report, and the jog's frames and what is pub
 `deck.conf` follow it. What the emulator cannot say: that a pad's bit is the pad's. A
 sitting at the unit pressing each closes that, with the loop keys' ("Open").
 
-## The play meter (Proposed)
+## The play meter
 
-Not built. A deck that plays a file
-it reads over 9P has the play counted on the device that holds the file, and a load counts
-once heard 30 s in total (core's `model.library.Play.counts`, `constants.play.counted_heard_ms`).
-The disk thread's half (`played` on its ring, and what it reports to the peer) is
-[net.md](net.md)'s; this is the half that decides when.
+When a deck's load counts as a play. The rule and the meter, 30 s heard in total and once a
+load, are zlktr-core's (`plays.Meter`, its docs/spec/plays.md); what a play becomes is
+[net.md](net.md#a-play-reported-to-the-device-that-holds-the-file)'s. The step holds a meter a
+deck and gives it the thread's tick.
 
-`control/meter.zig`, pure, fed by the step: for each deck, the milliseconds heard of its
-current load and whether that load is counted.
-
-| Rule | |
+| | |
 |---|---|
-| Which load | the one the step last sent the deck, by its request number (`State.holds`) and the `arena.Loaded` it carried, which the step keeps beside it. A tick counts only while the deck's report names that load (`Report.of`); a report still on the old load after a new `load` counts nothing. A new load starts at 0 |
-| What a tick adds | the time since the last tick (the `decks` input's `since_start_ms`) while the deck's phase is `running`, its step is not 0, and its channel is on air (below). One tick adds at most 4 × `control.tick_ms`, so a thread that stalled credits nothing it did not see. A held platter moved back and forth moves the step, so it counts |
-| When it is counted | the first tick at which `Play.counts` says the heard time counts: `played { deck, request }` goes on the disk thread's ring, once |
-| Not lost, not twice | the disk thread makes a new play for every `played` it takes for a held load, with no check for one taken before, and drops a `played` for a load its lane no longer holds. So the load is marked counted only when the ring takes the request: one the ring has no room for is tried again at each tick, while the load is still the deck's, and never again once taken. (The ring holds 8 requests and is emptied at each of the disk thread's turns; a refusal is rare) |
-| Unloaded or replaced before it counts | nothing is sent; the next load starts at 0 |
-| On air | `Control.on_air`, a deck each, from the mixer's reply: byte 24 for CH1, the left deck (validated), and byte 25 for CH2, the right (a candidate; its held-out reading is in [links.md](links.md)'s sitting steps). The byte is the mixer's own judgment that the channel is on air, by its firmware's rule (xz-linux `xz/docs/mculink/spec/mixer.md`, "A channel's on-air flag"): its trim above 2 of 255, the master level above 22, its fader at 6 or more of 1,023 (5 with the fader curve's third value), not all three EQ knobs down with the ISOLATOR curve, and its crossfader side passing, that term standing 250 ms; made only while the mixer's tasks run. A fader alone moved off its stop agrees with it. The two rows are charted and bound to nothing; they are bound in the meter's change, their only caller |
-| Which channel is which deck | CH1 is the left deck and CH2 the right only while each channel's input selector is on its deck, the stock routing. This program neither reads nor sets the selector, and no byte of it is charted: a deck routed to the other channel is counted against the wrong channel's on-air flag |
-
-Needs, before it is built: the `played` request on `main` (the network line's branch
-`net-played`); the on-air rows bound (above); and, for the on-air and the scratch's part only, a decision on what counts as
-heard: the channel on air by the mixer's rule (which takes in the fader, the trim, the master level, the isolator's kill and the crossfader), and whether a scratch counts. The meter has no XDJ-XZ
-byte in it: if the desktop wants the same meter, it moves to core with the board's "Controls:
-what a control means".
+| Which load | the `arena.Loaded` the deck's own report names, and by which the disk thread knows its lane's. A load asked for, or sent and not yet taken by the deck, is heard for nothing |
+| Being played | the deck's thread `running`, its transport playing and its step not 0 (`Controls.seeDecks`). A paused track turned by a hand is no play, nor is a playing one held still; one scratched while it plays is |
+| On air | `Control.on_air`, a deck each: the mixer's own judgment that the channel is heard, by its trim, the master level, its fader, the isolator and the crossfader (xz-linux `xz/docs/mculink/spec/mixer.md`, "A channel's on-air flag"). Before the mixer's first reply a deck being played is heard |
+| The right deck | counts whatever its channel's byte says (`on_air_sure`), as byte 25 has not been seen moving alone at the unit ([links.md](links.md), its sitting steps). Until it has, a track cued on the right deck's headphones for 30 s is a play |
+| Counted | `played { deck, loaded }` is asked at each tick until the disk thread's ring takes it, then never again for that load. A full ring so delays a play and makes no second |
+| Another load before that | nothing is asked; it begins at nothing. Another load the lane has taken but the deck not yet, at the very tick the old one counts, loses that play |
+| Which channel is which deck | channel 1 the left and channel 2 the right, which holds while each channel's input selector is on its deck. The program neither reads nor sets the selector: a deck routed to the other channel is heard by the wrong flag |
 
 ## Standby and wake
 
@@ -504,8 +495,8 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | core's `src/jog/platter.zig` | core's `core-test` | the follow point and the band; the correction; a count's frames; the nudge's bend; a load and CUE; every transition compiled |
 | core's `src/deck/model.zig` | core's `core-test` | every transition through `next` and a block's step and what the block leaves: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
 | `src/deck/engine/deck.zig` | `deck` | what is heard of them, the block read from the arena: a resting hand silent, a platter stopped dead silent from the first block that knows of it, PLAY under a held record not heard |
-| `src/deck/control/step.zig`, `deck_controls.zig` | `deck` | the slider; TEMPO RANGE; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the outputs; a drive's settings; the loop keys, the pads in each mode, the holds, QUANTIZE and SLIP: the exact event each input sends. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
-| `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: the events a full ring refused (the slider, a key, SHIFT) dropped and counted, with every one after them until the ring has room for `released` and the levels as they stand, sent once, SHIFT let go with no room for its event among them, the settings published at a hand's change, a drive's file applied once; TEMPO RANGE's press not undone by the levels sent after an overflow, a drive's kept range that was dropped sent with them, and each deck's range kept as its report says it |
+| `src/deck/control/step.zig`, `deck_controls.zig` | `deck` | the slider; TEMPO RANGE; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the play meter: heard long enough, off the air, the right deck's byte, a ring that is full; the outputs; a drive's settings; the loop keys, the pads in each mode, the holds, QUANTIZE and SLIP: the exact event each input sends. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
+| `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: the events a full ring refused (the slider, a key, SHIFT) dropped and counted, with every one after them until the ring has room for `released` and the levels as they stand, sent once, SHIFT let go with no room for its event among them, the settings published at a hand's change, a drive's file applied once; TEMPO RANGE's press not undone by the levels sent after an overflow, a drive's kept range that was dropped sent with them, and each deck's range kept as its report says it; a track loaded by its key and played asked of the disk thread as a play, once, and not while it is paused, held still or its device's clock away |
 | `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter through the wrap, let-gos on a stopped deck, a platter stopped dead, the link dropped and back, CUE held when the link is lost, the display written to the same node meanwhile |
 | `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, its track's tempo and its deck's hot cues, a jog's device removed and added, the knob and the overlay's lock, a pad down and up in two modes on both decks, TEMPO RANGE with its range kept and written to its jog. Every other key's event is the host's: its bit by `control_map.zig`, what it sends by `control/step.zig` |
 

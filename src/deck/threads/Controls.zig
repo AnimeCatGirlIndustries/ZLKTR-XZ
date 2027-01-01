@@ -248,6 +248,8 @@ screen_seen: struct { shown: bool = false, dark: bool = false } = .{},
 /// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
 /// only answers them). A report that cannot be read whole this time leaves it as it was.
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
+/// The same reports, for the step: the load each deck holds, and whether it is being played.
+playing: [board.decks]step.Playing = @splat(.{}),
 /// The decks' QUANTIZE as the left deck's last report said, and each deck's tempo range as
 /// its own did (`seeLevels`): what a drive is given to keep. It is as the settings have it
 /// until a deck reports: a deck begins with the same.
@@ -528,10 +530,29 @@ pub fn feed(self: *Controls, input: step.Input) void {
     const ns = switch (input) {
         .control => |change| change.t_ns,
         .touch => |t| t.t_ns,
-        .decks, .preferences, .listing, .pairing, .browse_refused => os.sys.monotonicNs(),
+        .decks, .preferences, .listing, .pairing, .browse_refused, .play_asked => os.sys.monotonicNs(),
     };
     self.apply(step.step(&self.state, input), ns);
     if (self.state.changed != self.published_changed and self.kept_due == 0) self.publishPreferences();
+}
+
+/// Each deck as its last report says, kept for the owner, and given the step with the time,
+/// `now_ms` of the monotonic clock. A deck is being played while its thread writes, its motor
+/// is asked to turn and its track moves: one held still under a hand is not, nor is a paused
+/// one a hand turns.
+pub fn seeDecks(self: *Controls, now_ms: u64) void {
+    for (self.decks, &self.decks_seen, &self.playing) |deck, *seen, *playing| {
+        var report: engine.Report = undefined;
+        if (deck.report.read(&report) == null) continue;
+        seen.* = .{
+            .phase = report.phase,
+            .silent = report.step == 0,
+            .clocked = report.clock.edge_frames > 0,
+            .playing = report.view.transport == .playing,
+        };
+        playing.* = .{ .of = report.view.of, .playing = report.phase == .running and seen.playing and !seen.silent };
+    }
+    self.feed(.{ .decks = .{ .since_start_ms = now_ms, .playing = self.playing } });
 }
 
 /// What the decks hold that a drive keeps, as their reports say: the decks' own, kept from
@@ -637,19 +658,9 @@ pub fn look(self: *Controls) void {
         self.read_seen = generation;
         self.feed(.{ .preferences = kept });
     };
-    for (self.decks, &self.decks_seen) |deck, *seen| {
-        var report: engine.Report = undefined;
-        if (deck.report.read(&report) == null) continue;
-        seen.* = .{
-            .phase = report.phase,
-            .silent = report.step == 0,
-            .clocked = report.clock.edge_frames > 0,
-            .playing = report.view.transport == .playing,
-        };
-    }
-    self.seeLevels();
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    self.feed(.{ .decks = .{ .since_start_ms = now_ms } });
+    self.seeDecks(now_ms);
+    self.seeLevels();
     const erp = &self.links[@backingInt(board.links.Id.erp)];
     // what the driver holds of the outputs call: the frame carried, and the release asked
     const held = if (erp.isOpen()) erp.outputsState() else null;
@@ -910,6 +921,7 @@ fn recover(self: *Controls, deck: board.Deck) void {
 fn ask(self: *Controls, request: loader.Request) void {
     if (self.disk.requests.push(&request)) {
         os.sys.signal(self.disk.wake);
+        if (request == .played) self.feed(.{ .play_asked = request.played.deck });
     } else {
         self.requests_dropped +%= 1;
         if (request == .browse) self.feed(.browse_refused);

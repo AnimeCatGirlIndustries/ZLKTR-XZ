@@ -28,7 +28,6 @@ sockets, the threads and the tree.
 | `src/deck/net/multicast.zig` | the interface multicast leaves from, the mDNS socket and its group membership |
 | `src/deck/net/outgoing.zig` | `Outgoing`: the outgoing connection as the disk thread publishes it |
 | `src/os/net.zig` | every socket call: the listener, the stream out, the mDNS group's socket and membership, the interface found (`find`, the one way the info screen and discovery find it), and the kernel's word that the network changed (`watch`) |
-| `src/deck/net/plays.zig` | `Plays`: plays not yet answered by the device that holds their files, and the ask of one on its `ctl`. Pure |
 | `src/deck/threads/Disk.zig` (`reach`, `connect`, `connected`, `told`, `sayPeer`, `browse`) | the client: the connect, the resume, what core's `ninep.reach` asks done, the navigator's ops |
 | `src/deck/files/Files.zig` (`attachPeer`, `pump`, `abandon`) | the peer's session on the disk thread's ring: its socket's bytes, the table of files, an op's deadline. The session as a volume is zlktr-core's `files.peer` |
 | `src/deck/disk/browser.zig` | the file navigator: one directory read to its end, a window of its names kept, its pages read from there |
@@ -241,40 +240,24 @@ draw and controls threads read them.
 
 Each device manages the library it holds, so a deck that plays a file
 it reads over 9P asks the device holding it to count the play, and that device does the
-write. How the ask crosses and what counts are zlktr-core's (its `docs/ninep-plan.md`, "A
-play written back to the library it came from"; `docs/spec/ctl.md`): the client's `write`,
-the line's grammar (`ctl.parsePlayed`), the rule (`model.library.Play.counts`: heard 30 s
-in total, once a load) and the refusal `not_kept`.
-
-**The disk thread's side is built; nothing asks it yet.** The disk thread takes `played`
-for a deck's load, keeps the play and reports it. What says a load was heard, the meter,
-is the controls thread's, proposed and not built, so the program reports no play today. The deck as a
-holder, another deck playing its stick, is further off (Open).
+write. What counts, the plays kept until they are answered, the line and each answer's meaning
+are zlktr-core's (its docs/spec/plays.md and docs/spec/ctl.md). The controls say when
+([controls.md](controls.md#the-play-meter)); the disk thread asks. The deck as a holder,
+another deck playing its stick, is further off (Open).
 
 | Part | The disk thread |
 |---|---|
-| It is asked `played` with a deck and its load's number | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: makes the play (8 random bytes for its uid) and keeps it, with what the lane kept at the load: the device's uid, the library and the path under its `audio/` as core reads them (`ninep.tree.parseAudio`: a play from a library named otherwise than as a uid is written makes nothing, and the log says nothing of it), and the file's qid version as its open gave it. A stick's file makes nothing: the deck writes no library to a drive. A play whose line core's grammar would refuse (a name beginning with a dot) is not kept, and the log says so |
-| The list (`net/plays.zig`) | `net.plays` entries, oldest first, in memory only. Full, the oldest gives way and the log counts it. A restart of the program loses them |
-| The ask | when the device reached is a play's holder, its oldest play is asked, one at a time: `ctl` opened for writing, the line `played <library> <play> file <version> <path>`, made by Core's writer (`ctl.writePlayed`: uids in lower case, and no line for a play its reader would refuse, which is then not kept), written at offset 0 in one message, the file closed. Three ops on the peer's volume, each with the navigator's deadline (`load.read_within_ms`), asked after the loader's and the navigator's ops of the same turn |
-| The holder took the whole line | the play is forgotten: it is counted there |
-| The holder said no: `not_kept`, `no_such_library`, `unknown_item`, `read_only`, `malformed`, or it has no `ctl` | forgotten and logged: asking again changes nothing |
-| The holder said `busy`, took part of the line, or the op was late | kept, and asked again after `net.reconnect_ms` |
-| The session ended before the answer | kept, and asked again when that device is next reached, with the same uid, which the holder counts once |
+| It is asked `played` with a deck and its load | when the lane still holds that load and its file was opened on another device, under a library's `audio/`: a play is kept, with 8 random bytes for its uid and what the lane kept at the load: the device's uid, the library and the path under its `audio/` as core reads them (`ninep.tree.parseAudio`: a library named otherwise than as a uid is written makes no play, and the log says nothing of it), and the file's qid version as its open gave it. A stick's file makes nothing: the deck writes no library to a drive. A play no line can hold (a name beginning with a dot) is not kept, and the log says so |
+| The plays kept | core's `plays.Reports`, `net.plays` of them, an answer of not now asked again after `net.reconnect_ms`. In memory only. Full, the oldest gives way and the log counts it |
+| The ask | three ops on the peer's volume, each with the navigator's deadline (`load.read_within_ms`), asked after the loader's and the navigator's ops of the same turn |
 | The program stops | no new ask begins; one in hand ends with the session, at once |
 
 What the lane keeps for it, at a load from another device: the uid of the device its file
 was opened on (the peer present then: a play is asked of that device, not of whichever
 desktop is first in the list later) and the version its open gave.
 
-### What asks it
-
-Not built. The meter that says a load was heard is the controls thread's:
-[controls.md](controls.md#the-play-meter-proposed), "The play meter (Proposed)". It asks
-`played` once a load, when the ring has taken it, and only while the deck still holds that
-load. Two things of this side bear on it: a `played` for a load the lane no longer holds
-is dropped, and the disk thread does not look for a second `played` of one load: each it
-takes for a held load is another play with another uid. What counts as heard on this unit
-is controls.md's.
+The disk thread does not look for a second `played` of one load: each it takes for a load
+held is another play with another uid. The controls ask once.
 
 ## Proposed: IPv6
 
@@ -412,7 +395,6 @@ with its tests, and the deck imports it when `build.zig.zon` names a Core commit
 | Pure | `src/deck/net/pairing.zig` | the screen's `Pairing` made from core's view: a code's digits, its minute as the frame's clock has it, its tries; `paired` with the client's uid. The table's own tests are core's (`src/ninep/pairs.zig`), run in the deck's 32-bit build as well |
 | Pure | `src/deck/net/tree.zig` | over core's machine with a client of core's codec: pairing by the code and attaching; `device` as core's record; its length the same in its stat, a read and the root's listing; a name not held, a walk past `device`, an open for writing, a listing read out of step and an attach to a library each refused by its word. An attach without a pairing is core's test |
 | Pure, core's | zlktr-core's `src/discovery.zig` | discovery's machine, with both families, run by core's own build for the host and in the deck's 32-bit build: the announcements and questions at a join; a question answered; a peer kept until its records run out; a goodbye; the peers let go when every address is lost; a TXT read strictly; vectors made field by field |
-| Pure | `src/deck/net/plays.zig` | a play's line read back by core's grammar; the ask's three ops, in order, of the play's holder alone; one play at a time, the oldest first; a no forgotten, a not now asked again after the wait, a session's end asked again with the same uid; a full list giving up its oldest; a line the grammar refuses not kept |
 | Pure | `src/deck/disk/browser.zig` | a directory read to its end and sorted; paging both ways, and how many listings it takes; a folder that shrank; names that are no names; a stale result closed; a malformed listing; an overlong path |
 | Against the desktop | the umbrella's `tools/test desktop-deck` | the same thread as a program (`tests/system/deck/net_server.zig`, `zig build net-server`), and the desktop's own program its client: paired by the code, the root listed and `device` read by the key, a wrong code and an ended one refused. Run when asked, not by GitHub |
 | Against the desktop, the deck reading | the same `tools/test desktop-deck`, by the program's `desktop`, `list`, `open` and `read` lines | the deck's `Files` in the disk thread's shape, on a ring of the program's own, its session opened by the key the pairing gave: folders listed, a file read whole or in part and its hash said, a file in the page form checked by core and its audio's hash said, the word for each refusal and for a desktop that has gone. No disk thread, browser, loader or discovery, and no deadline on a read. Of the refusals the umbrella's cases have `not_found` alone, and none has the desktop end |
@@ -439,7 +421,6 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | One peer | The first desktop in the list with a key; nothing chooses among several, and no endpoint is entered by hand |
 | No deck to deck | A deck is kept as a peer of kind `deck` and never connected to: nothing pairs outward |
 | The deck as a holder of plays | For another deck playing this deck's stick to have its play counted here, three things are missing before `played`: the tree's `lib/` and `ctl` served from the disk thread's files (a request answered pending by the network thread and completed by the disk thread), a deck connecting to a deck, and a library's write on the deck. Core's plan has it as its own step (P3b) |
-| No play is reported yet | The disk thread's side is built and nothing asks it: the meter is proposed (controls.md) and waits on each channel's on-air flag as a control. Channel 2's flag is charted and not validated on the unit, so the right deck's plays would be counted on a byte not yet shown to mean it |
 | A play's ask is not shown against a real holder | The far ends in the tests are core's server machine with a `ctl` of the test's. No desktop serves `ctl` yet: against one that does not, the open is refused and the play forgotten |
 | A holder that says `busy` for long holds the plays behind it | Plays of one device are asked in order, one at a time, and the wait after `busy` is the same every time |
 | The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
