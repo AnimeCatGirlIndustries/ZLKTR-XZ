@@ -60,16 +60,16 @@
 //!
 //! With `--stick`, a test may also ask for a USB stick in one of the machine's two USB-A
 //! sockets: plugged, pulled, slowed, and checked at the run's end. The stick is IMAGE (an
-//! exFAT volume behind a partition table, empty: zbuild/stick.zig), never IMAGE itself but
-//! a copy of it made in the run directory for each socket the first time that socket is
-//! plugged, so what a run writes to its stick, or leaves half written at a pull, stays in
-//! that run. It is plugged and pulled over the machine's monitor as the emulator project's
-//! README gives it, and nothing else: a throttle group, the image as a block device under
-//! it, a `usb-storage` device on `usb-bus.1` at port `1.1` or `1.2`; and the device, the
-//! block device and the group taken away in that order. A stick a test says must be clean
-//! is checked once the run is over, by the exFAT tools' own checker (the package APK, run
-//! in the container NAME): the run fails unless that stick was pulled and its volume is
-//! clean.
+//! exFAT volume behind a partition table, empty: zbuild/stick.zig), never IMAGE itself but a
+//! copy of it for each socket, made in the run directory before the machine starts, so that
+//! what a run writes to its stick, or leaves half written at a pull, stays in that run, and
+//! the host's disk is not waited for while a test counts the machine's time to a plug. It is
+//! plugged and pulled over the machine's monitor as the emulator project's README gives it,
+//! and nothing else: a throttle group, the image as a block device under it, a `usb-storage`
+//! device on `usb-bus.1` at port `1.1` or `1.2`; and the device, the block device and the
+//! group taken away in that order. A stick a test says must be clean is checked once the run
+//! is over, by the exFAT tools' own checker (the package APK, run in the container NAME): the
+//! run fails unless that stick was pulled and its volume is clean.
 //!
 //! With `--sound yes`, this program is also at the far end of the machine's sound path, the
 //! two links a deck's audio goes out on: it is connected to the run directory's `sound`
@@ -724,6 +724,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     const log = try cwd.createFile(io, machine_log, .{});
     defer log.close(io);
     if (args.nand_blank != 0) try blankChip(io, args.nand, args.nand_blank);
+    // the stick of each of the two sockets, its image made now: once the machine runs its
+    // clock goes on while this program is busy
+    var sticks: [2]Stick = .{ .{ .port = 1 }, .{ .port = 2 } };
+    if (args.stick.len != 0) for (&sticks) |*stick| {
+        stick.image = try std.fmt.allocPrint(arena, "{s}/stick-{d}.img", .{ run_dir, stick.port });
+        try cwd.copyFile(args.stick, cwd, stick.image, io, .{});
+    };
     const asked = Io.Timestamp.now(io, .awake);
     var direct: std.ArrayList([]const u8) = .empty;
     try direct.appendSlice(arena, &.{
@@ -830,8 +837,6 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var step: ?Step = null;
     var step_lost = false;
     const monitor = try std.fs.path.join(arena, &.{ run_dir, "qmp" });
-    // the stick in each of the two sockets, once a test has asked for one
-    var sticks: [2]Stick = .{ .{ .port = 1 }, .{ .port = 2 } };
     // the far end of the sound path, in a start that was given one: connected now, for the
     // machine's life, and told to send nothing until a test's first take
     var sound_end: Sound = undefined;
@@ -921,7 +926,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                 },
                 .stick => |asked_of| {
                     const stick = &sticks[asked_of.port - 1];
-                    const did = stick.do(arena, io, args, run_dir, monitor, asked_of.act) catch |e| {
+                    const did = stick.do(arena, io, monitor, asked_of.act) catch |e| {
                         try say.print("test-deck: the machine's monitor did not take what a test asked of the stick in port {d} ({t})\n", .{ asked_of.port, e });
                         break :watch .no_monitor;
                     };
@@ -1658,8 +1663,9 @@ const Step = struct {
 const Stick = struct {
     /// The hub's port: 1 or 2.
     port: u8,
-    /// The run's own copy of the image, once the socket has been plugged.
-    image: ?[]const u8 = null,
+    /// The run's own copy of the image, made before the machine starts. None in a start given
+    /// no stick.
+    image: []const u8 = "",
     plugged: bool = false,
     /// It was plugged write-protected.
     protected: bool = false,
@@ -1700,8 +1706,8 @@ const Stick = struct {
 
     /// Do what a test asked. Null when it was done; otherwise why it could not be, in
     /// words for the report: the test's fault or the start's, never tried again.
-    fn do(stick: *Stick, arena: std.mem.Allocator, io: Io, args: Args, run_dir: []const u8, monitor: []const u8, act: Act) !?[]const u8 {
-        if (args.stick.len == 0) return "this start was given no stick (--stick)";
+    fn do(stick: *Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, act: Act) !?[]const u8 {
+        if (stick.image.len == 0) return "this start was given no stick (--stick)";
         const n = stick.port;
         // each plug's nodes have names of their own (`plugId`)
         if (act == .plug and !stick.plugged) stick.plugs += 1;
@@ -1710,20 +1716,13 @@ const Stick = struct {
             .plug => |as| {
                 const read_only = as == .protected;
                 if (stick.plugged) return "a stick is in that port already";
-                if (stick.image == null) {
-                    // the run's own: what is written to it, or left half written, stays here
-                    const copy = try std.fmt.allocPrint(arena, "{s}/stick-{d}.img", .{ run_dir, n });
-                    try Io.Dir.cwd().copyFile(args.stick, Io.Dir.cwd(), copy, io, .{});
-                    stick.image = copy;
-                }
                 if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"object-add\",\"arguments\":{{\"qom-type\":\"throttle-group\",\"id\":\"stick{d}-throttle\"}}}}", .{id}))) |why| return why;
                 // three nodes, each named, so that a failing one can be put between the
                 // format and the file: the image's file, its format, the throttle the
-                // device reads through. A node of the stick's last pull may still be on its
-                // way out of the machine (`add`)
-                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\"locking\":\"off\",\"node-name\":\"stick{d}-file\",\"filename\":\"{s}\",\"read-only\":{}}}}}", .{ id, stick.image.?, read_only }))) |why| return why;
-                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-file\",\"read-only\":{}}}}}", .{ id, id, read_only }))) |why| return why;
-                if (try stick.add(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":\"stick{d}-fmt\",\"read-only\":{}}}}}", .{ id, id, id, read_only }))) |why| return why;
+                // device reads through
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\"locking\":\"off\",\"node-name\":\"stick{d}-file\",\"filename\":\"{s}\",\"read-only\":{}}}}}", .{ id, stick.image, read_only }))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-file\",\"read-only\":{}}}}}", .{ id, id, read_only }))) |why| return why;
+                if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"throttle\",\"node-name\":\"stick{d}\",\"throttle-group\":\"stick{d}-throttle\",\"file\":\"stick{d}-fmt\",\"read-only\":{}}}}}", .{ id, id, id, read_only }))) |why| return why;
                 if (try Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"device_add\",\"arguments\":{{\"driver\":\"usb-storage\",\"bus\":\"usb-bus.1\",\"port\":\"1.{d}\",\"drive\":\"stick{d}\",\"id\":\"stick{d}-device\",\"removable\":true}}}}", .{ n, id, id }))) |why| return why;
                 stick.plugged = true;
                 stick.protected = read_only;
@@ -1776,7 +1775,7 @@ const Stick = struct {
                 if (try stick.reopen(arena, io, monitor, "failing")) |why| return why;
             },
             .clean => {
-                if (stick.image == null) return "no stick has been in that port";
+                if (stick.plugs == 0) return "no stick has been in that port";
                 stick.to_be_clean = true;
             },
         }
@@ -1787,25 +1786,6 @@ const Stick = struct {
     /// or `failing`, while the machine has the stick: it only drains what is in flight.
     fn reopen(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, child: []const u8) !?[]const u8 {
         return Qmp.tell(arena, io, monitor, try std.fmt.allocPrint(arena, "{{\"execute\":\"blockdev-reopen\",\"arguments\":{{\"options\":[{{\"driver\":\"raw\",\"node-name\":\"stick{d}-fmt\",\"file\":\"stick{d}-{s}\"}}]}}}}", .{ stick.plugId(), stick.plugId(), child }));
-    }
-
-    /// One of the stick's nodes added at a plug. The machine has been seen to refuse it
-    /// with a node of that name still there, just after a pull that it said had taken every
-    /// node away (twice on a loaded host, `Duplicate nodes with node-name`): the node of the
-    /// pull is then on its way out, so the plug waits for it as the pull waits for the
-    /// machine to let go, to the same limit, and says that it did.
-    fn add(stick: *const Stick, arena: std.mem.Allocator, io: Io, monitor: []const u8, command: []const u8) !?[]const u8 {
-        const asked = Io.Timestamp.now(io, .awake);
-        while (try Qmp.tell(arena, io, monitor, command)) |why| {
-            if (std.mem.indexOf(u8, why, "Duplicate nodes") == null) return why;
-            const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
-            if (waited_ms > let_go_ms) return try std.fmt.allocPrint(arena, "a node of the stick's last pull was still in the machine after {d} ms: {s}", .{ let_go_ms, why });
-            try io.sleep(.fromMilliseconds(look_ms), .awake);
-        } else {
-            const waited_ms = @divTrunc(asked.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
-            if (waited_ms >= look_ms) std.debug.print("test-deck: the stick in port {d}: a node of its last pull was still in the machine at its plug; it went within {d} ms\n", .{ stick.port, waited_ms });
-        }
-        return null;
     }
 
     /// How long a pull asks for one of the stick's lower nodes, or its throttle group, before
