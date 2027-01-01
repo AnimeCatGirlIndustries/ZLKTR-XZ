@@ -116,6 +116,16 @@ The root images are separate steps, since they fetch pinned packages and need Do
 `-publish` twin. [AGENTS.md](AGENTS.md) says which checks a change needs, and
 [docs/unit.md](docs/unit.md) how an image reaches a unit.
 
+### Is the controller well?
+
+    xs unit ssh < tools/health
+
+Run it after every load. It reads for 2 s and changes nothing: the kernel's log, each
+microcontroller link's counters and both sound streams moving on, the program's own counts of late
+frames and underruns, and the network. One line an item, then `WELL`, or `NOT WELL` and exit 1. The
+program's counts are those of its last log line, written when a count moves. `tools/test-health`
+checks the script against each fault.
+
 ## State
 
 The deck loads WAV, AIFF, FLAC and MP3 files from a USB drive or a paired desktop, plays

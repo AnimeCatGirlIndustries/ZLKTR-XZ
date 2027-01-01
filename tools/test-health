@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""tools/health on a made-up machine: well as it stands, and not well for each fault, each named."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HEALTH = Path(__file__).with_name("health")
+LINKS = ("erp", "jog-l", "jog-r", "mixer", "panel-update")
+DECK = "underruns 0, suspensions 0, blocks with no room 0, turns over budget 0 (the mean 57 us), blocks starved 0"
+LOG = ["<3>[    0.0] L2C-310: enabling full line of zeros but not enabled in Cortex-A9",
+       "<6>[    0.9] tusb4020-smbus: configuration finished, hub installed",
+       "<12>[    9.0] info: deck: draw: frames 62, refreshes repeated 0, periods late 7, commands dropped 0",
+       "<12>[   10.0] info: deck: draw: frames 620, refreshes repeated 3, periods late 0, commands dropped 0",
+       f"<12>[   10.1] info: deck: deck-1: cuts: starts 0; {DECK}", f"<12>[   10.2] info: deck: deck-2: cuts: starts 0; {DECK}"]
+
+
+def stats(transfers, **wrong):
+    names = ("errors", "dropped", "bad-check", "realigned", "stalled")
+    return f"transfers {transfers} " + " ".join(f"{n} {wrong.get(n.replace('-', '_'), 0)}" for n in names) + "\n"
+
+
+def run(change=lambda now, then, log: None):
+    """What it says of a machine whose files are `now` at the first reading and `then` at the second."""
+    now = {f"sys/class/misc/mcu-{x}/stats": stats(0 if x == "panel-update" else 100) for x in LINKS}
+    now |= {f"proc/asound/card0/{x}/sub0/status": "state: RUNNING\nhw_ptr      : 100\nappl_ptr    : 200\n" for x in ("pcm0p", "pcm1p")}
+    now |= {"proc/uptime": "12.5 20.0\n", "proc/cmdline": "dev zlktr.image=abc zlktr.source=kexec\n", "sys/class/net/eth0/carrier": "1\n"}
+    then = {k: v.replace("transfers 100", "transfers 900").replace("hw_ptr      : 100", "hw_ptr      : 9000") for k, v in now.items()}
+    log = list(LOG)
+    change(now, then, log)
+    with tempfile.TemporaryDirectory() as made:
+        root, bin_dir = Path(made, "root"), Path(made, "bin")
+        for where, files in ((root, now), (Path(made, "then"), then)):
+            for name, text in files.items():
+                (where / name).parent.mkdir(parents=True, exist_ok=True)
+                (where / name).write_text(text)
+        bin_dir.mkdir()
+        Path(made, "log").write_text("\n".join(log) + "\n")
+        for name, body in (("dmesg", f"cat {made}/log"), ("sleep", f"cp -R {made}/then/. {root}/")):
+            (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+            (bin_dir / name).chmod(0o755)
+        env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", HEALTH_ROOT=str(root))
+        return subprocess.run(["sh", HEALTH], env=env, capture_output=True, text=True, timeout=20)
+
+
+def faulty(name, change, says):
+    got = run(change)
+    bad = [x for x in got.stdout.splitlines() if x.startswith("BAD")]
+    assert got.returncode == 1 and got.stdout.endswith("NOT WELL\n") and len(bad) == 1 and says in bad[0], (name, got)
+
+
+def both(path, text):
+    def change(now, then, log):
+        now[path] = then[path] = text
+    return change
+
+
+well = run()
+assert well.returncode == 0 and well.stdout.endswith("\nWELL\n") and "BAD" not in well.stdout and not well.stderr, well
+
+MIXER, SOUND = "sys/class/misc/mcu-mixer/stats", "proc/asound/card0/pcm1p/sub0/status"
+faulty("a link that stands", both(MIXER, stats(100)), "mcu-mixer: 0 transfers in 2 s, but no transfer")
+faulty("a link's bad check", lambda n, t, g: t.update({MIXER: stats(900, bad_check=2)}), "but bad-check 2")
+faulty("a link gone", lambda n, t, g: (n.pop(MIXER), t.pop(MIXER)), "4 of 5")
+faulty("a stream that stands", both(SOUND, "state: RUNNING\nhw_ptr      : 100\n"), "sound card0/pcm1p")
+faulty("a stream stopped", both(SOUND, "closed\n"), "sound card0/pcm1p")
+faulty("a kernel warning", lambda n, t, g: g.append("<4>[   11.0] WARNING: CPU: 1 at fs/x.c:3"), "WARNING: CPU: 1")
+faulty("a kernel error", lambda n, t, g: g.append("<3>[   11.0] fec: no"), "fec: no")
+faulty("a late frame", lambda n, t, g: g.append(LOG[3].replace("late 0", "late 2")), "periods late 2")
+faulty("an underrun", lambda n, t, g: g.append(LOG[4].replace("underruns 0", "underruns 1")), "deck 1: but underruns 1")
+faulty("a deck not heard of", lambda n, t, g: g.pop(), "nothing of deck 2")
+faulty("no network", both("sys/class/net/eth0/carrier", "0\n"), "no link")
+
+kept = run(lambda n, t, g: n.update({"sys/fs/pstore/dmesg-ramoops-0": "x"}))
+assert kept.returncode == 0 and "note  a crash" in kept.stdout, kept
