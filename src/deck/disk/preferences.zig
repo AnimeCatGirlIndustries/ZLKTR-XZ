@@ -455,11 +455,7 @@ pub const Keeper = struct {
                 const defaults: Table.Values = .defaults();
                 var values: Table.Values = undefined;
                 var wrong: Wrong = .{};
-                const read = Codec.parse(self.buffer[0..n], &defaults, &values, &wrong.first) catch {
-                    self.on_drive = null;
-                    self.had_len = 0;
-                    return .{ .too_long = socket };
-                };
+                const read = Codec.parse(self.buffer[0..n], &defaults, &values, &wrong.first) catch return .{ .too_long = socket };
                 wrong.count = read.wrong;
                 @memcpy(self.had[0..n], self.buffer[0..n]);
                 self.had_len = n;
@@ -949,7 +945,7 @@ test "the first drive with a file is the one kept on: USB 1 without one, USB 2 w
 test "a wrong line costs only itself: it is said, the rest is applied, and nothing is written until a change, which keeps the person's text and makes the wrong line a comment" {
     var k: Keeper = .{};
     k.heard(&.{}, 1, 0);
-    says = "# the DJ's\nvinyl.brake_ms = 700 # slow\nvinyl.start_ms = fast\nvinyl.locked = on\n";
+    says = "# the DJ's\nvinyl.brake_ms = 700 # slow\nvinyl.start_ms = fast\nvinyl.locked = on";
     const op = k.next(1 * sec, usb_1_only, none).?;
     const read = (try through(&k, op, 1 * sec, usb_1_only, &hasFile)).read;
     try testing.expectEqual(@as(usize, 2), read.lines);
