@@ -74,7 +74,9 @@ to the core next.
    window are mapped. They are mapped after the lock, so they are not locked.
 3. The unit's identity record is read and the deck's uid made from it.
 4. The threads start in this order: disk, network (only with a uid), the two decks,
-   controls, draw. Each is waited for, up to 5 s, until it says it is in place.
+   controls, draw. Each is waited for until it says it is in place: for up to 5 s, but the
+   draw thread, whose start ends by itself, in place with its first frame on the panel
+   within `config.display.first_frame_ms` or ended with why.
 
 Then, every 1,000 ms, the main thread makes its beat. It ends the program if the disk
 thread, the controls thread, a deck's thread or the draw thread has ended by itself. It logs
@@ -264,9 +266,11 @@ requests output release when audio runs silent and the mixer frame has gone out.
 **The links** ([links.md](components/deck/spec/links.md),
 [jog-display.md](components/deck/spec/jog-display.md)). The control surface has five
 microcontrollers, each a device node of the kernel's link driver, which is ZLKTR-Linux's.
-`src/board/links.zig` holds the table. The power controller's reply is 36 bytes and the
-panel's 20, each exchanged every 2 ms. The mixer's is 56 bytes and each jog's 24, exchanged
-while the device says it is ready. Every frame, either way, ends in a CRC-16 check.
+`src/board/links.zig` holds the table of the four the program opens. The fifth, the panel's,
+is that controller's update port: it transfers only for a frame written to it, and the
+program opens it never. The erp controller's reply is 36 bytes, exchanged every 2 ms. The
+mixer's is 56 bytes and each jog's 24, exchanged while the device says it is ready. Every
+frame, either way, ends in a CRC-16 check.
 
 A read gives one record: a reply, or word that the device stopped or started answering. The
 driver hands over a reply only when it differs from the last, and once after each open. A
@@ -338,10 +342,12 @@ signal, and says whether a stop begins or goes on. The loop sleeps 2 s at most, 
 sooner for a child's end, a signal or the switch.
 
 **The heartbeat and the watchdog.** The deck program's beat is the time
-`/run/deck.heartbeat` was last written. The watchdog is kicked every turn unless the program
-is running and its beat is 10 s old or more. Each run has 10 s of grace from its start. A
-program that is not running has not hung, so the kicks go on. When the kicks stop, the
-hardware watchdog resets the machine at its own period, which the supervisor never sets.
+`/run/deck.heartbeat` was last written. A program that is running and whose beat is 10 s
+old or more has hung: the supervisor sends it SIGKILL and goes on kicking the watchdog,
+since it is itself well and starts the program again. Only when the program is still running
+1 s after that signal do the kicks stop, said once, and the hardware watchdog resets the
+machine at its own period, which the supervisor never sets. Each run has 10 s of grace from
+its start. A program that is not running has not hung, so the kicks go on.
 
 **Restarts** (`services.zig`, `backoff.zig`). An exit with status 0 is a stop that was asked:
 the process starts again after 500 ms and nothing is counted. Any other end is a failure.
