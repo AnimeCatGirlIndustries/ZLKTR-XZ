@@ -67,7 +67,7 @@ among `/dev/dri/card0` to `card7` (`config.display.max_cards` 8).
 | `Display.limits` | Value | Source |
 |---|---:|---|
 | `commands` | 435 | `Painter.max_commands`, the scene's list's own (`scene.screen.List.commands`) |
-| `glyphs` | 1523 | `Painter.max_glyphs`, the same list's (`scene.screen.List.glyphs`) |
+| `glyphs` | 1824 | `Painter.max_glyphs`, the same list's (`scene.screen.List.glyphs`) |
 | `wave_sources` | 4 | `Painter.wave_sources` |
 
 The painter's two limits are the scene's list's, so a part the scene gains is room the painter has. A list larger than `commands` or `glyphs` fails the build (`Display.submit`). A palette is held to 16 inks (`Display.inks_most`), a face's page to 256 by 144 (`Painter.page_w`, `page_h`), a waveform's slot to 256 by 512 (`Painter.wave_w`, `wave_h`): the painter's own sizes, not stated to the program.
@@ -355,7 +355,7 @@ place):
 | The band's third line | the deck's tempo in beats a minute, as "The ground, the side columns and the bands" says; this a tempo alone gives too |
 
 The frame's worst list, with eight hot cues, eight stored loops and 53 beats a deck in
-sight and the selection's mark, is 435 commands and 1,523 glyphs at this layout:
+sight and the selection's mark, is 435 commands and 1,824 glyphs at this layout:
 the list's size, and the painter's.
 The covers, the 8 rows and the two inks (`hot` `#AB47BC`, `beat` `#B0BEC5`) are core's
 `scene` defaults. User-selectable point colours require more palette entries. One ink
@@ -745,7 +745,7 @@ the whole program on the unit closes a row.
 - The browser's path line draws the path's first 64 characters: a deep folder's own name is cut off.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values are choices; verify them on the panel.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (core's `vinyl.Vinyl.choose`). Whether the knob should instead take the time over at its first turn is open.
-- Nothing of the scene sends a `ring` yet. What a beat pulse's parts cost to work out on the unit's processor is not measured: each is a square root and some products a pixel, 42 by 42 pixels at the design's size. A deck has up to 6 to work out as its pulse comes, then up to 2 as a segment begins, and in 4/4 none once its bar has gone round.
+- Nothing of the scene sends a `ring` yet. What a beat pulse's parts cost to work out on the unit's processor is not measured: each is a square root a pixel, and up to four products for each segment it draws, over 48 by 48 pixels at the design's size. A deck has up to 6 to work out as its pulse comes, then up to 2 as a segment begins, and in 4/4 none once its bar has gone round.
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are fields of the control map (`src/devices/links/control_map.zig`) stated from the firmware analysis, each seen on the unit in a few presses or clicks of one capture.

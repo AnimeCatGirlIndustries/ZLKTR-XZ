@@ -56,9 +56,9 @@ gpu: Gpu,
 handles: [buffers]u32,
 target: Stream.Target,
 vertices: []u32,
-/// The atlas's texels, mapped: the face's page, and the waveforms' rows.
+/// The atlas's texels, mapped: the face's page, the rings' parts and the waveforms' rows.
 atlas: []u16,
-/// What the atlas's waveform slots hold, kept from frame to frame.
+/// What the atlas's slots hold, kept from frame to frame.
 slots: Painter.Slots = .{},
 /// The face whose page the atlas holds: the caller's, and it outlives the display.
 face: *const draw_.Face,

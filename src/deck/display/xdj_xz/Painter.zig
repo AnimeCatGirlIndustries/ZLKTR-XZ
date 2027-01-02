@@ -1,10 +1,10 @@
 //! A frame's list as the 3D core draws it: one texture, the atlas, and one stream of draws.
 //! A fill is two triangles over the atlas's white block; a run of glyphs is two triangles a
 //! glyph over the glyph's place in the face's page; a waveform is two triangles over its
-//! slot of the atlas, a texel a pixel; a part of a ring is two triangles over its own. Each is multiplied by its command's
-//! ink at its cover and blended over what is below it, in the list's order. Commands one
-//! after another in one ink at one cover are one draw: the first draw of a frame carries
-//! the whole state and each later one only its colour.
+//! slot of the atlas, a texel a pixel; a part of a ring is two triangles over its own. Each
+//! is multiplied by its command's ink at its cover and blended over what is below it, in the
+//! list's order. Commands one after another in one ink at one cover are one draw: the first
+//! draw of a frame carries the whole state and each later one only its colour.
 //!
 //! The atlas is two bytes a texel, a value and a coverage, sampled at the nearest texel.
 //! From the left: a block of full value and coverage, which a fill samples; then the
@@ -26,9 +26,9 @@
 //! Pure but for the memory it is given: the atlas's texels and the vertices are the
 //! graphics cores', mapped, and what the slots hold is the caller's to keep; this
 //! writes them and builds the stream. A frame's work is
-//! bounded by the list's two sizes and the waveforms' slots, which a display states. It is
-//! called only once the frame before has been shown, which was after the core had drawn
-//! it, so nothing it writes is being read.
+//! bounded by the list's two sizes and the waveforms' slots, which a display states, and by the
+//! rings' slots, each written once at most. It is called only once the frame before has been
+//! shown, which was after the core had drawn it, so nothing it writes is being read.
 const std = @import("std");
 const draw = core.draw;
 const core = @import("zlktr_core");
@@ -42,7 +42,7 @@ const Colour = core.units.Colour;
 /// painter has (the display's limits are made from these). At this layout 435 commands: the
 /// decks' bands with eight hot cues, eight stored loops and 53 beats a deck in sight on the
 /// strip and the lane, under the settings menu, the pairing code's box, both overlays and the
-/// selection's mark. And 1,523 glyphs: the menu's rows of text over the bands, the box and both
+/// selection's mark. And 1,824 glyphs: the menu's rows of text over the bands, the box and both
 /// overlays with their lift rows, and the hot cues' numbers, in the screen's face, 8 pixels a
 /// character; a glyph costs a quad's vertices.
 pub const max_commands: comptime_int = scene.screen.List.commands;
@@ -57,7 +57,8 @@ const wave_h = 512;
 pub const wave_sources = 4;
 /// A ring's slot, the largest square one is drawn in, and how many there are: what fits under
 /// the face's page. A deck's beat pulse has up to 11 parts round a bar of 4/4, and 17 round
-/// one of 7/8.
+/// one of 7/8. The design's pulse, its edge with it, takes a square of 48: one larger needs
+/// larger slots, and is not drawn until it has them.
 pub const ring_side = 48;
 const rings_across = page_w / ring_side;
 const ring_slots = rings_across * ((wave_h - page_h) / ring_side);
@@ -85,7 +86,7 @@ comptime {
     std.debug.assert(atlas_h == wave_h);
 }
 
-/// What each waveform's slot holds, kept by the caller from frame to frame.
+/// What each waveform's and each ring's slot holds, kept by the caller from frame to frame.
 pub const Slots = struct {
     /// What each texel row of a scrolling slot holds: the track's group of rows, and as what it
     /// was written. Forgotten when its window's key, the rows of a group or its strip's width
@@ -514,6 +515,9 @@ test "a ring's part is in the largest square in the middle of its rectangle, eac
         .{ .x = 3, .y = 5, .w = 53, .h = 42 },
         .{ .x = 7, .y = 1, .w = 41, .h = 58 },
         .{ .x = 0, .y = 0, .w = 1, .h = 1 },
+        // off the left and the top, and off the right and the foot of what is compared
+        .{ .x = -9, .y = -21, .w = 48, .h = 48 },
+        .{ .x = 30, .y = 41, .w = 47, .h = 47 },
     };
     const rings = [_]draw.ring.Ring{
         .{ .count = 4, .part = .edge, .which = 1 },
