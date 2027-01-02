@@ -12,22 +12,26 @@ is not built.
 
 | Reaches | Control | Gesture | Status | Carried by | Held by |
 |---|---|---|---|---|---|
-| Finding a track: the browser put up, or taken down | BROWSE | a press | Built | [the mixer's reply][mixer] | [controls_test.zig][far]; taken down, Core's `src/ui/model.zig` |
-| Finding a track: the browser put up | LOAD 1 | a press, with the browser closed | Built | [the mixer's reply][mixer] | [step.zig][step] |
-| Finding a track: the browser put up | LOAD 2 | a press, with the browser closed | Built | [the mixer's reply][mixer] | none |
-| Finding a track: the browser put up | The settings menu | a touch on NETWORK's `FILES`. `CLOSE` then shows the menu again | Built | [a touch][touch] | [step.zig][step] |
-| Finding a track: along the page | The selector | turned, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
-| Finding a track: a folder or a device entered | The selector | pushed, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
-| Finding a track: what can be done with a track | The selector | pushed on a track | Provisional | [the mixer's reply][mixer] | |
-| Finding a track: a row chosen | The browser | a touch on the row | Built | [a touch][touch] | [step.zig][step] |
-| Finding a track: entered, the folder above, a page on or back, read again, closed | The browser | a touch on `OPEN`, `UP`, `PREV` or `NEXT`, `REFRESH`, `CLOSE` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
-| Finding a track: one step back | BACK | a press | Proposed | [the mixer's reply][mixer] | |
-| Finding a track: the devices | BACK | kept up for 1 s, with the browser up | Provisional | [the mixer's reply][mixer] | |
-| Finding a track: back to the decks | SHIFT + BACK | a press with SHIFT down | Proposed | [the mixer's reply][mixer] | |
-| Finding a track: by text | BROWSE | kept up for 1 s | Provisional | [the mixer's reply][mixer] | |
-| Finding a track: a drive's folders | USB1 | a press | Provisional | [the mixer's reply][mixer] | |
-| Finding a track: a drive's folders | USB2 | a press | Provisional | [the mixer's reply][mixer] | |
-| Finding a track: a desktop's folders | LINK | a press | Proposed | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#open | BROWSE | a press; with the browser up, `close` | Built | [the mixer's reply][mixer] | [controls_test.zig][far]; taken down, Core's `src/ui/model.zig` |
+| spec:library/finding-a-track#open | LOAD 1 | a press, with the browser closed | Built | [the mixer's reply][mixer] | [step.zig][step] |
+| spec:library/finding-a-track#open | LOAD 2 | a press, with the browser closed | Built | [the mixer's reply][mixer] | none |
+| spec:library/finding-a-track#open | The settings menu | a touch on NETWORK's `FILES`. `CLOSE` then shows the menu again | Built | [a touch][touch] | [step.zig][step] |
+| spec:library/finding-a-track#move | The selector | turned, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
+| spec:library/finding-a-track#enter | The selector | pushed, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
+| spec:library/finding-a-track#what-can-be-done | The selector | pushed on a track | Provisional | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#choose | The browser | a touch on the row | Built | [a touch][touch] | [step.zig][step] |
+| spec:library/finding-a-track#enter | The browser | a touch on `OPEN` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
+| spec:library/finding-a-track#up | The browser | a touch on `UP` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
+| spec:library/finding-a-track#page | The browser | a touch on `PREV` or `NEXT` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
+| spec:library/finding-a-track#read-again | The browser | a touch on `REFRESH` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
+| spec:library/finding-a-track#close | The browser | a touch on `CLOSE` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
+| spec:library/finding-a-track#back | BACK | a press | Proposed | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-devices | BACK | kept up for 1 s, with the browser up | Provisional | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-the-decks | SHIFT + BACK | a press with SHIFT down | Proposed | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#by-text | BROWSE | kept up for 1 s | Provisional | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-a-device | USB1 | a press | Provisional | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-a-device | USB2 | a press | Provisional | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-a-device | LINK | a press | Proposed | [the mixer's reply][mixer] | |
 | Categories, jumps and a track's details: the details | INFO | a press, on a track | Provisional | [the mixer's reply][mixer] | |
 | Profiles: a drive's page put up | INFO | a press, on a drive's row | Proposed | [the mixer's reply][mixer] | |
 | Profiles: a drive's page put up | The browser | a touch on `MORE`, on the drive's row | Proposed | [a touch][touch] | |
@@ -50,16 +54,20 @@ is not built.
 
 | Reaches | Shown by | Says | Status | Carried by | Held by |
 |---|---|---|---|---|---|
-| Finding a track: that the browser is up | BROWSE's light | lit | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
-| Finding a track: a device, a folder, the row chosen | The browser | the rows, the path, the chosen row marked; why a folder is not shown | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
+| spec:library/finding-a-track#shows-open | BROWSE's light | lit | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
+| spec:library/finding-a-track#shows-place | The browser | the path, cut to 64 characters | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
+| spec:library/finding-a-track#shows-rows | The browser | the rows: a name, and `DIR` or `FILE`; of a device, `EMPTY`, `EJECT` or `EJECTED`, `PRESENT` or `NO SERVER` | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
+| spec:library/finding-a-track#shows-chosen | The browser | the chosen row marked | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
+| spec:library/finding-a-track#shows-how-far | The browser | `33-64 OF 900` and `2 NOT SHOWN`, at the path's end | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
+| spec:library/finding-a-track#shows-why-none | The browser | a message in the rows' place | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
 | Views and the selection: where the selection is | The browser | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
 | Views and the selection: where the selection is | The settings menu | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
 | Views and the selection: where the selection is | The decks | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
 | Views and the selection: where the selection is | A deck's panel | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
 | Views and the selection: where the selection is | The pairing box | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
 | Views and the selection: where the selection is | The question box | a mark round it | Proposed | the design's elements.md | |
-| Finding a track: that the browser shows USB 1's drive | USB1's light | lit | Proposed | [a line of the SoC][lines] | |
-| Finding a track: that the browser shows USB 2's drive | USB2's light | lit | Proposed | [a line of the SoC][lines] | |
+| spec:library/finding-a-track#shows-device | USB1's light | lit while the browser shows that drive | Proposed | [a line of the SoC][lines] | |
+| spec:library/finding-a-track#shows-device | USB2's light | lit while the browser shows that drive | Proposed | [a line of the SoC][lines] | |
 | Categories, jumps and a track's details: that details are shown | INFO's light | lit | Proposed | [a line of the SoC][lines] | |
 | Prepare playlists: that one is shown | TAG LIST's light | lit | Proposed | [a line of the SoC][lines] | |
 
@@ -72,7 +80,17 @@ is not built.
 | What a device holds | not built |
 | A rating changed on a player | not built |
 | A playlist made on a player | not built |
-| A scan | a desktop's: a player reads the folder it is shown |
+| spec:library/finding-a-track#order | a desktop's: a folder has one order |
+| spec:library/finding-a-track#shows-order | the same |
+| spec:library/finding-a-track#shows-file-place | the same: the path says it |
+| spec:library/scan#add-folder | a desktop's: a player reads the folder it is shown |
+| spec:library/scan#take-folder | the same |
+| spec:library/scan#read-new | a desktop's: a player reads the folder it is shown |
+| spec:library/scan#read-all | a desktop's: a player reads the folder it is shown |
+| spec:library/scan#stop | a desktop's: a player reads the folder it is shown |
+| spec:library/scan#shows-scanning | a desktop's: a player reads the folder it is shown |
+| spec:library/scan#shows-how-many | a desktop's: a player reads the folder it is shown |
+| spec:library/scan#shows-outcome | a desktop's: a player reads the folder it is shown |
 | The history | proposed: a play is counted, and no screen lists them |
 | The history changed by hand | not built |
 
