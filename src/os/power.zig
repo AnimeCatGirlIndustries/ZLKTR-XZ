@@ -17,6 +17,22 @@ pub fn restart() linux.E {
     return linux.errno(linux.reboot(.MAGIC1, .MAGIC2, .RESTART, null));
 }
 
+/// Ask the kernel to restart the machine with a word its reboot-mode driver keeps through the
+/// reset for the loader. One the driver does not know leaves what it kept before. It does not
+/// come back when the machine restarts; when it does come back, the error is why it did not.
+pub fn restartWith(word: [:0]const u8) linux.E {
+    return linux.errno(linux.reboot(.MAGIC1, .MAGIC2, .RESTART2, word.ptr));
+}
+
+/// The words the kernel's reboot-mode driver knows, in this text's buffer; empty with no such
+/// driver.
+pub fn restartWords(buf: []u8) []const u8 {
+    return switch (sys.readFile("/sys/class/reboot-mode/syscon-reboot-mode/reboot_modes", buf)) {
+        .whole => |text| text,
+        else => "",
+    };
+}
+
 /// Whether a kernel is loaded for a kexec (`/sys/kernel/kexec_loaded` reads 1): what a
 /// controller's `kexec -l` leaves before it asks for a restart.
 pub fn kexecLoaded() bool {

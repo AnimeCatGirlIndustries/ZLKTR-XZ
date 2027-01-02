@@ -22,6 +22,7 @@
 //!   watchdog    whether the watchdog is kicked: the gate on the program's heartbeat
 //!   wake        how long the loop sleeps
 //!   stop        the end of a run: what is done between an end asked and the kernel's
+//!   mode        what a restart is for, by the word its loader reads
 //!   cmdline     what the kernel's command line lacks of the audio core's isolation
 //!   identity    the unit's Ethernet address and serial number, from the loader's environment
 //!   irq         the audio interrupt and its thread, by name
@@ -40,6 +41,7 @@ pub const units = @import("units.zig");
 pub const watchdog = @import("watchdog.zig");
 pub const wake = @import("wake.zig");
 pub const stop = @import("stop.zig");
+pub const mode = @import("mode.zig");
 pub const cmdline = @import("cmdline.zig");
 pub const identity = @import("identity.zig");
 pub const irq = @import("irq.zig");
@@ -145,6 +147,7 @@ test {
     _ = watchdog;
     _ = wake;
     _ = stop;
+    _ = mode;
     _ = cmdline;
     _ = identity;
     _ = irq;

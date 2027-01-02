@@ -7,6 +7,7 @@ const os = @import("os");
 const board = @import("board");
 const kernel = @import("kernel.zig");
 const plan = @import("plan.zig");
+const modes = @import("mode.zig");
 const services = @import("services.zig");
 const Finish = @import("stop.zig").Finish;
 
@@ -150,7 +151,8 @@ pub fn finish(stopped: Finish, sticks_dir: []const u8, volumes: []const plan.Mou
     // a tool may have begun while the writing out took its time
     var last = stopped;
     if (loaded and !last.changing) last.changing = os.flock.look(plan.tools_lock) == .held;
-    const calls = last.calls(loaded);
+    const mode = if (stopped.then == .restart) restartMode(plan.restart_mode_path) else .normal;
+    const calls = last.calls(loaded, mode);
     if (loaded and calls[0] == .restart) log.warn("restart: through the loader, not into the loaded kernel: something still runs", .{});
     for (calls) |call| switch (call) {
         .power_off => log.info("power off: {t}", .{os.power.powerOff()}),
@@ -158,7 +160,28 @@ pub fn finish(stopped: Finish, sticks_dir: []const u8, volumes: []const plan.Mou
             log.info("restart: into the loaded kernel by kexec", .{});
             log.warn("restart: the kexec came back ({t}): restarting through the loader", .{os.power.kexec()});
         },
+        .named => {
+            var buf: [256]u8 = undefined;
+            log.info("restart: for {s}, through the loader", .{mode.word()});
+            if (!modes.known(mode, os.power.restartWords(&buf))) log.warn("restart: this kernel has no word for {s}: the loader starts the player", .{mode.word()});
+            log.warn("restart: {t}", .{os.power.restartWith(mode.word())});
+        },
         .restart => log.info("restart: {t}", .{os.power.restart()}),
+    };
+}
+
+/// What the restart asked is for, by the file its asker left: the player with no file, and
+/// with one that names no mode, which is said.
+pub fn restartMode(path: [:0]const u8) modes.Mode {
+    var buf: [64]u8 = undefined;
+    const text = switch (os.sys.readFile(path, &buf)) {
+        .whole => |text| text,
+        .too_long => "",
+        .err => return .normal,
+    };
+    return modes.named(text) orelse {
+        log.warn("restart: {s} names no mode: for the player", .{path});
+        return .normal;
     };
 }
 

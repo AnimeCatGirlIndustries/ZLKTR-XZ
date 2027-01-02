@@ -1,0 +1,50 @@
+//! What a restart is for, as a word the kernel keeps through the reset for the loader to read
+//! (xz-linux's kernel spec, "The restart words"): which of the loader's two copies starts, and
+//! what it starts. Pure: a file's text in, a mode out.
+const std = @import("std");
+
+pub const Mode = enum {
+    /// The player, by the loader's first copy; into a kernel loaded for a kexec when there is one.
+    normal,
+    /// The maintenance program.
+    maintenance,
+    /// The update under way, to go on.
+    update,
+    /// As `normal`, `maintenance` and `update`, by the loader's second copy.
+    secondary,
+    @"secondary-maintenance",
+    @"secondary-update",
+
+    pub fn word(mode: Mode) [:0]const u8 {
+        return @tagName(mode);
+    }
+};
+
+/// The mode a file's text names: one of the words, white space about it. Null for any other.
+pub fn named(text: []const u8) ?Mode {
+    return std.meta.stringToEnum(Mode, std.mem.trim(u8, text, " \t\n"));
+}
+
+/// Whether the kernel writes a value for this mode, by its list of the words it knows
+/// (`reboot_modes`: words between white space, a byte 0 after the last).
+pub fn known(mode: Mode, list: []const u8) bool {
+    var words = std.mem.tokenizeAny(u8, list, " \t\n\x00");
+    while (words.next()) |one| if (std.mem.eql(u8, one, mode.word())) return true;
+    return false;
+}
+
+const testing = std.testing;
+
+test "a mode is one of the words and nothing else" {
+    try testing.expectEqual(@as(?Mode, .maintenance), named("maintenance\n"));
+    try testing.expectEqual(@as(?Mode, .@"secondary-update"), named("secondary-update"));
+    for ([_][]const u8{ "", "\n", "Maintenance", "maintenance now", "secondary maintenance", "reboot" }) |text| try testing.expectEqual(@as(?Mode, null), named(text));
+}
+
+test "a mode is known by its whole word in the kernel's list" {
+    try testing.expect(known(.secondary, "secondary\n\x00"));
+    try testing.expect(!known(.maintenance, "secondary\n\x00"));
+    try testing.expect(!known(.maintenance, "normal secondary-maintenance\n"));
+    try testing.expect(known(.maintenance, "normal maintenance update failed secondary\n\x00"));
+    try testing.expect(!known(.normal, ""));
+}

@@ -28,6 +28,7 @@ C library. Linux only.
 | `watchdog.zig` | whether the watchdog is kicked. Pure |
 | `wake.zig` | how long the loop sleeps. Pure |
 | `stop.zig` | the end of a run as a state machine. Pure |
+| `mode.zig` | what a restart is for, by its word. Pure |
 | `src/os/` | the kernel's calls: `process` (fork and exec, reap, kill), `signals` (a signalfd), `watchdog`, `heartbeat` (the beat's age), `identity` (the record's path, an address read), `power` (`reboot(2)`), `flock` (whether a file is locked), `mount` (and the list of mounts), `net`, `dir` (a directory's entries), `cmdline` (a word, a key's value), `input` (an input device by its name), `sched`, `log`, `sys`, `uring` |
 | `src/board/root.zig`, `usb.zig`, `links.zig` | the cores, the priorities, the Ethernet driver's name, the sticks' directory, the links' nodes and labels |
 
@@ -219,7 +220,7 @@ The order, with the times in `stop.zig`:
 | 2 | The program and every service are waited for, each told in step 1, until none is running; and so is a tool that is changing the unit ("A tool at work", below), until it has ended | up to `deadline_ns`, 12 s from step 1 or from when a tool was last seen, and never past `limit_ns`, 85 s from step 1 |
 | 3 | What is still there is sent SIGKILL, the program and every service: `what still ran at the deadline is ended: the program and every service` | waited `kill_wait_ns`, 1 s more; one still there then is gone on without: `what was ended has not gone: the stop goes on without it` |
 | 4 | `stopped: the kernel is asked to power off` (or `to restart`); `sync`, said `written out in N ms`; every file system mounted under `/run/stick/` (`board.usb.sticks_dir`) is unmounted, said `unmounted PATH`; one still held is made read-only where it stands (said `PATH is busy: made read-only`, or `PATH is held open for writing: left mounted, written out by the sync`), as the volumes are; another error is said `unmount PATH: ERROR`; then `/var/lib/data` and `/var/lib/config`, each that is mounted (`turn.letGoVolumes`): unmounted, which commits a UBIFS volume's journal; when something still holds a file on it, made read-only where it stands, which commits it too: `PATH is busy: made read-only`. The kernel refuses read-only while a file on it is open for writing; then it is left mounted, what was written being on the flash already by the `sync`: `PATH is held open for writing: left mounted, written out by the sync` | the kernel's |
-| 5 | `the kernel is asked for the power_off now` (or `restart`), then `reboot(2)`. A restart with a kernel loaded for a kexec (`/sys/kernel/kexec_loaded` reads 1, a controller's `kexec -l`) is that kernel started by kexec, said `restart: into the loaded kernel by kexec`, the loader not run; a kexec that comes back is a restart through the loader, said. When the stop went on without something that still runs, the restart is through the loader, kernel loaded or not (`restart: through the loader, not into the loaded kernel: something still runs`): nothing stops a core still drawing or a write under way before the next kernel has its memory | the kernel's |
+| 5 | `the kernel is asked for the power_off now` (or `restart`), then `reboot(2)`. A restart for the player ("What a restart is for", below) with a kernel loaded for a kexec (`/sys/kernel/kexec_loaded` reads 1, a controller's `kexec -l`) is that kernel started by kexec, said `restart: into the loaded kernel by kexec`, the loader not run; a kexec that comes back is a restart through the loader, said. When the stop went on without something that still runs, the restart is through the loader, kernel loaded or not (`restart: through the loader, not into the loaded kernel: something still runs`): nothing stops a core still drawing or a write under way before the next kernel has its memory | the kernel's |
 
 **A tool at work.** The unit's tools that change it (an update, a copy of the system written)
 hold the lock on `/run/zlktr-tools.lock` (`plan.tools_lock`) while they run. A stop waits for
@@ -248,7 +249,29 @@ the line that does not come says where the end waited. If `reboot(2)` returns, t
 with the watchdog fed no more, said once (`the kernel did not end the run: the watchdog is
 fed no more, and resets the machine`), so the hardware watchdog resets the machine.
 
-A restart is the kernel's: the loader starts again and boots the image selected. A
+**What a restart is for.** Who asks for a restart may first write a mode to
+`/run/zlktr-restart.mode` (`plan.restart_mode_path`), whole, one word; then it sends SIGTERM.
+The stop is the same for every mode. The file is read once, when the stop has ended, so an asker
+that does not go on to its SIGTERM removes it: the next restart would take it for its own.
+
+| The word | The restart |
+|---|---|
+| `normal`, or no file | the player: the loaded kernel by kexec when there is one, else the loader |
+| `maintenance` | the maintenance program |
+| `update` | the update under way, to go on |
+| `secondary`, `secondary-maintenance`, `secondary-update` | the same three by the loader's second copy |
+| any other | as `normal`, and said: `restart: PATH names no mode: for the player` |
+
+For every mode but `normal` the kernel is asked to restart with the word
+(`LINUX_REBOOT_CMD_RESTART2`), which its reboot-mode driver keeps through the reset for the
+loader to read: `restart: for MODE, through the loader`. That is never a kexec, a kernel loaded or
+not, since the word is the loader's to read. A kernel whose list
+(`/sys/class/reboot-mode/syscon-reboot-mode/reboot_modes`) has no such word still restarts, and
+the loader starts the player: `restart: this kernel has no word for MODE: the loader starts the
+player`. A stop that ends in a power-off reads no mode.
+
+A restart is the kernel's: the loader starts again and boots the image selected, or what the
+mode's word asks of a loader that reads it. A
 power-off is the kernel's too: its link driver sends the erp controller its power-down
 frame. By the controller's firmware, as the kernel's project reads it, the controller obeys
 a power-down whatever the switch says, takes the main supply and stays in its own standby
@@ -416,12 +439,13 @@ Nothing beyond what runs: the kernel project finds all of it in the release kern
 |---|---|---|
 | Pure | `plan.zig` | the words on the line; each plan's steps and their order; the services, the cgroup tree's controllers before its groups, the processor's clock, the NAND's volumes and their order at the stop |
 | Pure | `loop.zig`, `stop.zig`, `services.zig`, `backoff.zig`, `watchdog.zig`, `wake.zig` | the gate; restarts, back-off and the give-up; the hold and path files; each end asked, the deadline, the kill, the ends that cross; a tool waited for and the limit; what the kernel is asked for; the report's lines |
+| Pure | `mode.zig` | a mode by its word, every other text none; a word known by the kernel's list |
 | Pure | `identity.zig`, `irq.zig`, `cmdline.zig` | an environment sector's identity and each reason for none; the interrupt by name; the isolation check |
 | Pure | `src/os/cmdline.zig`, `identity.zig`, `mount.zig` | a word and a key's value on the command line; an address read; what is mounted at and under a place |
 | System | `tests/system/os/process_test.zig`, `signals_test.zig` | a program that cannot be run ends with 127; a signal and a child's end read from the descriptor |
 | System | `tests/system/os/flock_test.zig` | a file's lock seen while it is held; looking makes no file |
 | Machine (`supervisor`) | `tests/machine/supervisor/start_test.zig` | a mount, a directory, a write, a node waited for, the isolation check, the audio interrupt placed, the identity's record, the Ethernet interface found and brought up |
-| Machine (`supervisor`) | `tests/machine/supervisor/turn_test.zig` | a program started in its group and reaped; the path file; the beat's time; what a due process finds; the switch's level; the unmount under the sticks' directory; the NAND's volumes let go (one unmounted, one held by a reader made read-only, one held by a writer left mounted, a place with nothing mounted passed over, tmpfs standing in for UBIFS); the loop's sleep |
+| Machine (`supervisor`) | `tests/machine/supervisor/turn_test.zig` | a program started in its group and reaped; the path file; the beat's time; what a due process finds; the switch's level; the unmount under the sticks' directory; the NAND's volumes let go (one unmounted, one held by a reader made read-only, one held by a writer left mounted, a place with nothing mounted passed over, tmpfs standing in for UBIFS); the loop's sleep; the panel's light put out with the program given up; a restart's mode read from its file |
 | Machine (`os`) | `tests/machine/os/` | the watchdog opened and kicked; mounts and unmounts; an interface's address and bringing it up |
 | The emulator, `boot` | `tests/emulator/standin_hung.zig`, `zbuild/emulator.zig` | the supervisor as `/init` with a stand-in for the program: one whose beat stalls is ended and started again in 500 ms; one deaf to being told to stop is ended at the stop's deadline once the switch goes off, and the power-off asked |
 | The emulator, `restart` | `tests/emulator/standin_deck.zig`, `standin_restart.zig` | two starts with a stand-in for the program: the switch off, the program told to stop, and the switch on again, at which the erp controller itself starts the machine again with the stop unfinished; and SIGTERM to PID 1, the stand-in's mount under `/run/stick/` unmounted, the restart, the switch never moved; and a third with the deck program itself, the standby: a deck's SHIFT held and the second key pressed at the far end, the program's SIGUSR2, the stop, the kernel's power-off obeyed by the erp controller with its switch on, and the second key alone starting the machine again. And `standin_kexec.zig`: a kernel loaded and SIGTERM sent while a tool holds the lock; the stop outlasts the program and then the tool, and only then starts what is loaded, which says so |

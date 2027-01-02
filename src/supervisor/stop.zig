@@ -5,6 +5,7 @@
 //! going. The spec: docs/components/supervisor/spec/README.md, "How a run ends".
 const std = @import("std");
 const units = @import("units.zig");
+const Mode = @import("mode.zig").Mode;
 
 /// How long what is told to stop has before it is ended: from the stop's start, or from
 /// when a tool was last seen changing the unit, whichever is later.
@@ -42,17 +43,27 @@ pub const Finish = struct {
     changing: bool = false,
 
     /// What the kernel is asked for.
-    pub const Call = enum { power_off, kexec, restart };
+    pub const Call = enum {
+        power_off,
+        kexec,
+        /// A restart with the mode's word.
+        named,
+        restart,
+    };
 
     /// The calls to make, in order: each comes back only when it did not end the run, and
-    /// the next is then made. `loaded` is whether a kernel is loaded for a kexec: a restart
-    /// starts that one, but not past something of ours that still runs, which would go on
-    /// under the new kernel's feet: nothing stops a core still drawing, or a write under way.
-    /// Then, and after a kexec that came back, the restart is the loader's.
-    pub fn calls(f: Finish, loaded: bool) []const Call {
+    /// the next is then made. `mode` is what a restart is for: one for anything but the player
+    /// is the loader's to carry out, a kernel loaded or not. `loaded` is whether a kernel is
+    /// loaded for a kexec: a restart for the player starts that one, but not past something of
+    /// ours that still runs, which would go on under the new kernel's feet: nothing stops a core
+    /// still drawing, or a write under way. Then, and after a kexec that came back, the restart
+    /// is the loader's.
+    pub fn calls(f: Finish, loaded: bool, mode: Mode) []const Call {
         return switch (f.then) {
             .power_off => &.{.power_off},
-            .restart => if (loaded and !f.running and !f.changing) &.{ .kexec, .restart } else &.{.restart},
+            .restart => if (mode != .normal)
+                &.{ .named, .restart }
+            else if (loaded and !f.running and !f.changing) &.{ .kexec, .restart } else &.{.restart},
         };
     }
 };
@@ -251,11 +262,20 @@ test "a stop waits 85 s and no longer: what runs is then ended, and a tool still
 
 test "a restart starts a loaded kernel, and the loader's when that comes back; never past something that still runs; a power-off is neither" {
     const Call = Finish.Call;
-    try testing.expectEqualSlices(Call, &.{ .kexec, .restart }, (Finish{ .then = .restart }).calls(true));
-    try testing.expectEqualSlices(Call, &.{.restart}, (Finish{ .then = .restart }).calls(false));
-    try testing.expectEqualSlices(Call, &.{.restart}, (Finish{ .then = .restart, .running = true }).calls(true));
-    try testing.expectEqualSlices(Call, &.{.restart}, (Finish{ .then = .restart, .changing = true }).calls(true));
-    try testing.expectEqualSlices(Call, &.{.power_off}, (Finish{ .then = .power_off }).calls(true));
+    try testing.expectEqualSlices(Call, &.{ .kexec, .restart }, (Finish{ .then = .restart }).calls(true, .normal));
+    try testing.expectEqualSlices(Call, &.{.restart}, (Finish{ .then = .restart }).calls(false, .normal));
+    try testing.expectEqualSlices(Call, &.{.restart}, (Finish{ .then = .restart, .running = true }).calls(true, .normal));
+    try testing.expectEqualSlices(Call, &.{.restart}, (Finish{ .then = .restart, .changing = true }).calls(true, .normal));
+    try testing.expectEqualSlices(Call, &.{.power_off}, (Finish{ .then = .power_off }).calls(true, .normal));
+}
+
+test "a restart for anything but the player is the loader's, with its word, a kernel loaded or not; a power-off has no mode" {
+    const Call = Finish.Call;
+    for ([_]bool{ true, false }) |loaded| {
+        try testing.expectEqualSlices(Call, &.{ .named, .restart }, (Finish{ .then = .restart }).calls(loaded, .maintenance));
+        try testing.expectEqualSlices(Call, &.{ .named, .restart }, (Finish{ .then = .restart, .running = true }).calls(loaded, .secondary));
+        try testing.expectEqualSlices(Call, &.{.power_off}, (Finish{ .then = .power_off }).calls(loaded, .update));
+    }
 }
 
 test "a tool first seen in the second after the kill is waited for as any is, with what was killed gone or still there" {

@@ -193,6 +193,10 @@ const logs: Mount = .{ .source = "tmpfs", .target = "/var/log", .fstype = "tmpfs
 /// `src/lock.zig`): a stop waits for its holder.
 pub const tools_lock = "/run/zlktr-tools.lock";
 
+/// What a restart is for (`mode.Mode`), written whole by who asks for one before its SIGTERM;
+/// with no such file it is for the player.
+pub const restart_mode_path = "/run/zlktr-restart.mode";
+
 /// The NAND's writable volumes in the `ubi` partition the kernel attaches: the system's
 /// configuration, and what the program keeps. The plans that have a program mount them, the
 /// release on its flash root and the utility on its RAM root alike, since the program writes

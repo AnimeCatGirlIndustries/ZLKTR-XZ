@@ -365,7 +365,9 @@ The delay doubles from 500 ms and is held to 8 s. The fifth failure within 60 s 
 process up: it is not started again.
 
 **The stop** (`stop.zig`). The power switch reading off, or SIGUSR2, asks a power-off. SIGTERM
-asks a restart. SIGUSR1 is refused. A power-off is never turned into a restart.
+asks a restart. SIGUSR1 is refused. A power-off is never turned into a restart. Who asks for a
+restart may say what it is for in `/run/zlktr-restart.mode`: maintenance, an update, or the
+loader's second copy. The kernel keeps that word through the reset for the loader.
 
 | | Step | Time |
 |---|---|---|

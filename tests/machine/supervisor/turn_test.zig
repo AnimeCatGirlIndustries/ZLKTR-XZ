@@ -288,3 +288,13 @@ test "the program given up puts the panel's light out; one that is to be started
         }
     }
 }
+
+test "what a restart is for is the file's word; the player with no file, or with one that names no mode" {
+    const path = "/tmp/a restart.mode";
+    defer _ = os.sys.unlink(path);
+    try testing.expectEqual(.normal, turn.restartMode(path));
+    kernel.write(path, "secondary-maintenance\n");
+    try testing.expectEqual(.@"secondary-maintenance", turn.restartMode(path));
+    kernel.write(path, "failed\n");
+    try testing.expectEqual(.normal, turn.restartMode(path));
+}
