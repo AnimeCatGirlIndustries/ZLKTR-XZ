@@ -984,8 +984,9 @@ fn makePages(self: *Loader, w: *Work, until: u64) void {
         load.next_page += 1;
         if (lane.holds == .filling and load.next_page >= @min(lane.pages, config.load.ready_pages)) {
             lane.holds = .ready;
-            self.tell(l);
+            // the picture first: whoever reads the lane ready finds this load's, or its none
             self.showArt(w);
+            self.tell(l);
             log.info("lane {d}: ready {d} ms after it was asked, {d} bytes read", .{ l, (now - load.asked_ns) / std.time.ns_per_ms, load.read() });
         }
         if (load.refill) {
