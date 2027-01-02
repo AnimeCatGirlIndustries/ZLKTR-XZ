@@ -54,8 +54,8 @@ fn reportsOf(read: PointerDevice.Read) ![]const pointer.Report {
     };
 }
 
-/// What a read that says the device gone released; its descriptor, the device's no
-/// longer, is `fd` and is closed here.
+/// The reports of a read that says the device gone; its descriptor, the device's no longer,
+/// is `fd` and is closed here.
 fn goneWith(device: *const PointerDevice, fd: i32, read: PointerDevice.Read) ![]const pointer.Report {
     const gone = switch (read) {
         .gone => |gone| gone,
@@ -65,7 +65,7 @@ fn goneWith(device: *const PointerDevice, fd: i32, read: PointerDevice.Read) ![]
     try testing.expectEqual(@as(?i32, null), device.fd);
     try testing.expect(isOpen(fd));
     os.sys.close(fd);
-    return gone.released;
+    return gone.reports;
 }
 
 /// Whether a descriptor's number is one the process has open.
@@ -137,7 +137,7 @@ test "a read gives no more reports than it has room for, and the next gives the 
     try testing.expectEqual(PointerDevice.Read.nothing, device.read(&out));
 }
 
-test "a descriptor whose far end has closed is the device gone: what was written is read first, then what was held is released and the descriptor given up" {
+test "a descriptor whose far end has closed is the device gone: what was written is read first, then the descriptor is given up, and a button held is no report" {
     const fds = try pair();
     var device: PointerDevice = .{ .fd = fds[0] };
     var out: [PointerDevice.reports_a_read]pointer.Report = undefined;
@@ -145,7 +145,10 @@ test "a descriptor whose far end has closed is the device gone: what was written
         at(5, input.EV_KEY, input.BTN_MIDDLE, 1),
         at(5, input.EV_KEY, input.BTN_RIGHT, 1),
         at(5, input.EV_SYN, input.SYN_REPORT, 0),
-        // a report half written when the device went
+        // both let go by the kernel as it takes the device away, and a report half written
+        at(6, input.EV_KEY, input.BTN_MIDDLE, 0),
+        at(6, input.EV_KEY, input.BTN_RIGHT, 0),
+        at(6, input.EV_SYN, input.SYN_REPORT, 1),
         at(6, input.EV_REL, input.REL_Y, 40),
     });
     os.sys.close(fds[1]);
@@ -153,32 +156,13 @@ test "a descriptor whose far end has closed is the device gone: what was written
         .{ .at_ns = 5_000, .changed = .{ .secondary = true, .middle = true }, .held = .{ .secondary = true, .middle = true } },
     }, try reportsOf(device.read(&out)));
 
-    const before = os.sys.monotonicNs();
-    const released = try goneWith(&device, fds[0], device.read(&out));
-    const after = os.sys.monotonicNs();
-    // one report: both buttons up, none of the motion whose report never ended, at the
-    // program's time
-    try testing.expectEqual(@as(usize, 1), released.len);
-    try testing.expect(released[0].at_ns >= before and released[0].at_ns <= after);
-    try testing.expectEqual(pointer.Report{ .at_ns = released[0].at_ns, .changed = .{ .secondary = true, .middle = true }, .held = .{} }, released[0]);
-}
-
-test "a far end closed with nothing held is gone with nothing to release" {
-    const fds = try pair();
-    var device: PointerDevice = .{ .fd = fds[0] };
-    var out: [PointerDevice.reports_a_read]pointer.Report = undefined;
-    try send(fds[1], &.{
-        at(5, input.EV_KEY, input.BTN_LEFT, 1),
-        at(5, input.EV_SYN, input.SYN_REPORT, 0),
-        at(9, input.EV_KEY, input.BTN_LEFT, 0),
-        at(9, input.EV_SYN, input.SYN_REPORT, 0),
-    });
-    os.sys.close(fds[1]);
-    try testing.expectEqual(@as(usize, 2), (try reportsOf(device.read(&out))).len);
+    // neither button is told up, and nothing of the motion whose report never ended; the
+    // reader is as new
     try testing.expectEqual(@as(usize, 0), (try goneWith(&device, fds[0], device.read(&out))).len);
+    try testing.expectEqual(PointerDevice{}, device);
 }
 
-test "after a loss, a descriptor that does not say its levels is the device gone: the read's reports, then the release" {
+test "after a loss, a descriptor that does not say its levels is the device gone: the read's reports, and no release" {
     const fds = try pair();
     defer os.sys.close(fds[1]);
     var device: PointerDevice = .{ .fd = fds[0] };
@@ -199,14 +183,10 @@ test "after a loss, a descriptor that does not say its levels is the device gone
     });
     // the read took fewer events than it has room for, so none is queued: the levels are
     // asked for with it
-    const before = os.sys.monotonicNs();
     const reports = try goneWith(&device, fds[0], device.read(&out));
-    const after = os.sys.monotonicNs();
-    try testing.expectEqual(@as(usize, 3), reports.len);
+    try testing.expectEqual(@as(usize, 2), reports.len);
     try testing.expectEqual(pointer.Report{ .at_ns = 20_000, .dx = 4, .changed = .{ .primary = true }, .held = .{ .primary = true } }, reports[0]);
     try testing.expectEqual(pointer.Report{ .at_ns = 40_000, .dx = 1, .held = .{ .primary = true } }, reports[1]);
-    try testing.expect(reports[2].at_ns >= before and reports[2].at_ns <= after);
-    try testing.expectEqual(pointer.Report{ .at_ns = reports[2].at_ns, .changed = .{ .primary = true }, .held = .{} }, reports[2]);
 }
 
 /// A loss and then the shortest reports there are, as many events as one read takes: the

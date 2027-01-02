@@ -65,7 +65,7 @@ among `/dev/dri/card0` to `card7` (`config.display.max_cards` 8).
 
 | `Display.limits` | Value | Source |
 |---|---:|---|
-| `commands` | 462 | `Painter.max_commands`, the scene's list's own (`scene.screen.List.commands`) |
+| `commands` | 435 | `Painter.max_commands`, the scene's list's own (`scene.screen.List.commands`) |
 | `glyphs` | 1553 | `Painter.max_glyphs`, the same list's (`scene.screen.List.glyphs`) |
 | `wave_sources` | 4 | `Painter.wave_sources` |
 
@@ -118,7 +118,7 @@ the one in use. A read that meets a write leaves the copy in use as it is and co
 | each lane's `waveform.Detail` | the disk thread | every frame |
 | each deck's `engine.report.Points`: its hot cues, its stored loops, the beats of the loop it plays | the deck's thread, when they change | every frame |
 | each lane's `lane.Marks`: its file's grid (about 3 KiB) | the disk thread, once a load | every frame |
-| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `cursor`, `jog_display`, `mixer`, `panel_lit`, `attenuator_left` | the controls thread | every frame, before the decks are made |
+| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `focused`, `jog_display`, `mixer`, `panel_lit`, `attenuator_left` | the controls thread | every frame, before the decks are made |
 | `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open |
 | the peer's `Outgoing` | the disk thread | every frame while the menu is open |
 | the listing, `disk.browser.View` | the disk thread | every frame while the browser is open (a page may be published again under one of its own generations, so the publication's is the one that counts) |
@@ -164,12 +164,21 @@ of the program's `draw:` line.
 | 1 | the decks' view (`decks.build`) | always |
 | 2 | the file browser (`browser.build`) | the browser is open |
 | 2 | the settings menu (`menu.build`) | the menu is open and the browser is not |
-| 3 | the pairing box (`pairing.build`) | a code stands, or one ended less than `config.screen.pairing_said_ms` (3000) ago. An end later than the frame's time counts as just come: the two times are two threads' |
-| 4 | each deck's flank block, and its panel while it is out (`overlay.build`) | the block always |
-| 5 | a pointing device's cursor (`cursor.build`): an arrow 12 wide and 17 tall, its tip at the pixel the controls thread says (`Controls.Said.cursor`, core's `ui.cursor`), in the text's ink with an edge a pixel wide in the ground's | the cursor is shown: after a motion or a button of a pointing device, until it is hidden ([controls.md](controls.md), "The controls thread's state") |
+| 3 | the selection's mark on a row or a button of either | the mark shows |
+| 4 | the pairing box (`pairing.build`) | a code stands, or one ended less than `config.screen.pairing_said_ms` (3000) ago. An end later than the frame's time counts as just come: the two times are two threads' |
+| 5 | the mark on CANCEL | the mark shows |
+| 6 | each deck's flank block, and its panel while it is out (`overlay.build`) | the block always |
+| 7 | the mark on a deck's block or a part of its panel | the mark shows |
+
+The mark is a frame 2 wide in ink `focus` just inside the box of the target the controls
+thread says (`Controls.Said.focused`; [controls.md](controls.md), "The controls thread's
+state"), one of the three places above for the target it is on. It is drawn only in a frame
+that shows its target. Where the target's foot has the bar of what is chosen, the bar stands
+for the frame's foot. What moves the selection, and when its mark shows, is core's
+`docs/spec/ui.md`, "Targets and the selection".
 
 The list's size is worked when the program is built from each part's `worst` (the decks,
-the larger of the menu and the browser, the pairing box, both overlays, the cursor).
+the larger of the menu and the browser, the pairing box, both overlays, the selection's mark).
 
 | Ink | Number | Colour | For |
 |---|---:|---|---|
@@ -186,6 +195,9 @@ the larger of the menu and the browser, the pairing box, both overlays, the curs
 | `chosen` | 10 | `#FFB300` | the mark on what is chosen; INFO's headings |
 | `cue` | 11 | `#E53935` | a deck's cue point: its tick on the strip, its line across the lane (a choice) |
 | `loop` | 12 | `#00ACC1` | a deck's loop: its span on the strip and the lane, its in and out lines (a choice) |
+| `hot` | 13 | `#AB47BC` | a deck's hot cues: each one's tick on the strip, its line and number on the lane (a choice) |
+| `beat` | 14 | `#B0BEC5` | the grid's beats on the lane (a choice) |
+| `focus` | 15 | `#FFFFFF` | the selection's mark |
 
 ## The face
 
@@ -317,7 +329,7 @@ place):
 | The band's third line | the deck's tempo in beats a minute, as "The ground, the side columns and the bands" says; this a tempo alone gives too |
 
 The frame's worst list, with eight hot cues, eight stored loops and 53 beats a deck in
-sight and the cursor's arrow over all, is 462 commands and 1,553 glyphs at this layout:
+sight and the selection's mark, is 435 commands and 1,553 glyphs at this layout:
 the list's size, and the painter's.
 The covers, the 8 rows and the two inks (`hot` `#AB47BC`, `beat` `#B0BEC5`) are core's
 `scene` defaults. User-selectable point colours require more palette entries. One ink
@@ -419,7 +431,8 @@ Between the side columns under the bands: x 120, y 56, 560 by 424 (`targets.menu
 | MENU pressed, menu open | closes it |
 | MENU pressed, browser open | closes the browser and opens the menu on the tab last shown |
 | A touch on a tab | shows that tab from its top |
-| The browse knob turned | scrolls the tab by the knob's steps, held to the tab's rows less those shown (`targets.scrollMost`): only INFO scrolls, by 4 rows |
+| The browse knob turned | moves the selection along the tab's rows by its steps, held at each end; the rows scroll to keep it in sight, and only INFO's are more than are shown, by 4 |
+| The browse knob pushed | a touch on the row the selection is on |
 | A touch on a row | see each tab |
 
 A key found already down at a link's first reply is not a press.
@@ -503,8 +516,9 @@ Core has a line for `no_space` and `read_only` too, which no read of a folder gi
 | Control | Does |
 |---|---|
 | BROWSE pressed | closes the menu; opens the browser, or closes it if open |
-| The browse knob turned | moves the choice by its steps, held to the page; the rows scroll to keep it in sight |
-| The browse knob pushed, or `OPEN` | enters the chosen folder, or on the first page the chosen source when it is there |
+| The browse knob turned | moves the choice by its steps, held to the page; the rows scroll to keep it in sight. The selection goes with it, from a button to the rows; where the page has no row to choose it stays on the button |
+| `OPEN`, or the browse knob pushed on the row chosen | enters the chosen folder, or on the first page the chosen source when it is there |
+| The browse knob pushed elsewhere | a touch on the button or the stick's `EJECT` the selection is on |
 | A touch on a row | chooses it |
 | A touch on a present stick's `EJECT` (the first page) | ejects it: what is owed it written, then let go; its row then says `EJECTED`, and it may be pulled |
 | `UP` | the folder above; at a source's root, the first page |
@@ -520,8 +534,9 @@ chosen, and a control acts on nothing until the controller has that page. A page
 not ready, or whose count of rows differs from the last, is met at its first row with its
 rows at the top, and a stick's row end ejects it only on a page that is ready with nothing
 asked of it (Core's `docs/spec/ui.md`, "The model"). While a request
-waits (`pending`), of the toolbar, the rows, the knob and LOAD only `CLOSE` acts; MENU and
-BROWSE still do.
+waits (`pending`), of the toolbar, the rows and LOAD only `CLOSE` acts, and no row can be
+chosen: the browse knob's turn puts the selection on `UP`, or leaves it on the button it is
+on, and a pointing device's roll goes along the buttons. MENU and BROWSE still act.
 
 ### The pairing box
 
@@ -541,7 +556,10 @@ ink `panel`.
 | Otherwise | nothing |
 
 While the box is up a touch that goes down on it never reaches the menu or the browser
-beneath. On `CANCEL`, while a code stands, it asks the deck-net thread to cancel.
+beneath. On `CANCEL`, while a code stands, it asks the deck-net thread to cancel. The
+selection is on `CANCEL` then. The browse knob's first turn or push shows its mark there and
+does nothing else, so that a push meant for what the box came over cancels nothing; a push
+after that is a touch on it, and a turn is nothing.
 
 ### The blink
 
@@ -598,10 +616,10 @@ against these in turn; the first that takes it ends it.
 | A stream submitted, flipped, shown once it is drawn; a flip asked for with the drawing done shown at the next refresh | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame; asked what was shown with nothing to say, it does not wait | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box, a pointing device's cursor at the place said and none when none is said); a stop at any place in a refresh, with no frame left on its way, nothing of the display held and the light as it was; the light kept with the picture at a stop, and left by a start that finds it at its level; one found off with the display, out or part way staying so until the controls say it may come up, then rising from there; the display lost while it is shown, the light put out; each frame begun before the refresh after the last was shown; the rows in sight shown as not read counted: 48 with the window still at the track's first row and the playhead 7.67 s in, none with the window moved as the loader moves it | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box, the selection's mark on the target said and none when none is said); a stop at any place in a refresh, with no frame left on its way, nothing of the display held and the light as it was; the light kept with the picture at a stop, and left by a start that finds it at its level; one found off with the display, out or part way staying so until the controls say it may come up, then rising from there; the display lost while it is shown, the light put out; each frame begun before the refresh after the last was shown; the rows in sight shown as not read counted: 48 with the window still at the track's first row and the playhead 7.67 s in, none with the window moved as the loader moves it | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | INFO's address as the interface's addresses change: none, link-local, then a lease, the lease lost, and a lease that came before the link-local address; the kernel's word of every change heard by a watch, each route's by itself. The interface is set by rtnetlink to the states the image's scripts leave; the scripts themselves are asked of the root image's start | `tests/machine/deck/address_test.zig` | machine |
-| MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
+| MENU, BROWSE, a deck's knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
 | A finger on a flank block through the controls thread and the draw thread to the panel on the picture | `tests/machine/display/touch_picture_test.zig` | machine |
 | The browser's and pairing's requests reach their rings | `tests/system/deck/controls_test.zig` | system |
 
@@ -650,12 +668,9 @@ above (`control/menu.zig` `MixerRow`, `threads/screen_model.zig`). Their meaning
 `mixer.*`); the bytes are the links line's ([links.md](links.md), "The mixer's settings").
 Five more are proposed, and the control tones after them ([links.md](links.md), "Proposed: the
 rest of the mixer's settings"): rows after the seven, each a cell stepped by a touch.
-The shape, for any setting added:
-
-| Kind of setting | Row | A touch | The browse knob |
-|---|---|---|---|
-| One of a few values (a curve, on or off) | the label and its value, a cell | steps to the next value, as JOG DISPLAY does | nothing |
-| A number in a range (a level, a time) | the label and its value, a cell | chooses the row: the mark along its foot (`cell.mark`) | turns the chosen row's value, held to its range |
+A setting of one of a few values is the label and its value in a cell, and a touch or the
+browse knob's push steps it to its next value, as JOG DISPLAY does. How a number in a range is
+changed is proposed in core's `docs/spec/ui.md`, "The menu".
 
 A change is kept on a drive as the deck's other settings are. The tab scrolls as INFO does
 when its rows outnumber fifteen.

@@ -126,7 +126,7 @@ What only powers the unit or fastens it is not listed.
 | FX QUANTIZE | the mixer | [mixer](mixer.md) |
 | The FX FREQUENCY keys | the mixer: LOW, MID, HI | [mixer](mixer.md) |
 | X-PAD | the mixer: the touch strip, with eight lengths in beats printed along it | [mixer](mixer.md) |
-| A pointing device | not the unit's: a mouse or a trackball in a USB socket | [library](library.md) |
+| A pointing device | not the unit's: a mouse or a trackball in a USB socket | [deck](deck.md), [library](library.md) |
 | A keyboard | not the unit's: in a USB socket | [library](library.md) |
 
 ## Lights
@@ -182,7 +182,7 @@ display is touched as well as seen, so a screen is under Control too.
 | A deck's panel | the display, with the flank block that opens it | [deck](deck.md), [library](library.md) |
 | The settings menu | the display | [drive](drive.md), [library](library.md), [link](link.md), [mixer](mixer.md), [system](system.md) |
 | The browser | the display | [drive](drive.md), [library](library.md), [link](link.md) |
-| The pairing box | the display | [link](link.md) |
+| The pairing box | the display | [library](library.md), [link](link.md) |
 | The question box | the display; proposed | [library](library.md), [link](link.md) |
 | The progress of a write | the display; proposed, the maintenance program's | [system](system.md) |
 | A jog's display | each jog | [deck](deck.md) |

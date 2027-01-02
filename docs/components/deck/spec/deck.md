@@ -182,8 +182,8 @@ stop with a time is no cut: the speed comes and goes in a line.
 | A new slider reading, caught | the tempo is what the slider asks over the deck's range: its share of the range | nothing |
 | A new slider reading, not caught | nothing, until what a reading asks is on the tempo or the last reading and this one ask either side of it; then caught, and the tempo is the slider's | nothing |
 | `tempo_range`, or `tempo_range_kept` | the range is the next (or the one kept); caught and the slider read, the tempo is at once what the slider asks over it; not caught, the slider catches the tempo if what it asks over the new range is on it or past it, as a reading does; else the tempo stays | the range changes; the tempo stays |
-| `tempo_reset`, SHIFT not down | the tempo is 0; not caught | unlocked; the tempo stays; not caught |
-| `tempo_reset`, SHIFT down | locked | unlocked; the tempo stays; not caught |
+| `tempo_reset`, SHIFT not down | the tempo is 0; caught if the slider stands on 0 over the range, else not caught | unlocked; the tempo stays; caught if the slider stands on it, else not caught |
+| `tempo_reset`, SHIFT down | locked | unlocked; the tempo stays; caught if the slider stands on it, else not caught |
 
 A deck starts at a tempo of 0, unlocked and caught, so the slider's first reading is its
 tempo. A touch never locks the tempo.

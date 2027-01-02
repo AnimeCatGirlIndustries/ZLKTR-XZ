@@ -6,10 +6,7 @@ Status is. The browser lists the folders and files of a drive or of a desktop;
 the lists of a library are not built.
 
 A pointing device and a keyboard are plugged into a USB socket. The keyboard
-is not built. The pointing device's rows are what is decided and not built:
-today it moves an arrow over the display, its left button does what a touch
-where the arrow is would do, and its wheel scrolls what is listed
-([step.zig][step] and [controls_test.zig][far] hold it).
+is not built.
 
 ## Actions
 
@@ -41,12 +38,12 @@ where the arrow is would do, and its wheel scrolls what is listed
 | Prepare playlists: the track of the deck last loaded, added | TAG TRACK | a press, with the decks in sight | Proposed | [the mixer's reply][mixer] | |
 | Prepare playlists: a track taken out | TAG TRACK | kept up for 1 s, in the prepare playlist | Proposed | [the mixer's reply][mixer] | |
 | Profiles: a drive chosen | The browser | a touch on `USE`, on the drive's row | Proposed | [a touch][touch] | |
-| Views and the selection: the selection moved | The selector | turned | Proposed | [the mixer's reply][mixer] | |
-| Views and the selection: what is selected, pressed | The selector | pushed | Proposed | [the mixer's reply][mixer] | |
-| Views and the selection: the selection moved | A pointing device | moved: a step to the next thing that way | Proposed | [its reports][pointing] | |
-| Views and the selection: the selection moved | A pointing device | its wheel turned, as the selector | Proposed | [its reports][pointing] | |
-| Views and the selection: what is selected, pressed | A pointing device | its left button | Proposed | [its reports][pointing] | |
-| Views and the selection: to another section | A pointing device | its right button: the next. Kept down and moved sideways, one step that way | Proposed | [its reports][pointing] | |
+| Views and the selection: the selection moved | The selector | turned, with the menu or the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
+| Views and the selection: what is selected, pressed | The selector | pushed | Built | [the mixer's reply][mixer] | [step.zig][step]; Core's `src/ui/model.zig` |
+| Views and the selection: the selection moved | A pointing device | moved: a step to the next thing that way | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
+| Views and the selection: the selection moved | A pointing device | its wheel turned, as the selector, with the menu or the browser up | Built | [its reports][pointing] | [step.zig][step]; Core's `src/ui/model.zig` |
+| Views and the selection: what is selected, pressed | A pointing device | its left button | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
+| Views and the selection: to another section | A pointing device | its right button: the next. Kept down and moved sideways, one step that way | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
 | Views and the selection: moved, pressed, to another section or view | A keyboard | the keys of Core's `docs/spec/ui.md`, "Keys" | Proposed | none | |
 
 ## Indications
@@ -55,10 +52,11 @@ where the arrow is would do, and its wheel scrolls what is listed
 |---|---|---|---|---|---|
 | Finding a track: that the browser is up | BROWSE's light | lit | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
 | Finding a track: a device, a folder, the row chosen | The browser | the rows, the path, the chosen row marked; why a folder is not shown | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
-| Views and the selection: where the selection is | The browser | a mark round it | Proposed | the design's elements.md | |
-| Views and the selection: where the selection is | The settings menu | a mark round it | Proposed | the design's elements.md | |
-| Views and the selection: where the selection is | The decks | a mark round it | Proposed | the design's elements.md | |
-| Views and the selection: where the selection is | A deck's panel | a mark round it | Proposed | the design's elements.md | |
+| Views and the selection: where the selection is | The browser | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
+| Views and the selection: where the selection is | The settings menu | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
+| Views and the selection: where the selection is | The decks | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
+| Views and the selection: where the selection is | A deck's panel | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
+| Views and the selection: where the selection is | The pairing box | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
 | Views and the selection: where the selection is | The question box | a mark round it | Proposed | the design's elements.md | |
 | Finding a track: that the browser shows USB 1's drive | USB1's light | lit | Proposed | [a line of the SoC][lines] | |
 | Finding a track: that the browser shows USB 2's drive | USB2's light | lit | Proposed | [a line of the SoC][lines] | |
@@ -99,6 +97,7 @@ where the arrow is would do, and its wheel scrolls what is listed
 [lines]: ../components/deck/spec/links.md#who-drives-which-light
 [touch]: ../components/deck/spec/screen.md#a-touch-in-order
 [browser]: ../components/deck/spec/screen.md#the-file-browser
+[mark]: ../components/deck/spec/screen.md#the-frame
 [pointing]: ../components/deck/spec/controls.md#a-pointing-devices-reports
 [step]: ../../src/deck/control/step.zig
 [lights]: ../../src/deck/lights/root.zig

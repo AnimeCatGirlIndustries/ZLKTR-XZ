@@ -72,11 +72,11 @@ pub const Read = union(enum) {
     gone: Gone,
 };
 
-/// A device that went: the reports made before it went, the last of them the release of
-/// whatever was held, none when nothing was; and its descriptor, the device's no longer and
-/// the caller's to close.
+/// A device that went: the reports the read made before it did, and its descriptor, the
+/// device's no longer and the caller's to close. What it held is let go with it and is no
+/// report: a button that comes up is a hand's.
 pub const Gone = struct {
-    released: []const pointer.Report,
+    reports: []const pointer.Report,
     fd: i32,
 };
 
@@ -106,7 +106,7 @@ pub fn read(self: *PointerDevice, out: *[reports_a_read]pointer.Report) Read {
     var events: [events_a_read]os.input.Event = undefined;
     switch (os.sys.read(fd, std.mem.sliceAsBytes(&events))) {
         .bytes => |got| {
-            if (got.len == 0) return self.went(out, 0);
+            if (got.len == 0) return self.went(&.{});
             // the kernel gives whole events; a part of one is no event
             const read_events = events[0 .. got.len / @sizeOf(os.input.Event)];
             const taken = self.decoder.take(read_events, out);
@@ -118,7 +118,7 @@ pub fn read(self: *PointerDevice, out: *[reports_a_read]pointer.Report) Read {
         .err => |e| switch (e) {
             .AGAIN => return if (self.levels_owed) self.readLevels(out, 0) orelse .nothing else .nothing,
             .INTR => return .nothing,
-            else => return self.went(out, 0),
+            else => return self.went(&.{}),
         },
     }
 }
@@ -127,21 +127,16 @@ pub fn read(self: *PointerDevice, out: *[reports_a_read]pointer.Report) Read {
 /// was last told as one report more, or null when none differs. A node that will not say
 /// them is the device gone.
 fn readLevels(self: *PointerDevice, out: *[reports_a_read]pointer.Report, n: usize) ?Read {
-    const keys = os.input.keyLevels(self.fd.?) orelse return self.went(out, n);
+    const keys = os.input.keyLevels(self.fd.?) orelse return self.went(out[0..n]);
     self.levels_owed = false;
     out[n] = self.decoder.levels(pointer.held(&keys), os.sys.monotonicNs()) orelse return null;
     return .{ .reports = out[0 .. n + 1] };
 }
 
-/// The device has gone, with `n` reports made of this read: what was held is released as
-/// one report more, at the program's time now, and the descriptor given up.
-fn went(self: *PointerDevice, out: *[reports_a_read]pointer.Report, n: usize) Read {
+/// The device has gone, with `reports` made of this read: its descriptor is given up, and
+/// what was held goes with it.
+fn went(self: *PointerDevice, reports: []const pointer.Report) Read {
     const fd = self.fd.?;
-    var released = out[0..n];
-    if (self.decoder.end(os.sys.monotonicNs())) |release| {
-        out[n] = release;
-        released = out[0 .. n + 1];
-    }
     self.* = .{};
-    return .{ .gone = .{ .released = released, .fd = fd } };
+    return .{ .gone = .{ .reports = reports, .fd = fd } };
 }

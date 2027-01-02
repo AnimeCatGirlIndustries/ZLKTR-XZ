@@ -34,10 +34,10 @@ const Colour = core.units.Colour;
 
 /// The most commands and glyphs of a frame's list: the scene's own list's, which core makes
 /// from each part's largest (`scene.screen.List`), so a part the scene gains is room the
-/// painter has (the display's limits are made from these). At this layout 462 commands: the
+/// painter has (the display's limits are made from these). At this layout 435 commands: the
 /// decks' bands with eight hot cues, eight stored loops and 53 beats a deck in sight on the
 /// strip and the lane, under the settings menu, the pairing code's box, both overlays and the
-/// cursor's arrow. And 1,553 glyphs: the menu's rows of text over the bands, the box and both
+/// selection's mark. And 1,553 glyphs: the menu's rows of text over the bands, the box and both
 /// overlays with their lift rows, and the hot cues' numbers, in the screen's face, 8 pixels a
 /// character; a glyph costs a quad's vertices.
 pub const max_commands: comptime_int = scene.screen.List.commands;

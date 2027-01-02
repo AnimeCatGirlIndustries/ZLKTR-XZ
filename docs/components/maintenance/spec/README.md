@@ -17,7 +17,7 @@ much of that is planned as well:
 | One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | planned; today it says only that devices are handed over as the kernel before left them. The kept picture and the words are in a change there that has not landed |
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
 | The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s, a restart with a mode, and what a plan does when its program is given up. Planned: a program in the recovery plan |
-| The menu, a box for a yes, the cursor, the focus, `back`, a CPU painter | ZLKTR-Core `docs/spec/ui.md` | the menu's tab and scroll, and a pointing device's cursor. The focus and `back` are proposed there; a box for a yes and a CPU painter are in no document of Core's yet |
+| The menu, the selection, a box for a yes, `back`, a CPU painter | ZLKTR-Core `docs/spec/ui.md` | the menu, the selection and `back`. A box for a yes is proposed there; a CPU painter is in no document of Core's yet |
 | The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its tools' contracts are in ZLKTR-Tools |
 
 ## What is decided

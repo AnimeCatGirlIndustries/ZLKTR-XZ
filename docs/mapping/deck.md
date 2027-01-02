@@ -26,7 +26,8 @@ it stands, and Core's `src/deck/model.zig` holds what the deck then does.
 | spec:deck/brake-start-lift#instant-start | SHIFT + SLIP | SLIP pressed with SHIFT down | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/quantize#switch | DECK QUANTIZE | a press | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:deck/quantize#switch-one | SHIFT + DECK QUANTIZE | a press with that deck's SHIFT down | Proposed | [the mixer's reply][mixer] | |
-| The lane's scale: more of the track, or less | The selector | turned, with the decks in sight | Provisional | [the mixer's reply][mixer] | |
+| The lane's scale: more of the track, or less | The selector | turned, with the decks in sight: to the right, less | Proposed | [the mixer's reply][mixer] | |
+| The lane's scale: more of the track, or less | A pointing device | its wheel turned, with the decks in sight: away from the hand, less | Proposed | [its reports][pointing] | |
 | The time shown: played or remaining | TIME MODE/AUTO CUE | a press; with a deck's SHIFT down, for that deck alone | Provisional | [the mixer's reply][mixer] | |
 | spec:deck/load#load | LOAD 1 | a press, with the browser on a file | Built | [the mixer's reply][mixer] | [controls_test.zig][far] |
 | spec:deck/load#load | LOAD 2 | a press, with the browser on a file | Built | [the mixer's reply][mixer] | [controls_test.zig][far] |
@@ -265,6 +266,7 @@ chooses: what each mode shows is not stated, and is learned by looking.
 [strip]: ../components/deck/spec/screen.md#the-overview-strip-and-the-scrolling-lane
 [points]: ../components/deck/spec/screen.md#cues-and-loops
 [panel]: ../components/deck/spec/screen.md#the-brake-start-and-lift-panel
+[pointing]: ../components/deck/spec/controls.md#a-pointing-devices-reports
 [jog display]: ../components/deck/spec/jog-display.md#the-frame
 [step]: ../../src/deck/control/step.zig
 [reply]: ../../src/deck/jog/reply.zig
