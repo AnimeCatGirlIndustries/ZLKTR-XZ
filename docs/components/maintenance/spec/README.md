@@ -31,7 +31,8 @@ much of that is planned as well:
 | Inputs | the touch screen; keys on the erp link; the browse encoder with its push, MENU and BACK |
 | The go | given only in this menu. The deck's row says that a stick has releases or that an update is waiting, and starts recovery |
 | Formats | the NAND's, and a USB drive's, which takes a yes of its own that names the drive |
-| A USB drive made ready | formatting and initialising one are done here alone. The running player does neither |
+| A USB drive made ready | formatting and initialising one are done here, and the running player does neither. The scan that fills a drive's library runs here or in the application on the Mac, and the running player never scans |
+| Sound in the self test | left out for now. It is decided once the quiet stop is proven on the unit |
 | A self test | the menu has one: [the self test](#the-self-test) |
 | Several starts | a restart leaves one word for the loader, kept in the processor until the power goes. The loader shows the picture that goes with it and hands the word to the kernel, so an update goes on with no input |
 | The picture when a program goes away | the kernel keeps the last picture, the display's controller and the backlight until the next program's first frame. A restart or a kexec turns the display off |
@@ -369,12 +370,13 @@ under the row.
   second scans the drive's audio files and writes the library. It follows a format by itself,
   under the format's yes, with the `identity` that the format gave at its end. After a format
   that did not end done it does not.
-- **Proposed, and not decided: the scan runs here**, straight after the first step, with a stop
-  on its screen, and goes on where it was when the row is taken again. Nothing plays here, so
-  nothing competes for the drive, and the player would never scan. Against it: the unit is no
-  player meanwhile, for hours on a large drive, and Core's text still has an earlier answer, that a
-  deck's scan may make a library. On a drive that has a library the same row brings it up to
-  date. While the scan counts the files its progress has no total. It holds the unit's lock all
+- The scan runs straight after the first step, with a stop on its screen, and goes on where
+  it was when the row is taken again. Nothing plays here, so nothing competes for the drive.
+  The unit is no player meanwhile, for hours on a large drive: the application does the same
+  with the drive in the Mac.
+- On a drive whose library is whole the row has two choices: bring it up to date, which
+  opens only the files that are new or changed, and check everything, which opens each.
+- While the scan counts the files its progress has no total. It holds the unit's lock all
   the time, so an update asked from the Mac is refused meanwhile.
 - No other tool has a stop on the screen, the format neither: it ends in its own time, or at the
   unit's switch.
@@ -555,7 +557,7 @@ What the recovery kernel does not drive is "not tested", by name:
 
 | Level | What | Where |
 |---|---|---|
-| Unit | the operation's step: every input in every state; one tool at most; no write without a go; a stale line of another's tool, for which nothing is done; a stop during a write; with a go, the mark and the display before the tool, and the tool started at the attempt's word or when the 3 s are over, whichever is first; a line gone stale, the stop passed on, and the restart with `maintenance` asked only with the lock still held; no display with the mark found, and the backlight put out in each case that has no picture of the run's own; from every row of the start's table the first effect; every light written dark at a start; the self test's read killed at its end or a stop, no tool that writes killed in any state, and after a read that cannot be killed no tool, in the next run either, with the power-off and the restarts that load no kernel still taken; no tool once a restart is asked for, but the loaded kernel taken out when the supervisor says that it makes none; a drive formatted only after a yes and with the identity the box was for, another drive put in between refused; the box's words for a go, for saves and for a drive that cannot be looked into; no initialise after a format that was refused or stopped, and after one that is done the initialise given the new identity; a stop offered for the scan and for no other tool | zlktr-tools, host and 32-bit |
+| Unit | the operation's step: every input in every state; one tool at most; no write without a go; a stale line of another's tool, for which nothing is done; a stop during a write; with a go, the mark and the display before the tool, and the tool started at the attempt's word or when the 3 s are over, whichever is first; a line gone stale, the stop passed on, and the restart with `maintenance` asked only with the lock still held; no display with the mark found, and the backlight put out in each case that has no picture of the run's own; from every row of the start's table the first effect; every light written dark at a start; the self test's read killed at its end or a stop, no tool that writes killed in any state, and after a read that cannot be killed no tool, in the next run either, with the power-off and the restarts that load no kernel still taken; no tool once a restart is asked for, but the loaded kernel taken out when the supervisor says that it makes none; a drive formatted only after a yes and with the identity the box was for, another drive put in between refused; the box's words for a go, for saves and for a drive that cannot be looked into; no initialise after a format that was refused or stopped, and after one that is done the initialise given the new identity; a stop offered for the scan and for no other tool; the second choice offered only for a library that is whole | zlktr-tools, host and 32-bit |
 | Unit | the step run against a made-up tool and chip with cuts, restarts and the program ended at every point: it ends at the release or stops with a stated reason, never with two goes or two tools | zlktr-tools |
 | Unit | the self test's step: each check's four results; no word for the whole; a null `verified` never passed; a link whose `transfers` stand, failed; the lock seen held in the flash's read; a key stuck from the start and one that never comes up, with the rest of its ladder; a BACK stuck down and a slider that trembles, which neither end a step nor hold it open; the BACK that ended a step not called stuck in the next; a key that chatters or a touch that stands at a question, which gives no "as it says"; each way out of a step, each with every light dark after it; no effect that writes the flash or the mixer or asks the mute, in any state; the controls asked for are exactly those the map says a person can move; the saved file with no hash, UUID, address or drive's name | here, host and 32-bit |
 | Unit | each screen's draw list and the painter's picture of it | ZLKTR-Core |
@@ -582,14 +584,14 @@ program.
 | The 3 s the tool waits for the display are chosen: a mode set on this panel is not timed | the machine's count, then the unit |
 | That the restart's mode outlasts the watchdog's reset | the unit, with the loader that reads it |
 | The kernel's stop of the display after a lost commit, and the late restart it makes, are read in the source and not made to happen | the machine with the end of a frame held back |
-| The self test makes no sound, so the outputs, the inputs, the converters and the DSP are "not tested" | sound would need the audio drivers in the recovery kernel and the mute opened there, which today the deck program alone does, and then the pop that the stop has to lose. Proposed: not before the quiet stop has landed, and then as a step with a yes of its own that says sound will come. The owner's to choose |
+| The self test makes no sound, so the outputs, the inputs, the converters and the DSP are "not tested". Sound would need the audio drivers in the recovery kernel and the mute opened there, which today the deck program alone does, and a step with a yes of its own that says sound will come | the owner, once the quiet stop is proven on the unit |
 | Whether the memory is tested. A program can test only what the kernel lets it have, and not what it runs from | not planned. The loader could test all of it before Linux, which is the loader's to propose |
 | How long the flash's check takes, every page being read twice, and whether a sound unit has all four control blocks named | `zlktr-state` on the unit, which only reads |
 | What the lights' steps say is read in the firmware, and none has been looked at: a "not as it says" may be the reading's fault and not the unit's | the probe's walk on the unit ([the unit's checks](../../../unit.md#the-lights)), before the self test judges a light by it |
 | The self test's figures are chosen: 5 s, 2,000, 500 and one in a hundred for a link, 10 s before a jog's, 40 pixels, 2 %, 60 s, 2 s, 1 s | the first run on the unit |
 | Which of the mixer's switches it tells before it is given its start-up flag, which this program never gives | the sitting in [the inputs](#the-inputs) |
 | The USB drive's tools are not built, and how long a format takes is not measured | the tools, then a drive on the unit by the owner's word |
-| Where the scan that fills a drive's library runs: here, as proposed in [the menu](#the-menu), or in the player. Worked out from [one flash drive's readings](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/library.md) at 0.15 to 0.25 s a file it takes 10 to 17 minutes for 4,000 files and 2 to 3 hours for 44,000 | the owner |
+| How long the scan takes. Worked out from [one flash drive's readings](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/library.md) at 0.15 to 0.25 s a file, a first one is 10 to 17 minutes for 4,000 files and 2 to 3 hours for 44,000 | the unit, on a drive the owner gives for it |
 | The initialise's two steps have no tool, no name and no contract | Core's text on a drive, then the tools |
 | What the library's code adds to the recovery image. The image with its kernel is 3.9 MB today, in a slot of 10 MiB | the image, when that code exists |
 | A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release until the word `failed` is in the loader, the kernel and the supervisor | a count of failed starts, which is not built; and the three parts of the word |
