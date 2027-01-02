@@ -124,11 +124,11 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         /// What the thread is told of a peer, beside each op's result.
         pub const Told = union(enum) {
             /// The session is open, its files may be asked for.
-            opened: struct { volume: op.Volume, server: Uid },
+            opened,
             /// The session ended, and the volume with it: every op on it has failed `gone`,
             /// and its socket is the caller's to close once nothing of it is in flight
             /// (`quiet`).
-            ended: struct { volume: op.Volume, why: ninep_link.Ended },
+            ended: ninep_link.Ended,
         };
 
         /// What the thread takes after a completion (`take`): an op's result or a peer's news.
@@ -194,13 +194,13 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
 
         /// Another device is reached: `fd` is a connected socket, the caller's to close after
         /// the session ends; `link` holds the session and is the caller's, placed for as long
-        /// as the volume is attached. The opening begins: `ours` is this device, `proof` what
-        /// shows the far one it may attach, `random` 32 fresh bytes, `asked` the message size.
-        /// The volume takes ops once `opened` is told.
-        pub fn attachPeer(self: *Self, volume: op.Volume, link: *Link, fd: i32, ours: Uid, proof: opening.Proof, random: [32]u8, asked: u32) void {
+        /// as the volume is attached. The opening begins: `ours` is this device, `theirs` the
+        /// one that must answer, `proof` what shows it that it may attach, `random` 32 fresh
+        /// bytes, `asked` the message size. The volume takes ops once `opened` is told.
+        pub fn attachPeer(self: *Self, volume: op.Volume, link: *Link, fd: i32, ours: Uid, theirs: Uid, proof: opening.Proof, random: [32]u8, asked: u32) void {
             std.debug.assert(self.root[volume.index()] == .absent);
             link.* = .{ .fd = fd, .volume = volume };
-            link.peer.begin(ours, proof, random, asked);
+            link.peer.begin(ours, theirs, proof, random, asked);
             self.root[volume.index()] = .{ .peer = link };
             self.links[volume.index()] = link;
             self.flying.limit[volume.index()] = shape.peer.requests;
@@ -277,13 +277,13 @@ pub fn Files(comptime Who: type, comptime shape: Shape) type {
         fn drain(self: *Self, link: *Link) void {
             while (true) switch (link.peer.next()) {
                 .none => return,
-                .opened => |server| self.put(.{ .told = .{ .opened = .{ .volume = link.volume, .server = server } } }),
+                .opened => self.put(.{ .told = .opened }),
                 .done => |d| self.peerDone(d.id, d.result),
                 .ended => |reason| {
                     self.root[link.volume.index()] = .absent;
                     // what it has in flight on its socket ends at once
                     if (link.sending or link.receiving) os.net.shutdown(link.fd);
-                    self.put(.{ .told = .{ .ended = .{ .volume = link.volume, .why = reason } } });
+                    self.put(.{ .told = .{ .ended = reason } });
                     return;
                 },
             };

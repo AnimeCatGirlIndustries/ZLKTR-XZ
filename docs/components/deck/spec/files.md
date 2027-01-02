@@ -71,7 +71,7 @@ disk thread's shape: `config.files.in_flight` (10) ops in flight, 4 volumes,
 | Call | Does |
 |---|---|
 | `attach(volume, root_fd, most)` | a drive is there: its root directory, the caller's to close, and the most ops it may have in flight |
-| `attachPeer(volume, link, fd, ours, proof, random, msize)` | a connected socket becomes a peer volume; its opening begins. Ops are taken once `take` says `opened` |
+| `attachPeer(volume, link, fd, ours, theirs, proof, random, msize)` | a connected socket becomes a peer volume; its opening begins, and `theirs` must answer it. Ops are taken once `take` says `opened` |
 | `detach(volume)` | every op on it in flight is given up; from now an op on it is refused `gone`, a close apart. Returns the root, or the peer's socket |
 | `submit(op, who, deadline_ns)` | `flying`; or `full` (the flights' table, the volume's count, the files' table, a peer not yet open, a close of a file with an op in flight on a peer or a list in flight on a drive: nothing is kept, the asker asks again); or `refused` with a fault |
 | `completed(cqe)` | false for the thread's own request; else what came of it waits to be taken |
@@ -81,7 +81,7 @@ disk thread's shape: `config.files.in_flight` (10) ops in flight, 4 volumes,
 | `soonest()` | the soonest deadline in flight |
 | `quiet(volume)` | no op of it in flight, no file of it open, nothing in flight on its socket |
 | `pump()` | each turn: a peer's bytes to send and its receive, queued on the ring |
-| `take()` | until null: the results no completion of the ring's own brought (a peer's, a drive's list, an op ended before it was begun) and a peer's news (`opened { volume, server }`, `ended { volume, why }`) |
+| `take()` | until null: the results no completion of the ring's own brought (a peer's, a drive's list, an op ended before it was begun) and a peer's news (`opened`, `ended` with why) |
 
 A ring request of a file's op carries `mark` (0xF1) in the top byte of its word, then which
 of the op's requests it is and the flight's id; the thread's own requests carry another.
@@ -472,11 +472,12 @@ zlktr-core's `audio.picture.Find`, stepped over what has arrived of the file as 
 
 The disk thread reads `Shared.peers` and, with no peer, connects on its ring to the first
 desktop it holds a key for, then attaches the socket as the peer volume, resuming with the
-key. The opening's server uid must be the uid selected: otherwise the peer is detached. The connect
-and the opening are given up after `config.net.open_within_ms` (5,000), and at the stop.
-While it is `present` its files load and the navigator reads it. When it could not be
-reached or went, its socket is closed once quiet and it is tried again after
-`config.net.reconnect_ms` (5,000). Its going leaves its tracks `gone`.
+key. Core's opening is told that desktop's uid, and another device that answers is given no
+proof and opens no session. The connect and the opening are given up after
+`config.net.open_within_ms` (5,000), and at the stop. While it is `present` its files load
+and the navigator reads it. When it could not be reached or went, its socket is closed once
+quiet and it is tried again after `config.net.reconnect_ms` (5,000). Its going leaves its
+tracks `gone`.
 
 ### The navigator
 
@@ -632,7 +633,7 @@ machine tests, one binary each; `-Dtest-area=deck` the system tests at 32 bits.
 | A track loaded and heard through a deck's thread; a track with marks in its tag loaded under one, its hot cue's pad heard, a point set and cleared, a loop of four beats, that loop kept and deleted | `tests/machine/drive/play_test.zig` |
 | A track longer than the share streamed: the first pass keeps the share and makes the whole overview; the playhead moved near the end and back, the window refilled from the resume points, the pages outside it given up; the cue marked at page 700 and its pages kept with the playhead near the end; a hot cue and a stored loop said past the window, each one's fifteen seconds made and kept, a cleared one's given up, another load's none of the track's, resident at CUE; each page its own; its file then replaced by another, and the lane `gone` at the next refill, with nothing of the other made and what is held still the track's | `tests/machine/drive/stream_test.zig` |
 | Each page resumed from its point gives the first pass's frames exactly (FLAC, MP3); an MP3 frame whose reservoir is not whole is silence of its length | `tests/encoded/main.zig`; zlktr-core's `src/mp3.zig` |
-| The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, a wrong server, retries, a desktop that never answers given up and reached later; and the network thread and the disk thread running together, a desktop found on the mDNS group and its file loaded | `tests/machine/drive/peer_test.zig` |
+| The peer: reached, a chosen file loaded, stale and unloadable choices, a load let go giving up its read so the next begins at once, another desktop than the one chosen, retries, a desktop that never answers given up and reached later; and the network thread and the disk thread running together, a desktop found on the mDNS group and its file loaded | `tests/machine/drive/peer_test.zig` |
 | The navigator's first page of sources, a drive's root and the peer's `lib`, `up` to the first page, a source leaving, hidden names (Core's `listing.hidden`), names that are no names, bytes that are no entry, a path at the cap and a byte past it, pages, the count of listings for a folder under and over the window, a folder that shrank, where a page stands, staleness, borrowed paths and volumes | `disk/browser.zig` |
 | What a page needs and how it is made | zlktr-core's `src/audio/convert.zig`; a float to a 24-bit word, zlktr-core's `src/audio/sample.zig`; a page's bytes, `arena/sample.zig` |
 | Each container's header and what it refuses; a picture found | zlktr-core's `src/audio/`, its vectors |

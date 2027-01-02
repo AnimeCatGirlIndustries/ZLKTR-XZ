@@ -195,22 +195,19 @@ const Bench = struct {
 
     /// The socket pair, the far end on its thread, and the session opened by its key.
     fn begin(self: *Bench, stop_after: ?usize) !void {
-        return self.beginFar(.{ .fd = -1, .stop_after = stop_after });
+        return self.beginFar(theirs, .{ .fd = -1, .stop_after = stop_after });
     }
 
-    fn beginFar(self: *Bench, far: FarEnd) !void {
+    /// A far end on a socket pair of its own, and a session opened to it that asks for the
+    /// device `asked`: the far end is `theirs`, whoever is asked for.
+    fn beginFar(self: *Bench, asked: core.ids.Uid, far: FarEnd) !void {
         try self.session.init(&link, volume);
-        try self.connect(far);
-    }
-
-    /// A far end on a socket pair of its own, and a session opened to it.
-    fn connect(self: *Bench, far: FarEnd) !void {
         var pair: [2]i32 = undefined;
         try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair)));
         far_end = far;
         far_end.fd = pair[1];
         self.thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
-        self.session.attach(pair[0], ours, &key, resume_random, msize);
+        self.session.attach(pair[0], ours, asked, &key, resume_random, msize);
     }
 
     fn end(self: *Bench) void {
@@ -226,8 +223,7 @@ test "a peer's file through the ring: the session opened by its key, the file op
     var bench: Bench = undefined;
     try bench.begin(null);
     defer bench.end();
-    const opened = try bench.session.told();
-    try testing.expectEqual(theirs, opened.opened.server);
+    try testing.expect((try bench.session.told()) == .opened);
 
     const file = (try bench.session.do(.{ .open = .{ .volume = volume, .path = "a tone.wav", .access = .read } })).opened;
     try testing.expectEqual(@as(u64, Far.length), file.bytes);
@@ -241,6 +237,13 @@ test "a peer's file through the ring: the session opened by its key, the file op
     // past its end: nothing
     try testing.expectEqual(Done{ .read = 0 }, try bench.session.do(.{ .read = .{ .file = file.file, .offset = Far.length, .into = read_back[0..512] } }));
     try testing.expectEqual(Done.ok, try bench.session.do(.{ .close = file.file }));
+}
+
+test "another device than the one asked for, holding the same key: no session is opened, and its end says why" {
+    var bench: Bench = undefined;
+    try bench.beginFar(.from(0x9999), .{ .fd = -1 });
+    defer bench.end();
+    try testing.expectEqual(ninep.link.Ended{ .opening = .another }, (try bench.session.told()).ended);
 }
 
 test "on a peer: a name it does not hold is not found, a file asked as a directory is not one, and nothing is written" {
@@ -325,7 +328,7 @@ test "a read past its deadline fails late and is flushed; the session goes on, a
 test "a read past its deadline whose flush is not answered either: the read fails late, the flush's deadline is the soonest, and at it the session ends" {
     var bench: Bench = undefined;
     // the opening's seven messages and the file's three, then silence
-    try bench.beginFar(.{ .fd = -1, .deaf_after = 10 });
+    try bench.beginFar(theirs, .{ .fd = -1, .deaf_after = 10 });
     defer bench.end();
     _ = try bench.session.told();
     const all = &bench.session.all;
@@ -341,7 +344,7 @@ test "a read past its deadline whose flush is not answered either: the read fail
     try all.overdue(flushed_by - 1);
     try testing.expectEqual(@as(?Files.Taken, null), all.take());
     try all.overdue(flushed_by);
-    try testing.expectEqual(ninep.link.Ended{ .session = .late }, all.take().?.told.ended.why);
+    try testing.expectEqual(ninep.link.Ended{ .session = .late }, all.take().?.told.ended);
     try testing.expectEqual(@as(?u64, null), all.soonest());
     // a file of the volume that left is still let go
     try testing.expectEqual(Files.Submit{ .refused = .gone }, try all.submit(.{ .close = file.file }, 0, never));
@@ -366,8 +369,8 @@ test "a session let go before it has sent or received anything: its end is told 
 
     far_end = .{ .fd = pair[1] };
     bench.thread = try std.Thread.spawn(.{}, FarEnd.run, .{&far_end});
-    bench.session.attach(pair[0], ours, &key, resume_random, msize);
-    try testing.expectEqual(theirs, (try bench.session.told()).opened.server);
+    bench.session.attach(pair[0], ours, theirs, &key, resume_random, msize);
+    try testing.expect((try bench.session.told()) == .opened);
 }
 
 test "a line to a peer's ctl: opened for writing, written whole in one message at its offset, closed; the far end's not now, no and half a line each said as a fault" {
@@ -409,7 +412,7 @@ test "a line to a peer's ctl: opened for writing, written whole in one message a
         .{ .ctl = .takes_part, .want = .{ .failed = .failing } },
     }) |case| {
         var bench: Bench = undefined;
-        try bench.beginFar(.{ .fd = -1, .far = .{ .ctl = case.ctl } });
+        try bench.beginFar(theirs, .{ .fd = -1, .far = .{ .ctl = case.ctl } });
         defer bench.end();
         _ = try bench.session.told();
         const ctl = (try bench.session.do(.{ .open = .{ .volume = volume, .path = "ctl", .access = .write } })).opened;

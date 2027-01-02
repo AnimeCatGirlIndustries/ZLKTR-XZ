@@ -367,7 +367,7 @@ fn run(self: *Disk, thread: *Thread) !void {
 fn taken(self: *Disk, all: *Files) !void {
     while (all.take()) |t| switch (t) {
         .done => |d| try self.done(all, d.who, d.done),
-        .told => |news| try self.told(all, news),
+        .told => |news| self.told(news),
     };
 }
 
@@ -581,7 +581,7 @@ fn connect(self: *Disk, all: *Files, now: MonoNs) !void {
         if (f.peer.kind == .desktop and f.key != null) break f;
     } else return;
     const desktop = chosen.peer;
-    self.peer.begin(desktop.uid, now, .{
+    self.peer.begin(now, .{
         .open_ns = config.net.open_within_ms * std.time.ns_per_ms,
         .again_ns = config.net.reconnect_ms * std.time.ns_per_ms,
     });
@@ -610,33 +610,30 @@ fn connected(self: *Disk, all: *Files, res: i32) !void {
         .open => {
             var random: [32]u8 = undefined;
             os.sys.fillRandom(&random);
-            all.attachPeer(disk_io.peer, &self.link, self.peer_fd.?, self.shared.ours.?, .{ .session = &self.peer_key }, random, config.net.msize);
+            all.attachPeer(disk_io.peer, &self.link, self.peer_fd.?, self.shared.ours.?, self.peer_is.uid, .{ .session = &self.peer_key }, random, config.net.msize);
         },
         .close => if (!given_up) log.warn("the desktop {s} could not be reached ({t})", .{ self.peer_is.name.slice(), @as(linux.E, @fromBackingInt(@intCast(-res))) }),
     }
 }
 
 /// What a peer's session said.
-fn told(self: *Disk, all: *Files, news: Files.Told) !void {
+fn told(self: *Disk, news: Files.Told) void {
     switch (news) {
-        .opened => |opened| switch (self.peer.opened(opened.server)) {
+        .opened => switch (self.peer.opened()) {
             .present => {
-                self.loader.peer_uid = opened.server;
-                self.loader.peerPresent(true);
+                self.loader.peerIs(self.peer_is.uid);
                 log.info("the desktop {s} is reached: its files may be read", .{self.peer_is.name.slice()});
-            },
-            .end => {
-                log.warn("another device than the desktop {s} answered: its files are refused", .{self.peer_is.name.slice()});
-                _ = try all.detach(opened.volume);
             },
             .nothing => {},
         },
-        .ended => |e| {
-            const of_itself = self.peer.state != .ending;
+        .ended => |why| {
+            switch (self.peer.state) {
+                .opening => log.warn("the desktop {s} opened no session ({any})", .{ self.peer_is.name.slice(), why }),
+                .present => log.info("the desktop {s} is no longer reached ({any})", .{ self.peer_is.name.slice(), why }),
+                else => {}, // given up here, and said then
+            }
             self.peer.ended();
-            self.loader.peer_uid = null;
-            self.loader.peerPresent(false);
-            if (of_itself) log.info("the desktop {s} is no longer reached ({any})", .{ self.peer_is.name.slice(), e.why });
+            self.loader.peerIs(null);
         },
     }
     self.sayPeer();

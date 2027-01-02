@@ -77,10 +77,10 @@ fn next() Desk.Event {
     }
 }
 
-/// A session opened over the socket as `ours`, or why none was.
+/// A session with the deck opened over the socket as `ours`, or why none was.
 fn open(fd: i32, ours: core.ids.Uid, proof: ninep.opening.Proof, random: ninep.pairing.Random) Opened {
     desk_fd = fd;
-    desk.begin(ours, "", proof, random, msize);
+    desk.begin(ours, deck_uid, "", proof, random, msize);
     while (true) switch (next()) {
         .opened => |session| return .{ .session = session },
         .ended => |why| return .{ .failed = why },
@@ -218,7 +218,6 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
     // typed on the desktop
     const fd = try connect();
     const session = open(fd, desktop_uid, .{ .code = &typed(shown.code.?) }, @splat(0x42)).session;
-    try testing.expectEqual(deck_uid, session.server);
     const paired = try running.awaitPairing(&pairedNow);
     try testing.expectEqual(desktop_uid, paired.paired.?);
     try testing.expectEqual(@as(?[6]u8, null), paired.code);
@@ -236,7 +235,7 @@ test "a desktop pairs by the code the deck shows, reads the deck's device record
     // back, by the key alone: no code is shown now
     const again = try connect();
     defer os.sys.close(again);
-    try testing.expectEqual(deck_uid, open(again, desktop_uid, .{ .session = &session.key }, @splat(0x24)).session.server);
+    try testing.expect(open(again, desktop_uid, .{ .session = &session.key }, @splat(0x24)) == .session);
 
     // a key the deck never gave
     const other = try connect();

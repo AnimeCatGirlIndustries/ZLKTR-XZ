@@ -309,9 +309,8 @@ marks_out: lane_module.Marks = .{},
 lane: [lanes]Lane = @splat(.{}),
 /// The loads' places: a lane's `works_a_lane` beside each other, the lanes in their order.
 work: [works]Work = undefined,
-/// Whether the peer's files may be read: the disk thread says, and which device it is.
-peer_present: bool = false,
-peer_uid: ?core.ids.Uid = null,
+/// The peer whose files may be read, null for none: the disk thread says.
+peer: ?core.ids.Uid = null,
 peer_epoch: u32 = 0,
 /// Files to be let go of when the files' table has room for the op.
 closes: [2 * works]?core.files.op.File = @splat(null),
@@ -548,12 +547,12 @@ pub fn played(self: *const Loader, deck: board.Deck, loaded: arena_module.Loaded
     return .{ .holder = holder, .audio = audio, .version = held.version };
 }
 
-/// The peer's files may be read now, or may not: the disk thread says. Going, what was
-/// loaded from it is gone as a pulled drive's is.
-pub fn peerPresent(self: *Loader, present: bool) void {
-    if (self.peer_present != present) self.peer_epoch +%= 1;
-    self.peer_present = present;
-    if (!present) self.left(.peer);
+/// The peer whose files may be read now, or null, none's: the disk thread says. Going, what
+/// was loaded from it is gone as a pulled drive's is.
+pub fn peerIs(self: *Loader, peer: ?core.ids.Uid) void {
+    if (!std.meta.eql(self.peer, peer)) self.peer_epoch +%= 1;
+    self.peer = peer;
+    if (peer == null) self.left(.peer);
 }
 
 /// The result of an op of the load at `at`, which keeps its place until every one it has in
@@ -583,7 +582,7 @@ pub fn done(self: *Loader, at: u8, what: io.Who.What, result: Done) void {
                     return self.lost(w);
                 }
                 const wanted = &lane.wanted.?;
-                wanted.holder = if (wanted.chosen.source == .peer) self.peer_uid else null;
+                wanted.holder = if (wanted.chosen.source == .peer) self.peer else null;
                 wanted.version = opened.version;
                 wanted.bytes = opened.bytes;
                 // an empty file has nothing to read and nothing to wait for
@@ -1082,7 +1081,7 @@ fn lost(self: *Loader, w: *Work) void {
 fn there(self: *const Loader, file: *const File) bool {
     return switch (file.chosen.source) {
         .drive => |socket| self.drives[@backingInt(socket)].state == .present,
-        .peer => self.peer_present and file.peer_epoch == self.peer_epoch,
+        .peer => self.peer != null and file.peer_epoch == self.peer_epoch,
     };
 }
 

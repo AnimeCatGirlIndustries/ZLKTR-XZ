@@ -174,7 +174,7 @@ test "a desktop found with a key is reached; the navigator's chosen file reaches
     _ = try awaitLane(shared, left, .gone);
 }
 
-test "a peer that proves the saved key but names another server UID is closed before browsing" {
+test "a desktop that is another than the one chosen never attaches, and is no peer" {
     const at: desktop.Port = try .begin(.alone);
     defer at.end();
     far_end = farEnd();
@@ -190,12 +190,9 @@ test "a peer that proves the saved key but names another server UID is closed be
     while (!far_end.finished.load(.acquire)) {
         var peer: deck.net.Outgoing = undefined;
         if (running.shared.peer.read(&peer) != null) try testing.expect(peer.state != .present);
-        try testing.expectEqual(@as(u32, 0), far_end.far.walks.load(.acquire));
         try wait.again(2);
     }
-    // It reached authenticated attach, then the disk owner refused its identity.
-    try testing.expect(far_end.far.attached.load(.acquire));
-    try testing.expectEqual(@as(u32, 0), far_end.far.walks.load(.acquire));
+    try testing.expect(!far_end.far.attached.load(.acquire));
     _ = try awaitPeer(&running.shared, .none, 15_000);
     var view: deck.disk.browser.View = undefined;
     // the desktop is no source to enter: the first page says so

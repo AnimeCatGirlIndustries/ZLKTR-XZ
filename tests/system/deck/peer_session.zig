@@ -31,10 +31,11 @@ pub fn Session(comptime Files: type, comptime who: anytype) type {
             self.io.deinit();
         }
 
-        /// The session's opening begun on `fd`, a connected socket, by the key a pairing gave.
-        pub fn attach(self: *Self, fd: i32, ours: deck.core.ids.Uid, key: *const deck.core.ninep.pairing.Key, random: deck.core.ninep.pairing.Random, msize: u32) void {
+        /// The session's opening begun on `fd`, a connected socket, by the key a pairing
+        /// gave; `theirs` is the device asked for.
+        pub fn attach(self: *Self, fd: i32, ours: deck.core.ids.Uid, theirs: deck.core.ids.Uid, key: *const deck.core.ninep.pairing.Key, random: deck.core.ninep.pairing.Random, msize: u32) void {
             self.fd = fd;
-            self.all.attachPeer(self.volume, self.link, fd, ours, .{ .session = key }, random, msize);
+            self.all.attachPeer(self.volume, self.link, fd, ours, theirs, .{ .session = key }, random, msize);
         }
 
         /// The session let go, with what of its socket is in flight, and the socket closed.

@@ -77,7 +77,6 @@ pub const Far = struct {
     reads: [4096]u8 = undefined,
     read_count: std.atomic.Value(u32) = .init(0),
     attached: std.atomic.Value(bool) = .init(false),
-    walks: std.atomic.Value(u32) = .init(0),
     /// Bytes of files given to reads.
     given: std.atomic.Value(u32) = .init(0),
     /// The last line written to `ctl`, and how many were: the count is stored after the
@@ -124,7 +123,6 @@ pub const Far = struct {
     }
 
     pub fn walk(self: *Far, root: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: server.Token) server.Answer(server.Walked(Node)) {
-        _ = self.walks.fetchAdd(1, .release);
         var at = from;
         for (names, 0..) |name, i| {
             const why = switch (self.step(root.place, at, name)) {
