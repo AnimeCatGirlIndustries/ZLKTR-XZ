@@ -21,7 +21,7 @@ is not built.
 | Finding a track: what can be done with a track | The selector | pushed on a track | Provisional | [the mixer's reply][mixer] | |
 | Finding a track: a row chosen | The browser | a touch on the row | Built | [a touch][touch] | [step.zig][step] |
 | Finding a track: entered, the folder above, a page on or back, read again, closed | The browser | a touch on `OPEN`, `UP`, `PREV` or `NEXT`, `REFRESH`, `CLOSE` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
-| Finding a track: one step back | BACK | a press | Provisional | [the mixer's reply][mixer] | |
+| Finding a track: one step back | BACK | a press | Proposed | [the mixer's reply][mixer] | |
 | Finding a track: the devices | BACK | kept up for 1 s, with the browser up | Provisional | [the mixer's reply][mixer] | |
 | Finding a track: back to the decks | SHIFT + BACK | a press with SHIFT down | Proposed | [the mixer's reply][mixer] | |
 | Finding a track: by text | BROWSE | kept up for 1 s | Provisional | [the mixer's reply][mixer] | |
