@@ -101,10 +101,11 @@ recovery kernel
   on a stop that is asked, and does nothing for a stale line. Whoever started it bounds it.
 - A stick is mounted under `/run/stick/`, which the stop lets go of. A tool that mounts a
   volume of the NAND lets it go itself.
-- Two threads. The main one has one io_uring: the inputs, the tool's end, the watch on
-  `/run` that brings the progress file's changes, a timer. It beats every 1,000 ms, as the
-  deck does, looks at the unit's lock when the watch fires and at each beat, and makes no
-  call on the display's card. The display thread makes those, and nothing else
+- Two threads, and a third while the self test's result is saved to a stick ([how it is
+  built](#how-it-is-built)). The main one has one io_uring: the inputs, the tool's end, the
+  watch on `/run` that brings the progress file's changes, a timer. It beats every 1,000 ms,
+  as the deck does, looks at the unit's lock when the watch fires and at each beat, and
+  makes no call on the display's card. The display thread makes those, and nothing else
   ([the display](#the-display)). A picture is painted only when what it shows changed.
 - The tools that write are the package's. The menu is the recovery that is installed; at a
   go it loads the recovery that is in the package and starts it with the word `update`, and
@@ -263,7 +264,9 @@ its box that the screen goes dark before it leaves.
 
 With a go found at the start the inputs are opened when the tool has ended. While any tool
 runs the screen shows its progress and no row is taken. In the self test END and BACK end
-its read of the flash.
+its read of the flash. With a read that cannot be killed the menu is shown, and of its rows
+only the power-off and the restarts that load no kernel are taken: they ask the supervisor
+and start no tool.
 
 The program writes the mixer nothing. Until a first write the kernel's driver sends zeros of
 the whole length, which the mixer drops by their check, and the mixer keeps every setting it
@@ -388,7 +391,7 @@ These run one after the other, and one that fails ends none of the rest.
 
 | Check | Passes when | Else |
 |---|---|---|
-| The flash is read | `zlktr-state` ended with status 0, and of its report: `volumes` laid out and attachable, every region `whole`, and none empty but `config` and `data` | failed, by the region's name. Each region's bad blocks and mended pages are shown and judged by nobody: a chip wears. With no report, or a part of one, every region is failed, with what the tool said on its standard error |
+| The flash is read | `zlktr-state` ended with status 0, and of its report: `volumes` laid out and attachable, every region `whole`, and none empty but `config` and `data` | failed, by the region's name. Each region's bad blocks and mended pages are shown and judged by nobody: a chip wears. A read with no whole report: see below |
 | The flash holds what it says | a region's `verified` is true | false is failed. Null is "not tested", region by region: a loader of a build the tool does not know, and the volumes, of which nothing on the chip says what they should hold |
 | The boot ROM's four control blocks | a block of `control` names `loader-1` | one that names `loader-2` is failed: an update of the loader was not ended. A null is "not tested", as the ROM may still take the block; with all four null each is failed |
 | Each microcontroller's link that this kernel drives | a good reply was read after the open, and over 5 s, of the link's `stats`, `transfers` moved by at least 2,000 for the erp and 500 for the mixer and each jog, and `errors`, `bad-check`, `realigned` and `stalled` stood. Of the erp alone, whose replies can be zeros after a start, `errors` and `bad-check` may move by less than one in a hundred of its transfers | failed, with the counts. A ready line that never comes is no error to the driver, so the count of `transfers` is what shows it. A jog is asked no sooner than 10 s after the kernel's start: after a cold start it has no link for about 6 |
@@ -399,6 +402,11 @@ These run one after the other, and one that fails ends none of the rest.
 
 - An earlier kernel's crash kept in `/sys/fs/pstore` is shown above the results and is no
   check. It may be many starts old, and with the power gone it is lost.
+- A read of the flash that gives no whole report is failed, for every region and with the
+  tool's own reason, in two cases: the tool refused with the volumes not attached, which is
+  then about the chip, or its progress stood for 5 minutes. After any other end (a person's,
+  a stop's, a refusal with the volumes attached, the tool's own death) it is "not tested",
+  with why. What the chip holds and its control blocks are "not tested" in all of them.
 - All that comes from the read of the flash is "not tested" when the unit's lock was seen
   held at any time while the chip was read: another's tool was writing.
 - The flash is read as it is now. What an attach before it can have erased is the tool's
@@ -409,8 +417,8 @@ These run one after the other, and one that fails ends none of the rest.
 
 | Step | Asked | Passes when |
 |---|---|---|
-| The screen | whole pictures of red, green, blue, white and black, each for 2 s and then the question | the person says that it was even |
 | The touch | a mark pressed in each corner and in the middle | a press within 40 pixels of the mark, let go. One elsewhere is shown where it was read, and the mark stands to be tried again. A mark with presses and none of them near is failed at the step's end |
+| The screen | whole pictures of red, green, blue, white and black, each for 2 s and then the question | the person says that it was even |
 | The keys and pads | each of the decks' keys and pads, and each key beside the display, pressed once in any order, on a picture of the unit that marks what was seen | it was seen up, then down, then up |
 | The sliders and knobs the links tell | moved from stop to stop | readings came within 2 % of the range from each of its ends. TEMPO's stops are short of its range's ends, and by another amount on each unit. The ranges are [the links' document](../../deck/spec/links.md)'s |
 | The encoder | turned both ways and pushed | a detent each way, and the push |
@@ -421,9 +429,10 @@ These run one after the other, and one that fails ends none of the rest.
 second is "failed". They are chosen as any row of the menu is, by touch, the encoder or the
 named keys, so one of these that is broken leaves the others. No answer is marked when the
 question appears: the encoder or a key marks one, and the first mark is on "again". Only a
-press that began after the question appeared counts, and "again" is nothing new for the 60 s
-below. So a key that chatters or a touch that stands does not say that a light is right.
-In every other step no control does what it does in the menu.
+press that began after the question appeared counts, touch answers only once every mark of
+the touch's step has passed, and "again" is nothing new for the 60 s below. So a key that
+chatters or a panel that reports touches by itself does not say that a light is right. In
+every other step no control does what it does in the menu.
 
 **A key that is down.** One that is down when the keys' step begins and never comes up in
 it, or goes down in it and has not come up when it ends, failed: it is stuck. One that comes
@@ -452,7 +461,7 @@ was not reached is "not tested".
 | The mixer is written nothing, in this step as in all others ([the inputs](#the-inputs)) | its settings would move. So the mixer section's lights and the channel meters are "not tested", by name |
 | The mixer's own test mode is never asked for | only a reset of the mixer leaves it |
 | Neither a jog nor the mixer is sent its standby request, and a jog's frame is built by the shared layout alone | the request is the kernel's, at a power-off |
-| **Every light is written dark at each way out of the lights' step, a stop included**: the erp's by the state call, each jog's by a frame, and the twelve. On each link the program waits until a frame can be written, writes the dark one, waits until it has gone, and closes; 1 s for all of it, in the ring, so that the beat goes on | a close, a stop or a kill leaves every light as it was last written. A run that was killed in this step cannot do it, so each run writes them dark once at its start, with a display or without. A link whose node is not there is passed over |
+| **Every light is written dark at each way out of the lights' step, a stop included**: the erp's by the state call, each jog's by a frame, and the twelve. On each link the program waits until a frame can be written, writes the dark one, waits until it has gone, and closes; 1 s for all of it, in the ring, so that the beat goes on | a close, a stop or a kill leaves every light as it was last written. A run that was killed in this step cannot do it, so each run writes them dark once at its start, with a display or without. A link whose node is not there is passed over. A jog needs that first frame for its replies too: one that has been sent only zeros gives its old reply again |
 | It does not begin while a tool holds the unit's lock or a go is carried out | its flash check would read what is being written |
 
 `zlktr-state` only reads, so it is the one tool that a person's END, a BACK or a stop ends at
@@ -523,12 +532,12 @@ What the recovery kernel does not drive is "not tested", by name:
 
 | Level | What | Where |
 |---|---|---|
-| Unit | the operation's step: every input in every state; one tool at most; no write without a go; a stale line of another's tool, for which nothing is done; a stop during a write; with a go, the mark and the display before the tool, and the tool started at the attempt's word or when the 3 s are over, whichever is first; a line gone stale, the stop passed on, and the restart with `maintenance` asked only with the lock still held; no display with the mark found, and the backlight put out in each case that has no picture of the run's own; from every row of the start's table the first effect | zlktr-tools, host and 32-bit |
+| Unit | the operation's step: every input in every state; one tool at most; no write without a go; a stale line of another's tool, for which nothing is done; a stop during a write; with a go, the mark and the display before the tool, and the tool started at the attempt's word or when the 3 s are over, whichever is first; a line gone stale, the stop passed on, and the restart with `maintenance` asked only with the lock still held; no display with the mark found, and the backlight put out in each case that has no picture of the run's own; from every row of the start's table the first effect; every light written dark at a start; the self test's read killed at its end or a stop, no tool that writes killed in any state, and after a read that cannot be killed no tool, in the next run either, with the power-off and the restarts that load no kernel still taken | zlktr-tools, host and 32-bit |
 | Unit | the step run against a made-up tool and chip with cuts, restarts and the program ended at every point: it ends at the release or stops with a stated reason, never with two goes or two tools | zlktr-tools |
-| Unit | the self test's step: each check's four results; no word for the whole; a null `verified` never passed; a link whose `transfers` stand, failed; the lock seen held in the flash's read; a key stuck from the start and one that never comes up, with the rest of its ladder; a BACK stuck down and a slider that trembles, which neither end a step nor hold it open; the BACK that ended a step not called stuck in the next; a key that chatters or a touch that stands at a question, which gives no "as it says"; a read that cannot be killed, and no tool after it, in the next run either; each way out of a step, each with every light dark after it; no effect that writes the flash or the mixer or asks the mute, in any state; the controls asked for are exactly those the map says a person can move; the saved file with no hash, UUID, address or drive's name | here, host and 32-bit |
+| Unit | the self test's step: each check's four results; no word for the whole; a null `verified` never passed; a link whose `transfers` stand, failed; the lock seen held in the flash's read; a key stuck from the start and one that never comes up, with the rest of its ladder; a BACK stuck down and a slider that trembles, which neither end a step nor hold it open; the BACK that ended a step not called stuck in the next; a key that chatters or a touch that stands at a question, which gives no "as it says"; each way out of a step, each with every light dark after it; no effect that writes the flash or the mixer or asks the mute, in any state; the controls asked for are exactly those the map says a person can move; the saved file with no hash, UUID, address or drive's name | here, host and 32-bit |
 | Unit | each screen's draw list and the painter's picture of it | ZLKTR-Core |
 | Integration | the program built for the host with a display in memory and its inputs as lines, the real tools over a file that stands for the chip and a directory that stands for the stick: a whole update with its restarts made by ending and starting the program; the program ended in a write and started again; a display that does not open; with the supervisor beside it, a display lost in both forms (a call that never comes back, and one back with no flip), each with a go: the beat stays fresh, the tool is started when the 3 s are over, with the display thread stuck by then in the first form, runs once, the result is written, the go removed and the restart asked, with no screen; after the flip lost, a second start that opens no display; the same with a write longer than the heartbeat's limit and the watchdog's period together, which completes uncut; a stop passed on to a tool the program did not start, and not to another process that has its number; a tool that renews its line no more, which is told to stop and, holding the lock still, restarted away from, and the start after it showing the menu with the go left alone; a second copy started by hand; each screen's picture | here, in the Linux container |
-| Machine | an area of its own, `maintenance`: the recovery image on the recovery kernel with a NAND file and a stick. The supervisor starts the program; the picture; a touch, the erp keys and the encoder at the far ends through the menu; `data` formatted; the program ended and started again, its last picture standing until the first frame of the new run; a start with the word `failed` on the kernel's line, the menu saying so; a run with no display, the backlight out, and the light given back by a run whose display comes into use; the self test with every control moved at the far ends, which passes what is there, and again with a key held down, a link that does not answer, replies that fail their check and a page of the flash past mending, each of which fails by name (the two faults of a link are to be made at the emulator's far ends, which have neither today); the lights read at the far ends, dark after the step and after a stop in it, and after a kill once the next run has its inputs; a go carried out with no card in the tree, and with the end of a frame held back; "Back to the player" by kexec into the release | `zig build test-deck -Dtest-area=maintenance` |
+| Machine | an area of its own, `maintenance`: the recovery image on the recovery kernel with a NAND file and a stick. The supervisor starts the program; the picture; a touch, the erp keys and the encoder at the far ends through the menu; `data` formatted; the program ended and started again, its last picture standing until the first frame of the new run; a start with the word `failed` on the kernel's line, the menu saying so; a run with no display, the backlight out, and the light given back by a run whose display comes into use; the self test with every control moved at the far ends, which passes what is there, and again with a key held down, a link that does not answer, replies that fail their check and a page of the flash past mending, each of which fails by name (the two faults of a link are to be made at the emulator's far ends, which have neither today); the lights read at the far ends, dark after the step and after a stop in it, and after a kill once the next run has started; a go carried out with no card in the tree, and with the end of a frame held back; "Back to the player" by kexec into the release | `zig build test-deck -Dtest-area=maintenance` |
 | Machine | the real release, its root on UBIFS, to recovery and back by kexec, the volumes read back whole after one written | here |
 | The unit | the two kexecs timed, heard and looked at; the menu by hand | by separate direction for each change to the unit |
 
