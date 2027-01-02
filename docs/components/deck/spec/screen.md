@@ -82,9 +82,10 @@ A frame's path:
 
 The atlas is one texture, 1296 by 512, two bytes a texel: a white block 16 wide that fills
 sample, the face's page, then a slot 256 wide for each of the four waveform sources. A
-whole-track slot is written every frame. A scrolling slot is a ring of track rows: a frame
+whole-track slot is written when its columns (told by a hash of them) or its strip's size are
+not what it holds: as a track's columns are made, which may be while it plays, and not once they all are. A scrolling slot is a ring of track rows: a frame
 writes only rows that came into sight or changed, and the slot is forgotten when its
-window's `key` or its width changes. The three scan-out buffers are drawn into in turn, so
+window's `key` or its width changes, or it held a whole track. The three scan-out buffers are drawn into in turn, so
 the one the panel showed last is left alone a frame more.
 
 The first frame may take 1000 ms (`config.display.first_frame_ms`) before
@@ -132,28 +133,47 @@ time (`engine.Report.heardFrame`, which the jog's display shows too), not at its
 
 The thread publishes `Draw.Said`: `frames`, `repeated`, `late`, `dropped`,
 `missed`, `unread` (the rows the last frame's lanes showed as not read yet) and
-`unread_frames` (the frames that showed any), the longest `times` of a frame's parts and
+`unread_frames` (the frames that showed any), the `times` of a frame's parts (below) and
 `refresh_us`. The program logs it as one `draw:` line when `repeated`, `late` or `dropped`
-moved or a longest time grew, and
-for `missed` alone only once 64 more are counted since the last line
+moved or a longest time grew; when a mean time is 1 ms or more from the one last said
+(`config.heartbeat.draw_mean_moved_us`) and 600 frames were drawn since
+(`draw_mean_apart_frames`); and for `missed` alone only once 64 more are counted since the last line
 (`config.heartbeat.draw_missed_said`): a read that meets a write is expected, one every
 10 to 90 s measured on the unit. So the log's `reads missed` may be up to 63 behind the
 count, at the program's end too; INFO does not show it.
+
+A frame's parts (`Display.Times`), each with the longest since the display was opened and
+the mean of the last 64 frames counted together, 0 before there are 64:
+
+| Part | From | To |
+|---|---|---|
+| `begun` | the refresh that showed the frame before | the painting begun, the list made |
+| `paint` | that | the stream encoded |
+| `submit` | that | the graphics core's submit call returned |
+| `drawn` | the submit call made | the graphics core done, by the kernel's time in the fence. A frame whose fence ended in an error is not counted |
+| `commit` | the flip's call made | it returned |
+| `shown` | that | the refresh that showed the frame |
+
+`drawn` holds the submit call's own work: the kernel copies the stream and prepares its
+buffers on the processor before the graphics core begins. So the core's share of `drawn` is
+about `drawn` less `submit`, and the parts do not add up to a period. A frame is late when
+`begun`, `paint` and `drawn` together reach one, or `begun`, `paint`, `submit` and `commit` do:
+the flip is asked for once the submit has returned.
 
 It keeps the panel's rate as far as its pictures are done in time. The display area's cases
 hold two rules of that, neither by the host's time:
 
 | Rule | Held by |
 |---|---|
-| A frame is begun before the refresh after the one that showed the last. The time from a frame shown to the next begun, its longest in the run (`Display.Times.begun_us`), is under one period | the draw thread's case. A thread that lets a refresh pass shows at best every second one a new frame, however soon its pictures are done |
+| A frame is begun before the refresh after the one that showed the last. The time from a frame shown to the next begun, its longest in the run (`Display.Times.begun`), is under one period | the draw thread's case. A thread that lets a refresh pass shows at best every second one a new frame, however soon its pictures are done |
 | A flip asked for with its picture done is shown at the next refresh, by the kernel's count of them. One asked for as a refresh falls due may be the second's, so at least half of eight are to be the next's | the frame's path: the display's card and the graphics cores' alone, with a stream that draws nothing |
 
 Between the two, that `Display.draw` asks for the flip as soon as the stream is submitted is
 held by no case, nor that a flip asked for before its picture is done, as the program asks,
 loses no refresh once it is: either fault would repeat refreshes and pass both cases. On the
 unit it shows in `repeated`. How long a picture takes is not judged either: the graphics cores of the emulator's machine
-work on the host's clock. The rate is read on the unit, from `repeated` and the longest times
-of the program's `draw:` line.
+work on the host's clock. The rate is read on the unit, from `repeated` and the times of the
+program's `draw:` line.
 
 ## The frame
 

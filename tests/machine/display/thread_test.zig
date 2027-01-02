@@ -115,6 +115,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
+    const open_before = descriptorsOpen();
     try begin();
     defer end();
 
@@ -415,18 +416,23 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
 
     thread.stop();
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
+    // everything the thread opened is closed, each frame's fence with it
+    try testing.expectEqual(open_before, descriptorsOpen());
     var drawn: Draw.Said = undefined;
     try testing.expect(shared.said.read(&drawn) != null);
     try testing.expectEqual(@as(u32, 0), drawn.dropped);
     // each part of a frame was timed. How long each took is not judged: the graphics cores
     // work on the host's clock
     const times = drawn.times;
-    for ([_]u32{ times.begun_us, times.paint_us, times.submit_us, times.commit_us, times.shown_us }) |us| try testing.expect(us > 0);
-    std.debug.print("the longest: shown to the next begun {d} us, painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us\n", .{ times.begun_us, times.paint_us, times.submit_us, times.commit_us, times.shown_us });
+    inline for (.{ "begun", "paint", "submit", "drawn", "commit", "shown" }) |name| {
+        const part = @field(times, name);
+        try testing.expect(part.longest_us > 0);
+        std.debug.print("{s}: the longest {d} us, the mean {d} us\n", .{ name, part.longest_us, part.mean_us });
+    }
     // no refresh passed between a frame shown and the next one begun, at any frame of the run:
     // a thread that lets one pass shows at best every second refresh a new frame, however
     // soon its pictures are done
-    try testing.expect(times.begun_us < drawn.refresh_us);
+    try testing.expect(times.begun.longest_us < drawn.refresh_us);
 }
 
 test "the rows a lane shows as not read are counted, and a playhead's window moved as the loader moves it leaves none" {
@@ -494,6 +500,13 @@ fn begin() !void {
 /// The thread stopped, unless the case saw it end.
 fn end() void {
     if (thread.thread.current() != .ended) thread.stop();
+}
+
+/// How many descriptors the program has open, of the first 1,024.
+fn descriptorsOpen() u32 {
+    var open: u32 = 0;
+    for (0..1024) |fd| open += @intFromBool(!os.sys.failed(linux.fcntl(@intCast(fd), linux.F.GETFD, 0)));
+    return open;
 }
 
 /// Whether the program has a card's memory mapped, which holds the card open.

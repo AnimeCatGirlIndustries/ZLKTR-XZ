@@ -546,18 +546,19 @@ fn sayControls(last: *Controls.Said) void {
     last.* = now;
 }
 
-/// Say what the draw thread has counted and timed, when a count of trouble or a longest time
-/// has moved since it was last said, or its reads missed are many (`Draw.Said.toSay`): quiet
-/// once the frames go as they should. The longest times are what the unit's readings of the
-/// frame are taken from.
+/// Say what the draw thread has counted and timed, when a count of trouble, a longest time or
+/// a mean one has moved since it was last said, or its reads missed are many
+/// (`Draw.Said.toSay`): quiet once the frames go as they should. The times are what the
+/// unit's readings of the frame are taken from, each a mean and the longest.
 fn sayDrawn(last: *Draw.Said) void {
     var now: Draw.Said = undefined;
     if (draw_shared.said.read(&now) == null) return;
     if (!now.toSay(last.*)) return;
     last.* = now;
-    log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, reads missed {d}, commands dropped {d}, frames with rows not read {d}; the longest: shown to the next begun {d} us, painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us, waveform rows written in a frame {d}", .{
-        now.frames,         now.repeated,       now.late,            now.missed,          now.dropped,        now.unread_frames,
-        now.times.begun_us, now.times.paint_us, now.times.submit_us, now.times.commit_us, now.times.shown_us, now.times.rows,
+    log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, reads missed {d}, commands dropped {d}, frames with rows not read {d}; us, the mean of {d} frames and the longest: shown to the next begun {d} {d}, painting {d} {d}, submit {d} {d}, submit to drawn {d} {d}, commit {d} {d}, commit to shown {d} {d}; the most waveform rows written in a frame {d}", .{
+        now.frames,                 now.repeated,               now.late,                    now.missed,                 now.dropped,                now.unread_frames,           Draw.Times.mean_frames,
+        now.times.begun.mean_us,    now.times.begun.longest_us, now.times.paint.mean_us,     now.times.paint.longest_us, now.times.submit.mean_us,   now.times.submit.longest_us, now.times.drawn.mean_us,
+        now.times.drawn.longest_us, now.times.commit.mean_us,   now.times.commit.longest_us, now.times.shown.mean_us,    now.times.shown.longest_us, now.times.rows,
     });
 }
 
