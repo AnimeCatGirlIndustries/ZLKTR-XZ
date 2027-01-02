@@ -482,7 +482,7 @@ fn run(self: *Controls, thread: *Thread) !void {
     defer for (&self.pointers) |*slot| slot.end();
     self.seekDevices();
     if (self.touch.fd == null) log.warn("no input device \"{s}\" opens: touches are not read until the kernel says it has come", .{config.touch.name});
-    self.viewJogs();
+    self.viewJogs(os.sys.monotonicNs());
     self.publish();
     self.publishPreferences();
     thread.inPlace();
@@ -1072,7 +1072,7 @@ fn onTick(self: *Controls) void {
             .erp => self.erp.forget(),
         };
     }
-    self.viewJogs();
+    self.viewJogs(os.sys.monotonicNs());
     self.look();
     self.readOwed();
     // what the mixer's frame says changed since it was taken: written again, once the owner
@@ -1152,10 +1152,10 @@ pub fn look(self: *Controls) void {
     if (self.disk.read.news(&self.read_seen, &kept) == .read) self.feed(.{ .preferences = kept });
 }
 
-/// Each deck's jog view made from its report, and each jog given this tick's frames. A
-/// report that cannot be read whole this time leaves the view as it was.
-fn viewJogs(self: *Controls) void {
-    const now_ns = os.sys.monotonicNs();
+/// Each deck's jog view made from its report at `now_ns` of the monotonic clock, its lights
+/// given the deck as it is seen then, and each jog given this tick's frames. A report that
+/// cannot be read whole this time leaves the view as it was.
+pub fn viewJogs(self: *Controls, now_ns: u64) void {
     const now_ms = now_ns / std.time.ns_per_ms;
     for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
         // the track's grid, its file's, taken when the lane's marks have been published anew
@@ -1170,19 +1170,19 @@ fn viewJogs(self: *Controls) void {
             jog_of.hot_of = points.of;
         }
         var report: engine.Report = undefined;
-        if (deck.report.read(&report) != null) {
-            // another load's grid is not this track's
-            const known = report.view.of != null and std.meta.eql(jog_of.grid_of, report.view.of);
-            jog_of.view = jog_view.of(report, if (known) &jog_of.grid else null, now_ns);
-            jog_of.deck = report.view;
-        }
+        const reported = deck.report.read(&report) != null;
+        if (reported) jog_of.deck = report.view;
+        // another load's grid is not this track's
+        const known = jog_of.deck.of != null and std.meta.eql(jog_of.grid_of, jog_of.deck.of);
+        const grid = if (known) &jog_of.grid else null;
+        if (reported) jog_of.view = jog_view.of(report, grid, now_ns);
         // the lights take the deck as it is seen at this tick, its lane's loading, and the
         // hot cues of the track it holds: another load's points are none of this track's
         var hot: deck_lights.Hot = @splat(false);
         if (jog_of.deck.of != null and std.meta.eql(jog_of.hot_of, jog_of.deck.of)) {
             for (&hot, jog_of.hot) |*set, at| set.* = at != null;
         }
-        self.lights.seen(which, &jog_of.deck, hot, jog_of.loading, now_ms);
+        self.lights.seen(which, &jog_of.deck, hot, grid, jog_of.loading, now_ms);
         jog_of.budget = if (self.lights.risenOf(.jogs) != 0) config.control.jog_frames_a_tick else 0;
         // the strip, made again only when the overview has moved and is whole
         if (self.disk.overviews[loader.lane.of(which)].news(&jog_of.overview_seen, &self.overview_read) == .read) {

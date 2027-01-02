@@ -139,10 +139,10 @@ What each blink's time is, is in [the numbers](#the-targets-numbers).
 | spec:deck/loop#shows-looping | RELOOP/EXIT's light | blinks with LOOP IN's | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
 | spec:deck/loop#shows-set | RELOOP/EXIT's light | lit | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
 | spec:deck/slip#shows-slip | SLIP's light | lit | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
-| spec:deck/slip#shows-away | SLIP's light | blinks with the beats of the track at the place underneath; where it has none there, by itself | Proposed | [the erp controller's state][shows] | |
+| spec:deck/slip#shows-away | SLIP's light | lit for the first half of each beat of the place underneath, and out for the second; where the track has no beat there, or the place stands still, it blinks by itself | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
 | spec:deck/brake-start-lift#shows-instant | SLIP's light | turned over for a moment each second | Built | [the erp controller's state][shows] | Core's `src/deck/lights.zig` |
 | spec:deck/reverse-rev-slip#shows-reverse | REV's light | lit | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
-| spec:deck/reverse-rev-slip#shows-rev-slip | REV's light | lit | Proposed | [the erp controller's state][shows] | |
+| spec:deck/reverse-rev-slip#shows-rev-slip | REV's light | lit | Built | [the erp controller's state][shows] | Core's `src/deck/lights.zig` |
 | spec:deck/pads#shows-mode | The pad mode keys' lights | the chosen one full, the others dim: HOT CUE white, BEAT LOOP orange, SLIP LOOP blue, BEAT JUMP red | Built | [the erp controller's state][shows] | [deck_block.zig][block] |
 | spec:deck/hot-cue#shows-set | The pads' lights | white, in HOT CUE; out in the other three modes | Built | [the erp controller's state][shows] | [deck_block.zig][block]; out, Core's `src/deck/lights.zig` |
 | Hot cues kept with a track: those a load put on the deck | The pads' lights | as any hot cue set | Built | [the erp controller's state][shows] | Core's `src/deck/lights.zig` |
@@ -258,7 +258,7 @@ chooses: what each mode shows is not stated, and is learned by looking.
 | The blink of a loop that plays, lit and then out | 500 | ms |
 | How long LOOP IN blinks after a cue is marked | 1,500 | ms |
 | How often SLIP's light is turned over with instant start on | 1,000 | ms |
-| Proposed: SLIP's blink while the deck is away and the track has no beat there, lit and then out | 250 | ms |
+| SLIP's blink while the deck is away and no beat passes there, lit and then out | 250 | ms |
 | How long it is turned over each time | 100 | ms |
 
 [jog]: ../components/deck/spec/controls.md#the-jogs-reply

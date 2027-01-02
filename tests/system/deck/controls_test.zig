@@ -188,6 +188,48 @@ test "a track a deck plays is asked of the disk thread as a play once, by the lo
     try testing.expectEqual(@as(?u32, @bitCast(next)), controls.state.plays[1].load);
 }
 
+test "a deck held away from its place underneath: its SLIP goes by that place in its track's grid, and by itself where the grid is another load's" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    const Shown = struct {
+        fn slip(of: *Controls, which: board.Deck, now_ms: u64) bool {
+            of.viewJogs(now_ms * std.time.ns_per_ms);
+            return of.lights.rules[@backingInt(which)].at(of.lights.blinks, now_ms).slip;
+        }
+    };
+    // beats half a second apart from the track's start; the right's lane holds the marks of
+    // the load before
+    const grid: deck.core.model.grid.Grid = .{ .grid = try .of(&.{0}, &.{0}, deck.core.units.beatFramesFromMicroBpm(deck.config.arena.rate, 120_000_000), 0) };
+    const beat = deck.config.arena.rate / 2;
+    var reports: [board.decks]engine.Report = undefined;
+    for (&reports, std.enums.values(board.Deck)) |*report, which| {
+        const at = lane.of(which);
+        report.* = reportOf(1);
+        report.view.of = .{ .lane = at, .load = 3 };
+        made.marks[at].publish(&.{ .of = .{ .lane = at, .load = if (which == .left) 3 else 2 }, .marks = .{ .grid = grid } });
+    }
+    // the place underneath goes on, a look each half beat, from the second half of one
+    const away = deck.config.lights.blinks.away_ms;
+    const began: u64 = 10_000;
+    for (0..4) |n| {
+        for (&reports, &made.reports) |*report, *to| {
+            report.view.slip = @intCast(n * beat + beat * 3 / 4);
+            to.publish(report);
+        }
+        const now = began + n * 2 * away;
+        try testing.expect(!Shown.slip(controls, .left, now));
+        try testing.expect(Shown.slip(controls, .right, now));
+        for (&reports, &made.reports) |*report, *to| {
+            report.view.slip = @intCast((n + 1) * beat + beat / 4);
+            to.publish(report);
+        }
+        try testing.expect(Shown.slip(controls, .left, now + away));
+        try testing.expect(!Shown.slip(controls, .right, now + away));
+    }
+}
+
 test "a request the disk thread's ring has no room for is counted and wakes nobody" {
     var made: Made = .{};
     try made.begin();
