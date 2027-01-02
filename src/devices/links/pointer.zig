@@ -48,6 +48,7 @@ pub const Decoder = struct {
     /// How a pointing device stands (`event_node.Device`): its buttons' levels, and no axis.
     pub const Levels = Buttons;
     pub const axes = [0]u16{};
+    pub const levels_most = 1;
 
     /// The three buttons' levels among a node's keys' levels.
     pub fn levelsOf(keys: *const input.Keys, _: *const [axes.len]i32) Levels {

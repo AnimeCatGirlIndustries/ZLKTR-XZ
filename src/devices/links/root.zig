@@ -15,6 +15,7 @@
 //!   touch        the touch controller's events as reports, and a report as a pixel of the panel
 //!   pointer      a pointing device's events as reports, and the motion summed between the
 //!                motions sent on
+//!   keyboard     a keyboard's events as its keys down, up and repeated, and which node is one
 //!   event_node   an input device's event node owned: taken once it is open, read through its
 //!                decoder
 //!   InputDevices the kernel's input devices one thread reads on its ring: found, opened, read,
@@ -29,6 +30,7 @@ pub const jog_display = @import("jog_display.zig");
 pub const control_map = @import("control_map.zig");
 pub const touch = @import("touch.zig");
 pub const pointer = @import("pointer.zig");
+pub const keyboard = @import("keyboard.zig");
 pub const event_node = @import("event_node.zig");
 pub const InputDevices = @import("InputDevices.zig");
 
@@ -43,6 +45,7 @@ test {
     _ = control_map;
     _ = touch;
     _ = pointer;
+    _ = keyboard;
     _ = event_node;
     _ = InputDevices;
 }

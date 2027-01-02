@@ -2,7 +2,8 @@
 //! no link read: an input fed, and what lands on a deck's ring and on the
 //! disk thread's ring; what it publishes of the trouble at the links it reads, with the
 //! lines said of it; and a pointing device's reports given it with their own times, as the
-//! motions, clicks and notches the step is given of them and the mark it publishes.
+//! motions, clicks and notches the step is given of them and the mark it publishes, and a
+//! keyboard's keys among them.
 //! The thread's wait and its links are its machine case's (tests/machine/far/); the step's
 //! own rules are beside it (src/deck/control/step.zig).
 const std = @import("std");
@@ -909,6 +910,23 @@ test "an open that gives no device frees its slot and notes its node, and a desc
     try testing.expectEqual(ends[0], slot.closing.wanted);
     try testing.expect(!inputs.failed.isSet(os.input.looked_through - 1));
     slot.* = .{};
+}
+
+test "a key acts after the motion summed before it, at the kernel's time, and a keyboard that goes lets nothing go" {
+    const ms: u64 = std.time.ns_per_ms;
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    controls.keyed(&.{ .{ .at_ns = 1_000 * ms, .key = .f1 }, .{ .at_ns = 1_001 * ms, .key = .f1, .down = false } });
+    try testing.expectEqual(deck.control.menu.Menu{ .tab = .info }, (try saidBy(&made)).menu.?);
+    // the mark, and sooner than another motion is due a place down, which is only summed
+    controls.pointed(&.{ .{ .at_ns = 1_010 * ms, .dy = @intCast(stride) }, .{ .at_ns = 1_011 * ms, .dy = @intCast(stride) } });
+    try testing.expectEqual(rowAt(0), (try saidBy(&made)).focused);
+    controls.keyed(&.{.{ .at_ns = 1_012 * ms, .key = .down }});
+    try testing.expectEqual(rowAt(2), (try saidBy(&made)).focused);
+    controls.went(.keyboard, 0);
+    try testing.expectEqual(deck.control.menu.Menu{ .tab = .info }, (try saidBy(&made)).menu.?);
 }
 
 test "a control and a touch act after the motion summed before them" {

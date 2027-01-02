@@ -14,8 +14,9 @@
 //! node is open (`adopt`), and is given it back when the device has gone (`Read.gone`) or
 //! would not be taken.
 //!
-//! What a device's events mean is its kind's, a file each (`pointer.zig`, `touch.zig`),
-//! pure, which has `Report`, what one report of the kernel's comes to, and a `Decoder` with:
+//! What a device's events mean is its kind's, a file each (`pointer.zig`, `touch.zig`,
+//! `keyboard.zig`), pure, which has `Report`, what one report of the kernel's comes to, and a
+//! `Decoder` with:
 //!
 //!   Levels                    how the device stands, as read from its node
 //!   axes                      the absolute axes that are part of it, by their codes
@@ -23,12 +24,15 @@
 //!   start(levels)             a decoder for a node just opened, standing so
 //!   feed(event) ?Report       one event; at a SYN_REPORT a report, or nothing
 //!   dropped()                 events were lost: what the report being read held is let go
-//!   levels(levels, at_ns)     how the device stands after a loss: a report of what differs
+//!   levels(levels, at_ns) ?Report
+//!                             how the device stands after a loss: a report of what differs,
+//!                             asked again until nothing does
+//!   levels_most               the most reports that gives
 //!
 //! Bounds: taking a descriptor is two calls on it and one an axis. A read is one read of the
 //! node, of at most `events_a_read` events into a buffer on its stack, and gives at most
-//! `reports_a_read` reports; after a loss, one call more for the keys and one an axis. None
-//! of these waits, and nothing is allocated.
+//! `Device.reports_a_read` reports; after a loss, one call more for the keys and one an axis.
+//! None of these waits, and nothing is allocated.
 const std = @import("std");
 const os = @import("os");
 
@@ -41,15 +45,15 @@ const input = os.input;
 /// readable.
 pub const events_a_read = 64;
 
-/// The most reports one read gives: one an event, and the levels' after them.
-pub const reports_a_read = events_a_read + 1;
-
 /// A device of `kind`, one of those files.
 pub fn Device(comptime kind: type) type {
     return struct {
         const Self = @This();
         const Decoder = kind.Decoder;
         pub const Report = kind.Report;
+
+        /// The most reports one read gives: one an event, and the levels' after them.
+        pub const reports_a_read = events_a_read + Decoder.levels_most;
 
         /// The node's descriptor while it is open.
         fd: ?i32 = null,
@@ -101,8 +105,8 @@ pub fn Device(comptime kind: type) type {
         ///
         /// When a loss has ended in what was read, the levels are read from the node once a
         /// read has left no event queued there: one that gave fewer events than it has room
-        /// for, or found nothing waiting. What differs from what was last told is then a
-        /// report more, the last, at the program's time. The kernel's call for the keys'
+        /// for, or found nothing waiting. What differs from what was last told is then told
+        /// last, at the program's time. The kernel's call for the keys'
         /// levels takes the key events still queued with it (drivers/input/evdev.c,
         /// `evdev_handle_get_val`): made with events queued, as it would be after the first
         /// read of a loss, which leaves as many queued as it took or more, it would take a
@@ -171,13 +175,21 @@ pub fn Device(comptime kind: type) type {
         }
 
         /// The levels owed, read after `n` reports of this read: what differs from what was
-        /// last told as one report more, or null when nothing does. A node that will not say
+        /// last told as reports more, or null when nothing does. A node that will not say
         /// them is the device gone.
         fn readLevels(self: *Self, out: *[reports_a_read]Report, n: usize) ?Read {
             const levels = levelsAt(self.fd.?) orelse return self.went(out[0..n]);
             self.levels_owed = false;
-            out[n] = self.decoder.levels(levels, os.sys.monotonicNs()) orelse return null;
-            return .{ .reports = out[0 .. n + 1] };
+            const told = self.differing(levels, os.sys.monotonicNs(), out[n..]);
+            return if (told == 0) null else .{ .reports = out[0 .. n + told] };
+        }
+
+        /// Everything that differs by the levels read at `now_ns`, into `out`, which has room
+        /// for `Decoder.levels_most`; how many.
+        fn differing(self: *Self, levels: Decoder.Levels, now_ns: u64, out: []Report) usize {
+            var n: usize = 0;
+            while (self.decoder.levels(levels, now_ns)) |report| : (n += 1) out[n] = report;
+            return n;
         }
 
         /// A node's levels as it stands: its keys', then each of the decoder's axes, which
@@ -239,6 +251,26 @@ test "after SYN_DROPPED the events to the next SYN_REPORT are passed over with w
     try testing.expectEqual(@as(usize, 0), d.take(&.{ at(0, input.EV_KEY, input.BTN_LEFT, 0), syn, syn }, &out));
     try testing.expect(d.levels_owed);
     try testing.expectEqual(@as(?pointer.Report, null), d.decoder.levels(.{ .primary = true }, 8_000));
+}
+
+test "every key that differs after a loss is told by the one reading of the levels" {
+    const keyboard = @import("keyboard.zig");
+    const Keyboard = Device(keyboard);
+    var d: Keyboard = .{};
+    var out: [Keyboard.reports_a_read]keyboard.Report = undefined;
+    const p = 25;
+    const l = 38;
+    const up_arrow = 103;
+    try testing.expectEqual(@as(usize, 1), d.take(&.{ at(1, input.EV_KEY, p, 1), syn }, &out));
+    try testing.expectEqual(@as(usize, 0), d.take(&.{ dropped, syn }, &out));
+    try testing.expect(d.levels_owed);
+    var has: input.Keys = .empty;
+    has.set(l);
+    has.set(up_arrow);
+    try testing.expectEqual(@as(usize, 3), d.differing(keyboard.Decoder.levelsOf(&has, &.{}), 9, &out));
+    try testing.expectEqual(keyboard.Report{ .at_ns = 9, .key = .p, .down = false }, out[0]);
+    for (out[1..3]) |report| try testing.expect(report.down and (report.key == .l or report.key == .up));
+    try testing.expect(out[1].key != out[2].key);
 }
 
 test "the events after a loss's end are all taken before the levels are read: a button down in them and up by the levels is a press and a release" {

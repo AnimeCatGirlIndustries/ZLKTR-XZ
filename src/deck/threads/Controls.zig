@@ -15,13 +15,13 @@
 //! reads the decks' reports, and of each deck's lane whether it is loading, for its jog's
 //! lights, and opens again a link whose node went.
 //!
-//! The touch screen's device and the pointing devices are found, opened and read by
-//! `InputDevices`, which gives this thread what they said: nothing of it waits in this
+//! The touch screen's device, the pointing devices and the keyboards are found, opened and
+//! read by `InputDevices`, which gives this thread what they said: nothing of it waits in this
 //! thread's turn, on which the pads, the keys, the sliders, the jogs' displays and the lights
 //! wait. The pointing devices' reports move one selection, so their motion is summed together
 //! and given the step as one motion no more often than core's `constants.ui.motion_ms`; a
 //! button or a notch goes at once, after the motion before it (`pointed`), and a control's
-//! change and a touch after it too (`feed`).
+//! change, a touch and a key after it too (`feed`).
 //!
 //! It opens the four links (board/links.zig), each once: the erp controller's and the
 //! mixer's to read and write, and each jog's write-only.
@@ -58,6 +58,7 @@ const deck_phase = @import("deck_phase.zig");
 const Draw = @import("Draw.zig");
 const touch_input = devices.links.touch;
 const pointer_input = devices.links.pointer;
+const keyboard_input = devices.links.keyboard;
 const InputDevices = devices.links.InputDevices;
 
 const linux = std.os.linux;
@@ -134,6 +135,8 @@ pub const Said = struct {
     pointers: u8 = 0,
     pointer_reports: u32 = 0,
     pointer_motions: u32 = 0,
+    /// Keyboards open.
+    keyboards: u8 = 0,
     /// The analogue outputs as last confirmed.
     outputs: Outputs = .down,
     /// The machine's state, as the owner holds it.
@@ -239,8 +242,8 @@ const ring_entries = config.control.ring_entries;
 
 comptime {
     // the most requests out at once: every poll and its taking back, the input devices' open
-    // and close, the wake, the tick, the motion's time and the stop's two limits. With 12
-    // polls, 2 * 12 + 2 + 1 + 1 + 1 + 2 = 31
+    // and close, the wake, the tick, the motion's time and the stop's two limits. With 14
+    // polls, 2 * 14 + 2 + 1 + 1 + 1 + 2 = 35
     std.debug.assert(ring_entries >= 2 * (polls + InputDevices.polls) + (InputDevices.words - InputDevices.polls) + 1 + 1 + 1 + 2);
 }
 
@@ -291,7 +294,7 @@ disk: Disk,
 net: ?Net = null,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.control.stack_bytes }),
 links: [board.links.count]Link = undefined,
-/// The touch screen's device and the pointing devices.
+/// The touch screen's device, the pointing devices and the keyboards.
 inputs: InputDevices = .{},
 decoder: control_map.Decoder = .{},
 state: step.State = .{},
@@ -570,6 +573,15 @@ pub fn touched(self: *Controls, reports: []const touch_input.Report) void {
     } });
 }
 
+/// A keyboard's reports (`InputDevices`), each to the step with the kernel's time of it.
+pub fn keyed(self: *Controls, reports: []const keyboard_input.Report) void {
+    self.given +%= 1;
+    for (reports) |report| self.feed(.{ .key = .{
+        .pressed = .{ .key = report.key, .with = report.with, .down = report.down, .repeat = report.repeat },
+        .t_ns = report.at_ns,
+    } });
+}
+
 /// An input device is open (`InputDevices`): the step is told that a pointing device is there
 /// when it is the first.
 pub fn came(self: *Controls, device: InputDevices.Kind, others: u8) void {
@@ -591,6 +603,8 @@ pub fn went(self: *Controls, device: InputDevices.Kind, others: u8) void {
             self.point(.{ .device = false }, now);
             if (others != 0) self.point(.{ .device = true }, now);
         },
+        // no key's press leaves anything held
+        .keyboard => {},
     }
 }
 
@@ -655,16 +669,18 @@ fn takenByMachine(self: *Controls, change: control_map.Change) bool {
 /// reads becomes something done.
 pub fn feed(self: *Controls, input: step.Input) void {
     // what an input makes a deck's event of happened when the input did: a control's change at
-    // the time it was read at, a touch and a pointing device's at the kernel's, the rest now
+    // the time it was read at, a touch, a pointing device's and a key at the kernel's, the
+    // rest now
     const ns = switch (input) {
         .control => |change| change.t_ns,
         .touch => |t| t.t_ns,
         .pointer => |p| p.t_ns,
+        .key => |k| k.t_ns,
         .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .warm_start, .play_asked, .touch_gone => os.sys.monotonicNs(),
     };
-    // a control or a touch acts on the selection as the motion read before it leaves it
+    // a control, a touch or a key acts on the selection as the motion read before it leaves it
     switch (input) {
-        .control, .touch => self.sendMotion(ns),
+        .control, .touch, .key => self.sendMotion(ns),
         else => {},
     }
     const effects = step.step(&self.state, input);
@@ -705,7 +721,7 @@ fn publishPreferences(self: *Controls) void {
 }
 
 /// What is looked at on a period: a link to open again; each deck's lane and the decks'
-/// reports, for the step; what is owed; and a pointing device's levels still owed.
+/// reports, for the step; what is owed; and an input device's levels still owed.
 fn onTick(self: *Controls) void {
     for (&self.links) |*link| {
         if (!link.isOpen() and link.open()) switch (link.reader.link) {
@@ -1036,6 +1052,7 @@ pub fn publish(self: *Controls) void {
         .pointers = self.inputs.open(.pointer),
         .pointer_reports = self.pointer_reports,
         .pointer_motions = self.pointer_motions,
+        .keyboards = self.inputs.open(.keyboard),
         .menu = step.menuShown(&self.state),
         .browser = step.browserShown(&self.state),
         .jog_display = self.state.jog_display,

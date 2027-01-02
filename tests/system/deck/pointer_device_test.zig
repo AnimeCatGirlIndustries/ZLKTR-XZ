@@ -78,7 +78,7 @@ test "the events of a read are its reports, in order; a report ends in the read 
     const fds = try pair();
     defer for (fds) |fd| os.sys.close(fd);
     var device: PointerDevice = .{ .fd = fds[0] };
-    var out: [event_node.reports_a_read]pointer.Report = undefined;
+    var out: [PointerDevice.reports_a_read]pointer.Report = undefined;
     try testing.expectEqual(PointerDevice.Read.nothing, device.read(&out));
 
     try send(fds[1], &.{
@@ -115,7 +115,7 @@ test "a read gives no more reports than it has room for, and the next gives the 
     const fds = try pair();
     defer for (fds) |fd| os.sys.close(fd);
     var device: PointerDevice = .{ .fd = fds[0] };
-    var out: [event_node.reports_a_read]pointer.Report = undefined;
+    var out: [PointerDevice.reports_a_read]pointer.Report = undefined;
     // the shortest reports of a motion, more than two reads give: a count across, and its end
     const a_read = event_node.events_a_read / 2;
     const reports = 2 * a_read + 3;
@@ -140,7 +140,7 @@ test "a read gives no more reports than it has room for, and the next gives the 
 test "a descriptor whose far end has closed is the device gone: what was written is read first, then the descriptor is given up, and a button held is no report" {
     const fds = try pair();
     var device: PointerDevice = .{ .fd = fds[0] };
-    var out: [event_node.reports_a_read]pointer.Report = undefined;
+    var out: [PointerDevice.reports_a_read]pointer.Report = undefined;
     try send(fds[1], &.{
         at(5, input.EV_KEY, input.BTN_MIDDLE, 1),
         at(5, input.EV_KEY, input.BTN_RIGHT, 1),
@@ -166,7 +166,7 @@ test "after a loss, a descriptor that does not say its levels is the device gone
     const fds = try pair();
     defer os.sys.close(fds[1]);
     var device: PointerDevice = .{ .fd = fds[0] };
-    var out: [event_node.reports_a_read]pointer.Report = undefined;
+    var out: [PointerDevice.reports_a_read]pointer.Report = undefined;
     // a socket is no input node: it refuses the levels' call
     try testing.expectEqual(@as(?input.Keys, null), input.keyLevels(fds[0]));
     try send(fds[1], &.{
@@ -206,7 +206,7 @@ test "after a loss in a read that took all it has room for, the levels wait for 
     const fds = try pair();
     defer os.sys.close(fds[1]);
     var device: PointerDevice = .{ .fd = fds[0] };
-    var out: [event_node.reports_a_read]pointer.Report = undefined;
+    var out: [PointerDevice.reports_a_read]pointer.Report = undefined;
     try send(fds[1], &lossFillingARead());
     try send(fds[1], &.{
         at(50, input.EV_KEY, input.BTN_LEFT, 1),
@@ -230,7 +230,7 @@ test "after a loss in a read that took all it has room for and left nothing, the
     const fds = try pair();
     defer os.sys.close(fds[1]);
     var device: PointerDevice = .{ .fd = fds[0] };
-    var out: [event_node.reports_a_read]pointer.Report = undefined;
+    var out: [PointerDevice.reports_a_read]pointer.Report = undefined;
     try send(fds[1], &lossFillingARead());
     try testing.expectEqual(@as(usize, 31), (try reportsOf(device.read(&out))).len);
     try testing.expectEqual(@as(usize, 0), (try goneWith(&device, fds[0], device.read(&out))).len);

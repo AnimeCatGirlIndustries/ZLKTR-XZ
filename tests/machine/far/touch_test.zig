@@ -21,7 +21,7 @@ const event_node = devices.links.event_node;
 /// The touch controller's device, as the program reads it, and its reports one at a time.
 const Device = struct {
     device: event_node.Device(touch) = .{},
-    buf: [event_node.reports_a_read]touch.Report = undefined,
+    buf: [event_node.Device(touch).reports_a_read]touch.Report = undefined,
     pending: []const touch.Report = &.{},
 
     fn open(self: *Device) !void {

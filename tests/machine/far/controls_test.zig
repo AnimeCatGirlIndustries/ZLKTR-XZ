@@ -5,7 +5,8 @@
 //! display; the knob shows its overlay and a touch locks it; a pad and TEMPO RANGE
 //! pressed are a deck's events, and its range and SLIP are shown, and the range kept, as the
 //! deck's report says them; a USB pointing device plugged, moved, clicked and pulled at the
-//! runner is the mark the thread says and what its buttons do. The jog's reading is the
+//! runner is the mark the thread says and what its buttons do, and a USB keyboard's keys are
+//! what core's table says of them. The jog's reading is the
 //! deck's, and its case is the deck's (tests/machine/far/jog_test.zig). It runs after the
 //! links' own cases and the charting probe's, on links they have closed.
 const std = @import("std");
@@ -1279,6 +1280,71 @@ test "a pointing device plugged while the controls thread runs is opened at the 
     _ = try awaitPointers(&running, 1);
     far.pointer.move(0, -stride);
     try awaitMark(&running, rowAt(1));
+}
+
+/// Waits until the thread says `count` keyboards open.
+fn awaitKeyboards(running: *Running, count: u8) !void {
+    const wait: far.Wait = .within(15_000);
+    while (true) {
+        const open = (try running.said()).keyboards;
+        if (open == count) return;
+        wait.again(2) catch |e| {
+            std.debug.print("the thread says {d} keyboards open, not {d}\n", .{ open, count });
+            return e;
+        };
+    }
+}
+
+/// Waits until the menu shows a tab, or, null, is closed.
+fn awaitTab(running: *Running, want: ?deck.control.menu.Tab) !void {
+    const wait: far.Wait = .within(15_000);
+    while (true) {
+        const now = if ((try running.said()).menu) |menu| menu.tab else null;
+        if (now == want) return;
+        wait.again(2) catch |e| {
+            std.debug.print("the menu shows {?t}, not {?t}\n", .{ now, want });
+            return e;
+        };
+    }
+}
+
+test "a keyboard plugged while the controls thread runs is opened at the kernel's word of it: F1 opens the menu and closes it, CONTROL with PAGE DOWN goes to its next tab; pulled with a key held, none is open; plugged again, its keys act again" {
+    const keyboard = far.keyboard;
+    var running: Running = .{};
+    try running.begin();
+    var plugged = false;
+    defer {
+        if (plugged) keyboard.pull();
+        running.end();
+    }
+    try awaitKeyboards(&running, 0);
+    keyboard.plug();
+    plugged = true;
+    try awaitKeyboards(&running, 1);
+
+    // none of these is asked again by a repeat, so how long each is held changes nothing
+    keyboard.key(.f1, true);
+    try awaitTab(&running, .info);
+    keyboard.key(.f1, false);
+    keyboard.key(.ctrl, true);
+    keyboard.key(.pgdn, true);
+    try awaitTab(&running, .network);
+    keyboard.key(.pgdn, false);
+    keyboard.key(.pgdn, true);
+    try awaitTab(&running, .deck);
+    // pulled with both held: the menu stands
+    keyboard.pull();
+    plugged = false;
+    try awaitKeyboards(&running, 0);
+    try awaitTab(&running, .deck);
+
+    // plugged again, with CONTROL no longer held: F1 is F1 and closes the menu
+    keyboard.plug();
+    plugged = true;
+    try awaitKeyboards(&running, 1);
+    keyboard.key(.f1, true);
+    try awaitTab(&running, null);
+    keyboard.key(.f1, false);
 }
 
 test "a pointing device in before the controls thread starts is found by the thread's look at its start, and read" {

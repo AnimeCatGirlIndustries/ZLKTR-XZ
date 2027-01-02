@@ -406,13 +406,14 @@ pub const control = struct {
     pub const tick_ms = 10;
 
     /// A choice: the input devices the controls thread has open, being opened or being closed
-    /// at once beside the touch screen's, which has a slot of its own: pointing devices, each
-    /// a node of the kernel's with relative X and Y. It bounds the thread's slots for them
-    /// and its ring's polls. One more is refused, and that is said. One USB device can
-    /// make several nodes, of which one is its pointer
-    /// (docs/components/deck/spec/surface.md, "Keyboards and pointers"), and the unit has two
-    /// sockets.
-    pub const input_devices = 4;
+    /// at once beside the touch screen's, which has a slot of its own: pointing devices,
+    /// each a node of the kernel's with relative X and Y, and keyboards, each a node with one
+    /// of the keys read. It bounds the thread's slots for them and its ring's polls. One more
+    /// is refused, and that is said. One USB device can make several nodes, of which a
+    /// keyboard with a pointer has two that are read, and three where the node of its player
+    /// keys has one of the keys too (docs/components/deck/spec/surface.md, "Keyboards and
+    /// pointers"): room for that on each of the unit's two sockets.
+    pub const input_devices = 6;
 
     /// A choice: the held reports a touch's press takes its place from, their median: three,
     /// so that one report of a half-read place is outvoted. The tsc2007 driver reports a held
@@ -427,15 +428,14 @@ pub const control = struct {
 
     /// A choice: records taken from one link at one wake, so that a link that will not
     /// stop talking does not keep the others from being read. A polled link gives one a
-    /// change at most every 2 ms. And the reads of the touch screen's device, of a pointing
-    /// device's node and of the kernel's device events at one wake, each.
+    /// change at most every 2 ms. And the reads of an input device's node and of the kernel's
+    /// device events at one wake, each.
     pub const records_a_wake = 16;
 
     /// A choice: how long a thread waits at its end for its ring to give back the polls it
-    /// holds, in milliseconds: the controls thread's on the links' nodes, the touch
-    /// screen's device, the kernel's device events and the pointing devices' nodes, the draw
-    /// thread's on the display's card. Each is given back at once when nothing holds it; a
-    /// poll not given back is said and left.
+    /// holds, in milliseconds: the controls thread's on the links' nodes, the input devices'
+    /// and the kernel's device events, the draw thread's on the display's card. Each is given
+    /// back at once when nothing holds it; a poll not given back is said and left.
     /// And how long the controls thread waits, before that, for the open of an input device's
     /// node and the close of one's descriptor that are still out: the kernel's open of a USB
     /// input device sleeps 50 ms.
@@ -462,9 +462,9 @@ pub const control = struct {
     /// A choice: the entries of the controls thread's io_uring, a power of two: room for every
     /// poll and its taking back at once, with the open of an input device's node, the close of
     /// one's descriptor, the wake, the tick, the motion's time and the stop's two limits
-    /// (checked where the thread counts its polls: 12 polls,
-    /// 2 * 12 + 1 + 1 + 1 + 1 + 1 + 2 = 31 entries).
-    pub const ring_entries = 32;
+    /// (checked where the thread counts its polls: 14 polls,
+    /// 2 * 14 + 1 + 1 + 1 + 1 + 1 + 2 = 35 entries).
+    pub const ring_entries = 64;
 };
 
 /// The lights: the blinks' times, the levels each controller is sent, and the panel's

@@ -7,8 +7,8 @@ levels it writes. The findings it answers are in Core's `docs/ui-audit.md` and t
 of work in Core's `docs/ui-plan.md`.
 
 Built of it: the controls thread's step gives the controls' actions, the touch screen's
-reports and a pointing device's motion, buttons and wheel to Core's `ui.step` on one
-`ui.Model`, which holds the menu, the browser, each deck's panel, the pairing box and the
+reports, a pointing device's motion, buttons and wheel and a keyboard's keys to Core's
+`ui.step` on one `ui.Model`, which holds the menu, the browser, each deck's panel, the pairing box and the
 selection ([controls.md](controls.md), "The controls thread's state"). The screen draws the
 selection's mark ([screen.md](screen.md)).
 
@@ -18,13 +18,13 @@ has its recommendation and the other choice:
 | # | Decision | Decides here |
 |---|---|---|
 | 7 | Whether the brightness and pointer rows travel on the DJ's drive | the settings under "Lights and levels"; `pointer.speed`, which is Core's (`docs/spec/settings-store.md`) |
-| 11 | The hotkeys | what a keyboard's key does: "Keyboards and pointers" |
+| 11 | The rest of the keys | what a keyboard's key does: rows of Core's one table, built with first values |
 | 16 | How far brightness reaches | the levels each setting has, under "Lights and levels" |
 
-By that plan's steps: the keyboard (step 4) waits on decision 11, and that step's pointer
-is built; the levels' settings are rows of step 2, which waits on decisions 2 to 7, 14 and 15, its
-brightness rows on 16 as well; the levels (step 6) wait on 16. The controls thread's values
-(steps 1 and 3) and the lights' carriers (step 6) wait on none.
+By that plan's steps: the keyboard's keys and the pointer (step 4) are built; the levels'
+settings are rows of step 2, which waits on decisions 2 to 7, 14 and 15, its brightness
+rows on 16 as well; the levels (step 6) wait on 16. The controls thread's values (steps 1
+and 3) and the lights' carriers (step 6) wait on none.
 
 The files `threads/Controls.zig`, `control/step.zig`, `src/devices/links/control_map.zig`,
 `threads/Draw.zig` and `threads/screen_model.zig` are also the deck's work's, whose order is
@@ -49,10 +49,11 @@ lands.
 
 Built: the erp controller's, the mixer's and a jog's replies, read as the table says; the
 touch panel found by its name; the pointing device, whose reports reach `ui.step` as
-`ui.Input`s; and the uevent socket for input nodes ([controls.md](controls.md), "Input
-devices found" and "A pointing device's reports"). Proposed: the keyboard, a link's node
-by uevent, and the `ui.Input` the other rows end in: the step takes the decoder's changes
-and the touch's reports themselves until step 3 of the plan.
+`ui.Input`s; the keyboard, whose keys do; and the uevent socket for input nodes
+([controls.md](controls.md), "Input devices found" and "A pointing device's reports";
+[links.md](links.md), "A keyboard"). Proposed: a key's `text`, a link's node by uevent, and
+the `ui.Input` the other rows end in: the step takes the decoder's changes and the touch's
+reports themselves until step 3 of the plan.
 
 | Source | Node | Read by | Becomes |
 |---|---|---|---|
@@ -60,7 +61,7 @@ and the touch's reports themselves until step 3 of the plan.
 | The mixer's reply (the browse encoder, LOAD, the mixer's keys) | `/dev/mcu-mixer` | the same | the same |
 | A jog's reply | `/dev/mcu-jog-l`, `-r` | its deck's thread, each audio turn | the deck's own; not the interface's |
 | The touch panel | the input node named by `config.touch` | the controls thread | `ui.Input.touch`, after the panel's settling |
-| A keyboard | every input node with a key code the key table maps | the controls thread | `ui.Input.key` and `text`; the step binds them |
+| A keyboard | every input node with a key code the key table maps | the controls thread | `ui.Input.key`; `text` with the first text field |
 | A pointing device | every input node with relative axes | the controls thread | `ui.Input.motion`, `button`, `wheel` |
 | Devices coming and going | a uevent socket of the controls thread's own, input and link nodes | the controls thread | a node opened or closed; `ui.Input.device` |
 
@@ -74,16 +75,14 @@ right and middle buttons, X, Y and a wheel).
 
 | Rule | |
 |---|---|
-| Found | by capability, never by name or number: at start one scan of the input class, then by uevent. A node is opened as a keyboard if it has `EV_KEY` with at least one code the key table maps, as a pointer by its relative axes; a node may be both. The touch panel is the one node found by name, and the power switch's node, whose one key the table does not map, is left to the supervisor. Built for the pointer and the touch panel: [controls.md](controls.md), "Input devices found" |
-| How many | at most `config.control.input_devices` nodes. Built for pointers ([controls.md](controls.md), "Input devices found"); a keyboard's nodes are proposed to count among them |
+| Found | built: by capability, never by name or number, but for the touch panel. The power switch's node, whose one key the table does not map, is left to the supervisor: [controls.md](controls.md), "Input devices found" |
+| How many | built: at most `config.control.input_devices` slots, pointers and keyboards together ([controls.md](controls.md), "Input devices found") |
 | The clock | each node set to the monotonic clock, so an event's time is on the clock a link's reply is stamped by |
-| A wake | at most `config.control.input_events_a_wake` (proposed 16) events a keyboard's node |
+| A keyboard | built: its reader is [links.md](links.md), "A keyboard", with the key codes, the modifiers, the repeats and a loss. Proposed: a character by a US layout until a setting names another |
 | A pointer | built: its reader is [links.md](links.md), "A pointing device", and what the step is given of it, how often, and what is published is [controls.md](controls.md), "A pointing device's reports" |
-| Key codes | Linux key codes to `ui.Key` by one table in `os/`; a character by a US layout until a setting names another |
-| Repeats | the kernel's repeat is passed with its flag; the step drops it for a key bound to a deck's control |
-| A loss | `SYN_DROPPED`: the node's key and button levels are read again and sent as levels. A lost uevent: the class is scanned again. Built for a pointer's buttons ([links.md](links.md), "A pointing device") and for the scan ([controls.md](controls.md), "Input devices found") |
-| Gone | the node closed and `ui.Input.device` sent, gone and then present again while another of its kind is open: the step lets go what was held. Built for pointers |
-| Not opened | a node with no mapped key and no relative X and Y. A system or consumer control node is opened only if the key table maps one of its keys; the proposed table maps none |
+| A loss | `SYN_DROPPED`: the node's key and button levels are read again and sent as levels. A lost uevent: the class is scanned again. Built for a pointer's buttons and a keyboard's keys ([links.md](links.md)) and for the scan ([controls.md](controls.md), "Input devices found") |
+| Gone | the node closed and `ui.Input.device` sent, gone and then present again while another of its kind is open: the step lets go what was held. Built for pointers; a keyboard's is proposed with the on-screen keyboard, which comes up when no keyboard is there |
+| Not opened | a node with no mapped key and no relative X and Y. A system or consumer control node is opened only if the key table maps one of its keys; it maps none of the unit's four nodes' but the keyboard's |
 
 ## The controls thread
 
@@ -213,7 +212,7 @@ an event (a reader's node open, a node gone) and means hung when it runs out, ne
 | Check | Where |
 |---|---|
 | a key, a motion and a click through the controls thread to a picture | the display area, with the emulator's keyboard and pointer. Built for the pointer in two parts that meet at `Controls.Said.focused`: the device's motion and press to what the controls thread says, in the far area; and the mark that word says to the picture, in the display area, where the case publishes the target. No case carries a motion from the device to the picture |
-| a keyboard plugged, pulled and plugged; a lost uevent | a machine case |
+| a keyboard plugged, pulled and plugged; a lost uevent | a machine case. Built but for the lost uevent: `tests/machine/far/controls_test.zig` |
 | which nodes are opened, as what: a keyboard, a pointer, both, neither, from made capability bits | a host test |
 | `SYN_DROPPED`: the key and button levels read again and sent as levels | a host test, from a made stream of events |
 | motion sent to the emulator's pointer more often than once in `motion_ms`: a motion given the step no more often than that, and the motion summed equal to the motion sent | a machine case. Built: the motions given the step counted from made reports in `tests/system/deck/controls_test.zig`, the sum and fewer motions than reports in the far area. Publications are counted by no test ([controls.md](controls.md), "A pointing device's reports") |
