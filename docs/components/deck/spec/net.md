@@ -315,7 +315,6 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
 | A unit with an address and no serial has no uid | The supervisor's record says `missing no-serial` for it, though the uid needs the address alone: the record's to change |
 | The emulator's machine has no identity | Its record says `missing`, so the program serves nothing there; the tests start the thread with a uid of their own |
-| No test runs both threads | The network thread and the disk thread are never started together, and nothing meets the real desktop server; one machine case calls `Net.discover` on a thread that is not started |
 | The mDNS profile is partial | One whole datagram of four records is needed: no assembly across datagrams, no per-record expiry (TXT's and A's TTLs are unused), no cache-flush or goodbye grace, no known-answer or duplicate suppression, no truncation handling. The deck's names are not probed or defended |
 | A network thread that cannot be started again leaves PAIR looking live | The screen's `Pairing` is core's scene's (`scene.pairing.Pairing`) and has no word for not serving, so while the beat fails to start the thread again the last pairing stays published and PAIR asks a thread that is not there. A field for it is core's to add |
 | A Tauth costs the server a scalar multiplication | Before any proof, on the network thread: about 10 ms on the unit |
