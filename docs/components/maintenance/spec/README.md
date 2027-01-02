@@ -16,7 +16,7 @@ much of that is planned as well:
 | The loader's two pictures and the register that holds the word | ZLKTR-UBoot `docs/display.md` | planned |
 | One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | planned; today it says only that devices are handed over as the kernel before left them. The kept picture and the words are in a change there that has not landed |
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
-| The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s; the rest is planned: today the recovery plan has no program, a restart carries no mode, and a program that is given up leaves the machine up with two lines in the log and nothing on the screen |
+| The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s, a restart with a mode, and what a plan does when its program is given up. Planned: a program in the recovery plan |
 | The menu, a box for a yes, the cursor, the focus, `back`, a CPU painter | ZLKTR-Core `docs/spec/ui.md` | the menu's tab and scroll, and a pointing device's cursor. The focus and `back` are proposed there; a box for a yes and a CPU painter are in no document of Core's yet |
 | The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its two tools' contracts are in ZLKTR-Tools |
 
@@ -319,9 +319,8 @@ A restart's mode is one of seven: `normal`, `maintenance` and `update`, each for
 copy of the loader or, as `secondary`, for the second; and `failed`, which has no secondary
 form. It names the loader's copy and the word together.
 
-`failed` is asked by the supervisor alone. All of the following is planned. The word is in
-the kernel's and the loader's changes that have not landed; the give-up is to be specified
-in the supervisor's document.
+`failed` is asked by the supervisor alone ([supervisor](../../supervisor/spec/README.md#restarts),
+"Restarts"). The loader's part of it, below, is planned.
 
 - In the release plan, when the deck program is given up after five failures in 60 s, the
   supervisor makes one restart with the mode `failed` through its one stop.
@@ -550,7 +549,7 @@ program.
 | That the mixer fills the encoder's and the keys' bytes before it has had a frame | the sitting in [the inputs](#the-inputs) |
 | How long the panel is dark across a kexec, and what the new kernel's backlight driver does at its probe | the machine's picture, then one look at the unit |
 | The pop at the outputs at a kexec, a restart and a power-off | the kernel's part of the stop made quiet, with its test; the outputs measured on the unit |
-| The restart an update makes into the new loader is today's `recovery-reboot`, which restarts at once with the supervisor's stop not run and refuses while a stick is mounted; and the supervisor's own restart carries no word. So that restart is outside the one stop | a restart with a mode is asked of the supervisor. In an update the tool writes its note and syncs it, then asks; the supervisor runs its one stop, which lets the sticks go, and ends it with the restart and its mode; a stop that fails says so and restarts nothing, and the note still says which step is next. The tool's own restart, and its refusal while a stick is mounted, then go. To be specified in the supervisor's and the tools' documents |
+| The restart an update makes into the new loader is today's `recovery-reboot`, which restarts at once with the supervisor's stop not run and refuses while a stick is mounted. So that restart is outside the one stop | a restart with a mode is asked of the supervisor. In an update the tool writes its note and syncs it, then asks; the supervisor runs its one stop, which lets the sticks go, and ends it with the restart and its mode; a stop that fails says so and restarts nothing, and the note still says which step is next. The tool's own restart, and its refusal while a stick is mounted, then go. The supervisor's part is built ([supervisor](../../supervisor/spec/README.md#how-a-run-ends), "How a run ends"); the tool's is to be specified in the tools' document |
 | A tool that hangs while the program is given up, or whose note was not written because the program ended between starting it and noting it, is bounded by nothing: the unit waits for the switch, whose stop has the 85 s | not planned |
 | A go can still be repeated after a hung step, in three ways. The word `maintenance` is lost with the power, so switching the unit off and on lets the go go on by itself once more. A restart made by the watchdog carries no word. And the loaders the unit holds today know no word: with `kernel_a` closed they start `kernel_b`, where the go goes on | the first is accepted, as a person did it. The third ends with the loader that reads the word. The second stays open |
 | The 5 minutes: a failing stick can hold one read for about 3, worked out from the kernel's limits (30 s a try, up to six tries) | a stick that fails, measured |
@@ -566,5 +565,5 @@ program.
 | Which of the mixer's switches it tells before it is given its start-up flag, which this program never gives | the sitting in [the inputs](#the-inputs) |
 | The USB drive's format has no tool and no contract | the tool, with its contract in the tools' document ([the menu](#the-menu)) |
 | A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release until the word `failed` is in the loader, the kernel and the supervisor | a count of failed starts, which is not built; and the three parts of the word |
-| The kept picture, the close of the card that makes no commit and the word `failed` are read in a change to the kernel that has not landed. The loader's part of the word is in the tools' document's change, not landed either, and the supervisor's give-up is in no document yet | those changes landed, and the machine's case of a program ended with its picture standing |
+| The loader's part of the word `failed` is in the tools' document's change, which has not landed. The kept picture and the close of the card that makes no commit are the kernel's, read and not seen with this program | that change landed, and the machine's case of a program ended with its picture standing |
 | A unit that updates with no display is dark, and says nothing to a person in front of it | not planned |

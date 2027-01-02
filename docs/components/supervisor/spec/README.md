@@ -185,8 +185,21 @@ count said.
 |---|---|
 | Status 0 | a stop that was asked for: started again after 500 ms, not counted. `NAME exited cleanly; restart in 500 ms` |
 | Any other status, or a signal | a failure, counted: `NAME failed; restart in N ms`. Status 127 is a program that could not be run (`os.process.not_run`) |
-| The fifth failure within 60 s | given up: `NAME keeps failing; escalating`, and for the program `DIAGNOSTIC: deck failed repeatedly`, and the panel's light is put out (`board.panel.light`; `the panel's light is put out: its program is not started again`): the kernel keeps the last picture, which would look alive and answer nothing. It is not started again |
+| The fifth failure within 60 s | given up: `NAME keeps failing; escalating`. It is not started again. Of the program, "The program given up", below |
 | Any, while the machine stops | said and written; it stays down |
+
+**The program given up** is said (`DIAGNOSTIC: deck failed repeatedly`), and then:
+
+| Where | Then |
+|---|---|
+| The release, where a restart into the maintenance program can be made (`mode.mayFail`) | that restart, by the one stop ("How a run ends"), with the word `failed`: `the program is given up: what else runs is told to stop, then the machine restarts for maintenance`. The panel keeps its picture until the loader shows its own |
+| Everywhere else | the machine stays up, the watchdog kicked and the services running, and the panel's light is put out (`board.panel.light`): `the panel's light is put out: its program is not started again`. The kernel keeps the last picture of a program that is gone, and that one would look alive and answer nothing |
+
+The restart can be made when the command line has `zlktr.copy=`, which a loader that reads the
+words puts there, when the kernel's list has `failed`, and when this start was not one itself
+(`zlktr.start=failed` on the line). A loader that finds no maintenance program to start comes
+back to the release, which then would fail and restart for ever. The utility plan stays up
+to be reached over SSH.
 
 The policy's numbers (`backoff.Policy`):
 
@@ -210,6 +223,7 @@ A run ends in a power-off or a restart, both by the same stop.
 | The power switch's level reading `off` | power-off | `the power switch is off: the program is told to stop` |
 | SIGUSR2 to PID 1 (busybox's `poweroff`; the deck program's standby) | power-off | `USR2: the program is told to stop, then the machine powers off` |
 | SIGTERM to PID 1 (busybox's `reboot`) | restart | `TERM: the program is told to stop, then the machine restarts` |
+| The program given up, in the release ("Restarts") | restart, for maintenance | `the program is given up: what else runs is told to stop, then the machine restarts for maintenance` |
 | SIGUSR1 to PID 1 (busybox's `halt`) | none: refused | `USR1 (halt) is not offered: the watchdog would reset a halted machine; reboot or poweroff` |
 
 The order, with the times in `stop.zig`:
@@ -239,7 +253,7 @@ restart's stop has the same limit, since the switch may go off in it. The lock i
 more before a kexec, since a tool may have begun during step 4. Outside a stop it is not looked
 at: reading the list makes every other taker of a lock on the machine wait.
 
-With nothing running and no tool at work an end asked is step 4 at once. With no program (the
+With nothing running and no tool at work an end asked is step 4 at once, and who asked is not said. With no program (the
 recovery plan, or a program held, waiting or given up) the services are told and waited for as
 in steps 1 to 3.
 
@@ -260,6 +274,7 @@ that does not go on to its SIGTERM removes it: the next restart would take it fo
 | `maintenance` | the maintenance program |
 | `update` | the update under way, to go on |
 | `secondary`, `secondary-maintenance`, `secondary-update` | the same three by the loader's second copy |
+| `failed` | none: it is the supervisor's own, for the program given up ("Restarts"), and from a file it is as any other text |
 | any other | as `normal`, and said: `restart: PATH names no mode: for the player` |
 
 For every mode but `normal` the kernel is asked to restart with the word
@@ -295,6 +310,7 @@ When ends cross:
 | restart or power-off | SIGTERM | nothing: a power-off is never turned into a restart |
 | power-off asked by the switch | the switch back on | the erp controller restarts the machine itself within 0.3 s ("A flick of the switch"): the stop goes no further |
 | none | the switch off and a signal in one turn | the switch's: a power-off |
+| restart for the program given up, or none and the program given up in the same turn | SIGTERM | the restart is for the mode its asker wrote, so an update whose tool the stop waited for goes on by `update`; with none written, or `normal`, it is for maintenance (`failed`) as before, and a kernel loaded for a kexec is not started (`mode.ofRestart`) |
 
 A signal sent before the wakes are open is dropped by the kernel, as any signal to PID 1
 with no way to take it is.
@@ -439,7 +455,7 @@ Nothing beyond what runs: the kernel project finds all of it in the release kern
 |---|---|---|
 | Pure | `plan.zig` | the words on the line; each plan's steps and their order; the services, the cgroup tree's controllers before its groups, the processor's clock, the NAND's volumes and their order at the stop |
 | Pure | `loop.zig`, `stop.zig`, `services.zig`, `backoff.zig`, `watchdog.zig`, `wake.zig` | the gate; restarts, back-off and the give-up; the hold and path files; each end asked, the deadline, the kill, the ends that cross; a tool waited for and the limit; what the kernel is asked for; the report's lines |
-| Pure | `mode.zig` | a mode by its word, every other text none; a word known by the kernel's list |
+| Pure | `mode.zig` | a mode by its word, every other text none; a word known by the kernel's list; when a program given up may restart; an asker's mode over `failed` |
 | Pure | `identity.zig`, `irq.zig`, `cmdline.zig` | an environment sector's identity and each reason for none; the interrupt by name; the isolation check |
 | Pure | `src/os/cmdline.zig`, `identity.zig`, `mount.zig` | a word and a key's value on the command line; an address read; what is mounted at and under a place |
 | System | `tests/system/os/process_test.zig`, `signals_test.zig` | a program that cannot be run ends with 127; a signal and a child's end read from the descriptor |
@@ -460,7 +476,7 @@ recovery plan with `emu`. What a change here needs before it is merged is in `AG
 
 | | |
 |---|---|
-| The give-up says nothing on the screen | A program that fails five times within 60 s is given up until the machine is restarted: three lines in the log, the panel dark, the watchdog kicked. A service likewise, with one line and the panel as it is |
+| The give-up says nothing on the screen | where no restart into the maintenance program is made, the panel is dark and the log alone says why, until the machine is restarted. A service given up is one line, and the panel as it is |
 | A failed fork spins | A process waiting to be started again whose fork fails stays due: the loop turns without sleeping, a line each turn, until one succeeds |
 | No session | A child is not made a session's leader and has no controlling terminal from the supervisor |
 | `/proc/locks` is read into 4,096 bytes | about 60 locks. In a longer list the tools' lock is looked for in what was read; not found there, or the list not read, no tool is waited for, and that is said |

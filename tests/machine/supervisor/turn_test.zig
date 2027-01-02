@@ -272,19 +272,21 @@ fn light() !u32 {
     return std.fmt.parseInt(u32, std.mem.trimEnd(u8, kernel.readText(board.panel.light.path, &text), "\n"), 10);
 }
 
-test "the program given up puts the panel's light out; one that is to be started again, and a service given up, leave it" {
+test "the program given up puts the panel's light out; one that is to be started again, one that is a restart, and a service given up, leave it" {
     var text: [16]u8 = undefined;
     const before = kernel.readText(board.panel.light.path, &text);
     defer kernel.write(board.panel.light.path, before);
     kernel.write(board.panel.light.path, "40");
-    for ([_]bool{ false, true }) |is_program| {
+    for ([_]struct { bool, bool }{ .{ false, false }, .{ true, true }, .{ true, false } }) |case| {
+        const is_program, const restarting = case;
         var it: services.Supervised = .{ .service = deck, .is_program = is_program };
         for (1..6) |exit| {
             it.ran(7, 0);
             var report: services.Report = .{};
             try testing.expect(it.exited(.{ .pid = 7, .how = .{ .exited = 1 } }, 1_000 * std.time.ns_per_s, false, &report));
+            report.restarting = restarting and exit == 5;
             turn.carryOut(&report);
-            try testing.expectEqual(@as(u32, if (is_program and exit == 5) 0 else 40), try light());
+            try testing.expectEqual(@as(u32, if (is_program and exit == 5 and !restarting) 0 else 40), try light());
         }
     }
 }

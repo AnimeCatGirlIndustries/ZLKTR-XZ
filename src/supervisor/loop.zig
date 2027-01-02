@@ -43,6 +43,10 @@ pub const Loop = struct {
     /// The stop has yet to ask the services that stop at SIGHUP: a shell's end hangs up its
     /// terminal, and a tool that was started there ends with it.
     hup_owed: bool = false,
+    /// The program given up is a restart into the maintenance program.
+    restarts_given_up: bool = false,
+    /// That restart is asked for.
+    given_up: bool = false,
 
     /// The loop of a plan: its services and its program, none started yet.
     pub fn init(plan: Plan) Loop {
@@ -92,6 +96,10 @@ pub const Loop = struct {
         for (exits) |exit| {
             for (l.items[0..l.n]) |*it| if (it.exited(exit, now, switching_off, report)) break;
         }
+        if (l.restarts_given_up and report.diagnostic() != null) {
+            l.given_up = true;
+            report.restarting = true;
+        }
         var due: [max_supervised]bool = @splat(false);
         // the machine switching off: what exits stays down, and nothing is started
         if (!switching_off) for (l.items[0..l.n], 0..) |*it, i| {
@@ -125,7 +133,7 @@ pub const Loop = struct {
     /// changing the unit.
     pub fn ending(l: *const Loop, switch_off: bool, signaled: ?Ending) bool {
         return switch (l.stop) {
-            .running => switch_off or signaled != null,
+            .running => switch_off or signaled != null or l.given_up,
             .stopping => true,
             .off => false,
         };
@@ -136,18 +144,18 @@ pub const Loop = struct {
     /// last turn (SIGUSR2 a power-off, SIGTERM a restart), if any; `changing` is whether a
     /// tool is changing the unit, which a stop waits for.
     pub fn end(l: *Loop, now: u64, switch_off: bool, signaled: ?Ending, changing: bool, report: *Report) End {
-        // the switch off is a power-off, whatever a signal asked
-        const asked: ?Ending = if (switch_off) .power_off else signaled;
+        // the switch off is a power-off, whatever a signal asked; a program given up asks last
+        const asked: ?Ending = if (switch_off) .power_off else signaled orelse if (l.given_up) .restart else null;
         var out: End = .{ .action = l.stop.step(asked, l.anyRunning(), changing, now), .sleep_until = 0 };
         switch (out.action) {
             .none => {},
             .tell => {
                 if (switch_off)
                     report.say("the power switch is off: the program is told to stop", .{})
-                else switch (signaled.?) {
+                else if (signaled) |by| switch (by) {
                     .power_off => report.say("USR2: the program is told to stop, then the machine powers off", .{}),
                     .restart => report.say("TERM: the program is told to stop, then the machine restarts", .{}),
-                }
+                } else report.say("the program is given up: what else runs is told to stop, then the machine restarts for maintenance", .{});
                 l.hup_owed = true;
                 for (l.items[0..l.n]) |*it| switch (it.state) {
                     .running => |pid| if (it.service.asked_by == .term) out.send(pid, .term),
@@ -272,7 +280,9 @@ const Machine = struct {
         }
         const signaled = m.signaled;
         m.signaled = null;
-        return .{ .begin = begun, .end = m.loop.end(now, switch_off, signaled, m.changing, &m.report) };
+        // as the performer: a tool is looked for only in a stop's turns
+        const changing = m.loop.ending(switch_off, signaled) and m.changing;
+        return .{ .begin = begun, .end = m.loop.end(now, switch_off, signaled, changing, &m.report) };
     }
 
     fn said(m: *const Machine, text: []const u8) bool {
@@ -596,4 +606,32 @@ test "the kernel asked for the end and the call came back: the watchdog is fed n
     try testing.expect(m.said("the kernel did not end the run: the watchdog is fed no more, and resets the machine"));
     _ = m.turn(t0 + 4 * s, null, &.{}, true);
     try testing.expect(!m.said("the kernel did not end the run: the watchdog is fed no more, and resets the machine"));
+}
+
+test "the program given up, where a restart may be made of it: the services are told to stop and the machine restarts, once asked and not again; the switch off meanwhile is the power-off" {
+    for ([_]bool{ false, true }) |switch_off| {
+        var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+        m.loop.restarts_given_up = true;
+        m.changing = true;
+        var at: u64 = 1000 * s;
+        _ = m.turn(at, null, &.{}, false);
+        const given_up = for (0..5) |_| {
+            const t = m.turn(at, at, &.{.{ .pid = m.pidOf("deck"), .how = .{ .killed = 11 } }}, false);
+            if (m.report.diagnostic() != null) break t;
+            try testing.expect(t.end.action == .none and !m.loop.given_up);
+            at += 9 * s;
+            _ = m.turn(at, at, &.{}, false);
+        } else return error.TestUnexpectedResult;
+        try testing.expect(m.report.restarting and m.loop.given_up);
+        try testing.expectEqual(Stop.Action.tell, given_up.end.action);
+        try testing.expectEqual(@as(usize, 2), given_up.end.n_pids);
+        try testing.expect(m.said("the program is given up: what else runs is told to stop, then the machine restarts for maintenance"));
+        try testing.expect(m.said("a tool is changing the unit: the stop waits for it"));
+        m.changing = false;
+        const then: Ending = if (switch_off) .power_off else .restart;
+        const next: Stop.Action = if (switch_off) .to_power_off else .none;
+        try testing.expectEqual(next, m.turn(at + 1 * s, null, &.{}, switch_off).end.action);
+        var exits: [max_supervised]os.process.Ended = undefined;
+        try testing.expectEqual(Stop.Action{ .finish = .{ .then = then } }, m.turn(at + 2 * s, null, m.allExited(&exits), false).end.action);
+    }
 }

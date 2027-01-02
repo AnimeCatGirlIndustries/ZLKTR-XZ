@@ -68,6 +68,8 @@ pub const Report = struct {
     n_files: usize = 0,
     diagnostic_text: [text_max]u8 = undefined,
     diagnostic_len: usize = 0,
+    /// The diagnostic is of a machine that is about to restart.
+    restarting: bool = false,
     /// Lines, file writes and diagnostics that did not fit, or were too long to hold.
     left_out: usize = 0,
 

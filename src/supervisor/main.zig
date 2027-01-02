@@ -2,9 +2,9 @@
 //! (mounts, system state, the unit's identity and the network's link), starts the services
 //! and the deck program, then runs the loop that gates the watchdog on the program's
 //! heartbeat and restarts what exits, until an end is asked: the power switch off or SIGUSR2
-//! a power-off, SIGTERM a restart (docs/components/supervisor/spec/README.md). Then the
-//! program is told to stop, awaited, the sticks and the NAND's volumes unmounted, and the kernel asked
-//! for the end.
+//! a power-off, SIGTERM or the release's program given up a restart
+//! (docs/components/supervisor/spec/README.md). Then the program is told to stop, awaited, the
+//! sticks and the NAND's volumes unmounted, and the kernel asked for the end.
 //!
 //! What it does is a plan's list of steps, chosen by the kernel's command line and carried
 //! out here by one switch; what the loop decides is the loop's machine, carried out here a
@@ -84,6 +84,10 @@ pub fn main() void {
     };
 
     var machine: loop.Loop = .init(duties);
+    if (duties.restarts_given_up) {
+        var words: [256]u8 = undefined;
+        machine.restarts_given_up = mode.mayFail(line, os.power.restartWords(&words));
+    }
     var beats: turn.Beats = .{};
     var locks_said = false;
     while (true) {
@@ -117,7 +121,7 @@ pub fn main() void {
         turn.carryOut(&last);
         turn.signal(end.pids[0..end.n_pids], end.signals[0..end.n_pids]);
         switch (end.action) {
-            .finish => |stopped| turn.finish(stopped, duties.sticks_dir, duties.volumes),
+            .finish => |stopped| turn.finish(stopped, machine.given_up, duties.sticks_dir, duties.volumes),
             .none, .tell, .kill, .to_power_off => {},
         }
         waking.wait(end.sleep_until);

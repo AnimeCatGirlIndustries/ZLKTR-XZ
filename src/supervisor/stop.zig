@@ -1,8 +1,8 @@
 //! The end of a run, as plain state: what the supervisor does between an end being asked
-//! (the power switch off, SIGUSR2, SIGTERM) and the kernel being asked for it. The erp
-//! controller waits for the last frame, which the kernel sends when it is asked to power
-//! off; so the order here is the whole of what happens between the switch and the supply
-//! going. The spec: docs/components/supervisor/spec/README.md, "How a run ends".
+//! (the power switch off, SIGUSR2, SIGTERM, the program given up) and the kernel being asked
+//! for it. The erp controller waits for the last frame, which the kernel sends when it is asked
+//! to power off; so the order here is the whole of what happens between the switch and the
+//! supply going. The spec: docs/components/supervisor/spec/README.md, "How a run ends".
 const std = @import("std");
 const units = @import("units.zig");
 const Mode = @import("mode.zig").Mode;

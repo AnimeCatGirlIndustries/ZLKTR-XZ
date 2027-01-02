@@ -144,6 +144,9 @@ pub const Plan = struct {
     kick_period_ms: u64 = 2000,
     /// The power switch's level, as the link driver shows it: `off` starts the stop.
     switch_level: [:0]const u8 = "/sys/class/misc/mcu-" ++ board.links.of(.erp).label ++ "/switch",
+    /// The program given up is a restart into the maintenance program, where the loader and the
+    /// kernel can make one (`mode.mayFail`). The other plans stay up, to be reached over SSH.
+    restarts_given_up: bool = false,
     /// What is unmounted before the power-off: everything mounted under it.
     sticks_dir: []const u8 = board.usb.sticks_dir,
     /// The NAND's writable volumes, unmounted at the stop after the sticks, in the reverse
@@ -159,7 +162,7 @@ pub const proc: Mount = .{ .source = "proc", .target = "/proc", .fstype = "proc"
 pub fn of(kind: Kind, emulator: bool) Plan {
     return switch (kind) {
         inline else => |k| switch (emulator) {
-            inline else => |e| .{ .steps = comptime steps(k, e), .volumes = if (k == .recovery) &.{} else &volumes },
+            inline else => |e| .{ .steps = comptime steps(k, e), .volumes = if (k == .recovery) &.{} else &volumes, .restarts_given_up = k == .release },
         },
     };
 }
@@ -493,6 +496,11 @@ test "every plan starts the network on the Ethernet interface: DHCP under the de
             else => {},
         };
     };
+}
+
+test "the release alone restarts into maintenance when its program is given up: a unit in development or recovery stays up, to be reached over SSH" {
+    for (either) |emulator| for (std.enums.values(Kind)) |kind|
+        try testing.expectEqual(kind == .release, of(kind, emulator).restarts_given_up);
 }
 
 test "the release plan has no SSH, no terminals for it, no shell, no debugfs and none of the files that steer the program" {

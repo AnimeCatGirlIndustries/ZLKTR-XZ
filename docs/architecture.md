@@ -362,7 +362,9 @@ its start. A program that is not running has not hung, so the kicks go on.
 **Restarts** (`services.zig`, `backoff.zig`). An exit with status 0 is a stop that was asked:
 the process starts again after 500 ms and nothing is counted. Any other end is a failure.
 The delay doubles from 500 ms and is held to 8 s. The fifth failure within 60 s gives the
-process up: it is not started again.
+process up: it is not started again. When it is the program of the release that is given up,
+the machine restarts into the maintenance program; where no such restart can be made, and in
+every other plan, the panel's light is put out and the machine stays up.
 
 **The stop** (`stop.zig`). The power switch reading off, or SIGUSR2, asks a power-off. SIGTERM
 asks a restart. SIGUSR1 is refused. A power-off is never turned into a restart. Who asks for a

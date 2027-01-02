@@ -84,7 +84,8 @@ pub fn carryOut(report: *const services.Report) void {
     for (report.files[0..report.n_files]) |*file| kernel.write(file.path, file.value());
     if (report.diagnostic()) |text| {
         showDiagnostic(text);
-        darken();
+        // what restarts has the loader's picture next
+        if (!report.restarting) darken();
     }
     if (report.left_out != 0) log.warn("{d} of this turn's lines, writes or diagnostics did not fit its report and were left out", .{report.left_out});
 }
@@ -135,12 +136,13 @@ pub fn changing(lock: [*:0]const u8, unknown_said: *bool) bool {
 
 /// The end: everything written out, the sticks and then the NAND's writable volumes let go,
 /// and the kernel asked for what the stop ends in (`Finish.calls`): a power-off, whose handlers
-/// send the erp controller the last frame, or a restart, into a kernel loaded for a kexec (a
-/// controller's `kexec -l` before it asked) or through the loader. It comes back only when the
-/// machine is still running, and says why. Each wait in it is the kernel's and has no bound of
-/// its own: the watchdog, not kicked from here, ends one that does not end. So each step is said
-/// as it is done, and the line that does not come says where the end waits.
-pub fn finish(stopped: Finish, sticks_dir: []const u8, volumes: []const plan.Mount) void {
+/// send the erp controller the last frame, or a restart. A restart is for what its asker's file
+/// says (`modes.ofRestart`, for `given_up`, the program given up); it goes into a kernel loaded
+/// for a kexec (a controller's `kexec -l` before it asked) or through the loader. It comes back
+/// only when the machine is still running, and says why. Each wait in it is the kernel's and has
+/// no bound of its own: the watchdog, not kicked from here, ends one that does not end. So each
+/// step is said as it is done, and the line that does not come says where the end waits.
+pub fn finish(stopped: Finish, given_up: bool, sticks_dir: []const u8, volumes: []const plan.Mount) void {
     const began = os.sys.monotonicNs();
     os.sys.writeOut();
     log.info("written out in {d} ms", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
@@ -151,7 +153,7 @@ pub fn finish(stopped: Finish, sticks_dir: []const u8, volumes: []const plan.Mou
     // a tool may have begun while the writing out took its time
     var last = stopped;
     if (loaded and !last.changing) last.changing = os.flock.look(plan.tools_lock) == .held;
-    const mode = if (stopped.then == .restart) restartMode(plan.restart_mode_path) else .normal;
+    const mode = if (stopped.then == .power_off) .normal else modes.ofRestart(given_up, restartMode(plan.restart_mode_path));
     const calls = last.calls(loaded, mode);
     if (loaded and calls[0] == .restart) log.warn("restart: through the loader, not into the loaded kernel: something still runs", .{});
     for (calls) |call| switch (call) {
