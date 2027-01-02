@@ -6,16 +6,17 @@
 //! each input and carries out each effect, and nothing else decides what a control does.
 //!
 //! It is what is not the platter (spec/controls.md, "The controls thread's state"): SHIFT and
-//! its cool-down, the brake, start and lift settings with the knob, the TEMPO
-//! slider's reading and TEMPO RESET's press, the loop keys, the pads with their mode and
-//! QUANTIZE (spec/controls.md, "The pads and the rest of the cue and loop keys"), LOAD and a
-//! drive's settings. The menu, the browser, each deck's panel, the pairing box and the
-//! selection are Core's `ui.Model`, which Core's `ui.step` alone writes, called from
-//! here: this function makes a control, a touch or what a pointing device did its input and
-//! carries out what it leaves. The outputs are the machine's (`machine/`). The
-//! jog, PLAY and the platter's state are the deck's, read from its own link; the
-//! tempo and its lock are the deck's too, and its SLIP and QUANTIZE. What the deck is given
-//! goes one way: events on its ring, in the order they happened (a key's or a pad's press, SHIFT down and up, the slider moved, a vinyl time changed).
+//! its cool-down, the brake, start and lift settings with the knob, the TEMPO slider's reading
+//! and TEMPO RESET's press, the loop keys, the pads with their mode and QUANTIZE
+//! (spec/controls.md, "The pads and the rest of the cue and loop keys"), LOAD and a drive's
+//! settings. The menu, the browser, each deck's panel, the pairing box and the selection are
+//! Core's `ui.Model`, which Core's `ui.step` alone writes, called from here: this function
+//! makes a control, a touch, a key or what a pointing device did its input and carries out
+//! what it leaves. The outputs are the machine's (`machine/`). The jog, PLAY and the platter's
+//! state are the deck's, read from its own link; the tempo and its lock are the deck's too,
+//! and its SLIP and QUANTIZE. What the deck is given goes one way: events on its ring, in the
+//! order they happened (a key's or a pad's press, SHIFT down and up, the slider moved, a vinyl
+//! time changed).
 //!
 //! LOAD pressed asks the disk thread for a load into that deck's lane, and that is all this
 //! function has to do with a deck's track: the deck takes the one its lane holds itself
@@ -175,6 +176,9 @@ pub const Input = union(enum) {
     /// A pointing device: what it did, and when (the monotonic clock), the kernel's stamp of
     /// its report.
     pointer: struct { what: Pointer, t_ns: u64 },
+    /// A keyboard's key gone down or up, or told again by its repeat, with the modifiers held,
+    /// and the kernel's stamp of it on the monotonic clock.
+    key: struct { pressed: ui.Input.Pressed, t_ns: u64 },
 };
 
 /// What a pointing device's input is, each one of the interface's own (`ui.Input`).
@@ -446,6 +450,12 @@ pub fn step(state: *State, input: Input) Effects {
                 .wheel => |notches| .happened(now, .wheel, .{ .notches = notches }),
                 .device => |present| .happened(now, .device, .{ .kind = .pointer, .present = present }),
             };
+            given(state, &happened, &effects);
+        },
+        // A key is the interface's as it is: what it asks is Core's table, and what that
+        // leaves is carried out as a touch's press is.
+        .key => |k| {
+            const happened: ui.Input = .happened(.from(k.t_ns), .key, k.pressed);
             given(state, &happened, &effects);
         },
         // A drive's settings, applied only if no hand has changed anything since the start
@@ -1415,6 +1425,7 @@ test "no input leaves more to be done than an input may" {
         movedBy(400, 240, 1 << 40),                                         buttonAt(.primary, true, 1 << 40),
         pointerAt(.{ .wheel = 1 }, 1 << 40),                                pointerAt(.{ .device = false }, 1 << 40),
         buttonAt(.secondary, true, 1 << 40),                                changed(.menu, 1),
+        keyOf(.enter, .{}, 1 << 40),                                        keyOf(.f5, .{}, 1 << 40),
     };
     for (inputs) |first| {
         var state: State = .{};
@@ -1573,6 +1584,36 @@ test "the primary button on a row of the menu does what a touch's press there do
     const clicked_pair = step(&by_click, buttonAt(.primary, true, 14));
     try testing.expectEqualSlices(Effect, touched_pair.slice(), clicked_pair.slice());
     try expectNothing(step(&by_click, buttonAt(.primary, false, 15)));
+}
+
+fn keyOf(key: ui.Key, with: ui.With, ns: u64) Input {
+    return .{ .key = .{ .pressed = .{ .key = key, .with = with }, .t_ns = ns } };
+}
+
+test "a keyboard's keys: F1 opens the menu as its key does, an arrow moves the selection and its repeat again, ENTER on a row does what a touch there does, a release nothing" {
+    var state: State = .{};
+    try expectNothing(step(&state, keyOf(.f1, .{}, 1)));
+    try testing.expectEqual(menus.Menu{ .tab = .info }, menuShown(&state).?);
+    // the same key held: no second asking, which would close it
+    try expectNothing(step(&state, .{ .key = .{ .pressed = .{ .key = .f1, .repeat = true }, .t_ns = 2 } }));
+    try expectNothing(step(&state, .{ .key = .{ .pressed = .{ .key = .f1, .down = false }, .t_ns = 2 } }));
+    try testing.expect(menuShown(&state) != null);
+    // the sections as the secondary button has them, and JOG DISPLAY's row
+    var tabs: u8 = 0;
+    while (menuShown(&state).?.tab != .deck) : (tabs += 1) {
+        try testing.expect(tabs < std.enums.values(menus.Tab).len);
+        _ = step(&state, keyOf(.page_down, .{ .control = true }, 3));
+    }
+    const row: ui.Target = .{ .kind = .menu_row, .index = @backingInt(menus.DeckRow.jog_display) };
+    _ = step(&state, keyOf(.down, .{}, 4));
+    while (!std.meta.eql(focused(&state, .from(5)), row)) {
+        const before = focused(&state, .from(5));
+        _ = step(&state, .{ .key = .{ .pressed = .{ .key = .down, .repeat = true }, .t_ns = 5 } });
+        try testing.expect(!std.meta.eql(before, focused(&state, .from(5))));
+    }
+    const was = state.jog_display;
+    _ = step(&state, keyOf(.enter, .{}, 6));
+    try testing.expect(state.jog_display != was);
 }
 
 test "the secondary button goes through the menu's tabs, and the primary on MIXER's row steps its setting as a touch there does, a hand's change" {

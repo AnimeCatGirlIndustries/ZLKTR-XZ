@@ -5,8 +5,7 @@ to another. [The panel](README.md) lists the controls, and says what a row's
 Status is. The browser lists the folders and files of a drive or of a desktop;
 the lists of a library are not built.
 
-A pointing device and a keyboard are plugged into a USB socket. The keyboard
-is not built.
+A pointing device and a keyboard are plugged into a USB socket.
 
 ## Actions
 
@@ -44,7 +43,7 @@ is not built.
 | Views and the selection: the selection moved | A pointing device | its wheel turned, as the selector, with the menu or the browser up | Built | [its reports][pointing] | [step.zig][step]; Core's `src/ui/model.zig` |
 | Views and the selection: what is selected, pressed | A pointing device | its left button | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
 | Views and the selection: to another section | A pointing device | its right button: the next. Kept down and moved sideways, one step that way | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
-| Views and the selection: moved, pressed, to another section or view | A keyboard | the keys of Core's `docs/spec/ui.md`, "Keys" | Proposed | none | |
+| Views and the selection: moved, pressed, to another section or view | A keyboard | the keys of Core's `docs/spec/ui.md`, "Keys" | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
 
 ## Indications
 
@@ -99,6 +98,7 @@ is not built.
 [browser]: ../components/deck/spec/screen.md#the-file-browser
 [mark]: ../components/deck/spec/screen.md#the-frame
 [pointing]: ../components/deck/spec/controls.md#a-pointing-devices-reports
+[keyboard]: ../components/deck/spec/links.md#a-keyboard
 [step]: ../../src/deck/control/step.zig
 [lights]: ../../src/deck/lights/root.zig
 [far]: ../../tests/machine/far/controls_test.zig

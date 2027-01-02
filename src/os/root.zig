@@ -22,7 +22,8 @@
 //!               network changed
 //!   uevent      the kernel's device events
 //!   input       an input device found by its name, or opened by its number: an event and its
-//!               codes, the relative axes a node has, its clock, its keys' and buttons' levels
+//!               codes, the relative axes and the keys a node has, its clock, its keys' and
+//!               buttons' levels
 //!   sched       a thread's name, core and class; memory locked in place
 //!   flock       whether a file is locked, by the kernel's list
 //!   futex       a word one thread sleeps on until another changes it

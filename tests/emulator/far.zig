@@ -11,11 +11,12 @@ const board = @import("board");
 const linux = std.os.linux;
 
 const ack = @import("ack.zig");
-/// A hand at a deck's jog and at a USB pointing device, the tones the cases listen for, the
-/// seat at a deck's thread, the network as a case changes it, and the controls thread's value
-/// with what it is handed.
+/// A hand at a deck's jog, at a USB pointing device and at a USB keyboard, the tones the cases
+/// listen for, the seat at a deck's thread, the network as a case changes it, and the controls
+/// thread's value with what it is handed.
 pub const jog = @import("jog.zig");
 pub const pointer = @import("pointer.zig");
+pub const keyboard = @import("keyboard.zig");
 pub const tone = @import("tone.zig");
 pub const seat = @import("seat.zig");
 pub const network = @import("network.zig");

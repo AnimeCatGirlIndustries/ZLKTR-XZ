@@ -20,15 +20,19 @@ pub const Report = struct {
     finger: Finger,
 
     pub const Finger = union(enum) {
-        held: struct { x: u16, y: u16 },
+        held: Place,
         lifted,
     };
 };
+
+/// A place on the panel, as the controller reads it.
+const Place = struct { x: u16, y: u16 };
 
 pub const Decoder = struct {
     /// How the screen stands (`event_node.Device`): touched or not, and where and how hard.
     pub const Levels = struct { touching: bool, x: u16, y: u16, pressure: u16 };
     pub const axes = [_]u16{ input.ABS_X, input.ABS_Y, input.ABS_PRESSURE };
+    pub const levels_most = 1;
 
     pub fn levelsOf(keys: *const input.Keys, at: *const [axes.len]i32) Levels {
         return .{ .touching = keys.isSet(input.BTN_TOUCH), .x = raw(at[0]), .y = raw(at[1]), .pressure = raw(at[2]) };
@@ -38,8 +42,9 @@ pub const Decoder = struct {
     y: u16 = 0,
     pressure: u16 = 0,
     touching: bool = false,
-    /// A report was given while touching, so a lift is worth telling.
-    told: bool = false,
+    /// Where the finger was last told to be, null while it was told nowhere: then its lift is
+    /// not worth telling.
+    told: ?Place = null,
     /// The finger was on the screen by the levels read at the open, and has not been lifted
     /// since: it is no touch.
     found: bool = false,
@@ -94,9 +99,11 @@ pub const Decoder = struct {
         self.lost = true;
     }
 
-    /// How the screen stands at `at_ns`, as read from the node after a loss.
+    /// How the screen stands at `at_ns`, as read from the node after a loss: nothing when that
+    /// is how it was last told.
     pub fn levels(self: *Decoder, read: Levels, at_ns: u64) ?Report {
         self.* = .{ .x = read.x, .y = read.y, .pressure = read.pressure, .touching = read.touching, .told = self.told, .found = self.found and read.touching };
+        if (self.touching) if (self.told) |told| if (told.x == self.x and told.y == self.y) return null;
         return self.stands(at_ns);
     }
 
@@ -105,11 +112,12 @@ pub const Decoder = struct {
         if (self.lost or self.found) return null;
         if (self.touching) {
             if (self.pressure >= config.touch.pressure_max) return null;
-            self.told = true;
-            return .{ .at_ns = at_ns, .finger = .{ .held = .{ .x = self.x, .y = self.y } } };
+            const place: Place = .{ .x = self.x, .y = self.y };
+            self.told = place;
+            return .{ .at_ns = at_ns, .finger = .{ .held = place } };
         }
-        if (!self.told) return null;
-        self.told = false;
+        if (self.told == null) return null;
+        self.told = null;
         return .{ .at_ns = at_ns, .finger = .lifted };
     }
 
@@ -203,6 +211,8 @@ test "a finger lost in a loss is where the levels say: lifted once, or held at a
     try testing.expectEqual(Report{ .at_ns = 9, .finger = .{ .held = .{ .x = 900, .y = 800 } } }, d.levels(.{ .touching = true, .x = 900, .y = 800, .pressure = 700 }, 9).?);
     _ = d.feed(ev(input.EV_ABS, input.ABS_Y, 810));
     try testing.expectEqual(Report{ .at_ns = 0, .finger = .{ .held = .{ .x = 900, .y = 810 } } }, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
+    // levels that stand where the finger was last told are nothing more
+    try testing.expectEqual(@as(?Report, null), d.levels(.{ .touching = true, .x = 900, .y = 810, .pressure = 650 }, 9));
     // and levels read as the plates part are no place
     try testing.expectEqual(@as(?Report, null), d.levels(.{ .touching = true, .x = 5, .y = 5, .pressure = config.touch.pressure_max }, 10));
 }

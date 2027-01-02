@@ -58,14 +58,16 @@
 //!
 //! What else the far ends do is what a test asks for, by a line on the console beginning
 //! `zlktr-far: ` (`Mark`, below): a microcontroller's reply, a touch on the panel, a pointing
-//! device plugged, moved, pressed and pulled, that a link must have been sent a frame by the
-//! run's end, or a step to wait at until this program has done what was asked before it. This
-//! program holds no script of its own. A marked line it cannot read whole fails the run.
+//! device plugged, moved, pressed and pulled, a keyboard plugged, pressed and pulled, that a
+//! link must have been sent a frame by the run's end, or a step to wait at until this program
+//! has done what was asked before it. This program holds no script of its own. A marked line
+//! it cannot read whole fails the run.
 //!
 //! The pointing device is QEMU's own `usb-mouse`, plugged and pulled over the machine's
 //! monitor as the emulator project's interface gives it (`Pointer`): a device on `usb-bus.1`
 //! in whichever of the two USB-A sockets is free, and its motion, buttons and wheel by the
-//! monitor's `input-send-event`. Any start may be asked for it.
+//! monitor's `input-send-event`. Any start may be asked for it. The keyboard is QEMU's own
+//! `usb-kbd`, plugged, pressed and pulled the same way (`Keyboard`).
 //!
 //! With `--stick`, a test may also ask for a USB stick in one of the machine's two USB-A
 //! sockets: plugged, pulled, slowed, and checked at the run's end. The stick is IMAGE (an
@@ -891,6 +893,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     }
     // the pointing device a test may ask for
     var pointer: Pointer = .{};
+    var keyboard: Keyboard = .{};
     // the machine's picture, as a test asked for it
     var picture: Picture = .{};
     // what a test watches of the lights across a restart of the program
@@ -909,7 +912,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var staying: Clock.Since = .{};
     // the machine's starts seen so far
     var starts_seen: usize = 1;
-    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, did_not_stay, limit, gone, bad_mark, no_stick, no_pointer, no_sound, no_picture, no_quiet, never_said } = watch: while (true) {
+    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, did_not_stay, limit, gone, bad_mark, no_stick, no_pointer, no_keyboard, no_sound, no_picture, no_quiet, never_said } = watch: while (true) {
         try console_log.more(arena, io);
         console = console_log.mended.text.items;
         // a reading counted after this point was asked after what the console holds was said
@@ -971,6 +974,16 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                     if (did) |why| {
                         try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
                         break :watch .no_pointer;
+                    }
+                },
+                .keyboard => |act| {
+                    const did = keyboard.do(arena, io, monitor, act) catch |e| {
+                        try say.print("test-deck: the machine's monitor did not take what a test asked of the keyboard ({t})\n", .{e});
+                        break :watch .no_monitor;
+                    };
+                    if (did) |why| {
+                        try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
+                        break :watch .no_keyboard;
                     }
                 },
                 .step => |asked_of| step = .{
@@ -1190,7 +1203,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .limit => try say.print("test-deck: not done after {d} s{s}\n", .{ args.limit, out_by.words() }),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
         .bad_mark => try say.print("test-deck: a test asked the far ends for something that cannot be read: {s}{s}\n", .{ far_mark, bad_mark }),
-        .no_stick, .no_pointer, .no_sound, .no_picture, .no_quiet => {},
+        .no_stick, .no_pointer, .no_keyboard, .no_sound, .no_picture, .no_quiet => {},
         // said with the console's text, below
         .never_said => {},
     }
@@ -1870,6 +1883,11 @@ fn erpReply(says: struct { on: bool = true, shift: bool = false, second: bool = 
 ///                                    not both 0
 ///   zlktr-far: pointer wheel away    its wheel is turned one notch away from the hand
 ///   zlktr-far: pointer wheel towards and one towards it
+///   zlktr-far: keyboard plug         a USB keyboard is plugged into a free one of the two
+///                                    USB-A sockets
+///   zlktr-far: keyboard pull         and pulled, with no word to the machine first
+///   zlktr-far: keyboard key KEY down its key KEY (`f1`, `ctrl`, `pgdn`) goes down
+///   zlktr-far: keyboard key KEY up   and comes up
 ///   zlktr-far: step N                everything asked before this has been done: the
 ///                                    machine's `done` is set to N, which the test waits for
 ///                                    (`Step`; tests/emulator/ack.zig)
@@ -1934,6 +1952,7 @@ const Mark = union(enum) {
     sent: Frame,
     touch: Touch,
     pointer: Pointer.Act,
+    keyboard: Keyboard.Act,
     step: struct { number: u32, link: ?links.Id },
     stick: struct { port: u8, act: Stick.Act },
     sound: struct { link: u1, act: Sound.Act },
@@ -1942,6 +1961,12 @@ const Mark = union(enum) {
 
     const Frame = struct { link: links.Id, bytes: []const u8 };
     const Touch = union(enum) { at: struct { x: u16, y: u16, ohms: u32 }, up };
+
+    /// A key's or a button's `down` or `up`.
+    fn downOrUp(word: ?[]const u8) error{Malformed}!bool {
+        const to = word orelse return error.Malformed;
+        return if (std.mem.eql(u8, to, "down")) true else if (std.mem.eql(u8, to, "up")) false else error.Malformed;
+    }
 
     fn parse(arena: std.mem.Allocator, text: []const u8) error{ Malformed, OutOfMemory }!Mark {
         var words = std.mem.splitScalar(u8, text, ' ');
@@ -1983,9 +2008,7 @@ const Mark = union(enum) {
                 break :move .{ .move = .{ .dx = dx, .dy = dy } };
             } else if (std.mem.eql(u8, what, "button")) button: {
                 const which = std.meta.stringToEnum(Pointer.Button, words.next() orelse return error.Malformed) orelse return error.Malformed;
-                const to = words.next() orelse return error.Malformed;
-                const down = if (std.mem.eql(u8, to, "down")) true else if (std.mem.eql(u8, to, "up")) false else return error.Malformed;
-                break :button .{ .button = .{ .which = which, .down = down } };
+                break :button .{ .button = .{ .which = which, .down = try downOrUp(words.next()) } };
             } else if (std.mem.eql(u8, what, "press")) press: {
                 const which = std.meta.stringToEnum(Pointer.Button, words.next() orelse return error.Malformed) orelse return error.Malformed;
                 const dx = try signed(words.next() orelse return error.Malformed, Pointer.report_most);
@@ -1998,6 +2021,19 @@ const Mark = union(enum) {
                 return error.Malformed;
             if (words.next() != null) return error.Malformed;
             return .{ .pointer = act };
+        }
+        if (std.mem.eql(u8, verb, "keyboard")) {
+            const what = words.next() orelse return error.Malformed;
+            const act: Keyboard.Act = if (std.mem.eql(u8, what, "plug"))
+                .plug
+            else if (std.mem.eql(u8, what, "pull"))
+                .pull
+            else if (std.mem.eql(u8, what, "key")) key: {
+                const which = std.meta.stringToEnum(Keyboard.Key, words.next() orelse return error.Malformed) orelse return error.Malformed;
+                break :key .{ .key = .{ .which = which, .down = try downOrUp(words.next()) } };
+            } else return error.Malformed;
+            if (words.next() != null) return error.Malformed;
+            return .{ .keyboard = act };
         }
         if (std.mem.eql(u8, verb, "step")) {
             const n = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
@@ -2836,6 +2872,55 @@ const Pointer = struct {
             },
             .pull => pointer.plugged = false,
             .move, .button, .press, .wheel => {},
+        }
+        return null;
+    }
+};
+
+/// The keyboard a test may ask for: QEMU's own `usb-kbd`, plugged, pulled and pressed as the
+/// pointing device is. One at a time, for the same reason. Beside a pointing device a key goes
+/// to the keyboard and a motion or a button to the pointer (the emulator project's
+/// docs/interface.md).
+const Keyboard = struct {
+    plugged: bool = false,
+    /// How many times it has been plugged: the number in each plug's own name in the machine.
+    plugs: u32 = 0,
+
+    /// The keys, by the monitor's names for them (QEMU's `QKeyCode`).
+    const Key = enum { f1, ctrl, pgdn };
+
+    const Act = union(enum) { plug, pull, key: struct { which: Key, down: bool } };
+
+    /// What the monitor is told for what a test asked, or why it is not asked at all: the
+    /// test's own fault, never tried again.
+    fn told(keyboard: *const Keyboard, arena: std.mem.Allocator, act: Act) !union(enum) { command: []const u8, refused: []const u8 } {
+        switch (act) {
+            .plug => if (keyboard.plugged) return .{ .refused = "a keyboard is plugged in already" },
+            .pull, .key => if (!keyboard.plugged) return .{ .refused = "no keyboard is plugged in" },
+        }
+        const print = std.fmt.allocPrint;
+        return .{ .command = switch (act) {
+            .plug => try print(arena, "{{\"execute\":\"device_add\",\"arguments\":{{\"driver\":\"usb-kbd\",\"bus\":\"usb-bus.1\",\"id\":\"keyboard{d}\"}}}}", .{keyboard.plugs + 1}),
+            .pull => try print(arena, "{{\"execute\":\"device_del\",\"arguments\":{{\"id\":\"keyboard{d}\"}}}}", .{keyboard.plugs}),
+            .key => |is| try print(arena, "{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{{\"type\":\"key\",\"data\":{{\"down\":{},\"key\":{{\"type\":\"qcode\",\"data\":\"{t}\"}}}}}}]}}}}", .{ is.down, is.which }),
+        } };
+    }
+
+    /// Do what a test asked. Null when it was done; otherwise why it could not be, in words
+    /// for the report: the test's fault, or the machine's own words for its refusal.
+    fn do(keyboard: *Keyboard, arena: std.mem.Allocator, io: Io, monitor: []const u8, act: Act) !?[]const u8 {
+        const command = switch (try keyboard.told(arena, act)) {
+            .command => |command| command,
+            .refused => |why| return why,
+        };
+        if (try Qmp.tell(arena, io, monitor, command)) |why| return why;
+        switch (act) {
+            .plug => {
+                keyboard.plugs += 1;
+                keyboard.plugged = true;
+            },
+            .pull => keyboard.plugged = false,
+            .key => {},
         }
         return null;
     }
@@ -4043,6 +4128,35 @@ test "a pointing device is told the monitor as the emulator's interface gives it
         "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-mouse\",\"bus\":\"usb-bus.1\",\"id\":\"pointer2\"}}",
         (try pointer.told(arena, .plug)).command,
     );
+}
+
+test "what a test asks of a keyboard, and what the monitor is told of it; one that is not in is not pressed or pulled, and one that is in is not plugged again" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try testing.expectEqual(Keyboard.Act.plug, (try Mark.parse(arena, "keyboard plug")).keyboard);
+    try testing.expectEqual(Keyboard.Act.pull, (try Mark.parse(arena, "keyboard pull")).keyboard);
+    try testing.expectEqual(Keyboard.Act{ .key = .{ .which = .pgdn, .down = true } }, (try Mark.parse(arena, "keyboard key pgdn down")).keyboard);
+    try testing.expectEqual(Keyboard.Act{ .key = .{ .which = .f1, .down = false } }, (try Mark.parse(arena, "keyboard key f1 up")).keyboard);
+    for ([_][]const u8{ "keyboard", "keyboard push", "keyboard plug 1", "keyboard key", "keyboard key f1", "keyboard key f13 down", "keyboard key f1 held", "keyboard key f1 down up" }) |text| {
+        try testing.expectError(error.Malformed, Mark.parse(arena, text));
+    }
+    var keyboard: Keyboard = .{};
+    for ([_]Keyboard.Act{ .pull, .{ .key = .{ .which = .f1, .down = true } } }) |act| {
+        try testing.expectEqualStrings("no keyboard is plugged in", (try keyboard.told(arena, act)).refused);
+    }
+    try testing.expectEqualStrings(
+        "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-kbd\",\"bus\":\"usb-bus.1\",\"id\":\"keyboard1\"}}",
+        (try keyboard.told(arena, .plug)).command,
+    );
+    // as `do` leaves it once the machine took the plug
+    keyboard = .{ .plugged = true, .plugs = 1 };
+    try testing.expectEqualStrings("a keyboard is plugged in already", (try keyboard.told(arena, .plug)).refused);
+    try testing.expectEqualStrings(
+        "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"ctrl\"}}}]}}",
+        (try keyboard.told(arena, .{ .key = .{ .which = .ctrl, .down = true } })).command,
+    );
+    try testing.expectEqualStrings("{\"execute\":\"device_del\",\"arguments\":{\"id\":\"keyboard1\"}}", (try keyboard.told(arena, .pull)).command);
 }
 
 test "a pointing device that is not in is not pulled, moved, pressed or turned, and one that is in is not plugged again: refused before the machine is asked" {

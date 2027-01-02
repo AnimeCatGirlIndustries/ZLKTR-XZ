@@ -1,14 +1,15 @@
-//! The kernel's input devices that one thread reads on its ring: the touch screen's device
-//! and the pointing devices, found, opened, read and closed. Its owner has the ring and
-//! what the reports do; everything between the kernel and a report is here.
+//! The kernel's input devices that one thread reads on its ring: the touch screen's device,
+//! the pointing devices and the keyboards, found, opened, read and closed. Its owner has the
+//! ring and what the reports do; everything between the kernel and a report is here.
 //!
-//! The devices are found by one look at the kernel's input nodes at the start, and after it
-//! by the kernel's word of each node it adds: no timer looks for one. What a node is
-//! (`kindOf`): the touch screen's device by its name, a pointing device by its relative X
-//! and Y. Every node is opened by the ring's worker and never in the owner's turn, since the
-//! kernel's open of a USB input device sleeps 50 ms, and its descriptor is closed by it too
-//! (`event_node.zig` says why). The touch screen has a slot of its own, and
-//! `config.control.input_devices` others are open at once.
+//! The devices are found by one look at the kernel's input nodes at the start, and after it by
+//! the kernel's word of each node it adds: no timer looks for one. What a node is (`kindsOf`):
+//! the touch screen's device by its name, a pointing device by its relative X and Y, a
+//! keyboard by its keys. A node can be a pointing device and a keyboard both, and is then
+//! opened as each: an input device takes any number of readers. Every node is opened by the
+//! ring's worker and never in the owner's turn, since the kernel's open of a USB input device
+//! sleeps 50 ms, and its descriptor is closed by it too (`event_node.zig` says why). The touch
+//! screen has a slot of its own, and `config.control.input_devices` others are open at once.
 //!
 //! The owner gives it `words` words of its ring from a place of its own (`start`), asks it
 //! to arm what is not out before each wait (`arm`), and hands it each completion of one of
@@ -17,16 +18,18 @@
 //!
 //!   touched(reports)         a read's reports of the touch screen
 //!   pointed(reports)         a read's reports of a pointing device
+//!   keyed(reports)           a read's reports of a keyboard
 //!   came(kind, others)       a device is open, with `others` of its kind open before it
 //!   went(kind, others)       a device has gone, with `others` of its kind still open
 //!
 //! Bounds: nothing is allocated and nothing waits. A completion is at most
 //! `config.control.records_a_wake` reads of one device or of the kernel's events; a look is
-//! at most 32 nodes, two small files read of each.
+//! at most 32 nodes, three small files read of each.
 const std = @import("std");
 const os = @import("os");
 const config = @import("config");
 const event_node = @import("event_node.zig");
+const keyboard = @import("keyboard.zig");
 const pointer = @import("pointer.zig");
 const touch = @import("touch.zig");
 
@@ -39,12 +42,14 @@ const InputDevices = @This();
 pub const Kind = enum {
     touch,
     pointer,
+    keyboard,
 
     /// As the log names one.
     fn text(kind: Kind) []const u8 {
         return switch (kind) {
             .touch => "the touch screen's device",
             .pointer => "a pointing device",
+            .keyboard => "a keyboard",
         };
     }
 };
@@ -53,6 +58,7 @@ pub const Kind = enum {
 const Device = union(Kind) {
     touch: event_node.Device(touch),
     pointer: event_node.Device(pointer),
+    keyboard: event_node.Device(keyboard),
 
     fn of(kind: Kind) Device {
         return switch (kind) {
@@ -89,7 +95,7 @@ const Device = union(Kind) {
     fn read(device: *Device, to: anytype) union(enum) { more, nothing, gone: i32 } {
         switch (device.*) {
             inline else => |*d, kind| {
-                var reports: [event_node.reports_a_read]@TypeOf(d.*).Report = undefined;
+                var reports: [@TypeOf(d.*).reports_a_read]@TypeOf(d.*).Report = undefined;
                 const got, const gone = switch (d.read(&reports)) {
                     .reports => |got| .{ got, null },
                     .nothing => return .nothing,
@@ -98,6 +104,7 @@ const Device = union(Kind) {
                 if (got.len != 0) switch (kind) {
                     .touch => to.touched(got),
                     .pointer => to.pointed(got),
+                    .keyboard => to.keyed(got),
                 };
                 return if (gone) |descriptor| .{ .gone = descriptor } else .more;
             },
@@ -119,10 +126,10 @@ const close_word = polls + 1;
 /// How many words of the ring these are.
 pub const words = polls + 2;
 
-/// A device's slot: the device while one is open in it, the number of its node
-/// (`eventN`), by which the kernel's word of a node is known to be of it, where the node's
-/// open stands while the device is not open, and a descriptor of the slot's still to be
-/// closed.
+/// A device's slot: the device while one is open in it, the number of its node (`eventN`), by
+/// which the kernel's word of a node is known to be of it and which a slot of another kind can
+/// have too, where the node's open stands while the device is not open, and a descriptor of
+/// the slot's still to be closed.
 ///
 /// A slot is free when its device is not open, no open of its node is wanted or asked and
 /// nothing of it is being closed. One that is not free is given to no other node. So the
@@ -356,15 +363,23 @@ fn seek(self: *InputDevices) void {
     }
 }
 
-/// What node `n` (`eventN`) is, by the kernel's word of its device: null when it is no
+const Kinds = std.EnumSet(Kind);
+
+/// What node `n` (`eventN`) is, by the kernel's word of its device: nothing when it is no
 /// device read here, or is not there.
-fn kindOf(n: u32) ?Kind {
-    if (os.input.isPointer(os.input.relativeAxes(n))) return .pointer;
-    return if (os.input.isNamed(n, config.touch.name)) .touch else null;
+fn kindsOf(n: u32) Kinds {
+    return kindsBy(os.input.isNamed(n, config.touch.name), os.input.isPointer(os.input.relativeAxes(n)), keyboard.isKeyboard(&os.input.keysOf(n)));
+}
+
+/// What a device is by what was read of it. The one with the touch screen's name is that and
+/// nothing else.
+fn kindsBy(touches: bool, points: bool, types: bool) Kinds {
+    return .init(.{ .touch = touches, .pointer = points and !touches, .keyboard = types and !touches });
 }
 
 fn found(self: *InputDevices, n: u32) void {
-    if (kindOf(n)) |kind| self.want(kind, n);
+    var kinds = kindsOf(n).iterator();
+    while (kinds.next()) |kind| self.want(kind, n);
 }
 
 /// The kernel's word that node `n` (`eventN`) was added, or may have been. The number can be
@@ -451,7 +466,7 @@ fn opened(self: *InputDevices, cqe: linux.io_uring_cqe, to: anytype) void {
     }
     const kind = std.meta.activeTag(slot.device);
     const others = self.open(kind);
-    if (kindOf(slot.node) != kind) {
+    if (!kindsOf(slot.node).contains(kind)) {
         log.info("event{d} is {s} no longer: it is closed", .{ slot.node, slot.text() });
         slot.closing = .{ .wanted = cqe.res };
     } else if (slot.device.adopt(cqe.res)) {
@@ -521,9 +536,18 @@ const testing = std.testing;
 const Nobody = struct {
     fn touched(_: Nobody, _: []const touch.Report) void {}
     fn pointed(_: Nobody, _: []const pointer.Report) void {}
+    fn keyed(_: Nobody, _: []const keyboard.Report) void {}
     fn came(_: Nobody, _: Kind, _: u8) void {}
     fn went(_: Nobody, _: Kind, _: u8) void {}
 };
+
+test "the named device is the touch screen's alone; a node with a pointer's axes and a keyboard's keys is both, and one with neither none" {
+    try testing.expectEqual(Kinds.initOne(.touch), kindsBy(true, true, true));
+    try testing.expectEqual(Kinds.initMany(&.{ .pointer, .keyboard }), kindsBy(false, true, true));
+    try testing.expectEqual(Kinds.initOne(.keyboard), kindsBy(false, false, true));
+    try testing.expectEqual(Kinds.initOne(.pointer), kindsBy(false, true, false));
+    try testing.expectEqual(Kinds.empty, kindsBy(false, false, false));
+}
 
 test "the touch screen has its own slot, the pointers' slots taken or not, and no pointer has it; one more of either is refused" {
     var devices: InputDevices = .{};

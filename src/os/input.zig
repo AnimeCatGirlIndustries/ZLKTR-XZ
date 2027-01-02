@@ -1,9 +1,9 @@
 //! The kernel's input devices. What a node is (`/dev/input/eventN`) is read from what the
 //! kernel says of its device: the name its driver gives it
-//! (`/sys/class/input/eventN/device/name`) or the relative axes it has. The kernel numbers
-//! the devices in the order their drivers come up, so the number is not the caller's to know.
-//! With them: an event's layout and the codes read from it, a node's clock, and the levels of
-//! its keys, its buttons and its absolute axes.
+//! (`/sys/class/input/eventN/device/name`), the relative axes it has or its keys. The kernel
+//! numbers the devices in the order their drivers come up, so the number is not the caller's
+//! to know. With them: an event's layout and the codes read from it, a node's clock, and the
+//! levels of its keys, its buttons and its absolute axes.
 const std = @import("std");
 const sys = @import("sys.zig");
 const ioctl = @import("ioctl.zig");
@@ -125,6 +125,23 @@ pub fn relativeAxes(n: u32) Axes {
     const rel = std.fmt.bufPrintSentinel(&path, "/sys/class/input/event{d}/device/capabilities/rel", .{n}, 0) catch unreachable;
     return switch (sys.readFile(rel, &text)) {
         .whole => |whole| parseBits(REL_CNT, whole, @bitSizeOf(usize)) orelse .empty,
+        .too_long, .err => .empty,
+    };
+}
+
+/// The longest text of a node's keys, in bytes: `KEY_CNT` bits are 24 words of 32 bits or 12
+/// of 64, each its digits and a space or the line's end.
+const key_text_max = 24 * 9;
+
+/// The keys and buttons node `n` (`eventN`) says it has
+/// (`/sys/class/input/eventN/device/capabilities/key`): none when the node is not there or
+/// its file is not the kernel's form. One file read, into a buffer of `key_text_max`.
+pub fn keysOf(n: u32) Keys {
+    var path: [64]u8 = undefined;
+    var text: [key_text_max]u8 = undefined;
+    const has = std.fmt.bufPrintSentinel(&path, "/sys/class/input/event{d}/device/capabilities/key", .{n}, 0) catch unreachable;
+    return switch (sys.readFile(has, &text)) {
+        .whole => |whole| parseBits(KEY_CNT, whole, @bitSizeOf(usize)) orelse .empty,
         .too_long, .err => .empty,
     };
 }

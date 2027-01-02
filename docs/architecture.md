@@ -103,7 +103,7 @@ put on its core, put in its class, and then given to its body.
 |---|---|---|---|---|
 | main | `app/lifecycle.zig` | not set by the program; the supervisor's group holds the process to cores 2 and 3 | not set | the beat, the status, the traces |
 | `deck-1`, `deck-2` | `threads/deck.zig` | 3 | `SCHED_FIFO` 80 | one deck's state, its jog tracker, its sound device, its jog's node for reading |
-| `deck-controls` | `threads/Controls.zig` | 2 | default | the erp and mixer links, each jog's node for writing, the touch screen's device, its socket for the kernel's device events, the pointing devices' nodes, the controls' state |
+| `deck-controls` | `threads/Controls.zig` | 2 | default | the erp and mixer links, each jog's node for writing, the touch screen's device, its socket for the kernel's device events, the pointing devices' and the keyboards' nodes, the controls' state |
 | `deck-draw` | `threads/Draw.zig` | 2 | default | the display |
 | `deck-disk` | `threads/Disk.zig` | 2 | default | the drives, the files in hand, the loader, the 9P client. The arena's one writer |
 | `deck-mount` | `disk/Mounter.zig` | 2 | default | the disk thread's helper: the mount, unmount and directory calls that can block |
@@ -263,7 +263,7 @@ scratch, a fast move, a spin or a coast. PLAY and CUE use key edges. CDJ mode is
 
 **The controls thread** ([controls.md](components/deck/spec/controls.md)). `deck-controls`
 waits for the erp and mixer links to be readable, each jog's node to be writable,
-the kernel's device events, the touch screen's node and each pointing device's, the open of
+the kernel's device events, the touch screen's node, each pointing device's and each keyboard's, the open of
 one and the close of one's descriptor, a 10 ms tick, the time the pointing devices' summed motion is due at and its
 wake. A reply goes to the control map's
 decoder (`links/control_map.zig`), which says what changed. Each change goes to
