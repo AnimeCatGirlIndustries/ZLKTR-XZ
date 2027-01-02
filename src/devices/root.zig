@@ -9,8 +9,10 @@
 //!             each node read and written, and what its bytes say
 //!   lights    what carries a light: the erp controller's state, a jog's frame, the key lights'
 //!             lines, the panel's backlight
+//!   screen    the screen both programs draw and hit-test: zlktr-core's scene at the panel's layout
 pub const links = @import("links/root.zig");
 pub const lights = @import("lights/root.zig");
+pub const screen = @import("screen.zig");
 pub const display = struct {
     pub const drm = @import("display/drm.zig");
     pub const kms = struct {
@@ -21,6 +23,7 @@ pub const display = struct {
 
 test {
     _ = links;
+    _ = screen;
     _ = lights;
     _ = display.drm;
     _ = display.kms.Card;

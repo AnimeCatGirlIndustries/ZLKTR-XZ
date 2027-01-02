@@ -1,0 +1,62 @@
+//! The unit's screen: zlktr-core's scene at the XDJ-XZ's layout, every number `config`'s,
+//! with its source there. Each program builds its frames with one instance and hit-tests
+//! against it; they differ in how many tabs its menu has.
+const std = @import("std");
+const config = @import("config");
+const board = @import("board");
+
+/// The scene of a program whose menu has `menu_tabs` tabs.
+pub fn Of(comptime menu_tabs: u16) type {
+    return @import("zlktr_core").scene.Scene(.{
+        .Deck = board.Deck,
+        .panel_width = board.panel.width,
+        .panel_height = board.panel.height,
+        .flank_width = config.screen.flank_width,
+        .header_height = config.screen.header_height,
+        .overview_width = config.screen.overview_width,
+        .marker_height = config.screen.marker_height,
+        .cue_tick_height = config.screen.cue_tick_height,
+        .lane_margin = config.screen.lane_margin,
+        .playhead_row = config.screen.playhead_row,
+        .loop_strip_cover = config.screen.loop_strip_cover,
+        .loop_lane_cover = config.screen.loop_lane_cover,
+        .loop_out_looping = config.screen.loop_out_looping,
+        .overlay_top = config.screen.overlay_top,
+        .overlay_width = config.screen.overlay_width,
+        .overlay_row = config.screen.overlay_row,
+        .overlay_pad = config.screen.overlay_pad,
+        .overlay_block_pad = config.screen.overlay_block_pad,
+        .overlay_block_gap = config.screen.overlay_block_gap,
+        .overlay_dark = config.screen.overlay_dark,
+        .menu_tab = config.screen.menu_tab,
+        .menu_row = config.screen.menu_row,
+        .menu_pad = config.screen.menu_pad,
+        .menu_label_chars = config.screen.menu_label_chars,
+        .menu_tabs = menu_tabs,
+        .browser_row_end = config.screen.browser_row_end,
+        .pairing_width = config.screen.pairing_width,
+        .pairing_height = config.screen.pairing_height,
+        .pairing_cancel_width = config.screen.pairing_cancel_width,
+        .pairing_figure_width = config.screen.pairing_figure_width,
+        .pairing_figure_height = config.screen.pairing_figure_height,
+        .pairing_stroke = config.screen.pairing_stroke,
+        .pairing_figure_gap = config.screen.pairing_figure_gap,
+        .pairing_prompt_top = config.screen.pairing_prompt_top,
+        .pairing_figures_top = config.screen.pairing_figures_top,
+        .pairing_left_gap = config.screen.pairing_left_gap,
+        .pairing_name_gap = config.screen.pairing_name_gap,
+        .question_button_gap = config.screen.question_button_gap,
+        .progress_heading_top = config.screen.progress_heading_top,
+        .progress_keep_top = config.screen.progress_keep_top,
+        .progress_step_top = config.screen.progress_step_top,
+        .progress_bar_top = config.screen.progress_bar_top,
+        .progress_figures_top = config.screen.progress_figures_top,
+        .progress_said_top = config.screen.progress_said_top,
+        .progress_bar_height = config.screen.progress_bar_height,
+        .rate = config.arena.rate,
+        .blink_frames = config.screen.blink_frames,
+        .overlay_hide_ns = config.control.overlay_hide_ms * std.time.ns_per_ms,
+        .overlay_pop_ns = config.control.overlay_pop_ms * std.time.ns_per_ms,
+        .pairing_said_ns = config.screen.pairing_said_ms * std.time.ns_per_ms,
+    });
+}
