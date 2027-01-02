@@ -63,7 +63,11 @@ pub const Device = struct {
 /// leaving the device is `written - (clock.edge_frames + frames from clock.edge_ns to t)`
 /// output frames behind `at`, at `step` a frame. The count is signed: for a t ahead of
 /// what is queued it is negative, and the place is past `at`. It is exact while the step
-/// and the transport hold, and a reader's own reckoning beyond that.
+/// and the transport hold, and a reader's own reckoning beyond that. What is queued
+/// is taken to have been made on the way the deck goes now. After a jump, and after a loop
+/// begun, left or changed in length, the blocks queued from before were not: until they have
+/// been played, 5.8 ms at the most (`config.audio.periods`), a place among them is the line
+/// to the new place, or round the loop as it is now.
 pub const Report = struct {
     /// The deck as Core says it (`Deck.view`): its track, its playhead, its transport, its
     /// cue point and loop, its tempo and its levels. One definition, read by every thread
@@ -78,17 +82,30 @@ pub const Report = struct {
     /// The frame of the track a deck is heard at at `t_ns`, by the deck thread's reckoning
     /// (above): the frame leaving the device then is `written - (edge_frames +
     /// frames from edge_ns to t)` output frames behind the report's playhead, at its step a
-    /// frame. Held to the track. A deck whose device has no edge yet is heard at its playhead.
+    /// frame, round the loop it plays. Held to the track. A deck whose device has no edge
+    /// yet is heard at its playhead.
     /// The screen and the jog's display show this place.
     pub fn heardFrame(report: *const Report, t_ns: u64) u32 {
         const view = &report.view;
         if (report.clock.edge_ns == 0) return @min(view.at.frame, view.frames);
         const since: i128 = @divFloor((@as(i128, t_ns) - report.clock.edge_ns) * config.arena.rate, std.time.ns_per_s);
         const behind: i128 = @as(i128, report.written) - report.clock.edge_frames - since;
-        const at: i128 = @as(i128, view.at.frame) << 32 | view.at.part;
-        const heard = at - behind * report.step;
+        const at: i128 = view.at.fixed();
+        const away = -behind * report.step;
+        // held so that it fits what goes round a loop, far past any track's end
+        const line: i64 = @intCast(std.math.clamp(at + away, -(1 << 62), 1 << 62));
+        const heard = if (goesRound(view, away, behind > 0)) |l| sinc.position.round(line, if (away < 0) -1 else 1, l) else line;
         if (heard <= 0) return 0;
         return @intCast(@min(heard >> 32, view.frames));
+    }
+
+    /// The loop the deck goes round between its playhead and the place `away` from it, in
+    /// 2^-32 of a frame: the one it plays. What is queued of a deck still on its way to its
+    /// loop came there straight, and goes round nothing.
+    fn goesRound(view: *const deck.View, away: i128, queued: bool) ?sinc.position.Loop {
+        if (view.loop.state != .looping or away == 0) return null;
+        if (queued and if (away < 0) view.at.frame < view.loop.in else view.at.frame >= view.loop.out) return null;
+        return .{ .in = view.loop.in, .out = view.loop.out };
     }
 };
 
@@ -867,6 +884,111 @@ test "a deck is heard behind its playhead by what is queued and not yet played, 
     try testing.expectEqual(@as(u32, 10_000 + 512), moving(-unit).heardFrame(5 * std.time.ns_per_s));
     // still: where it is
     try testing.expectEqual(@as(u32, 10_000), moving(0).heardFrame(5 * std.time.ns_per_s));
+}
+
+test "a deck in a loop is heard in the loop, on both sides of its seam and both ways" {
+    const unit = core.sinc.position.unit;
+    const edge = 5 * std.time.ns_per_s;
+    const later = edge + 20 * std.time.ns_per_ms;
+    var r = moving(unit);
+    r.view.loop = .{ .state = .looping, .in = 9_800, .out = 10_200 };
+    // 512 queued: 200 of them since the loop's start, the 312 before those at its end
+    try testing.expectEqual(@as(u32, 10_200 - 312), r.heardFrame(edge));
+    // 370 past the playhead: 200 to the loop's end, and 170 of the next time round
+    try testing.expectEqual(@as(u32, 9_800 + 170), r.heardFrame(later));
+    // more than once round
+    r.view.loop = .{ .state = .looping, .in = 9_950, .out = 10_050 };
+    try testing.expectEqual(@as(u32, 9_950 + 20), r.heardFrame(later));
+    try testing.expectEqual(@as(u32, 10_050 - 62), r.heardFrame(edge));
+    // backwards: what is queued came over the start from the end, and what comes goes so
+    r = moving(-unit);
+    r.view.loop = .{ .state = .looping, .in = 9_800, .out = 10_200 };
+    try testing.expectEqual(@as(u32, 9_800 + 312), r.heardFrame(edge));
+    try testing.expectEqual(@as(u32, 10_200 - 170), r.heardFrame(later));
+}
+
+test "a deck on its way to its loop is heard where it came from; a loop that is set and not played turns nothing" {
+    const unit = core.sinc.position.unit;
+    const edge = 5 * std.time.ns_per_s;
+    const later = edge + 20 * std.time.ns_per_ms;
+    var r = moving(unit);
+    r.view.loop = .{ .state = .looping, .in = 10_100, .out = 10_300 };
+    try testing.expectEqual(@as(u32, 10_000 - 512), r.heardFrame(edge));
+    try testing.expectEqual(@as(u32, 10_100 + 70), r.heardFrame(later));
+    r.view.loop = .{ .state = .set, .in = 9_800, .out = 10_200 };
+    try testing.expectEqual(@as(u32, 10_000 - 512), r.heardFrame(edge));
+    try testing.expectEqual(@as(u32, 10_000 + 370), r.heardFrame(later));
+    // still, past the loop's end: where it is
+    r = moving(0);
+    r.view.loop = .{ .state = .looping, .in = 9_000, .out = 9_500 };
+    try testing.expectEqual(@as(u32, 10_000), r.heardFrame(later));
+}
+
+test "a loop's seam is the audio's to the frame, a part of a frame carried over it" {
+    const unit = core.sinc.position.unit;
+    const edge = 5 * std.time.ns_per_s;
+    const later = edge + 20 * std.time.ns_per_ms;
+    // 512 behind, 370 ahead. The playhead on the loop's first frame has just come round
+    var r = moving(unit);
+    r.view.loop = .{ .state = .looping, .in = 10_000, .out = 11_000 };
+    try testing.expectEqual(@as(u32, 11_000 - 512), r.heardFrame(edge));
+    // ahead, the loop's last frame is heard, and its end is its first frame
+    r.view.loop = .{ .state = .looping, .in = 9_000, .out = 10_371 };
+    try testing.expectEqual(@as(u32, 10_370), r.heardFrame(later));
+    r.view.loop.out = 10_370;
+    try testing.expectEqual(@as(u32, 9_000), r.heardFrame(later));
+    // three quarters of a frame on, at half the speed: 185 frames and three quarters to go,
+    // the half of the last one over the seam
+    r = moving(@divExact(unit, 2));
+    r.view.at.part = 3 << 30;
+    r.view.loop = .{ .state = .looping, .in = 9_900, .out = 10_185 };
+    try testing.expectEqual(@as(u32, 9_900), r.heardFrame(later));
+    r.view.loop = .{ .state = .looping, .in = 9_900, .out = 10_186 };
+    try testing.expectEqual(@as(u32, 10_185), r.heardFrame(later));
+    // behind, a quarter of a frame before the loop's start is a quarter before its end
+    r.written = 4_096 + 2;
+    r.view.at = .{ .frame = 10_000, .part = 3 << 30 };
+    r.view.loop = .{ .state = .looping, .in = 10_000, .out = 10_400 };
+    try testing.expectEqual(@as(u32, 10_399), r.heardFrame(edge));
+}
+
+test "backwards a deck above its loop is heard where it came from and goes round from the loop's start; a playhead past the end it goes toward is taken round at once" {
+    const unit = core.sinc.position.unit;
+    const edge = 5 * std.time.ns_per_s;
+    const later = edge + 20 * std.time.ns_per_ms;
+    var r = moving(-unit);
+    r.view.loop = .{ .state = .looping, .in = 9_700, .out = 9_900 };
+    try testing.expectEqual(@as(u32, 10_000 + 512), r.heardFrame(edge));
+    try testing.expectEqual(@as(u32, 9_900 - 70), r.heardFrame(later));
+    // on the loop's end, which is no frame of it: it has not been round
+    r.view.loop = .{ .state = .looping, .in = 9_000, .out = 10_000 };
+    try testing.expectEqual(@as(u32, 10_000 + 512), r.heardFrame(edge));
+    // past the far end, as a hand that turned within a block leaves it: the next block wraps
+    r.view.loop = .{ .state = .looping, .in = 10_100, .out = 11_100 };
+    try testing.expectEqual(@as(u32, 11_000 - 370), r.heardFrame(later));
+    r = moving(unit);
+    r.view.loop = .{ .state = .looping, .in = 8_900, .out = 9_900 };
+    try testing.expectEqual(@as(u32, 9_000 + 370), r.heardFrame(later));
+}
+
+test "a loop just begun where the deck is: what is queued from before it is taken for the loop's end until it is played" {
+    const unit = core.sinc.position.unit;
+    var r = moving(unit);
+    r.view.loop = .{ .state = .looping, .in = 9_900, .out = 20_000 };
+    try testing.expectEqual(@as(u32, 20_000 - 412), r.heardFrame(5 * std.time.ns_per_s));
+}
+
+test "a clock far behind or ahead gives a place in the loop or on the track, at any step" {
+    const greatest = 8 * core.sinc.position.unit;
+    for ([_]i64{ greatest, -greatest, 1, -1, 0 }) |step| for ([_]u64{ 1, std.math.maxInt(u64) }) |edge_ns| for ([_]u64{ 0, 1, std.math.maxInt(u64) }) |t| for ([_]u64{ 0, 1 << 40 }) |written| {
+        var r = moving(step);
+        r.clock.edge_ns = edge_ns;
+        r.written = written;
+        try testing.expect(r.heardFrame(t) <= r.view.frames);
+        r.view.loop = .{ .state = .looping, .in = 9_800, .out = 10_200 };
+        const at = r.heardFrame(t);
+        try testing.expect(at >= 9_800 and at < 10_200);
+    };
 }
 
 test "a time ahead of what is queued is past the playhead; and the track holds it" {

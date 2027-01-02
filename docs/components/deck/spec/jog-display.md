@@ -186,7 +186,7 @@ controls thread's clock.
 | `tempo`, parts a million | `View.tempo`: over 100, held to 16 bits | status 35 |
 | `of`, the load | `Track.loaded.id`; no load is `Track.empty` | status 21, 31, 72; and it starts the load's records |
 | `transport`, `at.frame`, `cue` | `playing` is `.playing`; `stopped` at the cue is `.cued`, elsewhere `.paused` | status 14; with the lane's loading, header 6 (core's `deck.lights`) |
-| `heardFrame` at the controls' clock: where the deck is heard, as the main screen draws it | `playhead`: milliseconds at `config.arena.rate` (44,100), held to the track; before its start, 0 | status 23 and 46 |
+| `heardFrame` at the controls' clock: where the deck is heard, as the main screen draws it | `playhead`: milliseconds at `config.arena.rate` (44,100), held to the track | status 23 and 46 |
 | `frames` | `length`, milliseconds | status 27; the `3f` record's whole time |
 | `cue` | `cue`, milliseconds | status 37 to 39 (the loop's start, with no loop) and 43 to 45 |
 | `loop`: `set` or `looping`, its `in` and `out` | `loop`, milliseconds; a start alone (`started`) or none is null | status 37 to 42 |
