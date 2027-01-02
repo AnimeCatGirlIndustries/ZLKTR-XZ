@@ -5,6 +5,7 @@ test {
     _ = @import("uevent_test.zig");
     _ = @import("input_test.zig");
     _ = @import("sched_test.zig");
+    _ = @import("flock_test.zig");
     _ = @import("futex_test.zig");
     _ = @import("process_test.zig");
     _ = @import("file_test.zig");

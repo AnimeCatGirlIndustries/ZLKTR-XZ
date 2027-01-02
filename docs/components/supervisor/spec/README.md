@@ -28,7 +28,7 @@ C library. Linux only.
 | `watchdog.zig` | whether the watchdog is kicked. Pure |
 | `wake.zig` | how long the loop sleeps. Pure |
 | `stop.zig` | the end of a run as a state machine. Pure |
-| `src/os/` | the kernel's calls: `process` (fork and exec, reap, kill), `signals` (a signalfd), `watchdog`, `heartbeat` (the beat's age), `identity` (the record's path, an address read), `power` (`reboot(2)`), `mount` (and the list of mounts), `net`, `dir` (a directory's entries), `cmdline` (a word, a key's value), `input` (an input device by its name), `sched`, `log`, `sys`, `uring` |
+| `src/os/` | the kernel's calls: `process` (fork and exec, reap, kill), `signals` (a signalfd), `watchdog`, `heartbeat` (the beat's age), `identity` (the record's path, an address read), `power` (`reboot(2)`), `flock` (whether a file is locked), `mount` (and the list of mounts), `net`, `dir` (a directory's entries), `cmdline` (a word, a key's value), `input` (an input device by its name), `sched`, `log`, `sys`, `uring` |
 | `src/board/root.zig`, `usb.zig`, `links.zig` | the cores, the priorities, the Ethernet driver's name, the sticks' directory, the links' nodes and labels |
 
 ## The plan
@@ -163,8 +163,8 @@ read.
 | 2 | kicks the watchdog, or not; says whether a hung program is ended; takes each exit; finds what is due | `Loop.begin` |
 | 3 | says the turn's lines, writes the exit file | `turn.carryOut` |
 | 4 | for each process due: looks at its hold and path files, starts it, puts it in its group | `Supervised.launch`, `turn.spawn` |
-| 5 | reads the switch's level (`/sys/class/misc/mcu-erp/switch` reading `off`), takes the end a signal asked; steps the stop; sends its signals; at its end, finishes | `Loop.end`, `turn.finish` |
-| 6 | sleeps until the soonest of: `kick_period_ms` on, a restart that is due, the stop's deadline | `wake.deadline`, `wakes.wait` |
+| 5 | reads the switch's level (`/sys/class/misc/mcu-erp/switch` reading `off`), takes the end a signal asked; in a stop, looks whether a tool holds the tools' lock (`turn.changing`); steps the stop; sends its signals; at its end, finishes | `Loop.end`, `turn.finish` |
+| 6 | sleeps until the soonest of: `kick_period_ms` on, a restart that is due, the stop's deadline, the stop's next look for a tool | `wake.deadline`, `wakes.wait` |
 
 A turn's report holds 20 lines and 8 file writes; what does not fit is counted and the
 count said.
@@ -215,15 +215,32 @@ The order, with the times in `stop.zig`:
 
 | | Step | Time |
 |---|---|---|
-| 1 | Every running process, services and program, is asked to stop: SIGTERM, but the serial shell SIGHUP (`Service.asked_by`), since a shell takes no notice of SIGTERM and held every stop of the utility plan to the deadline of step 2 (seen on the unit: 12 s from the standby keys to the power-off). Nothing is started again from here, and an exit is no failure. The deck program fades its decks and lets its drives go | at once |
-| 2 | The program and every service are waited for, each told in step 1, until none is running | up to `deadline_ns`, 12 s from step 1 |
-| 3 | What is still there is sent SIGKILL, the program and every service: `what still ran at the deadline is ended: the program and every service` | waited `kill_wait_ns`, 1 s more |
+| 1 | Every running process, services and program, is asked to stop: SIGTERM, but the serial shell SIGHUP (`Service.asked_by`), since a shell takes no notice of SIGTERM and held every stop of the utility plan to the deadline of step 2 (seen on the unit: 12 s from the standby keys to the power-off). The shell is asked only once no tool is at work ("A tool at work", below). Nothing is started again from here, and an exit is no failure. The deck program fades its decks and lets its drives go | at once |
+| 2 | The program and every service are waited for, each told in step 1, until none is running; and so is a tool that is changing the unit ("A tool at work", below), until it has ended | up to `deadline_ns`, 12 s from step 1 or from when a tool was last seen, and never past `limit_ns`, 85 s from step 1 |
+| 3 | What is still there is sent SIGKILL, the program and every service: `what still ran at the deadline is ended: the program and every service` | waited `kill_wait_ns`, 1 s more; one still there then is gone on without: `what was ended has not gone: the stop goes on without it` |
 | 4 | `stopped: the kernel is asked to power off` (or `to restart`); `sync`, said `written out in N ms`; every file system mounted under `/run/stick/` (`board.usb.sticks_dir`) is unmounted, said `unmounted PATH`; one still held is made read-only where it stands (said `PATH is busy: made read-only`, or `PATH is held open for writing: left mounted, written out by the sync`), as the volumes are; another error is said `unmount PATH: ERROR`; then `/var/lib/data` and `/var/lib/config`, each that is mounted (`turn.letGoVolumes`): unmounted, which commits a UBIFS volume's journal; when something still holds a file on it, made read-only where it stands, which commits it too: `PATH is busy: made read-only`. The kernel refuses read-only while a file on it is open for writing; then it is left mounted, what was written being on the flash already by the `sync`: `PATH is held open for writing: left mounted, written out by the sync` | the kernel's |
-| 5 | `the kernel is asked for the power_off now` (or `restart`), then `reboot(2)`. A restart with a kernel loaded for a kexec (`/sys/kernel/kexec_loaded` reads 1, a controller's `kexec -l`) is that kernel started by kexec, said `restart: into the loaded kernel by kexec`, the loader not run; a kexec that comes back is a restart through the loader, said | the kernel's |
+| 5 | `the kernel is asked for the power_off now` (or `restart`), then `reboot(2)`. A restart with a kernel loaded for a kexec (`/sys/kernel/kexec_loaded` reads 1, a controller's `kexec -l`) is that kernel started by kexec, said `restart: into the loaded kernel by kexec`, the loader not run; a kexec that comes back is a restart through the loader, said. When the stop went on without something that still runs, the restart is through the loader, kernel loaded or not (`restart: through the loader, not into the loaded kernel: something still runs`): nothing stops a core still drawing or a write under way before the next kernel has its memory | the kernel's |
 
-With nothing running an end asked is step 4 at once. With no program (the recovery plan,
-or a program held, waiting or given up) the services are told and waited for as in steps 1
-to 3.
+**A tool at work.** The unit's tools that change it (an update, a copy of the system written)
+hold the lock on `/run/zlktr-tools.lock` (`plan.tools_lock`) while they run. A stop waits for
+that lock's holder, whoever started it, said once: `a tool is changing the unit: the stop waits
+for it`. It is not signalled: a tool ended in the middle of a write leaves what it wrote
+half done. So the serial shell is asked to stop (SIGHUP) only at the first turn with no tool at
+work: a shell's end hangs up its terminal, and with it a tool started there. The lock is looked
+for in the kernel's list (`/proc/locks`) each turn of the stop and every 250 ms, and not tried,
+since trying it would refuse a tool that takes it in that instant. At 85 s from step 1 the stop
+goes on without the tool: `a tool is still changing the unit: the stop waits no longer`, and
+the shell's SIGKILL of step 3 then ends one started at the serial console. By the erp
+controller's firmware it waits 100 s for the last frame once the power switch is off, then takes
+the supply by itself; on the unit a last frame was taken 93 s after the switch. The 15 s left are
+the kill's, the writing out's and the unmounts', and that they are enough is not measured. A
+restart's stop has the same limit, since the switch may go off in it. The lock is looked at once
+more before a kexec, since a tool may have begun during step 4. Outside a stop it is not looked
+at: reading the list makes every other taker of a lock on the machine wait.
+
+With nothing running and no tool at work an end asked is step 4 at once. With no program (the
+recovery plan, or a program held, waiting or given up) the services are told and waited for as
+in steps 1 to 3.
 
 The watchdog is kicked through steps 1 to 3 and not from step 4 on: a write-out, an
 unmount or a driver's shutdown that does not end is ended by the watchdog's reset, and
@@ -398,15 +415,16 @@ Nothing beyond what runs: the kernel project finds all of it in the release kern
 | Kind | Where | Checks |
 |---|---|---|
 | Pure | `plan.zig` | the words on the line; each plan's steps and their order; the services, the cgroup tree's controllers before its groups, the processor's clock, the NAND's volumes and their order at the stop |
-| Pure | `loop.zig`, `stop.zig`, `services.zig`, `backoff.zig`, `watchdog.zig`, `wake.zig` | the gate; restarts, back-off and the give-up; the hold and path files; each end asked, the deadline, the kill, the ends that cross; the report's lines |
+| Pure | `loop.zig`, `stop.zig`, `services.zig`, `backoff.zig`, `watchdog.zig`, `wake.zig` | the gate; restarts, back-off and the give-up; the hold and path files; each end asked, the deadline, the kill, the ends that cross; a tool waited for and the limit; what the kernel is asked for; the report's lines |
 | Pure | `identity.zig`, `irq.zig`, `cmdline.zig` | an environment sector's identity and each reason for none; the interrupt by name; the isolation check |
 | Pure | `src/os/cmdline.zig`, `identity.zig`, `mount.zig` | a word and a key's value on the command line; an address read; what is mounted at and under a place |
 | System | `tests/system/os/process_test.zig`, `signals_test.zig` | a program that cannot be run ends with 127; a signal and a child's end read from the descriptor |
+| System | `tests/system/os/flock_test.zig` | a file's lock seen while it is held; looking makes no file |
 | Machine (`supervisor`) | `tests/machine/supervisor/start_test.zig` | a mount, a directory, a write, a node waited for, the isolation check, the audio interrupt placed, the identity's record, the Ethernet interface found and brought up |
 | Machine (`supervisor`) | `tests/machine/supervisor/turn_test.zig` | a program started in its group and reaped; the path file; the beat's time; what a due process finds; the switch's level; the unmount under the sticks' directory; the NAND's volumes let go (one unmounted, one held by a reader made read-only, one held by a writer left mounted, a place with nothing mounted passed over, tmpfs standing in for UBIFS); the loop's sleep |
 | Machine (`os`) | `tests/machine/os/` | the watchdog opened and kicked; mounts and unmounts; an interface's address and bringing it up |
 | The emulator, `boot` | `tests/emulator/standin_hung.zig`, `zbuild/emulator.zig` | the supervisor as `/init` with a stand-in for the program: one whose beat stalls is ended and started again in 500 ms; one deaf to being told to stop is ended at the stop's deadline once the switch goes off, and the power-off asked |
-| The emulator, `restart` | `tests/emulator/standin_deck.zig`, `standin_restart.zig` | two starts with a stand-in for the program: the switch off, the program told to stop, and the switch on again, at which the erp controller itself starts the machine again with the stop unfinished; and SIGTERM to PID 1, the stand-in's mount under `/run/stick/` unmounted, the restart, the switch never moved; and a third with the deck program itself, the standby: a deck's SHIFT held and the second key pressed at the far end, the program's SIGUSR2, the stop, the kernel's power-off obeyed by the erp controller with its switch on, and the second key alone starting the machine again |
+| The emulator, `restart` | `tests/emulator/standin_deck.zig`, `standin_restart.zig` | two starts with a stand-in for the program: the switch off, the program told to stop, and the switch on again, at which the erp controller itself starts the machine again with the stop unfinished; and SIGTERM to PID 1, the stand-in's mount under `/run/stick/` unmounted, the restart, the switch never moved; and a third with the deck program itself, the standby: a deck's SHIFT held and the second key pressed at the far end, the program's SIGUSR2, the stop, the kernel's power-off obeyed by the erp controller with its switch on, and the second key alone starting the machine again. And `standin_kexec.zig`: a kernel loaded and SIGTERM sent while a tool holds the lock; the stop outlasts the program and then the tool, and only then starts what is loaded, which says so |
 | The emulator, `root` | `zbuild/root.zig`, `zbuild/emulator.zig` | the utility root image: everything the plan starts running, each in its group, an address by DHCP, the watchdog held open, the beat fresh; the file systems in RAM mounted in the plan's order, `/run` and `/var/log` taking no device and no program with its owner's rights; and the program started again by the supervisor after a stop it was told (TERM) and after a kill (KILL), each time another process in its group within the delay, still there four seconds on and beating |
 | The emulator, `recovery` | `zbuild/recovery.zig`, `zbuild/emulator.zig` | the recovery root image on the kernel's recovery variant: the recovery plan carried out (its three services and the console's shell running, no deck program, the watchdog held open, an address by DHCP, exactly its mounts and nothing of the flash); and, after a restart the image's own tool asks the kernel for, the plan carried out again, the switch off, and with no program to stop the power-off asked at once. What else that start asks is the recovery image's ([recovery](../../recovery/spec/README.md), "Tests") |
 | The build's own (run by `zig build test`) | `zbuild/flash.zig`, `tools/ubifs.zig`, `tools/sorted_dirs.zig` | the flash layout's numbers and what the `system` volume's file system is told from them; a UBIFS superblock's sizes, compressor, areas and UUID read, and what is not a whole one refused; two makings of one tree at two moments with two UUIDs made one image, every node sound after, another tree another UUID, and a damaged node, stray bytes, a node longer than its block, a signed image and a short one refused, the image left as it was; a directory's records handed out in their names' order |
@@ -421,6 +439,7 @@ recovery plan with `emu`. What a change here needs before it is merged is in `AG
 | The give-up is silent | A program that fails five times within 60 s is given up until the machine is restarted: two lines in the log, nothing on the screen, the watchdog kicked. A service likewise, with one line |
 | A failed fork spins | A process waiting to be started again whose fork fails stays due: the loop turns without sleeping, a line each turn, until one succeeds |
 | No session | A child is not made a session's leader and has no controlling terminal from the supervisor |
+| `/proc/locks` is read into 4,096 bytes | about 60 locks. In a longer list the tools' lock is looked for in what was read; not found there, or the list not read, no tool is waited for, and that is said |
 | `/proc/mounts` is read into 4,096 bytes | A longer list is not read: nothing under the sticks' directory and none of the volumes is let go of, and that is said |
 | More than 16 exits at once | The rest are reaped at the next turn, up to `kick_period_ms` later: their signal was read before the first 16 were taken. The comment on `turn.max_reaped` says the turn comes at once |
 | The release plan is data alone | For the release plan only its root's volume is built, from the utility image's tree (`zig build system-volume`); no start boots that plan; only its pure tests read it |

@@ -83,6 +83,7 @@ pub fn main() void {
 
     var machine: loop.Loop = .init(duties);
     var beats: turn.Beats = .{};
+    var locks_said = false;
     while (true) {
         const now = os.sys.monotonicNs();
         var report: services.Report = .{};
@@ -107,11 +108,14 @@ pub fn main() void {
         }
 
         var last: services.Report = .{};
-        const end = machine.end(now, turn.switchOff(duties.switch_level), waking.take(), &last);
+        const switch_off = turn.switchOff(duties.switch_level);
+        const signaled = waking.take();
+        const changing = machine.ending(switch_off, signaled) and turn.changing(plan.tools_lock, &locks_said);
+        const end = machine.end(now, switch_off, signaled, changing, &last);
         turn.carryOut(&last);
         turn.signal(end.pids[0..end.n_pids], end.signals[0..end.n_pids]);
         switch (end.action) {
-            .finish => |then| turn.finish(then, duties.sticks_dir, duties.volumes),
+            .finish => |stopped| turn.finish(stopped, duties.sticks_dir, duties.volumes),
             .none, .tell, .kill, .to_power_off => {},
         }
         waking.wait(end.sleep_until);

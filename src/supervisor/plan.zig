@@ -189,6 +189,10 @@ const system = [_]Mount{
 };
 /// Logs, in RAM, never written to the flash: the plans that have a program.
 const logs: Mount = .{ .source = "tmpfs", .target = "/var/log", .fstype = "tmpfs", .flags = .{ .nosuid = true, .nodev = true }, .data = "size=8m,mode=0755" };
+/// The lock each of the unit's tools that changes it holds while it runs (ZLKTR-Tools'
+/// `src/lock.zig`): a stop waits for its holder.
+pub const tools_lock = "/run/zlktr-tools.lock";
+
 /// The NAND's writable volumes in the `ubi` partition the kernel attaches: the system's
 /// configuration, and what the program keeps. The plans that have a program mount them, the
 /// release on its flash root and the utility on its RAM root alike, since the program writes

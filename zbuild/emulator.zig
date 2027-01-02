@@ -2,7 +2,7 @@
 //! 32-bit ARM system on our own kernel. Run only when asked for (zig build test-deck): it
 //! takes tens of seconds.
 //!
-//! Nine starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
+//! Ten starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
 //! names and an initramfs made here. The tests' start is also given a stick's image when
 //! an area that has one (zbuild/tests.zig, `Area.sticks`) is run
 //! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
@@ -42,6 +42,9 @@
 //!               SHIFT held and the second key pressed at the far end, the program asking
 //!               the supervisor for the power-off, the erp controller taking the supply
 //!               with its switch on, and the second key alone starting the machine again
+//!               and a fourth, a restart into a loaded kernel: a stand-in
+//!               (tests/emulator/standin_kexec.zig) whose tool still holds the tools' lock
+//!               when the restart is asked
 //!
 //!   the root    the utility root image (zbuild/root.zig) as the machine's initramfs, as the
 //!               unit boots it: the supervisor from /init with everything its plan starts
@@ -135,6 +138,25 @@ const asked_restart_says = [_][]const u8{
     "supervisor: stopped: the kernel is asked to restart",
     "supervisor: unmounted /run/stick/standin",
 };
+
+/// What the restart into a loaded kernel says, with the power switch never moved: the stand-in
+/// (tests/emulator/standin_kexec.zig) has a tool hold the lock of the tools that change the
+/// unit, loads a few instructions as a kernel and sends PID 1 SIGTERM; the supervisor's stop
+/// outlasts the tool, which outlasts the program, and only then starts what is loaded, which
+/// says so and resets the machine.
+const kexec_says = [_][]const u8{
+    "supervisor: the loop wakes on child exits and the power switch's key",
+    "standin: the tool holds the lock",
+    "standin: loaded a kernel, and sends the supervisor TERM",
+    "supervisor: TERM: the program is told to stop, then the machine restarts",
+    "supervisor: deck exited with status 0",
+    "standin: the tool has ended",
+    "supervisor: stopped: the kernel is asked to restart",
+    "supervisor: restart: into the loaded kernel by kexec",
+    "standin: the loaded kernel runs",
+};
+/// And that the stop says what it waits for, in its own time: the two are two processes' lines.
+const kexec_also = "supervisor: a tool is changing the unit: the stop waits for it";
 
 /// What the hung start says while the switch is on (tests/emulator/standin_hung.zig): its
 /// stand-in beats and hangs, the supervisor ends it when its beat stalls and starts it again,
@@ -506,6 +528,8 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     const init = program(b, "init", "tests/emulator/init.zig", s.os);
     const standin = program(b, "deck", "tests/emulator/standin_deck.zig", s.os);
     const standin_restart = program(b, "deck", "tests/emulator/standin_restart.zig", s.os);
+    const standin_kexec = program(b, "deck", "tests/emulator/standin_kexec.zig", s.os);
+    standin_kexec.root_module.addImport("zlktr_tools", b.dependency("zlktr_tools", .{}).module("zlktr_tools"));
     const standin_hung = program(b, "deck", "tests/emulator/standin_hung.zig", s.os);
     compile_step.dependOn(&s.deck.step);
     const runner = runnerProgram(b);
@@ -632,6 +656,18 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (asked_restart_says) |text| run.addArgs(&.{ "--says", text });
     }
 
+    // the restart into a loaded kernel, with a tool that still changes the unit at the stop
+    const pack_kexec = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
+    const kexec_initramfs = pack_kexec.addOutputFileArg("restart-kexec.cpio");
+    pack_kexec.addPrefixedArtifactArg("init=", s.supervisor);
+    pack_kexec.addPrefixedArtifactArg("usr/bin/deck=", standin_kexec);
+    if (s.areas.contains(.restart)) {
+        start(b, run, &groups, utility, kexec_initramfs, first_program_s, "the area restart, into a loaded kernel");
+        run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--switch", "stays-on" });
+        for (kexec_says) |text| run.addArgs(&.{ "--says", text });
+        run.addArgs(&.{ "--also", kexec_also });
+    }
+
     // the key the starts of a root image let in, made here for them alone, when one is run
     const keygen = b.addSystemCommand(&.{ "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "zlktr-xz test-deck", "-f" });
     keygen.setName("make the root starts' SSH key");
@@ -702,6 +738,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     compile_step.dependOn(&pack_standby.step);
     compile_step.dependOn(&pack_restart.step);
     compile_step.dependOn(&pack_asked.step);
+    compile_step.dependOn(&pack_kexec.step);
     compile_step.dependOn(&pack_hung.step);
     compile_step.dependOn(&runner.step);
 }

@@ -1,6 +1,6 @@
 //! What the stand-ins for the deck program share (standin_deck.zig, standin_restart.zig,
-//! standin_hung.zig): the supervisor's view of the program it supervises is that it beats,
-//! that it ends with status 0 at SIGTERM, and what it says on the console.
+//! standin_kexec.zig, standin_hung.zig): the supervisor's view of the program it supervises is
+//! that it beats, that it ends with status 0 at SIGTERM, and what it says on the console.
 const std = @import("std");
 const os = @import("os");
 

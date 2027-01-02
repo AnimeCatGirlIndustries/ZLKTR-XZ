@@ -12,9 +12,9 @@ where the emulator's project keeps each tagged build),
 each start on the emulator's counted clock (below). A machine is started at once, whatever
 else the host runs: read `zlktr-emu status` (the command is
 `$ZLKTR_BUILD_DIR/emulator/TAG/.venv/bin/zlktr-emu`), which lists the machines that run, and
-choose how many. The whole set is nine starts:
+choose how many. The whole set is ten starts:
 the system and machine test binaries; the boot with a program that hangs; the restart by the
-switch, standby and the key's start, and the restart by SIGTERM; the root image; the recovery
+switch, standby and the key's start, the restart by SIGTERM, and the restart into a loaded kernel; the root image; the recovery
 root image, on the kernel's `recovery` variant; and the release's two, its volumes laid out on the
 `recovery` variant and its boot on the `release` variant. The others are on the `utility`
 variant. An area named alone is its own start or starts: `program`, `drive`, `files`, `stream` and
@@ -77,6 +77,7 @@ in one run:
 | `restart` | 3.7 s | 7.4 s | 60 s |
 | `restart`, standby and the key's start | 3.7 s | 18.9 s | 60 s |
 | `restart`, asked by SIGTERM | 3.7 s | 7.5 s | 60 s |
+| `restart`, into a loaded kernel (in a run of the area alone) | 3.6 s | 9.2 s | 60 s |
 | `root` | 3.8 s | 33.1 s | 120 s |
 | `recovery` | 2.0 s | 20.8 s | 180 s |
 | `release`, its volumes laid out | 2.0 s | 5.4 s | 180 s |

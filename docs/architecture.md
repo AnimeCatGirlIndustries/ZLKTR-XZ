@@ -369,15 +369,15 @@ asks a restart. SIGUSR1 is refused. A power-off is never turned into a restart.
 
 | | Step | Time |
 |---|---|---|
-| 1 | every running process, services and program, is asked to stop: SIGTERM, but the serial shell SIGHUP; nothing starts again | at once |
-| 2 | the program and every service are waited for, until none is running | up to 12 s |
+| 1 | every running process, services and program, is asked to stop: SIGTERM, but the serial shell SIGHUP, once no tool is at work; nothing starts again | at once |
+| 2 | the program and every service are waited for, until none is running, and a tool that is changing the unit, which is not signalled | up to 12 s from step 1 or from when a tool was last seen; 85 s at the most |
 | 3 | what is still there is sent SIGKILL, the program and every service | 1 s more |
 | 4 | everything is written out; what is mounted under `/run/stick/` is unmounted; then `/var/lib/data` and `/var/lib/config` | the kernel's |
 | 5 | the kernel is asked to power off or restart | the kernel's |
 
-With nothing running, an end asked is step 4 at once; with no program, the services are
-told and waited for as in steps 1 to 3. The watchdog is kicked through
-steps 1 to 3 and not after, so a step that never ends is ended by the reset.
+With nothing running and no tool at work, an end asked is step 4 at once; with no program,
+the services are told and waited for as in steps 1 to 3. The watchdog is kicked through steps 1
+to 3 and not after, so a step that never ends is ended by the reset.
 
 **The flash root.** A release kernel mounts the `system` volume of the NAND read-only as the
 root itself, and runs `/sbin/supervisor` from it with no root in RAM. No plan mounts
@@ -437,7 +437,7 @@ the kernel is the deck's and a call's arguments are 32 bits wide. A machine test
 (`tests/machine/<area>/`) needs the whole machine and runs on the emulator only. The catalog is
 `zbuild/tests.zig`. `zig build test` also runs the build tools' own tests and checks the decoders
 against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
-32-bit machine, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is nine starts of the
+32-bit machine, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is ten starts of the
 machine, one after another:
 
 1. The tests: every system and machine test binary, run by an init that ends any still running at its budget.
@@ -445,10 +445,11 @@ machine, one after another:
 3. The restart by the switch: the power switch moved back on while the program stops.
 4. The restart from standby by the key, with the deck program.
 5. The restart by SIGTERM, the switch never moved.
-6. The root: the utility root image with the deck program, an address by DHCP, questions asked over SSH and a switch-off.
-7. The recovery: the recovery root image on the kernel's `recovery` variant.
-8. The release's volumes laid out, on the `recovery` variant.
-9. The release: the system volume as the root, on the kernel's `release` variant.
+6. The restart into a loaded kernel, a tool still changing the unit when it is asked for.
+7. The root: the utility root image with the deck program, an address by DHCP, questions asked over SSH and a switch-off.
+8. The recovery: the recovery root image on the kernel's `recovery` variant.
+9. The release's volumes laid out, on the `recovery` variant.
+10. The release: the system volume as the root, on the kernel's `release` variant.
 
 `-Dtest-area` narrows a run to named areas and `-Dtest-filter` to named cases. The emulator
 is not the unit: the links' microcontrollers are a test's own frames, the graphics core

@@ -16,7 +16,7 @@ much of that is planned as well:
 | The loader's two pictures and the register that holds the word | ZLKTR-UBoot `docs/display.md` | planned |
 | One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | planned; today it says only that devices are handed over as the kernel before left them. The kept picture and the words are in a change there that has not landed |
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
-| The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop, the watchdog's gate and the heartbeat's limit of 10 s; the rest is planned: today the recovery plan has no program, the stop knows nothing of the unit's lock and a restart carries no mode, and a program that is given up leaves the machine up with two lines in the log and nothing on the screen |
+| The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s; the rest is planned: today the recovery plan has no program, a restart carries no mode, and a program that is given up leaves the machine up with two lines in the log and nothing on the screen |
 | The menu, a box for a yes, the cursor, the focus, `back`, a CPU painter | ZLKTR-Core `docs/spec/ui.md` | the menu's tab and scroll, and a pointing device's cursor. The focus and `back` are proposed there; a box for a yes and a CPU painter are in no document of Core's yet |
 | The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its two tools' contracts are in ZLKTR-Tools |
 
@@ -78,11 +78,10 @@ recovery kernel
   `io` group, for the program and its tools. It takes nothing else of what the release plan
   ties to the deck: the NAND's mounts, `/mnt/cache`, the audio interrupt, the check of the
   audio core's isolation, the exit file.
-- The supervisor kicks the watchdog for a tool's sake only inside a stop. The stop is to wait
-  for a tool that holds the unit's lock, for at most 85 s from the stop's own start and kicking
-  meanwhile, then goes on as if none held it and says so. It never signals a tool: the
-  program does. Outside a stop the lock plays no part in the kicks, which go by the
-  program's heartbeat and the services as in any plan.
+- The supervisor kicks the watchdog for a tool's sake only inside a stop. The stop waits
+  for a tool that holds the unit's lock, for at most 85 s, and never signals it: the program
+  does ([supervisor](../../supervisor/spec/README.md#how-a-run-ends), "A tool at work").
+  Outside a stop the kicks go by the program's heartbeat and the services as in any plan.
 - A tool that hangs is bounded by the program. A tool is to renew its progress line at
   least every 5 s from its work, never from a timer, so a hung tool's line goes stale: that
   is agreed for the tools' contract, which does not hold it yet. When the line has not
@@ -240,7 +239,7 @@ meanwhile. What follows is the supervisor's, by
 | The main thread beats | nothing but the screen is lost |
 | A stop after a lost flip | the program ends in time. The kernel's own stop of the display then waits for the lost commit, up to 30 s, with the watchdog kicked by nobody. The restart or the kexec is late, by that wait or by the watchdog if its time runs out first, and in the mode asked: by the same reading the kernel writes the restart's mode before it stops its devices. That the mode is still there after the watchdog's reset is not measured |
 | The program is killed or fails with its display thread inside the commit | its end waits for the call, at most 10 s by the reading above. Killed for a stale beat, it is still there a second later, and the supervisor withholds the kicks until it has ended. The watchdog's period is longer (60 s from the loader, 128 s after a kexec), so the unit is not restarted. The program is started again, finds the mark and opens no display. A tool that writes goes on |
-| The same with a call that never comes back | the killed program never ends, the kicks are withheld for good and the watchdog restarts the unit. A tool that writes is cut. The tools' order of writes is made for a cut at any point, and the next start goes on from what the chip holds. At a stop such a program is still there after its kill, the stop goes on to the kernel's end, and a loaded kernel is not started: the stop gives the kexec up for a restart through the loader (planned, the supervisor's). These are two faults at once, and nothing is added for them |
+| The same with a call that never comes back | the killed program never ends, the kicks are withheld for good and the watchdog restarts the unit. A tool that writes is cut. The tools' order of writes is made for a cut at any point, and the next start goes on from what the chip holds. At a stop such a program is still there after its kill, the stop goes on to the kernel's end, and a loaded kernel is not started: the stop gives the kexec up for a restart through the loader. These are two faults at once, and nothing is added for them |
 
 A run of the program makes one commit on the display. Every later picture is painted by the
 main thread into memory of the program's own and its changed rows copied into the buffer
