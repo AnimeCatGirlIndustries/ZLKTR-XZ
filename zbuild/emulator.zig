@@ -71,7 +71,7 @@
 //!   the recovery
 //!               the recovery root image (zbuild/recovery.zig) on the kernel's `recovery`
 //!               variant, as the unit boots it for a write to its flash: the supervisor's
-//!               recovery plan (the network, SSH, no deck program, nothing of the flash
+//!               recovery plan (the network, SSH, the maintenance program, nothing of the flash
 //!               mounted, UBI attached to nothing), and the machine asked over SSH for everything the
 //!               controller's software relies on there: each tool the image's manifest
 //!               names, the flash's table and its partitions' geometry, one raw erase block
@@ -81,6 +81,10 @@
 //!               second copy as the controller asks it; the machine comes back in recovery,
 //!               and is then turned off at its switch. Made with the same key as the root's
 //!               start, and needing what that needs
+//!   the maintenance program
+//!               a small root with it and its tools on that kernel and a blank chip, the
+//!               supervisor's plan recovery's, and a hand at the unit where the plan has the
+//!               console's shell (tests/emulator/maintenance_hand.zig)
 //!   the release two starts on one NAND chip file, kept between them: the recovery image lays
 //!               the `ubi` partition out on a blank chip and writes the system volume made
 //!               from the utility root (zbuild/system.zig); then the kernel's `release`
@@ -376,6 +380,11 @@ const power_off_says = [_][]const u8{
     "supervisor: the kernel is asked for the power_off now",
 };
 
+/// The same of the recovery image, whose program ends first; and what that program says while it
+/// runs, of each start of the machine.
+const recovery_off_says = [_][]const u8{"supervisor: maintenance exited with status 0"} ++ power_off_says;
+const recovery_also = switch_says ++ [_][]const u8{"maintenance: the display is in use"};
+
 /// The flash's partitions by name, in the kernel's order: its tree's table (the kernel's
 /// flash-root note, "The proposed map").
 const nand_table = "boot bb1 env kernel_a kernel_b ubi bbt";
@@ -495,10 +504,10 @@ fn recoveryAsks(b: *std.Build) []const Asked {
         // image's command line
         .{ .command = "readlink /proc/1/exe", .says = "/sbin/supervisor" },
         .{ .command = "awk '{ for (i = 1; i <= NF; i++) if ($i == \"recovery\" || $i == \"dev\" || $i == \"emu\") printf \"%s \", $i }' /proc/cmdline", .says = "recovery emu" },
-        // the recovery plan: its services running, no deck program run or there to run; and
+        // the recovery plan: its services and its program running, no deck program run or there; and
         // the fourth, the serial console's shell, which getty has become: one program of
         // BusyBox's whose input is the serial port
-        .{ .command = "for p in udhcpc zcip dropbear; do pidof $p >/dev/null || echo \"no $p\"; done; pidof deck >/dev/null && echo 'a deck runs'; test -e /usr/bin/deck && echo 'a deck program'; echo all", .says = "all" },
+        .{ .command = "for p in udhcpc zcip dropbear maintenance; do pidof $p >/dev/null || echo \"no $p\"; done; pidof deck >/dev/null && echo 'a deck runs'; test -e /usr/bin/deck && echo 'a deck program'; echo all", .says = "all" },
         .{ .command = "for p in /proc/[0-9]*; do if [ \"$(readlink $p/fd/0)\" = /dev/ttymxc0 ]; then readlink $p/exe; fi; done", .says = "/bin/busybox" },
         // the supervisor outside the services' group, with the watchdog open
         .{ .command = "cat /proc/1/cgroup /proc/self/cgroup", .says = "0::/\n0::/system" },
@@ -851,8 +860,8 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         run.addArgs(&.{ "--area", "recovery" });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (recovery_restarted_says) |text| run.addArgs(&.{ "--restarted-says", text });
-        for (power_off_says) |text| run.addArgs(&.{ "--off-says", text });
-        for (switch_says) |text| run.addArgs(&.{ "--also", text });
+        for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (recovery_also) |text| run.addArgs(&.{ "--also", text });
         for (root_never) |text| run.addArgs(&.{ "--never", text });
         run.addArg("--ssh-key");
         run.addFileArg(private);
@@ -883,8 +892,8 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         start(b, run, &groups, recovery.kernel_variant, layout, recovery_s, "the area release, its volumes laid out");
         run.addArgs(&.{ "--area", "release", "--nand", releaseChip(b), "--nand-blank", b.fmt("{d}", .{flash.chip_file_bytes}) });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
-        for (power_off_says) |text| run.addArgs(&.{ "--off-says", text });
-        for (switch_says) |text| run.addArgs(&.{ "--also", text });
+        for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (recovery_also) |text| run.addArgs(&.{ "--also", text });
         for (root_never) |text| run.addArgs(&.{ "--never", text });
         run.addArg("--ssh-key");
         run.addFileArg(private);

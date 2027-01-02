@@ -81,7 +81,7 @@ the driver's period.
 | Group | `cpuset.cpus` | Memory | Runs |
 |---|---|---|---|
 | `rt` | 2-3 | `memory.min` 256M | the deck program: its real-time threads on core 3 (`board.cores.audio`), the rest on core 2 (`board.cores.program`) |
-| `io` | 0-1 | `memory.high` 256M | `udhcpc`, `zcip` |
+| `io` | 0-1 | `memory.high` 256M | `udhcpc`, `zcip`, `maintenance` and its tools |
 | `system` | 0-1 | `memory.max` 96M | `dropbear`, `getty` |
 
 The supervisor stays in the root group. A child joins its group before its program runs:

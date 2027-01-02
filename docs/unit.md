@@ -86,6 +86,7 @@ in one run:
 | `restart`, into a loaded kernel (in a run of the area alone) | 3.6 s | 9.2 s | 60 s |
 | `root` | 3.8 s | 33.1 s | 120 s |
 | `recovery` | 2.0 s | 20.8 s | 180 s |
+| `maintenance` (in a run of the area alone) | 2.2 s | 19.8 s | 300 s |
 | `release`, its volumes laid out | 2.0 s | 5.4 s | 180 s |
 | `release` | 2.6 s | 9.5 s | 120 s |
 
