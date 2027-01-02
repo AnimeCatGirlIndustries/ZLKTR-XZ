@@ -71,9 +71,9 @@ recovery kernel
 - A program that fails five times in 60 s is not started again, as any program of a plan.
   In an update that means: a tool that writes finishes, no next step is made, SSH stays, and
   turning the unit off and on goes on from what the chip holds. At the give-up, also
-  while a tool still writes, the supervisor puts the backlight out and says so in the log,
-  so that the program's last picture does not stand as if it were live (planned, the
-  supervisor's). It makes no restart into this same menu.
+  while a tool still writes, the supervisor puts the backlight out and says so in the log
+  ([supervisor](../../supervisor/spec/README.md#restarts), "Restarts"), so that the program's
+  last picture does not stand as if it were live. It makes no restart into this same menu.
 - Of what the supervisor's plan ties to a program, the recovery plan takes the program's
   path, a heartbeat file of its own (`/run/maintenance.heartbeat`), the limit on a heartbeat
   that every plan has (10 s), the link nodes waited for (the erp's and the mixer's) and the
@@ -261,7 +261,7 @@ its box that the screen goes dark before it leaves.
 |---|---|---|
 | Touch | the touch controller | |
 | Keys named on the screen | the erp link, opened read-only: an open for writing is what the kernel's driver counts as holding the outputs. The lights are the one exception: [the self test](#the-self-test)'s, and the dark ones each run writes once at its start | for a unit whose touch fails. Which keys, and what each does, is set with the program |
-| The encoder, its push, MENU, BACK | the mixer's link, opened read-only | the selection, its yes, and the way back |
+| The encoder, its push, MENU, BACK | the mixer's link, opened read-only | the selection, the yes, and the way back |
 
 With a go found at the start the inputs are opened when the tool has ended. While any tool
 runs the screen shows its progress and no row is taken. In the self test END and BACK end
@@ -287,7 +287,7 @@ the program before it.
 
 The encoder's count is read through the deck's decoder, which takes the first reply as where
 it stands. BACK is bound to nothing in the control map today; it becomes a control with this
-program, as Core's `back` does.
+program, and sends Core's `back`.
 
 ## How the program starts
 
@@ -443,14 +443,15 @@ These run one after the other, and one that fails ends none of the rest.
 | The jogs | each turned both ways, touched and let go | the count moved each way, and the touch came and went |
 | The lights | the steps of the charting probe ([the unit's checks](../../../unit.md#the-lights)) that this kernel can light but the last, which writes the mixer, then the twelve lights on the SoC's lines, one at a time. Under each stand its words and the question | the person says that it is as the step says |
 
-**The question** has three answers on the screen: as it says, not as it says, and again. The
-second is "failed". They are chosen as any row of the menu is, by touch, the encoder or the
-named keys, so one of these that is broken leaves the others. No answer is marked when the
-question appears: the encoder or a key marks one, and the first mark is on "again". Only a
-press that began after the question appeared counts, touch answers only once every mark of
-the touch's step has passed, and "again" is nothing new for the 60 s below. So a key that
-chatters or a panel that reports touches by itself does not say that a light is right. In
-every other step no control does what it does in the menu.
+**The question**, which is no box of Core's, has three answers on the screen: as it says,
+not as it says, and again. The second is "failed". They are chosen as any row of the menu
+is, by touch, the encoder or the named keys, so one of these that is broken leaves the
+others. No answer is marked when the question appears: the encoder or a key marks one, and
+the first mark is on "again". Only a press that began after the question appeared counts,
+touch answers only once every mark of the touch's step has passed, and "again" is nothing
+new for the 60 s below. So a key that chatters or a panel that reports touches by itself
+does not say that a light is right. In every other step no control does what it does in the
+menu.
 
 **A key that is down.** One that is down when the keys' step begins and never comes up in
 it, or goes down in it and has not come up when it ends, failed: it is stuck. One that comes
@@ -570,7 +571,7 @@ program.
 | That the mixer fills the encoder's and the keys' bytes before it has had a frame | the sitting in [the inputs](#the-inputs) |
 | How long the panel is dark across a kexec, and what the new kernel's backlight driver does at its probe | the machine's picture, then one look at the unit |
 | The pop at the outputs at a kexec, a restart and a power-off | the kernel's part of the stop made quiet, with its test; the outputs measured on the unit |
-| The restart an update makes into the new loader is today's `recovery-reboot`, which restarts at once with the supervisor's stop not run and refuses while a stick is mounted. So that restart is outside the one stop | a restart with a mode is asked of the supervisor. In an update the tool writes its note and syncs it, then asks; the supervisor runs its one stop, which lets the sticks go, and ends it with the restart and its mode; a stop that fails says so and restarts nothing, and the note still says which step is next. The tool's own restart, and its refusal while a stick is mounted, then go. The supervisor's part is built ([supervisor](../../supervisor/spec/README.md#how-a-run-ends), "How a run ends"); the tool's is to be specified in the tools' document |
+| The restart an update makes into the new loader is today's `recovery-reboot`, which restarts at once with the supervisor's stop not run and refuses while a stick is mounted. So that restart is outside the one stop | a restart with a mode is asked of the supervisor. In an update the tool writes its note and syncs it, then asks; the supervisor runs its one stop, which lets the sticks go, and ends it with the restart and its mode; a stick that something still holds is made read-only, or left mounted with its writes out, and the restart goes on; the note says which step is next. The tool's own restart, and its refusal while a stick is mounted, then go. The supervisor's part is built ([supervisor](../../supervisor/spec/README.md#how-a-run-ends), "How a run ends"); the tool's is to be specified in the tools' document |
 | A tool that hangs while the program is given up, or whose note was not written because the program ended between starting it and noting it, is bounded by nothing: the unit waits for the switch, whose stop has the 85 s | not planned |
 | A go can still be repeated after a hung step, in three ways. The word `maintenance` is lost with the power, so switching the unit off and on lets the go go on by itself once more. A restart made by the watchdog carries no word. And the loaders the unit holds today know no word: with `kernel_a` closed they start `kernel_b`, where the go goes on | the first is accepted, as a person did it. The third ends with the loader that reads the word. The second stays open |
 | The 5 minutes: a failing stick can hold one read for about 3, worked out from the kernel's limits (30 s a try, up to six tries) | a stick that fails, measured |
@@ -586,8 +587,10 @@ program.
 | Which of the mixer's switches it tells before it is given its start-up flag, which this program never gives | the sitting in [the inputs](#the-inputs) |
 | The USB drive's tools are not built, and how long a format takes is not measured | the tools, then a drive on the unit by the owner's word |
 | How long the scan takes: [Core's figures](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/scan.md#how-long) are worked out and not measured | the unit, on a drive the owner gives for it |
+| What `back` does on the menu itself. Core's closes the menu to the decks, and here nothing is beneath | Core's `docs/spec/ui.md`, with this program's first screen |
+| The deck's row needs `zlktr-load` in the release's image too, which has no tool of the kind, and its `--release`, which is not built | the tools' document, with the package's form |
 | The initialise's two steps have a contract and no name, and are not built | the program that does them |
-| What the library's code adds to the recovery image. The last one with the kernel before this was 3.9 MB, in a slot of 10 MiB | the image, when that code exists |
+| What the library's code adds to the recovery image. The last one before this kernel and the three tools beside the first two was 3.9 MB, in a slot of 10 MiB | the image, when that code exists |
 | A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release today: the loader does not know the word `failed` yet, which the kernel and the supervisor have, and the release has `dev` on its line, with which the supervisor makes no such restart ([supervisor](../../supervisor/spec/README.md#open)) | a count of failed starts, which is not built; the loader's part of the word; and what the supervisor's document proposes for `dev` |
 | The loader's part of the word `failed` is in the tools' document's change, which has not landed. The kept picture and the close of the card that makes no commit are the kernel's, read and not seen with this program | that change landed, and the machine's case of a program ended with its picture standing |
 | A unit that updates with no display is dark, and says nothing to a person in front of it | not planned |
