@@ -18,7 +18,7 @@ much of that is planned as well:
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
 | The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s, a restart with a mode, and what a plan does when its program is given up. Planned: a program in the recovery plan |
 | The menu, the selection, a box for a yes, `back`, a painter that needs no graphics core | ZLKTR-Core `docs/spec/ui.md`, and `docs/spec/draw.md` for the painter | the menu, the selection, `back` and the painter, which this program is to be a caller of. The box is there as "a question", proposed |
-| The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its two tools' contracts are in ZLKTR-Tools |
+| The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its tools' contracts are in ZLKTR-Tools |
 
 ## What is decided
 
@@ -588,7 +588,7 @@ program.
 | The USB drive's tools are not built, and how long a format takes is not measured | the tools, then a drive on the unit by the owner's word |
 | How long the scan takes: [Core's figures](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/scan.md#how-long) are worked out and not measured | the unit, on a drive the owner gives for it |
 | What `back` does on the menu itself. Core's closes the menu to the decks, and here nothing is beneath | Core's `docs/spec/ui.md`, with this program's first screen |
-| The deck's row needs `zlktr-load` in the release's image too, which has no tool of the kind, and its `--release`, which is not built | the tools' document, with the package's form |
+| The deck's row needs `zlktr-load` in the release's image too, which holds none of ZLKTR-Tools' programs, and its `--release`, which is not built | this repository's build of the release's image (`zbuild/root.zig`), and the tools' document, with the package's form |
 | The initialise's two steps have a contract and no name, and are not built | the program that does them |
 | What the library's code adds to the recovery image. The last one before this kernel and the three tools beside the first two was 3.9 MB, in a slot of 10 MiB | the image, when that code exists |
 | A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release today: the loader does not know the word `failed` yet, which the kernel and the supervisor have, and the release has `dev` on its line, with which the supervisor makes no such restart ([supervisor](../../supervisor/spec/README.md#open)) | a count of failed starts, which is not built; the loader's part of the word; and what the supervisor's document proposes for `dev` |
