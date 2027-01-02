@@ -22,23 +22,6 @@ const Card = xz.kms.Card;
 const Gpu = xz.etnaviv.Gpu;
 const Stream = xz.vivante.Stream;
 
-/// SYNC_IOC_FILE_INFO's argument, and what it gives of each fence (linux/sync_file.h).
-const FileInfo = extern struct { name: [32]u8, status: i32, flags: u32, num_fences: u32, pad: u32, fences: u64 };
-const FenceInfo = extern struct { obj_name: [32]u8, driver_name: [32]u8, status: i32, flags: u32, timestamp_ns: u64 };
-const ioc_file_info = os.ioctl.number(.read_write, '>', 4, @sizeOf(FileInfo));
-
-/// When the drawing of the one fence behind `fence` was done, on the monotonic clock.
-fn doneNs(fence: i32) !u64 {
-    var one = std.mem.zeroes(FenceInfo);
-    var info = std.mem.zeroes(FileInfo);
-    info.num_fences = 1;
-    info.fences = @intFromPtr(&one);
-    try testing.expectEqual(linux.E.SUCCESS, os.sys.ioctl(fence, ioc_file_info, @intFromPtr(&info)));
-    try testing.expectEqual(@as(u32, 1), info.num_fences);
-    try testing.expectEqual(@as(i32, 1), one.status);
-    return one.timestamp_ns;
-}
-
 /// DRM_IOCTL_CRTC_GET_SEQUENCE's argument (drm/drm.h): the count of refreshes, which a flip's
 /// event carries too, and when the last was.
 const Sequence = extern struct { crtc_id: u32, active: u32, sequence: u64, sequence_ns: i64 };
@@ -87,6 +70,7 @@ test "a frame's path: a stream submitted gives a fence, a flip carrying it is sh
         var submit_relocs: [4]xz.etnaviv.uapi.SubmitReloc = undefined;
         const tables = try Gpu.prepare(&s, &handles, &bos, &submit_relocs);
 
+        const given = os.sys.monotonicNs();
         const fence = try gpu.submit(s.items(), tables);
         defer os.sys.close(fence);
         // the first few are asked for at once, as the program does, whether the drawing is done
@@ -107,7 +91,9 @@ test "a frame's path: a stream submitted gives a fence, a flip carrying it is sh
         if (last) |before| try testing.expect(sequence -% before >= 1 and sequence -% before < 1000);
         last = sequence;
         // never before the drawing was done (the event's time is in whole microseconds)
-        try testing.expect(card.last_flip_ns.? + std.time.ns_per_us > try doneNs(fence));
+        // and the drawing not before its stream was given
+        const done_ns = xz.drm.doneNs(fence) orelse return error.NotDone;
+        try testing.expect(done_ns > given and card.last_flip_ns.? + std.time.ns_per_us > done_ns);
         const after = sequence -% before_flip;
         std.debug.print("flip {d}, its drawing {s}: shown {d} refreshes after it was asked for\n", .{ n, if (drawn) "done" else "given", after });
         if (drawn and after == 1) next_taken += 1;

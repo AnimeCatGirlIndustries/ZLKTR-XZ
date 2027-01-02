@@ -64,6 +64,8 @@ pub const Disk = struct {
     peer: *rt.Published(Outgoing),
 };
 
+pub const Times = Display.Times;
+
 /// What the thread says of itself, published as it changes.
 pub const Said = struct {
     /// Frames given to the display.
@@ -81,22 +83,25 @@ pub const Said = struct {
     /// them, and a deck that plays on in one that is in memory has none.
     unread: u16 = 0,
     unread_frames: u32 = 0,
-    /// The parts of a frame, each the longest yet: the display's (`Display.Times`).
-    times: Display.Times = .{},
+    /// How long the parts of a frame took: the display's (`Display.Times`).
+    times: Times = .{},
     /// The panel's refresh, in microseconds: 0 until the display is open.
     refresh_us: u32 = 0,
 
     /// Whether this is to be logged, `logged` being what the log last said: a count of
-    /// trouble moved, a longest time grew, or the reads missed since then are
-    /// `config.heartbeat.draw_missed_said`. A missed read alone is expected and harmless, so one
-    /// is not a line.
+    /// trouble moved, a longest time grew, a mean time moved by
+    /// `config.heartbeat.draw_mean_moved_us` with `draw_mean_apart_frames` drawn since, or the
+    /// reads missed since then are `config.heartbeat.draw_missed_said`. A missed read alone is
+    /// expected and harmless, so one is not a line.
     pub fn toSay(now: Said, logged: Said) bool {
         return now.repeated != logged.repeated or now.late != logged.late or now.dropped != logged.dropped or
-            !std.meta.eql(now.times, logged.times) or now.missed -% logged.missed >= config.heartbeat.draw_missed_said;
+            now.times.longer(&logged.times) or
+            (now.frames -% logged.frames >= config.heartbeat.draw_mean_apart_frames and now.times.meanMoved(&logged.times, config.heartbeat.draw_mean_moved_us)) or
+            now.missed -% logged.missed >= config.heartbeat.draw_missed_said;
     }
 };
 
-test "the draw line: a count of trouble or a longer time is said at once, reads missed only once they are many" {
+test "the draw line: a count of trouble or a longer time is said at once, a moved mean only so many frames after the last, reads missed only once they are many" {
     const logged: Said = .{ .frames = 100, .missed = 9 };
     var now = logged;
     now.frames = 700;
@@ -115,8 +120,16 @@ test "the draw line: a count of trouble or a longer time is said at once, reads 
         try std.testing.expect(moved.toSay(logged));
     }
     var longer = logged;
-    longer.times.paint_us += 1;
+    longer.times.paint.longest_us += 1;
     try std.testing.expect(longer.toSay(logged));
+    var slower = logged;
+    slower.times.drawn.mean_us = config.heartbeat.draw_mean_moved_us;
+    slower.frames += config.heartbeat.draw_mean_apart_frames - 1;
+    try std.testing.expect(!slower.toSay(logged));
+    slower.frames += 1;
+    try std.testing.expect(slower.toSay(logged));
+    slower.times.drawn.mean_us -= 1;
+    try std.testing.expect(!slower.toSay(logged));
 }
 
 /// What the thread is handed of INFO: the versions, read before it starts and never changed,

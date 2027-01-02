@@ -17,6 +17,14 @@ pub const heartbeat = struct {
     /// unit, one every 10 to 90 s, which alone is no line. A fault that misses every frame
     /// is said within about two seconds: 64 frames, then the beat.
     pub const draw_missed_said = 64;
+    /// A choice, in microseconds: how far the mean time of a part of a frame is from the one
+    /// the log last said when it is said again (`Display.Times`). A period is 16.24 ms: a
+    /// sixteenth of it or more is a frame that changed, and less is no line.
+    pub const draw_mean_moved_us = 1000;
+    /// A choice: how many frames after the last line a moved mean is said at the soonest, ten
+    /// seconds of them at 60 a second: one that swings, as a track comes in, is not a line a
+    /// beat.
+    pub const draw_mean_apart_frames = 600;
     /// Where the outputs' and the screen's counts are written at each beat
     /// (src/deck/app/counts.zig), for `tools/health`.
     pub const counts_path = "/run/deck.counts";

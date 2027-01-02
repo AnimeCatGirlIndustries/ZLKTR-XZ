@@ -9,17 +9,18 @@
 //! The atlas is two bytes a texel, a value and a coverage, sampled at the nearest texel.
 //! From the left: a block of full value and coverage, which a fill samples; then the
 //! face's page, the value full and the coverage the page's; then a slot a waveform source.
-//! A whole track's slot is written each frame from its columns (`draw.wave`), a texel row a
-//! pixel row from the top. A scrolling slot is a ring of the track's rows: texel row `r`
-//! modulo the atlas's height holds the track's row `r`, the texture repeats down its
-//! height, and what each texel row holds is kept across frames (`Slots`), so a frame writes
-//! only the rows that came into sight or changed: one or two a lane while it plays, its
-//! whole height after a jump or a load. At most a slot's width by its height a source in a
+//! A whole track's slot holds its columns (`draw.wave`), a texel row a pixel row from the
+//! top, and is written when they, or the strip's size, are not what it holds: as a
+//! track's columns are made, which may be while it plays, and not once they all are. A
+//! scrolling slot is a ring of the track's rows: texel row `r` modulo the atlas's height
+//! holds the track's row `r`, the texture repeats down its height, and a frame writes only
+//! the rows that came into sight or changed: one or two a lane while it plays, its whole
+//! height after a jump or a load. What the slots hold is kept across frames (`Slots`). At most a slot's width by its height a source in a
 //! frame, the bound on what a frame writes there. (On the unit, both lanes written whole each
 //! frame cost the painting 10.3 ms and the panel 15 repeated refreshes in three minutes.)
 //!
 //! Pure but for the memory it is given: the atlas's texels and the vertices are the
-//! graphics cores', mapped, and what the scrolling slots hold is the caller's to keep; this
+//! graphics cores', mapped, and what the slots hold is the caller's to keep; this
 //! writes them and builds the stream. A frame's work is
 //! bounded by the list's two sizes and the waveforms' slots, which a display states. It is
 //! called only once the frame before has been shown, which was after the core had drawn
@@ -74,13 +75,17 @@ comptime {
     std.debug.assert(atlas_h == wave_h);
 }
 
-/// What each scrolling slot's texel rows hold, kept by the caller from frame to frame: the
-/// track's row, and as what it was written. A slot is forgotten when its window's key or
-/// its strip's width changes.
+/// What each waveform's slot holds, kept by the caller from frame to frame.
 pub const Slots = struct {
+    /// What each texel row of a scrolling slot holds: the track's row, and as what it was
+    /// written. Forgotten when its window's key or its strip's width changes, or the slot held
+    /// a whole track.
     held: [wave_sources][wave_h]Held = @splat(@splat(.nothing)),
+    /// A scrolling slot's window's key, or a whole track's columns' (`keyOf`).
     key: [wave_sources]u64 = @splat(0),
     width: [wave_sources]u16 = @splat(0),
+    /// The height of the whole track's strip a slot holds; 0 in one that holds none.
+    height: [wave_sources]u16 = @splat(0),
     /// The waveforms' rows written in the last frame painted: of the scrolling slots and the
     /// whole tracks' together.
     written: u32 = 0,
@@ -97,6 +102,12 @@ pub const Slots = struct {
         self.held[source] = @splat(.nothing);
         self.key[source] = key;
         self.width[source] = width;
+        self.height[source] = 0;
+    }
+
+    /// A whole track's columns as one number: a hash of everything its strip is drawn from.
+    fn keyOf(whole: draw.wave.Whole) u64 {
+        return std.hash.Wyhash.hash(whole.filled, std.mem.sliceAsBytes(whole.columns));
     }
 };
 const atlas_texels = atlas_w * atlas_h;
@@ -172,8 +183,7 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
                             .whole => |whole| whole,
                             .window => continue,
                         };
-                        writeWhole(atlas, slot_x, w, h, whole);
-                        slots.written += h;
+                        writeWhole(atlas, slots, c.source, slot_x, w, h, whole);
                         writeQuad(vertices, quads, size, .{ x, y, x + w, y + h }, .{ tex_x / atlas_w, 0, u1_, @as(f32, @floatFromInt(h)) / atlas_h });
                     },
                     .wave_up => {
@@ -224,17 +234,24 @@ fn writeRow(atlas: []u16, texel_row: u32, slot_x: u32, w: u16, row: draw.wave.Ro
     }
 }
 
-/// A whole track's rows into its slot: row `k` of a strip `h` tall at texel row `k`.
-fn writeWhole(atlas: []u16, slot_x: u32, w: u16, h: u16, whole: draw.wave.Whole) void {
+/// A whole track's rows into its slot: row `k` of a strip `h` tall at texel row `k`. Written
+/// only when the slot does not hold these columns at this size.
+fn writeWhole(atlas: []u16, slots: *Slots, source: u8, slot_x: u32, w: u16, h: u16, whole: draw.wave.Whole) void {
+    const key = Slots.keyOf(whole);
+    if (slots.height[source] == h and slots.width[source] == w and slots.key[source] == key) return;
+    slots.key[source] = key;
+    slots.width[source] = w;
+    slots.height[source] = h;
+    slots.written += h;
     for (0..h) |k| writeRow(atlas, @intCast(k), slot_x, w, draw.wave.wholeRow(@intCast(k), h, whole));
 }
 
 /// A scrolling strip's rows into its slot's ring: each track row in sight at its texel row,
 /// written only when that texel row holds another row, or the same row as something else
 /// (not yet made then, made now). The slot is forgotten first when the window's key or the
-/// strip's width is not what it was.
+/// strip's width is not what it was, or it held a whole track.
 fn writeScroll(atlas: []u16, slots: *Slots, source: u8, slot_x: u32, w: u16, h: u16, window: draw.wave.Window, place: i32) void {
-    if (slots.key[source] != window.key or slots.width[source] != w) slots.forget(source, window.key, w);
+    if (slots.key[source] != window.key or slots.width[source] != w or slots.height[source] != 0) slots.forget(source, window.key, w);
     for (0..h) |k| {
         const track_row = draw.wave.rowAt(place, @intCast(k));
         const row = draw.wave.windowRow(place, @intCast(k), window);
@@ -437,6 +454,52 @@ test "the frame at the scene's list's largest fits the vertices and the stream" 
     // and the resolve after it
     stream.resolveTarget(Frame.buffers.target, .{ .index = 3, .stride_bytes = 3200, .width = 800, .height = 480, .format = .xrgb8888 });
     try testing.expect(!stream.overflow);
+}
+
+test "a whole track's strip is written when its columns or its size are not what its slot holds, and not again" {
+    const frame = try testing.allocator.create(Frame);
+    defer testing.allocator.destroy(frame);
+    frame.* = .{};
+    var columns: [8]draw.wave.Column = @splat(.{ .peak = 255, .low = 0, .mid = 0, .high = 255 });
+    const silent: draw.wave.Column = .{ .peak = 0, .low = 0, .mid = 0, .high = 0 };
+    const List1 = draw.List(.{ .commands = 1, .glyphs = 1 });
+    const Paint = struct {
+        fn of(f: *Frame, w: u16, h: u16, source: draw.wave.Source) u32 {
+            var list: List1 = .empty;
+            const strip: draw.Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
+            switch (source) {
+                .whole => list.wave(strip, 0, 1, 255),
+                .window => list.scroll(strip, 0, draw.wave.top(7 * draw.wave.one, 0, 7), 1, 255),
+            }
+            var stream = Stream.init(&f.words, &f.relocs);
+            paint(list.items(), list.placed(), &sample, &inks, &.{source}, &f.atlas, &f.slots, &f.vertices, &stream, Frame.buffers);
+            return f.slots.written;
+        }
+    };
+    const whole: draw.wave.Source = .{ .whole = .{ .filled = 8, .columns = &columns } };
+    try testing.expectEqual(@as(u32, 8), Paint.of(frame, 16, 8, whole));
+    try testing.expectEqual(texel(255), frame.atlas[3 * atlas_w + waves_x + 8]);
+    try testing.expectEqual(@as(u32, 0), Paint.of(frame, 16, 8, whole));
+    // one column another, in the place the others were read from: the strip follows
+    columns[3] = silent;
+    try testing.expectEqual(@as(u32, 8), Paint.of(frame, 16, 8, whole));
+    try testing.expectEqual(@as(u16, 0), frame.atlas[3 * atlas_w + waves_x + 8]);
+    try testing.expectEqual(@as(u32, 0), Paint.of(frame, 16, 8, whole));
+    // as many columns, fewer of them made
+    const coming: draw.wave.Source = .{ .whole = .{ .filled = 5, .columns = &columns } };
+    try testing.expectEqual(@as(u32, 8), Paint.of(frame, 16, 8, coming));
+    // another height, and another width
+    try testing.expectEqual(@as(u32, 16), Paint.of(frame, 16, 16, coming));
+    try testing.expectEqual(@as(u32, 16), Paint.of(frame, 32, 16, coming));
+    try testing.expectEqual(@as(u32, 0), Paint.of(frame, 32, 16, coming));
+    // the slot given to a window whose key is the one the columns had, and back: each is
+    // written over the other
+    const made: [1]usize = .{std.math.maxInt(usize)};
+    const window: draw.wave.Source = .{ .window = .{ .key = frame.slots.key[0], .first = 0, .columns = &columns, .made = &made } };
+    try testing.expectEqual(@as(u32, 8), Paint.of(frame, 32, 8, window));
+    try testing.expectEqual(@as(u32, 0), Paint.of(frame, 32, 8, window));
+    try testing.expectEqual(@as(u32, 16), Paint.of(frame, 32, 16, coming));
+    try testing.expectEqual(@as(u32, 8), Paint.of(frame, 32, 8, window));
 }
 
 test "a scrolling slot is a ring of the track's rows: a frame writes only what came into sight or changed" {
