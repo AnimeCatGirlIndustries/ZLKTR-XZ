@@ -1,7 +1,8 @@
 //! A turn of the loop, carried out: what the loop's two decisions (loop.zig) need found out
 //! beforehand and done afterwards. Each function here is one of those: the children that
 //! ended, the program's last beat, what a process that is due finds, the start itself, a
-//! report said and written, the signals, the power switch, and the end.
+//! report said and written, the signals, the power switch, and the end; and `Turns` is a turn's
+//! two halves made of them.
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -9,6 +10,8 @@ const kernel = @import("kernel.zig");
 const plan = @import("plan.zig");
 const modes = @import("mode.zig");
 const services = @import("services.zig");
+const Loop = @import("loop.zig").Loop;
+const Ending = @import("stop.zig").Ending;
 const Finish = @import("stop.zig").Finish;
 
 const log = std.log.scoped(.supervisor);
@@ -40,6 +43,59 @@ pub const Beats = struct {
             self.at = now;
         }
         return self.at;
+    }
+};
+
+/// The loop's turns as they are carried out: what each half needs is found out, decided by the
+/// machine, and done.
+pub const Turns = struct {
+    machine: Loop,
+    /// The hardware watchdog, when it could be opened.
+    watchdog: ?i32,
+    /// Where the power switch's level is read.
+    switch_level: [:0]const u8,
+    /// The lock of the tools that change the unit.
+    lock: [*:0]const u8,
+    lock_unknown_said: bool = false,
+    beats: Beats = .{},
+
+    /// The first half, and the starts of what is due: whether the watchdog was to be kicked.
+    pub fn begin(t: *Turns, now: u64) bool {
+        var report: services.Report = .{};
+        var ended: [max_reaped]os.process.Ended = undefined;
+        const tool = t.machine.outlived(now) and changing(t.lock, &t.lock_unknown_said);
+        const begun = t.machine.begin(now, t.beats.last(now), reap(&ended), tool, &report);
+        if (begun.kick) {
+            if (t.watchdog) |fd| os.watchdog.kick(fd);
+        }
+        if (begun.kill) |pid| signal(&.{pid}, &.{.kill});
+        carryOut(&report);
+
+        for (t.machine.items[0..t.machine.n], 0..) |*it, i| {
+            if (!begun.due[i]) continue;
+            var binary: [services.path_max + 1]u8 = undefined;
+            var said: services.Report = .{};
+            switch (it.launch(find(it.service, &binary), &said)) {
+                .held => {},
+                // one that could not be started stays due, and is tried again at the next turn
+                .start => |launch| if (spawn(it.service, launch.path, launch.args)) |pid| it.ran(pid, os.sys.monotonicNs()),
+            }
+            carryOut(&said);
+        }
+        return begun.kick;
+    }
+
+    /// The second half, `signaled` the end a signal asked since the last turn. What the stop ends
+    /// in, and the sleep, are left to the caller.
+    pub fn end(t: *Turns, now: u64, signaled: ?Ending) Loop.End {
+        var report: services.Report = .{};
+        const switch_off = switchOff(t.switch_level);
+        const tool = t.machine.looksForTool(switch_off, signaled) and changing(t.lock, &t.lock_unknown_said);
+        const ending = t.machine.end(now, switch_off, signaled, tool, &report);
+        carryOut(&report);
+        if (ending.darken) darken();
+        signal(ending.pids[0..ending.n_pids], ending.signals[0..ending.n_pids]);
+        return ending;
     }
 };
 
@@ -93,7 +149,7 @@ pub fn showDiagnostic(text: []const u8) void {
 
 /// The panel's light put out: the kernel keeps the last picture of a program that is gone, and
 /// one that is not started again would leave a screen that looks alive and answers nothing.
-pub fn darken() void {
+fn darken() void {
     log.info("the panel's light is put out: its program is not started again", .{});
     kernel.write(board.panel.light.path, "0");
 }

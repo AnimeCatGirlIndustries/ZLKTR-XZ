@@ -193,7 +193,8 @@ const system = [_]Mount{
 /// Logs, in RAM, never written to the flash: the plans that have a program.
 const logs: Mount = .{ .source = "tmpfs", .target = "/var/log", .fstype = "tmpfs", .flags = .{ .nosuid = true, .nodev = true }, .data = "size=8m,mode=0755" };
 /// The lock each of the unit's tools that changes it holds while it runs (ZLKTR-Tools'
-/// `src/lock.zig`): a stop waits for its holder.
+/// `src/lock.zig`). A stop waits for its holder, and so does the putting out of the panel's light;
+/// for its sake the watchdog is kicked though a hung program does not end.
 pub const tools_lock = "/run/zlktr-tools.lock";
 
 /// What a restart is for (`mode.Mode`), written whole by who asks for one before its SIGTERM;

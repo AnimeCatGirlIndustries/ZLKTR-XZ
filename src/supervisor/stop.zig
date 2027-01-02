@@ -11,7 +11,8 @@ const Mode = @import("mode.zig").Mode;
 /// when a tool was last seen changing the unit, whichever is later.
 const deadline_ns: u64 = 12 * units.s;
 /// How long a process sent SIGKILL is given to end: the stop then goes on without its exit,
-/// and a hung program still running is not kicked for (loop.zig).
+/// and a hung program still running is kicked for only while a tool is changing the unit
+/// (loop.zig).
 pub const kill_wait_ns: u64 = 1 * units.s;
 /// The longest a stop waits for anything, from its start. By the erp controller's firmware it
 /// waits 100 s for the last frame once the power switch is off, then cuts the supply by itself

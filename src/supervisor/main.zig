@@ -88,42 +88,13 @@ pub fn main() void {
         var words: [256]u8 = undefined;
         machine.restarts_given_up = mode.mayFail(line, os.power.restartWords(&words));
     }
-    var beats: turn.Beats = .{};
-    var locks_said = false;
+    var turns: turn.Turns = .{ .machine = machine, .watchdog = device, .switch_level = duties.switch_level, .lock = plan.tools_lock };
     while (true) {
         const now = os.sys.monotonicNs();
-        var report: services.Report = .{};
-        var ended: [turn.max_reaped]os.process.Ended = undefined;
-        const outlived = machine.outlived(now) and turn.changing(plan.tools_lock, &locks_said);
-        const begun = machine.begin(now, beats.last(now), turn.reap(&ended), outlived, &report);
-        if (begun.kick) {
-            if (device) |fd| os.watchdog.kick(fd);
-        }
-        if (begun.kill) |pid| turn.signal(&.{pid}, &.{.kill});
-        turn.carryOut(&report);
-
-        for (machine.items[0..machine.n], 0..) |*it, i| {
-            if (!begun.due[i]) continue;
-            var binary: [services.path_max + 1]u8 = undefined;
-            var said: services.Report = .{};
-            switch (it.launch(turn.find(it.service, &binary), &said)) {
-                .held => {},
-                // one that could not be started stays due, and is tried again at the next turn
-                .start => |launch| if (turn.spawn(it.service, launch.path, launch.args)) |pid| it.ran(pid, os.sys.monotonicNs()),
-            }
-            turn.carryOut(&said);
-        }
-
-        var last: services.Report = .{};
-        const switch_off = turn.switchOff(duties.switch_level);
-        const signaled = waking.take();
-        const changing = machine.looksForTool(switch_off, signaled) and turn.changing(plan.tools_lock, &locks_said);
-        const end = machine.end(now, switch_off, signaled, changing, &last);
-        turn.carryOut(&last);
-        if (end.darken) turn.darken();
-        turn.signal(end.pids[0..end.n_pids], end.signals[0..end.n_pids]);
+        _ = turns.begin(now);
+        const end = turns.end(now, waking.take());
         switch (end.action) {
-            .finish => |stopped| turn.finish(stopped, machine.given_up, duties.sticks_dir, duties.volumes),
+            .finish => |stopped| turn.finish(stopped, turns.machine.given_up, duties.sticks_dir, duties.volumes),
             .none, .tell, .kill, .to_power_off => {},
         }
         waking.wait(end.sleep_until);

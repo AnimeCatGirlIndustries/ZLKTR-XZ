@@ -272,47 +272,92 @@ fn light() !u32 {
     return std.fmt.parseInt(u32, std.mem.trimEnd(u8, kernel.readText(board.panel.light.path, &text), "\n"), 10);
 }
 
+/// The loop's turns with one process of the utility plan, its program or a service, the switch on,
+/// and the tools' lock a file of the case's own.
+fn turnsOf(of_program: bool, lock: [*:0]const u8) turn.Turns {
+    var l: supervisor.loop.Loop = .init(plan.of(.utility, false));
+    l.items[0] = for (l.items[0..l.n]) |it| {
+        if (it.is_program == of_program) break it;
+    } else unreachable;
+    l.n = 1;
+    return .{ .machine = l, .watchdog = null, .switch_level = "/none", .lock = lock };
+}
+
+/// A tool's lock, in a file of the case's own.
+const Lock = struct {
+    const path = "/run/turn-test.lock";
+    fd: i32,
+
+    fn init() Lock {
+        return .{ .fd = os.sys.open(path, .{ .ACCMODE = .RDWR, .CREAT = true }, 0o600).? };
+    }
+
+    fn deinit(l: Lock) void {
+        os.sys.close(l.fd);
+        _ = os.sys.unlink(path);
+    }
+
+    fn hold(l: Lock, held: bool) !void {
+        const exclusive = 2;
+        const unlock = 8;
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.flock(l.fd, if (held) exclusive else unlock)));
+    }
+};
+
 test "the program given up puts the panel's light out, once no tool holds the lock; each failure before it, and a service given up, leave it" {
     var text: [16]u8 = undefined;
     const before = kernel.readText(board.panel.light.path, &text);
     defer kernel.write(board.panel.light.path, before);
-    const lock = "/run/light-test.lock";
-    const fd = os.sys.open(lock, .{ .ACCMODE = .RDWR, .CREAT = true }, 0o600).?;
-    defer os.sys.close(fd);
+    const lock: Lock = .init();
+    defer lock.deinit();
+    const now = os.sys.monotonicNs();
     for ([_]struct { bool, bool }{ .{ false, false }, .{ true, false }, .{ true, true } }) |case| {
         const of_program, const held = case;
         kernel.write(board.panel.light.path, "40");
-        var l: supervisor.loop.Loop = .init(plan.of(.utility, false));
-        const it = for (l.items[0..l.n]) |*it| {
-            if (it.is_program == of_program) break it;
-        } else unreachable;
-        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.flock(fd, if (held) lock_ex else lock_un)));
-        for (1..6) |exit| {
-            it.ran(7, 0);
-            try oneTurn(&l, lock, &.{.{ .pid = 7, .how = .{ .exited = 1 } }});
-            try testing.expectEqual(@as(u32, if (of_program and !held and exit == 5) 0 else 40), try light());
+        try lock.hold(held);
+        var turns = turnsOf(of_program, Lock.path);
+        const it = &turns.machine.items[0];
+        for (1..6) |failure| {
+            // a program that cannot be run ends at once, a failure
+            it.ran(turn.spawn(it.service, "/none", &.{}).?, now);
+            var waited_ms: u32 = 0;
+            while (it.state == .running) : (waited_ms += 10) {
+                try testing.expect(waited_ms < patience_ms);
+                os.sys.sleepNs(10 * std.time.ns_per_ms);
+                _ = turns.begin(now);
+            }
+            _ = turns.end(now, null);
+            try testing.expectEqual(@as(u32, if (of_program and !held and failure == 5) 0 else 40), try light());
         }
         try testing.expect(it.state == .failed);
-        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.flock(fd, lock_un)));
-        try oneTurn(&l, lock, &.{});
+        try lock.hold(false);
+        _ = turns.begin(now);
+        _ = turns.end(now, null);
         try testing.expectEqual(@as(u32, if (of_program) 0 else 40), try light());
     }
 }
 
-/// flock(2): an exclusive lock, and its release.
-const lock_ex = 2;
-const lock_un = 8;
-
-/// A turn of the loop as the supervisor makes it, its starts left out: nothing is run.
-fn oneTurn(l: *supervisor.loop.Loop, lock: [*:0]const u8, exits: []const os.process.Ended) !void {
-    var said = false;
-    var report: services.Report = .{};
-    _ = l.begin(1_000 * std.time.ns_per_s, null, exits, false, &report);
-    const changing = l.looksForTool(false, null) and turn.changing(lock, &said);
-    const end = l.end(1_000 * std.time.ns_per_s, false, null, changing, &report);
-    turn.carryOut(&report);
-    if (end.darken) turn.darken();
-    try testing.expect(!said);
+test "a hung program that its SIGKILL does not end: the kicks stop, and go on for as long as a tool holds the lock" {
+    // the kernel's thread that makes its threads takes no signal: it stands for such a program
+    const unkillable = 2;
+    var text: [16]u8 = undefined;
+    try testing.expectEqualStrings("kthreadd\n", textOf("/proc/{d}/comm", unkillable, &text));
+    const lock: Lock = .init();
+    defer lock.deinit();
+    const now = os.sys.monotonicNs();
+    const s = std.time.ns_per_s;
+    var turns = turnsOf(true, Lock.path);
+    turns.machine.items[0].ran(unkillable, now);
+    try testing.expect(turns.begin(now));
+    try testing.expect(turns.machine.hung_ended == null);
+    // ended, and given its second
+    try testing.expect(turns.begin(now + 11 * s));
+    try testing.expect(turns.machine.hung_ended != null);
+    for ([_]bool{ false, true, false }) |held| {
+        try lock.hold(held);
+        try testing.expectEqual(held, turns.begin(now + 12 * s));
+    }
+    try testing.expectEqualStrings("kthreadd\n", textOf("/proc/{d}/comm", unkillable, &text));
 }
 
 test "what a restart is for is the file's word; the player with no file, or with one that names no mode" {

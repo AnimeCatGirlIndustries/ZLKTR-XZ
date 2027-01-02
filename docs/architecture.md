@@ -357,8 +357,9 @@ sooner for a child's end, a signal or the switch.
 running and whose beat is 10 s old or more has hung: the supervisor sends it SIGKILL and
 goes on kicking the watchdog,
 since it is itself well and starts the program again. Only when the program is still running
-1 s after that signal do the kicks stop, said once, and the hardware watchdog resets the
-machine at its own period, which the supervisor never sets. Each run has 10 s of grace from
+1 s after that signal do the kicks stop, and the hardware watchdog resets the machine at its
+own period, which the supervisor never sets. While a tool is changing the unit they go on
+there too, since the reset would cut its write. Each run has 10 s of grace from
 its start. A program that is not running has not hung, so the kicks go on.
 
 **Restarts** (`services.zig`, `backoff.zig`). An exit with status 0 is a stop that was asked:
@@ -366,7 +367,8 @@ the process starts again after 500 ms and nothing is counted. Any other end is a
 The delay doubles from 500 ms, 4 s at the longest. The fifth failure within 60 s gives the
 process up: it is not started again. When it is the program of the release that is given up,
 the machine restarts into the maintenance program; where no such restart can be made, and in
-every other plan, the panel's light is put out and the machine stays up.
+every other plan, the machine stays up and the panel's light is put out, once no tool is
+changing the unit.
 
 **The stop** (`stop.zig`). The power switch reading off, or SIGUSR2, asks a power-off. SIGTERM
 asks a restart. SIGUSR1 is refused. A power-off is never turned into a restart. Who asks for a
