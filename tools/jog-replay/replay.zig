@@ -28,6 +28,7 @@
 //! stands at its track's middle.
 const std = @import("std");
 const deck_lib = @import("deck");
+const devices = @import("devices");
 const core = deck_lib.core;
 const engine = deck_lib.engine;
 const report = engine.report;
@@ -87,7 +88,7 @@ const Replay = struct {
     out: *std.Io.Writer,
     deck: engine.Deck = .{},
     jog: Tracker = .{},
-    keys: deck_lib.jog.reply.Keys = .{},
+    keys: devices.links.jog_reply.Keys = .{},
     /// The platter's thresholds: the deck's, but for those the command line names.
     limits: deck_lib.core.jog.platter.Limits = deck_lib.jog.limits,
     seq: u32 = 0,
@@ -128,7 +129,7 @@ const Replay = struct {
                 const play = try flag(w);
                 const cue = try flag(w);
                 self.wake = try num(u64, w);
-                const reply: deck_lib.jog.reply.Reply = .{ .play = play, .cue = cue, .down = down, .touch = touch, .count = count, .period = if (period == 0) null else period };
+                const reply: devices.links.jog_reply.Reply = .{ .play = play, .cue = cue, .down = down, .touch = touch, .count = count, .period = if (period == 0) null else period };
                 try self.write(.{ .reply = .{ .ns = ns, .count = count, .period = period, .down = down, .touch = touch, .play = play, .cue = cue, .wake = self.wake } });
                 const edges = self.jog.feed(reply.sample(), .from(ns), self.seq);
                 self.seq +%= 1;

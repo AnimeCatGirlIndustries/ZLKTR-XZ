@@ -11,7 +11,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 
 | File | Holds |
 |---|---|
-| `src/deck/jog/reply.zig` | the jog reply's byte table: `read`; the reply as the tracker's `Sample` (`sample`); PLAY's and CUE's edges (`Keys`) |
+| `src/devices/links/jog_reply.zig` | the jog reply's byte table: `read`; the reply as the tracker's `Sample` (`sample`); PLAY's and CUE's edges (`Keys`) |
 | core's `jog.tracker` | `Tracker(jog)`, a jog's tracker given its numbers as a `Jog`: `feed`, `lost`, `at`, `readAt`, `rested`, `pastNewest`; `speedOf`, `still`. Fed a `Sample`. No controller's bytes, keys or numbers are in it |
 | `src/deck/jog/root.zig` | the deck's `Tracker` and `Platter` (`jog.platter.Of` at its jog and the arena's rate) and the platter's `limits`, all from `config.deck.jog` |
 | core's `jog.platter` | the platter's state machine: `State`, and `Of(jog, rate)`'s `touched`, `turned`, `unshifted`, `loaded`, `tick`, the hold's `follow` and `correction` and a nudge's `nudgePpm`; its thresholds one value given at run time (`Limits`, carried in `Seen` by value; the deck's are `jog/root.zig`'s `limits`) |
@@ -60,7 +60,7 @@ every `deck.jog.reopen_ms` (1,000), the others by the controls on its tick.
 
 ## The jog's reply
 
-24 bytes, in the order the kernel's link driver hands them over (`jog/reply.zig`). What each
+24 bytes, in the order the kernel's link driver hands them over (`src/devices/links/jog_reply.zig`). What each
 byte means follows from the stock application's own
 reading of the reply in its version 1.26, from the unit's service schematics, and from the
 first sitting's log ([The readings](#the-readings)): no other field, no wider counter and no
@@ -125,7 +125,7 @@ its time and number (`feed`), told when the link stops answering (`lost`), and a
 the platter is and how fast it turns at any time (`at`). The jog's numbers are its parameter
 (`Jog`: the counts a turn, a turn's time, the tick, the counts a period, the still speed,
 `cadence_most_ms`, `look_back_ms`, `rest_after_ms`, the replies kept); the deck's are
-`config.deck.jog`'s (`jog/root.zig`). PLAY and CUE are not the tracker's: `reply.zig`'s `Keys`
+`config.deck.jog`'s (`jog/root.zig`). PLAY and CUE are not the tracker's: `jog_reply.zig`'s `Keys`
 gives their edges, levels at a link's first reply or the first after it was not answering,
 and CUE let go when the link stops answering while it is down.
 
@@ -610,12 +610,12 @@ what the stock software read for it).
 
 ## How it is checked
 
-Pure tests are beside their code and run in the `deck` binary (`zig build test`); every
+Pure tests are beside their code and run in their module's binary (`zig build test`); every
 reply is made in the test with the field under test named. The catalog is `zbuild/tests.zig`.
 
 | Tests | Binary | Check |
 |---|---|---|
-| `src/deck/jog/reply.zig` | `deck` | each field read from its own bytes and no other; the sample; the keys levels at the first reply, CUE's edges, CUE let go at a loss |
+| `src/devices/links/jog_reply.zig` | `devices` | each field read from its own bytes and no other; the sample; the keys levels at the first reply, CUE's edges, CUE let go at a loss |
 | core's `src/jog/tracker.zig` | core's `core-test` | the speed of a period both ways; no period; ten turns through the wrap; the first reply (in a jog described by the test); the touch's edges; due and the fall; sparse steady replies; the wait held to 10 ms; replies with the count standing; a gap in which the platter came to rest; a gap in the numbers; the link not answering; a turn-round; a time between two replies; past the newest |
 | core's `src/jog/platter.zig` | core's `core-test` | the follow point and the band; the correction; a count's frames; the nudge's bend; a load and CUE |
 | core's `src/deck/model.zig` | core's `core-test` | every transition through `next` and a block's step and what the block leaves: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a load and PLAY during a hold, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |

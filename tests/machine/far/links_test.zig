@@ -9,7 +9,6 @@
 //! again first (`far.rebound`), so that its open is the first since the driver bound.
 const std = @import("std");
 const board = @import("board");
-const deck = @import("deck");
 const devices = @import("devices");
 const far = @import("far");
 
@@ -198,7 +197,7 @@ test "the left jog's first open, read as its deck reads it and written as its di
         try testing.expectEqualSlices(u8, want, frame.bytes);
         try testing.expectEqual(seq + 1, frame.seq);
         seq = frame.seq;
-        try testing.expectEqual(@as(?u16, period), deck.jog.reply.read(frame.bytes[0..deck.jog.reply.len]).period);
+        try testing.expectEqual(@as(?u16, period), devices.links.jog_reply.read(frame.bytes[0..devices.links.jog_reply.len]).period);
     }
     try testing.expectEqual(frames + 3, link.reader.frames);
     try testing.expectEqual(@as(u32, 0), link.reader.lost);

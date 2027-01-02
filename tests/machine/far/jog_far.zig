@@ -1,14 +1,14 @@
 //! A jog's far end, as the far cases send it: a platter whose replies are made in the test,
 //! each field named (spec/controls.md, "The jog's reply"; AGENTS.md, test data). A reply is
 //! sent to the link's far end with `far.reply`; the runner hands it over at the jog's next
-//! transfer, and nothing of the program's own table (`deck.jog.reply`) makes the bytes.
+//! transfer, and nothing of the program's own table (`devices.links.jog_reply`) makes the bytes.
 const std = @import("std");
 const board = @import("board");
-const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 
 const links = board.links;
-const reply = deck.jog.reply;
+const reply = devices.links.jog_reply;
 
 /// The record's own speed in thousandths: 1,000 is one turn in 1.8 s.
 pub const Speed = i32;

@@ -284,7 +284,7 @@ chooses: what each mode shows is not stated, and is learned by looking.
 [pointing]: ../components/deck/spec/controls.md#a-pointing-devices-reports
 [jog display]: ../components/deck/spec/jog-display.md#the-frame
 [step]: ../../src/deck/control/step.zig
-[reply]: ../../src/deck/jog/reply.zig
+[reply]: ../../src/devices/links/jog_reply.zig
 [lights]: ../../src/deck/lights/root.zig
 [block]: ../../src/devices/lights/deck_block.zig
 [jog frame]: ../../src/devices/links/jog_display.zig

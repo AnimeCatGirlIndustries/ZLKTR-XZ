@@ -1,11 +1,8 @@
 //! The jog wheel, read on the deck's own thread (spec/controls.md, "The jog's reply" and
-//! "The jog tracker"). This file is the map: one line a file, and the deck's tracker, its
-//! platter and the platter's thresholds, core's (`zlktr_core.jog`) at the deck's numbers.
-//!
-//!   reply     a jog's reply: the one table of what its bytes say, its sample and its keys
+//! "The jog tracker"). The deck's tracker, its platter and the platter's thresholds:
+//! core's (`zlktr_core.jog`) at the deck's numbers. The reply is `devices.links.jog_reply`.
 const core = @import("zlktr_core");
 const config = @import("config");
-pub const reply = @import("reply.zig");
 const tracker = core.jog.tracker;
 
 /// The deck's jog as its tracker reads it: the numbers of `config.deck.jog`.
@@ -40,7 +37,3 @@ pub const limits: core.jog.platter.Limits = .{
     .nudge_ppm_a_turn_a_second = config.deck.jog.nudge_ppm_a_turn_a_second,
     .nudge_most_ppm = config.deck.jog.nudge_most_ppm,
 };
-
-test {
-    _ = reply;
-}

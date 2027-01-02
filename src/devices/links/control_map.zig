@@ -215,7 +215,7 @@ pub const map = [_]Row{
     .{ .link = .mixer, .offset = 8, .field = .{ .bits = 0xc0 }, .reads = .charted },
     .{ .link = .mixer, .offset = 10, .field = .{ .bits = 0xf0 }, .reads = .charted },
     // The jogs' links have no row: a jog's reply is read by its deck, through the jog's own
-    // table of what its bytes say (src/deck/jog/reply.zig; spec/controls.md, "The jog's reply")
+    // table of what its bytes say (jog_reply.zig; spec/controls.md, "The jog's reply")
 
     // The erp controller's keys. Each is at the bit its key scan puts it and the stock
     // host reads it at, and all but USB STOP and TRACK MARK were also seen at the

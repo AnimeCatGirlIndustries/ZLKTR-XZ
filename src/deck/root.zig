@@ -8,7 +8,7 @@
 //!   trace       the decks' traces, kept by the main thread and written into /run when asked
 //!   counts      what the outputs and the screen are at, written into /run at each beat
 //!   Mixer       the mixer's frame as its driver last took it, and where it has the decks' channels
-//!   jog         the jog wheel, read on the deck's own thread: its reply, and the tracker of the platter
+//!   jog         the jog wheel, read on the deck's own thread: the tracker of the platter, and the platter
 //!   arena       the deck's cache of audio: a pool of pages the disk thread fills and the decks read
 //!   lights      the lights: one value for what every light shows, and what each carrier is sent
 //!   control     what the controls mean: the controls thread's state and its one step

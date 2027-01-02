@@ -87,7 +87,7 @@ took either: a line at each change of its phase ([deck-thread.md](deck-thread.md
 **The jog's link.** The deck's thread opens its jog's node read-only and reads up to
 `deck.jog.records_a_turn` (16) records a turn, never waiting. Each reply goes into the deck's
 jog tracker as its sample, and the tracker's edges (the touch, the counts moved) with the
-keys' (PLAY and CUE, `jog/reply.zig`'s `Keys`) into `next`.
+keys' (PLAY and CUE, `src/devices/links/jog_reply.zig`'s `Keys`) into `next`.
 
 **The deck's track.** The deck's track is the one its lane holds. The disk thread says what
 a lane holds (`lane.Said`, [files.md](files.md)); the deck's thread looks at that value's
@@ -484,7 +484,7 @@ The model is core's (`deck`, `jog`), and runs, is developed and is replayed wher
 builds. Here are its numbers (`config.deck`), the block's making (`engine/deck.zig` `make`,
 `engine/block.zig`, over this arena), the ring of events (`engine/command.zig`), the counters
 and the trace's text (`engine/report.zig`), the jog's reply as this controller sends it
-(`jog/reply.zig`), and the thread (`threads/deck.zig`; its defects are in
+(`src/devices/links/jog_reply.zig`), and the thread (`threads/deck.zig`; its defects are in
 [deck-thread.md](deck-thread.md), "Open").
 
 Defects:

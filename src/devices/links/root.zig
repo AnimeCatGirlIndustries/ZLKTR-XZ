@@ -8,6 +8,7 @@
 //!                state call
 //!   mixer_frame  the mixer's frame, made from its fields
 //!   hex          a recorded frame or reply written as hexadecimal, as its bytes
+//!   jog_reply    a jog's reply: the one table of what its bytes say, its sample and its keys
 //!   jog_display  what a jog's display is sent: the frame made from what it is to show, and the
 //!                records' order
 //!   control_map  which bytes of which reply are which control, and the decoder that reads them
@@ -23,6 +24,7 @@ pub const Reader = @import("Reader.zig");
 pub const Link = @import("Link.zig");
 pub const mixer_frame = @import("mixer_frame.zig");
 pub const hex = @import("hex.zig");
+pub const jog_reply = @import("jog_reply.zig");
 pub const jog_display = @import("jog_display.zig");
 pub const control_map = @import("control_map.zig");
 pub const touch = @import("touch.zig");
@@ -36,6 +38,7 @@ test {
     _ = Link;
     _ = mixer_frame;
     _ = hex;
+    _ = jog_reply;
     _ = jog_display;
     _ = control_map;
     _ = touch;

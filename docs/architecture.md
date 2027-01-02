@@ -35,7 +35,8 @@ calls, with no C library. A program does not call the kernel itself where `os` h
 `src/board/` holds the unit's facts: what more than one program must agree on (which core is
 whose, the real-time priorities) and what the unit is (the links' table, the USB sockets, the
 key lights, the panel's pixels). `src/devices/` is the unit's devices as the programs reach
-them, with no deck in it: today the display's card. The drawing library, a list of draw
+them, with no deck in it: the display's card, the links, the input devices and what carries a
+light. The drawing library, a list of draw
 commands with no I/O, is zlktr-core's `draw`.
 
 `src/deck/config.zig`, the deck's numbers, is a module of its own (`config`). The screen
@@ -51,7 +52,7 @@ it today:
 |---|---|---|
 | `rt` | `Published`, `PublishedList`, `Ring`, `Generation`: what threads share without a lock | `threads/`, `arena/arena.zig`, `engine/command.zig` |
 | `sinc` | the windowed-sinc resampler, positions and steps | `engine/block.zig`, `engine/deck.zig`, core's `jog` and `deck`; through core's `audio.convert`, `disk/Loader.zig` |
-| `deck` | a deck's model: its state, what it is sent, an event applied, a block's step and what the block leaves of the deck | `engine/deck.zig`, `engine/command.zig`, `jog/reply.zig` |
+| `deck` | a deck's model: its state, what it is sent, an event applied, a block's step and what the block leaves of the deck | `engine/deck.zig`, `engine/command.zig`, `src/devices/links/jog_reply.zig` |
 | `audio` | the formats: a file's header, where its audio lies, its embedded picture; a WAV's or an AIFF's frames unpacked, a FLAC frame decoded; a file's frames from a window of its bytes (`audio.decoding`); the waveforms | `disk/Loader.zig`, `disk/root.zig` |
 | `zlktr_mp3` (a module of its own: it links minimp3) | an MP3's frames decoded | `disk.Decoding` (core's `audio.decoding`) |
 | `ninep` | the 9P server machine and protocol, the client, the link, the opening, pairing and the table of pairs, the tree's fixed places | `net/tree.zig`, `net/pairing.zig`, `files/Files.zig`, `disk/Loader.zig`, `disk/browser.zig` |
@@ -227,7 +228,7 @@ driver suspends is prepared again after 20 ms. At a stop the deck fades over 35 
 
 ## 5. The jog
 
-Each jog wheel has a microcontroller on its own link. Its reply (`jog/reply.zig`) carries
+Each jog wheel has a microcontroller on its own link. Its reply (`src/devices/links/jog_reply.zig`) carries
 PLAY and CUE as levels, the direction of the last step, the touch (a pressure switch under
 the jog's top), the platter's absolute count in 16 bits, and a period: the time its last two
 counts took, in the jog's own timer's ticks.
@@ -237,7 +238,7 @@ movement the nearer way. It takes the speed from the period, signed by the direc
 believes it only when the last two counts went the same way. It keeps the last 8 replies and
 answers, for any time, where the platter is and how fast it turns. Past the newest reply the
 speed falls once the next count is overdue. It also gives the edges a reply made: the touch
-on or off, a gap in the replies' numbers, the counts moved; PLAY's and CUE's are `jog/reply.zig`'s.
+on or off, a gap in the replies' numbers, the counts moved; PLAY's and CUE's are `src/devices/links/jog_reply.zig`'s.
 
 The platter's state machine (core's `jog.platter`,
 [controls.md](components/deck/spec/controls.md)) turns that into one of five states:

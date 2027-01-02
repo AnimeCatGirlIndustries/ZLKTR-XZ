@@ -160,17 +160,17 @@ pub fn measure(b: *std.Build, library: *std.Build.Module, devices_module: *std.B
 }
 
 /// The jog's replay (tools/jog-replay/replay.zig): a deck's trace through the deck's own
-/// tracker, platter and deck, made of the deck's library as the deck program is, for the
-/// machine the build runs on, whatever its system, so that a change is tried against a
-/// recorded hand where it is made.
-pub fn jogReplay(b: *std.Build, library: *std.Build.Module) *std.Build.Step.Compile {
+/// tracker, platter and deck, made of the deck's library and the unit's devices as the
+/// deck program is, for the machine the build runs on, whatever its system, so that a
+/// change is tried against a recorded hand where it is made.
+pub fn jogReplay(b: *std.Build, library: *std.Build.Module, devices_module: *std.Build.Module) *std.Build.Step.Compile {
     return b.addExecutable(.{
         .name = "jog-replay",
         .root_module = b.createModule(.{
             .root_source_file = b.path("tools/jog-replay/replay.zig"),
             .target = library.resolved_target,
             .optimize = library.optimize,
-            .imports = &.{.{ .name = "deck", .module = library }},
+            .imports = &.{ .{ .name = "deck", .module = library }, .{ .name = "devices", .module = devices_module } },
         }),
     });
 }

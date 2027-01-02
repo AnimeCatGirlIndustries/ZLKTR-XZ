@@ -161,8 +161,8 @@ pub fn build(b: *std.Build) void {
     const native = b.graph.host;
     const native_core = core.module(b, native, .ReleaseSafe);
     // The jog's pure modules on the native host: core's tracker, platter, deck model and
-    // control, this program's reply, jog view, lights and deck (src/deck/jog_tests.zig), and
-    // the display's records and the lights' carriers (src/devices/jog_tests.zig). The same
+    // control, this program's jog view, lights and deck (src/deck/jog_tests.zig), and a jog's
+    // reply, its display's records and the lights' carriers (src/devices/jog_tests.zig). The same
     // cases remain reachable in the complete Linux suites.
     // Core's cases are chosen by its namespaces' names, about 150 of them: a summary with far
     // fewer means core renamed one.
@@ -192,7 +192,7 @@ pub fn build(b: *std.Build) void {
     }
 
     const native_library = program.deckLibrary(b, native_core, native_os, native_board, native_config, native_devices, build_version);
-    const jog_replay = program.jogReplay(b, native_library);
+    const jog_replay = program.jogReplay(b, native_library, native_devices);
     check.dependOn(&jog_replay.step);
     // the replay's own cases, run here and with the pure tests
     const replay_tests = b.addTest(.{ .root_module = jog_replay.root_module, .filters = filters });
