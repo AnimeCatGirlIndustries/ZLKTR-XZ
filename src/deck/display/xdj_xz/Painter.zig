@@ -1,14 +1,18 @@
 //! A frame's list as the 3D core draws it: one texture, the atlas, and one stream of draws.
 //! A fill is two triangles over the atlas's white block; a run of glyphs is two triangles a
 //! glyph over the glyph's place in the face's page; a waveform is two triangles over its
-//! slot of the atlas, a texel a pixel. Each is multiplied by its command's
+//! slot of the atlas, a texel a pixel; a part of a ring is two triangles over its own. Each is multiplied by its command's
 //! ink at its cover and blended over what is below it, in the list's order. Commands one
 //! after another in one ink at one cover are one draw: the first draw of a frame carries
 //! the whole state and each later one only its colour.
 //!
 //! The atlas is two bytes a texel, a value and a coverage, sampled at the nearest texel.
 //! From the left: a block of full value and coverage, which a fill samples; then the
-//! face's page, the value full and the coverage the page's; then a slot a waveform source.
+//! face's page, the value full and the coverage the page's, and under it the rings' slots;
+//! then a slot a waveform source.
+//! A ring's slot holds one part of one ring at one size, at what core's `draw.ring.cover`
+//! says of each pixel. It is written when a frame first has that part, over the part that no
+//! frame has had for longest, so a beat pulse is written once round its bar and then seldom.
 //! A whole track's slot holds its columns (`draw.wave`), a texel row a pixel row from the
 //! top, and is written when they, or the strip's size, are not what it holds: as a
 //! track's columns are made, which may be while it plays, and not once they all are. A
@@ -51,6 +55,12 @@ const page_h = 144;
 const wave_w = 256;
 const wave_h = 512;
 pub const wave_sources = 4;
+/// A ring's slot, the largest square one is drawn in, and how many there are: what fits under
+/// the face's page. A deck's beat pulse has up to 11 parts round a bar of 4/4, and 17 round
+/// one of 7/8.
+pub const ring_side = 48;
+const rings_across = page_w / ring_side;
+const ring_slots = rings_across * ((wave_h - page_h) / ring_side);
 
 /// A fill is a quad and a glyph is a quad: no frame has more than this.
 const max_quads = max_commands + max_glyphs;
@@ -88,6 +98,10 @@ pub const Slots = struct {
     group: [wave_sources]u32 = @splat(0),
     /// The height of the whole track's strip a slot holds; 0 in one that holds none.
     height: [wave_sources]u16 = @splat(0),
+    /// What part of what ring each ring's slot holds.
+    rings: [ring_slots]HeldRing = @splat(.{}),
+    /// The frames painted, going round.
+    frame: u32 = 0,
     /// The waveforms' rows written in the last frame painted: of the scrolling slots and the
     /// whole tracks' together.
     written: u32 = 0,
@@ -99,6 +113,26 @@ pub const Slots = struct {
         pub const nothing: Held = .{ .group = std.math.minInt(i32), .as = .outside };
     };
     pub const As = enum(u8) { read, unread, outside };
+
+    /// A ring as its command packs it, in a square `side` wide, 0 in a slot that holds none;
+    /// and the last frame that had it.
+    const HeldRing = struct { side: u16 = 0, source: u8 = 0, arg: u32 = 0, frame: u32 = 0 };
+
+    /// The slot that holds a command's ring, made this frame's, and whether it has to be
+    /// written first. Null when this frame already has every slot.
+    fn ringSlot(self: *Slots, c: draw.Cmd, side: u16) ?struct { at: usize, write: bool } {
+        var oldest: usize = 0;
+        for (&self.rings, 0..) |*held, at| {
+            if (held.side == side and held.source == c.source and held.arg == c.arg) {
+                held.frame = self.frame;
+                return .{ .at = at, .write = false };
+            }
+            if (self.frame -% held.frame > self.frame -% self.rings[oldest].frame) oldest = at;
+        }
+        if (self.rings[oldest].frame == self.frame) return null;
+        self.rings[oldest] = .{ .side = side, .source = c.source, .arg = c.arg, .frame = self.frame };
+        return .{ .at = oldest, .write = true };
+    }
 
     fn forget(self: *Slots, source: u8, key: u64, width: u16, group: u32) void {
         self.held[source] = @splat(.nothing);
@@ -154,6 +188,7 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
     // repeating down its height: the scrolling slots' rings
     const texture: Stream.Texture = .{ .index = buffers.atlas, .stride_bytes = atlas_w * 2, .width = atlas_w, .height = atlas_h, .repeat_v = true };
     slots.written = 0;
+    slots.frame +%= 1;
     const size = [2]f32{ @floatFromInt(buffers.target.width), @floatFromInt(buffers.target.height) };
     var quads: u32 = 0;
     var run: ?Run = null;
@@ -205,7 +240,7 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
                         const v1: f32 = (r0 + 1 - hf) / atlas_h;
                         writeQuad(vertices, quads, size, .{ x, y, x + w, y + h }, .{ tex_x / atlas_w, v0, u1_, v1 });
                     },
-                    .fill, .glyphs => unreachable,
+                    .fill, .glyphs, .ring => unreachable,
                 }
                 quads += 1;
             },
@@ -223,9 +258,38 @@ pub fn paint(cmds: []const draw.Cmd, placed: []const draw.text.Placed, face: *co
                 });
                 quads += 1;
             },
+            .ring => {
+                // in the middle of its rectangle. One larger than a slot, and one of more
+                // different parts than a frame has slots for: nothing
+                const side = @min(c.rect.w, c.rect.h);
+                if (side > ring_side) continue;
+                const slot = slots.ringSlot(c, side) orelse continue;
+                const slot_x: u32 = @intCast(page_x + slot.at % rings_across * ring_side);
+                const slot_y: u32 = @intCast(page_h + slot.at / rings_across * ring_side);
+                if (slot.write) writeRing(atlas, slot_x, slot_y, side, c.ring());
+                const left = x + (c.rect.w - side) / 2;
+                const top = y + (c.rect.h - side) / 2;
+                const tex_x: f32 = @floatFromInt(slot_x);
+                const tex_y: f32 = @floatFromInt(slot_y);
+                const across: f32 = @floatFromInt(side);
+                writeQuad(vertices, quads, size, .{ left, top, left + side, top + side }, .{
+                    tex_x / atlas_w,
+                    tex_y / atlas_h,
+                    (tex_x + across) / atlas_w,
+                    (tex_y + across) / atlas_h,
+                });
+                quads += 1;
+            },
         }
     }
     if (run) |r| flush(stream, buffers, texture, palette, r, quads, &drawn);
+}
+
+/// A part of a ring into its slot, a texel a pixel.
+fn writeRing(atlas: []u16, slot_x: u32, slot_y: u32, side: u16, ring: draw.ring.Ring) void {
+    for (0..side) |y| {
+        for (atlas[(slot_y + y) * atlas_w + slot_x ..][0..side], 0..) |*t, x| t.* = texel(draw.ring.cover(ring, side, @intCast(x), @intCast(y)));
+    }
 }
 
 /// A row's look across a slot's texel row: each pixel it lights at the row's cover, the
@@ -434,6 +498,102 @@ test "a list that draws nothing makes no draw" {
     var list: List = .empty;
     const got = painted(&frame, &list);
     try testing.expectEqual(@as(usize, 0), got.items().len);
+}
+
+test "a ring's part is in the largest square in the middle of its rectangle, each pixel as the reference has it" {
+    const frame = try testing.allocator.create(Frame);
+    defer testing.allocator.destroy(frame);
+    frame.* = .{};
+    // white over black at the whole cover: the reference's pixel is what is covered
+    const white_ink = [_]Colour{.rgb(255, 255, 255)};
+    const w = 60;
+    const h = 60;
+    const rects = [_]draw.Rect{
+        .{ .x = 0, .y = 0, .w = 48, .h = 48 },
+        .{ .x = 4, .y = 9, .w = 42, .h = 42 },
+        .{ .x = 3, .y = 5, .w = 53, .h = 42 },
+        .{ .x = 7, .y = 1, .w = 41, .h = 58 },
+        .{ .x = 0, .y = 0, .w = 1, .h = 1 },
+    };
+    const rings = [_]draw.ring.Ring{
+        .{ .count = 4, .part = .edge, .which = 1 },
+        .{ .count = 4, .part = .segments, .which = 0b1010 },
+        .{ .count = 7, .part = .rim, .which = 1 },
+        .{ .count = 7, .part = .within, .which = 1 },
+        .{ .count = 7, .part = .ticks, .which = 0b0010101 },
+        .{ .count = 1, .part = .segments, .which = 1 },
+    };
+    for (rects) |rect| for (rings) |ring| {
+        var list: List = .empty;
+        list.ring(rect, ring, 0, 255);
+        var pixels: [w * h]u32 = @splat(0);
+        draw.reference.paint(.{ .w = w, .h = h, .pixels = &pixels }, .{ .face = &sample, .page = .{ .width = 0, .height = 0, .coverage = &.{} }, .palette = &white_ink }, list.items(), list.placed(), &.{});
+        const got = painted(frame, &list);
+        const words = got.items();
+        try testing.expectEqualSlices(u32, &.{ 0, 2 }, words[words.len - 2 ..]);
+        // where the quad is on the panel, and where its texels are
+        const from = frame.vertex(0, 0);
+        const to = frame.vertex(0, 4);
+        const x0 = @round((from[0] + 1) * 400);
+        const y0 = @round((from[1] + 1) * 240);
+        const side = @round((to[0] + 1) * 400) - x0;
+        try testing.expectEqual(side, @round((to[1] + 1) * 240) - y0);
+        try testing.expectEqual(@as(f32, @floatFromInt(@min(rect.w, rect.h))), side);
+        try testing.expectApproxEqAbs(side, (to[4] - from[4]) * atlas_w, 1e-3);
+        try testing.expectApproxEqAbs(side, (to[5] - from[5]) * atlas_h, 1e-3);
+        const u: usize = @round(from[4] * atlas_w);
+        const v: usize = @round(from[5] * atlas_h);
+        // clear of the page above it, and of the white block and the waveforms beside it
+        try testing.expect(u >= page_x and v >= page_h and u + ring_side <= waves_x and v + ring_side <= atlas_h);
+        for (0..h) |y| for (0..w) |x| {
+            const in_x = @as(f32, @floatFromInt(x)) - x0;
+            const in_y = @as(f32, @floatFromInt(y)) - y0;
+            const covered = if (in_x < 0 or in_y < 0 or in_x >= side or in_y >= side) texel(0) else frame.atlas[(v + @as(usize, @trunc(in_y))) * atlas_w + u + @as(usize, @trunc(in_x))];
+            try testing.expectEqual(texel(@truncate(pixels[y * w + x])), covered);
+        };
+    };
+}
+
+test "a ring's part is written once and kept; the one not had for longest gives way, and none of this frame's does" {
+    const frame = try testing.allocator.create(Frame);
+    defer testing.allocator.destroy(frame);
+    frame.* = .{};
+    const Lists = draw.List(.{ .commands = ring_slots + 2, .glyphs = 1 });
+    const Paint = struct {
+        /// Paint the rings of 32 segments whose bits are `first` up to `end`, and give how many
+        /// were drawn and how many were written: a texel the painter leaves is still the mark.
+        fn of(f: *Frame, side: u16, first: u32, end: u32) ![2]u32 {
+            const mark = 0x1234;
+            for (0..ring_slots) |k| f.atlas[slotAt(k)] = mark;
+            var list: Lists = .empty;
+            for (first..end) |k| list.ring(.{ .x = 0, .y = 0, .w = side, .h = side }, .{ .count = 32, .part = .segments, .which = @intCast(k) }, 1, 255);
+            try testing.expectEqual(end - first, list.items().len);
+            var stream = Stream.init(&f.words, &f.relocs);
+            paint(list.items(), list.placed(), &sample, &inks, &.{}, &f.atlas, &f.slots, &f.vertices, &stream, Frame.buffers);
+            var written: u32 = 0;
+            for (0..ring_slots) |k| written += @intFromBool(f.atlas[slotAt(k)] != mark);
+            const words = stream.items();
+            return .{ if (words.len == 0) 0 else words[words.len - 1] / 2, written };
+        }
+        fn slotAt(k: usize) usize {
+            return (page_h + k / rings_across * ring_side) * atlas_w + page_x + k % rings_across * ring_side;
+        }
+    };
+    try testing.expectEqual([2]u32{ 3, 3 }, try Paint.of(frame, 42, 1, 4));
+    try testing.expectEqual([2]u32{ 3, 0 }, try Paint.of(frame, 42, 1, 4));
+    // another size is another part
+    try testing.expectEqual([2]u32{ 1, 1 }, try Paint.of(frame, 40, 1, 2));
+    // the rest of the slots, then two more: the two not had for longest, 2 and 3, give way
+    try testing.expectEqual([2]u32{ 1, 0 }, try Paint.of(frame, 42, 1, 2));
+    try testing.expectEqual([2]u32{ ring_slots - 4, ring_slots - 4 }, try Paint.of(frame, 42, 4, ring_slots));
+    try testing.expectEqual([2]u32{ 2, 2 }, try Paint.of(frame, 42, 100, 102));
+    try testing.expectEqual([2]u32{ 1, 0 }, try Paint.of(frame, 42, 1, 2));
+    try testing.expectEqual([2]u32{ 1, 0 }, try Paint.of(frame, 40, 1, 2));
+    try testing.expectEqual([2]u32{ 2, 2 }, try Paint.of(frame, 42, 2, 4));
+    // more in one frame than there are slots: as many as there are
+    try testing.expectEqual([2]u32{ ring_slots, ring_slots }, try Paint.of(frame, 42, 200, 200 + ring_slots + 2));
+    // larger than a slot: not drawn, and nothing written past one
+    try testing.expectEqual([2]u32{ 0, 0 }, try Paint.of(frame, ring_side + 1, 1, 2));
 }
 
 test "the frame at the scene's list's largest fits the vertices and the stream" {

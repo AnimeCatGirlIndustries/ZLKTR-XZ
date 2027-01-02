@@ -45,7 +45,7 @@ is in [net.md](net.md).
 
 zlktr-core's `draw` (`zlktr_core.draw`; core's `docs/spec/draw.md`), taken at
 the commit `build.zig.zon` names: a frame as a list of commands (`fill`, `glyphs`, `wave_whole`,
-`wave_up`) in an ink, a palette's index, at
+`wave_up`, `ring`) in an ink, a palette's index, at
 a cover of 255; text placed from UTF-8 against a face; the waveform's arithmetic; a frame's
 pacing; and what a display is (its limits, what it says of a frame shown). What it is and
 does is said there, once.
@@ -76,13 +76,16 @@ A frame's path:
 
 | Step | Where |
 |---|---|
-| The list is painted: waveform rows written into the atlas, a quad a fill, a glyph or a waveform | `Painter.paint` |
+| The list is painted: waveform rows and rings' parts written into the atlas, a quad a fill, a glyph, a waveform or a ring's part | `Painter.paint` |
 | The drawn target is resolved into the next scan-out buffer; the stream is submitted and gives a fence | `Display.submit`, `Gpu.submit` |
 | A non-blocking commit asks for the buffer at the first refresh after the fence signals | `Card.flip` |
 | The flip's event gives the time and the refresh count; refreshes skipped between two flips are counted in `repeated` | `Card.events` |
 
 The atlas is one texture, 1296 by 512, two bytes a texel: a white block 16 wide that fills
-sample, the face's page, then a slot 256 wide for each of the four waveform sources. A
+sample, the face's page, then a slot 256 wide for each of the four waveform sources. Under
+the page are 35 slots of 48 by 48 (`Painter.ring_side`), each for one part of one ring at one
+size. It is written when a frame first has that part, over the part not had for longest. A ring
+larger than a slot is not drawn, nor is one past 35 different ones in a frame. A
 whole-track slot is written when its columns (told by a hash of them) or its strip's size are
 not what it holds: as a track's columns are made, which may be while it plays, and not once they all are. A scrolling slot is a ring of the
 track's groups of detail rows, one a pixel row: a frame writes only groups that came into
@@ -649,7 +652,7 @@ against these in turn; the first that takes it ends it.
 | INFO's values from their bytes | `src/deck/app/info.zig` | pure |
 | Touches and keys to the menu, browser, overlay | core's `src/ui/model.zig`; `src/deck/control/step.zig` | pure |
 | The listing: paging, sorting, stale choices | `src/deck/disk/browser.zig` | pure |
-| The painter's quads, runs and ring; the stream; the card's commit and turn of buffers | beside each file of `src/deck/display/xdj_xz/` | pure |
+| The painter's quads, runs and scrolling slot; a ring's part against core's reference painter, and when its slot is written; the stream; the card's commit and turn of buffers | beside each file of `src/deck/display/xdj_xz/` | pure |
 | The frame at the scene's list's largest fits the painter's vertices and stream | `src/deck/display/xdj_xz/Painter.zig` | pure |
 | A card's events: none yet, and a card that cannot be read | `tests/system/deck/card_test.zig` | system |
 | The card found, its mode set | `tests/machine/display/card_test.zig` | machine |
@@ -742,6 +745,7 @@ the whole program on the unit closes a row.
 - The browser's path line draws the path's first 64 characters: a deep folder's own name is cut off.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values are choices; verify them on the panel.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (core's `vinyl.Vinyl.choose`). Whether the knob should instead take the time over at its first turn is open.
+- Nothing of the scene sends a `ring` yet. What a beat pulse's parts cost to work out on the unit's processor is not measured: each is a square root and some products a pixel, 42 by 42 pixels at the design's size. A deck has up to 6 to work out as its pulse comes, then up to 2 as a segment begins, and in 4/4 none once its bar has gone round.
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
 - MENU, BROWSE, the browse knob's push and its rotation are fields of the control map (`src/devices/links/control_map.zig`) stated from the firmware analysis, each seen on the unit in a few presses or clicks of one capture.
