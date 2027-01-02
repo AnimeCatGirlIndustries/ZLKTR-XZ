@@ -91,7 +91,7 @@ What the program does about it, in order:
 
 | | Step | Held until |
 |---|---|---|
-| 1 | The mixer's first frame has both decks' channels off the SoC's links (byte 1 bits 6 and 7; [links.md](links.md), "The mixer's settings") and the master attenuator as its pins are (byte 6 bits 4 and 5 at 3) | the frame has gone out, and `config.mixer.source_silent_ms` (20 ms) later the channels are silent |
+| 1 | The mixer's first frame has both decks' channels off the SoC's links (byte 1 bits 6 and 7; [links.md](links.md), "The mixer's settings") and every setting as the mixer holds it ("The mixer's settings stay as they were", below) | the frame has gone out, and `config.mixer.source_silent_ms` (20 ms) later the channels are silent |
 | 2 | The streams begin | each deck's stream runs, its clock taking frames |
 | 3 | Each deck's channel goes back on its link once its own stream runs: both in one frame, where both run by then | that frame has gone out, and the whole change is done, `config.mixer.source_change_ms` (120 ms) later |
 | 4 | The release is asked, and the lights come up one carrier after another, each over `config.lights.rise_ms` (500 ms): the erp controller's, the twelve lines, the jogs, the backlight ([links.md](links.md), "The lights module"): about 2 s for the four | |
@@ -108,9 +108,14 @@ What does not come keeps nothing else waiting for ever:
 - a mixer that takes no frame for `config.mixer.unanswered_ms` (1 s) keeps no light waiting, nor does
   one with no node. The streams do wait for its frame.
 
-The master attenuator stays where it was until a drive's settings or a touch on its row says
-where it is to stand. The settings screen says `AS LEFT` until then. A drive's file with no line
-of it says 0 dB, as of any setting, so reading one moves pins that were left at −6 or −12 dB.
+The mixer's settings stay as they were. The driver repeats the frame the program before wrote
+and gives it back (`MCULINK_IOC_GIVEN`), and the program takes its seven settings from it before
+it writes its own. A drive's settings, once read, stand over them. Where the driver has no frame
+to give, after a start of the kernel with the mute left open, the settings are the defaults, but
+the master attenuator, whose pins would step: it stays where it was until a drive's settings or a
+touch on its row says where it is to stand, and the settings screen says `AS LEFT` until then. A
+drive's file with no line of it says 0 dB, as of any setting, so reading one moves pins that were
+left at −6 or −12 dB.
 
 The lights rise and do not step because what they draw comes from the same source as the
 amplifiers' supply. They move from where they were found: after a program's own restart the
@@ -172,7 +177,7 @@ power-off.
 | Kind | Where | Checks |
 |---|---|---|
 | Pure | `src/deck/machine/root.zig` | the start: the mixer's frame written until taken, the outputs asked at the first tick the decks run silent and the mixer's frame has gone out, asked again until made, `running` on the driver's word; the screen holding nothing; a mixer whose frame never goes out holding the outputs, said once, never passed on a time; a deck no longer ready; a refused call; started with the mute open, the channels off the links before a stream begins, back once the streams run, and the lights only after that change; one deck's link with no clock, the other heard and the lights up; a mixer that takes no frame holding the streams and no light, and no stop; with the mute closed, the lights at once; no word of the mute taken as open, at the start and the stop; no mixer's node keeping no light waiting; the stop's fade, the channels off, and off; standby refused while a deck plays, else asked of the supervisor once; a stop with the mute closed, with no mixer, or before the mixer took a frame; a deck that never says done, said once and waited for |
-| Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner: the outputs down while a deck is not running silent or its clock has taken no frames, up once both are; at the stop each deck told to fade once, the outputs left up; started again with the mute open, the master attenuator's bits as the pins are, the decks' channels off the links before a stream is told to begin and back after, no light moved before that; the stop's mixer frame with the channels off, and the erp controller's lights held by the driver as they were last given; the standby key alone doing nothing, and with SHIFT held asking standby |
+| Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner: the outputs down while a deck is not running silent or its clock has taken no frames, up once both are; at the stop each deck told to fade once, the outputs left up; started again with the mute open, the mixer's settings those it was last told, the decks' channels off the links before a stream is told to begin and back after, no light moved before that; the stop's mixer frame with the channels off, and the erp controller's lights held by the driver as they were last given; the standby key alone doing nothing, and with SHIFT held asking standby |
 | The emulator, `restart`, `root` | `zbuild/emulator.zig` | the program started, stopped at the switch, told to stop and killed, each time started again by the supervisor and beating |
 
 ## Open

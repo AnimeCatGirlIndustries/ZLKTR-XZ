@@ -23,8 +23,9 @@
 //! restart of the program or the machine, a kexec) the mute is open, and whatever moves is
 //! heard. What the program does about it there (spec/machine.md, "With the mute open"): the
 //! mixer has both decks' channels off the SoC's links from the stop's fade until, in the next
-//! program, each deck's stream runs; the lights come up after that, apart from it; the master
-//! attenuator stays where it was; and the stop leaves every light as it is.
+//! program, each deck's stream runs; the lights come up after that, apart from it; the mixer's
+//! settings stay as they were, the master attenuator among them; and the stop leaves every
+//! light as it is.
 const std = @import("std");
 const board = @import("board");
 const config = @import("config");

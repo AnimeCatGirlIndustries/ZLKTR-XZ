@@ -9,6 +9,7 @@
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
+const mixer_frame = @import("mixer_frame.zig");
 const Reader = @import("Reader.zig");
 
 const Link = @This();
@@ -112,6 +113,18 @@ pub fn next(self: *Link) Reader.Next {
     return got;
 }
 
+/// The frame a program last wrote to the mixer, as it was written (`MCULINK_IOC_GIVEN`): the
+/// driver repeats it whether a program runs or not. Null when the node is not open, or none has
+/// been written since the kernel started or the device came.
+pub fn mixerGiven(self: *const Link) ?[mixer_frame.frame_len]u8 {
+    std.debug.assert(self.reader.link == .mixer);
+    const fd = self.node orelse return null;
+    var frame: [mixer_frame.frame_len]u8 = undefined;
+    return if (os.sys.ioctl(fd, ioc_mixer_given, @intFromPtr(&frame)) == .SUCCESS) frame else null;
+}
+
+const ioc_mixer_given = os.ioctl.number(.read, 0xd8, 6, mixer_frame.frame_len);
+
 /// The erp controller's calls, on its node alone. Its frame is the driver's, made from the
 /// state a program sets (`erpSet`): by the controller's firmware, as the kernel's project
 /// reads it, the mute's release asked in it makes the controller release its mute 2 s after
@@ -193,7 +206,8 @@ pub fn erpSet(self: *Link, state: *const ErpState) std.os.linux.E {
     return e;
 }
 
-test "the erp controller's calls are the link driver's request numbers" {
+test "the calls are the link driver's request numbers" {
+    try std.testing.expectEqual(@as(u32, 0x8060d806), ioc_mixer_given);
     try std.testing.expectEqual(@as(u32, 0x8004d802), ioc_mute_state);
     try std.testing.expectEqual(@as(u32, 0x406cd803), ioc_erp_set);
     try std.testing.expectEqual(@as(u32, 0x806cd804), ioc_erp_get);

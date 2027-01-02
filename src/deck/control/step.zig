@@ -153,8 +153,9 @@ pub const Input = union(enum) {
     decks: struct { since_start_ms: u64, playing: [board.decks]Playing = @splat(.{}), kept: Kept },
     /// The mixer answers its link, or does not, or its node is gone.
     mixer_answers: bool,
-    /// The program started with the mute open: the mixer holds what a program before set.
-    warm_start,
+    /// The program started with the mute open: the mixer holds what a program before set, which
+    /// is what its frame says; null when that is not known.
+    warm_start: ?mixer_frame.Held,
     /// The disk thread's ring took the play asked for this deck's load.
     play_asked: board.Deck,
     /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
@@ -406,7 +407,11 @@ pub fn step(state: *State, input: Input) Effects {
             }
         },
         .mixer_answers => |answers| state.mixer_answers = answers,
-        .warm_start => state.attenuator_left = true,
+        .warm_start => |from| {
+            const held = from orelse mixer_frame.Held{};
+            state.mixer = held.settings;
+            state.attenuator_left = held.attenuator_left;
+        },
         .play_asked => |deck| state.plays[@backingInt(deck)].taken(),
         // A touch's report. Settled here into a press, it is the interface's input: what it
         // lands on and what that shows is Core's step, and what a part of a deck's panel or
@@ -1240,7 +1245,7 @@ test "a hand's change is counted: a knob's turn that sets a value, a preset, the
 
 test "started with the mute open, the master attenuator is as it was left until a drive's settings or a touch on its own row says it; the first touch is its first value" {
     var read: State = .{};
-    _ = step(&read, .warm_start);
+    _ = step(&read, .{ .warm_start = null });
     try testing.expect(read.attenuator_left);
     var kept: disk.preferences.Preferences = .{};
     kept.mixer.master_attenuator = .minus12db;
@@ -1249,7 +1254,7 @@ test "started with the mute open, the master attenuator is as it was left until 
     try testing.expectEqual(mixer_frame.Attenuation.minus12db, read.mixer.master_attenuator);
 
     var state: State = .{};
-    _ = step(&state, .warm_start);
+    _ = step(&state, .{ .warm_start = null });
     stepMixer(&state, .eq_curve);
     try testing.expect(state.attenuator_left);
     for ([_]mixer_frame.Attenuation{ .db0, .minus6db }) |want| {
@@ -1259,9 +1264,20 @@ test "started with the mute open, the master attenuator is as it was left until 
     }
 }
 
+test "started with the mute open, the mixer's settings are those its frame held before, and no hand's change; a drive's settings stand over them" {
+    var state: State = .{};
+    const before: mixer_frame.Settings = .{ .eq_curve = .isolator, .booth_attenuator = .minus6db, .master_attenuator = .minus12db, .peak_limiter = false };
+    _ = step(&state, .{ .warm_start = .{ .settings = before, .attenuator_left = false } });
+    try testing.expectEqual(before, state.mixer);
+    try testing.expect(!state.attenuator_left);
+    try testing.expectEqual(@as(u32, 0), state.changed);
+    _ = step(&state, .{ .preferences = .{} });
+    try testing.expectEqual(mixer_frame.Settings{}, state.mixer);
+}
+
 test "a hand's change before the drive is read: the drive's settings are passed over, but where the master attenuator stands is still the drive's to say while it is not known, and is then held as the rest" {
     var state: State = .{};
-    _ = step(&state, .warm_start);
+    _ = step(&state, .{ .warm_start = null });
     stepMixer(&state, .eq_curve);
     state.changed = 1;
     var kept: disk.preferences.Preferences = .{};

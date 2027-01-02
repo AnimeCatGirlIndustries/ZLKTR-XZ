@@ -292,7 +292,10 @@ Made from its fields (`mixer_frame.of`): the seven validated settings from the d
 every other field as the unit had it when the stock program's settled frame was recorded
 (`as_recorded`). With the defaults it is that recorded frame, which its test holds it to.
 Written by the owner of the machine's state at the start, and by the controls thread again
-whenever what it says changes (`links/Mixer.zig`, `show`). This table is the one place the frame's fields are stated.
+whenever what it says changes (`links/Mixer.zig`, `show`). The driver gives the last one written
+back (`Link.mixerGiven`, `_IOC(read, 0xd8, 6, 96)`; no data when none was since the kernel
+started or the device came), which a start with the mute open takes the settings from
+(`mixer_frame.heldIn`). This table is the one place the frame's fields are stated.
 
 | Bytes | Name in the code | Written | Is | Standing |
 |---:|---|---|---|---|

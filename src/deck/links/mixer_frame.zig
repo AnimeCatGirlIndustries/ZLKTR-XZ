@@ -184,6 +184,30 @@ pub fn of(sent: Sent) [frame_len]u8 {
     return f;
 }
 
+/// The settings a frame holds.
+pub const Held = struct {
+    settings: Settings = .{},
+    /// The frame leaves the master attenuator's pins as they are, so it does not say where they
+    /// stand: `settings` has the default.
+    attenuator_left: bool = true,
+};
+
+/// The settings `frame` holds: a program's before this one, as the driver gives it back. Null
+/// where it holds a value no setting of ours has.
+pub fn heldIn(frame: *const [frame_len]u8) ?Held {
+    const attenuator = frame[curves_at] >> 4 & 3;
+    const left = attenuator == attenuator_as_left;
+    return .{ .attenuator_left = left, .settings = .{
+        .eq_curve = @fromBackingInt(@as(u1, @truncate(frame[settings_at]))),
+        .master_eq = @fromBackingInt(@as(u1, @truncate(frame[settings_at] >> 1))),
+        .peak_limiter = frame[settings_at] >> 2 & 1 != 0,
+        .channel_fader_curve = std.enums.fromInt(Curve, frame[curves_at] & 3) orelse return null,
+        .crossfader_curve = std.enums.fromInt(Curve, frame[curves_at] >> 2 & 3) orelse return null,
+        .master_attenuator = if (left) .db0 else @fromBackingInt(@as(u2, @truncate(attenuator))),
+        .booth_attenuator = std.enums.fromInt(Attenuation, frame[curves_at] >> 6) orelse return null,
+    } };
+}
+
 const testing = std.testing;
 /// The buttons' level the program sends, which is the recorded frame's.
 const recorded_buttons: u2 = @import("config").lights.levels.mixer_buttons_less_one;
@@ -261,5 +285,26 @@ test "the attenuator left as it is moves its two bits alone, whatever the settin
         const f = of(.{ .decks_away = away, .buttons = recorded_buttons });
         try testing.expectEqual(byte, f[1]);
         for (f, base, 0..) |got, was, i| if (i != 1) try testing.expectEqual(was, got);
+    }
+}
+
+test "the settings a frame holds are those it was made from, each at every value, whatever else it says; an attenuator left is said so, and a value of no setting is none" {
+    var settings: Settings = .{};
+    inline for (comptime std.meta.fieldNames(Settings)) |name| {
+        const T = @FieldType(Settings, name);
+        const values = if (T == bool) [_]bool{ false, true } else std.enums.values(T);
+        for (values) |value| {
+            @field(settings, name) = value;
+            const held = heldIn(&of(.{ .settings = settings, .decks_away = @splat(true), .buttons = 3 })).?;
+            try testing.expectEqual(Held{ .settings = settings, .attenuator_left = false }, held);
+        }
+    }
+    const left = heldIn(&of(.{ .settings = settings, .attenuator_left = true, .buttons = 0 })).?;
+    settings.master_attenuator = .db0;
+    try testing.expectEqual(Held{ .settings = settings, .attenuator_left = true }, left);
+    for ([_]u8{ 0x03, 0x0c, 0xc0 }) |bits| {
+        var frame = of(.{ .buttons = 0 });
+        frame[curves_at] |= bits;
+        try testing.expectEqual(@as(?Held, null), heldIn(&frame));
     }
 }

@@ -308,11 +308,12 @@ fn awaitMute(running: *Running) !void {
     try running.awaitMachine(.running, 30_000);
 }
 
-test "the program started again with the mute open: the master attenuator's pins are left as they are until a drive's settings or a hand says where they stand" {
-    // the program before: a drive's settings have the attenuator at -12 dB, and the mixer
-    // holds it from then on, whether a program runs or not
+test "the program started again with the mute open: the mixer's settings are those of the program before, the master attenuator among them, with no drive read" {
+    // the program before: a drive's settings have the attenuator at -12 dB and the equalizer an
+    // isolator, and the mixer holds them from then on, whether a program runs or not
     var kept: deck.disk.preferences.Preferences = .{};
     kept.mixer.master_attenuator = .minus12db;
+    kept.mixer.eq_curve = .isolator;
     const buttons = deck.config.lights.levels.mixer_buttons_less_one;
     const held = deck.links.mixer_frame.of(.{ .settings = kept.mixer, .buttons = buttons });
     {
@@ -327,22 +328,24 @@ test "the program started again with the mute open: the master attenuator's pins
     }
     // its stop, with the mute open, took both decks' channels off the links: byte 1 bits 6 and 7
     far.sent(.mixer, &deck.links.mixer_frame.of(.{ .settings = kept.mixer, .decks_away = @splat(true), .buttons = buttons }));
-    // the program now: no drive is read yet. Byte 6 bits 4 and 5 at 3 leave the pins
+    // the program now, with no drive read: what the driver says the mixer was last told, and so
+    // the frame it is given is the one it has
     var running: Running = .{};
     try running.begin();
     defer running.end();
     try running.written(.mixer, 1);
-    far.sleepMs(50);
-    far.sent(.mixer, &deck.links.mixer_frame.of(.{ .attenuator_left = true, .decks_away = @splat(true), .buttons = buttons }));
-    // the drive read: what it says is what the pins already hold
-    running.made.read.publish(&kept);
-    try running.written(.mixer, 2);
+    try mixerHolds(.{ .settings = kept.mixer, .decks_away = @splat(true), .buttons = buttons });
+    const now = try running.said();
+    try testing.expectEqual(kept.mixer, now.mixer);
+    try testing.expect(!now.attenuator_left);
 }
 
 test "the program started again with the mute open: both decks' channels are off the links before a stream is told to begin and back once each runs; no light moves and the release is not asked before that; then the lights come up" {
     var given: deck.lights.Erp.Blocks = undefined;
     {
+        // with a drive's settings read, every default, which the mixer then holds
         var before: Running = .{};
+        before.made.read.publish(&.{});
         try before.begin();
         errdefer before.end();
         // its decks' SLIP on, a key lit in each block of the erp controller's
@@ -385,7 +388,7 @@ test "the program started again with the mute open: both decks' channels are off
     const wait: far.Wait = .within(5_000);
     for (&running.made.told) |*told| while (!told.read().start) try wait.again(1);
     try testing.expectEqual(@as(u32, 1), (try running.said()).written[@backingInt(links.Id.mixer)]);
-    far.sent(.mixer, &deck.links.mixer_frame.of(.{ .attenuator_left = true, .decks_away = @splat(true), .buttons = deck.config.lights.levels.mixer_buttons_less_one }));
+    try mixerHolds(.{ .decks_away = @splat(true), .buttons = deck.config.lights.levels.mixer_buttons_less_one });
     // however long the streams take, nothing else moves: the lines are as the stop left them
     far.sleepMs(300);
     const held = try running.said();
@@ -396,11 +399,28 @@ test "the program started again with the mute open: both decks' channels are off
     report.phase = .running;
     for (&running.made.reports) |*published| published.publish(&report);
     try running.written(.mixer, 2);
-    far.sent(.mixer, &deck.links.mixer_frame.of(.{ .attenuator_left = true, .buttons = deck.config.lights.levels.mixer_buttons_less_one }));
+    try mixerHolds(.{ .buttons = deck.config.lights.levels.mixer_buttons_less_one });
     try running.written(.erp, 1);
     try awaitLines(.initMany(&.{ .selector, .quantize }));
     try running.written(.jog_l, 1);
     while (!(try running.said()).panel_lit) try wait.again(5);
+}
+
+/// The frame last written to the mixer, by the driver's word, is this one, or soon is: two decks'
+/// channels may go back in two frames, a tick apart. What went out in a run is no proof of it: the
+/// program before, or another case, may have sent the same.
+fn mixerHolds(sent: deck.links.mixer_frame.Sent) !void {
+    var link = deck.links.Link.init(.mixer, .write);
+    try testing.expect(link.open());
+    defer link.close();
+    const wanted = deck.links.mixer_frame.of(sent);
+    const wait: far.Wait = .within(1_000);
+    while (true) {
+        const given = link.mixerGiven() orelse return error.NoFrameGiven;
+        if (std.mem.eql(u8, &wanted, &given)) return;
+        if (wait.over()) return testing.expectEqualSlices(u8, &wanted, &given);
+        far.sleepMs(5);
+    }
 }
 
 /// The frames the thread has written: the erp controller's, the mixer's, the two jogs'.

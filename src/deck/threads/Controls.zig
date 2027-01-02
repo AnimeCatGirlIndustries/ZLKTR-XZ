@@ -1279,7 +1279,10 @@ fn runMachine(self: *Controls, event: machine.Event) void {
     for (effects.slice()) |effect| switch (effect) {
         // one the driver did not take yet is asked again at the next tick
         .write_mixer => if (self.writeMixer()) self.runMachine(.mixer_taken),
-        .warm => self.feed(.warm_start),
+        .warm => {
+            const given = self.links[@backingInt(board.links.Id.mixer)].mixerGiven();
+            self.feed(.{ .warm_start = if (given) |*frame| control_links.mixer_frame.heldIn(frame) else null });
+        },
         .outputs => self.outputs(),
         .fade => for (self.decks) |deck| deck.told.fade(),
         .start => for (self.decks) |deck| deck.told.start(),
