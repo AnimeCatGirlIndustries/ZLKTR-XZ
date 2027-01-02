@@ -15,6 +15,7 @@
 //!   TouchDevice the touch controller's input device owned: found by its name, read, closed
 //!   pointer     a pointing device's events as reports, and the motion summed between the motions sent on
 //!   PointerDevice a pointing device's event node owned: opened by its number, read, closed
+//!   InputDevices the kernel's input devices one thread reads on its ring: found, opened, read, closed
 pub const record = @import("record.zig");
 pub const Reader = @import("Reader.zig");
 pub const Link = @import("Link.zig");
@@ -26,6 +27,7 @@ pub const touch = @import("touch.zig");
 pub const TouchDevice = @import("TouchDevice.zig");
 pub const pointer = @import("pointer.zig");
 pub const PointerDevice = @import("PointerDevice.zig");
+pub const InputDevices = @import("InputDevices.zig");
 
 test {
     _ = record;
@@ -39,4 +41,5 @@ test {
     _ = TouchDevice;
     _ = pointer;
     _ = PointerDevice;
+    _ = InputDevices;
 }
