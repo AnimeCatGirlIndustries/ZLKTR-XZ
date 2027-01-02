@@ -618,8 +618,7 @@ pub fn went(self: *Controls, device: InputDevices.Kind, others: u8) void {
             self.point(.{ .device = false }, now);
             if (others != 0) self.point(.{ .device = true }, now);
         },
-        // no key's press leaves anything held
-        .keyboard => {},
+        .keyboard => self.feed(.keyboard_gone),
     }
 }
 
@@ -673,10 +672,7 @@ fn sendMotion(self: *Controls, now_ns: u64) void {
 fn takenByMachine(self: *Controls, change: control_map.Change) bool {
     if (change.control != .standby) return false;
     const pressed = !change.level and change.value != 0;
-    const shifted = for (&self.state.controls) |*deck| {
-        if (deck.down()) break true;
-    } else false;
-    if (pressed and shifted) self.runMachine(.{ .standby_key = change.t_ns / std.time.ns_per_ms });
+    if (pressed and step.shifted(&self.state)) self.runMachine(.{ .standby_key = change.t_ns / std.time.ns_per_ms });
     return true;
 }
 
@@ -691,7 +687,7 @@ pub fn feed(self: *Controls, input: step.Input) void {
         .touch => |t| t.t_ns,
         .pointer => |p| p.t_ns,
         .key => |k| k.t_ns,
-        .decks, .preferences, .listing, .pairing, .browse_refused, .link, .warm_start, .play_asked, .touch_gone => os.sys.monotonicNs(),
+        .decks, .preferences, .listing, .pairing, .browse_refused, .link, .warm_start, .play_asked, .touch_gone, .keyboard_gone => os.sys.monotonicNs(),
     };
     // a control, a touch or a key acts on the selection as the motion read before it leaves it
     switch (input) {

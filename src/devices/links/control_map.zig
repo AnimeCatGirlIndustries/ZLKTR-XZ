@@ -69,6 +69,10 @@ pub const Control = union(enum) {
     browse_open,
     /// The standby key, labelled REC: 1 while pressed, on the erp controller's link.
     standby,
+    /// A USB socket's source key, USB1 and USB2: 1 while it is down, on the mixer's link.
+    usb_source: board.usb.Socket,
+    /// The BACK key: 1 while it is down, on the mixer's link.
+    back,
     /// A USB socket's STOP key: 1 while it is down, on the erp controller's link.
     usb_stop: board.usb.Socket,
     /// The QUANTIZE key, one for both decks: 1 while pressed, on the mixer's link.
@@ -164,16 +168,17 @@ pub const map = [_]Row{
     // MENU and BROWSE: seen, three isolated presses each at a sitting at the unit
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x08 }, .reads = .{ .control = .menu } },
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x01 }, .reads = .{ .control = .browse_open } },
+    // USB1, USB2 and BACK, by the mixer's firmware
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x40 }, .reads = .{ .control = .{ .usb_source = .usb_1 } } },
+    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x80 }, .reads = .{ .control = .{ .usb_source = .usb_2 } } },
+    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x01 }, .reads = .{ .control = .back } },
     // The rest of the keys the mixer reads by its own converter, each 1 while down, bound
-    // to nothing yet: TAG LIST, INFO, rekordbox, LINK, USB1 and USB2 in byte 16; BACK, TAG
-    // TRACK, TRACK FILTER, SHORTCUT and TIME MODE/AUTO CUE in byte 17
+    // to nothing yet: TAG LIST, INFO, rekordbox and LINK in byte 16; TAG TRACK, TRACK
+    // FILTER, SHORTCUT and TIME MODE/AUTO CUE in byte 17
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x02 }, .reads = .charted },
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x04 }, .reads = .charted },
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x10 }, .reads = .charted },
     .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x20 }, .reads = .charted },
-    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x40 }, .reads = .charted },
-    .{ .link = .mixer, .offset = 16, .field = .{ .bits = 0x80 }, .reads = .charted },
-    .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x01 }, .reads = .charted },
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x02 }, .reads = .charted },
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x04 }, .reads = .charted },
     .{ .link = .mixer, .offset = 17, .field = .{ .bits = 0x08 }, .reads = .charted },
@@ -529,7 +534,7 @@ test "the browse encoder, QUANTIZE and a channel on air are told; a bit the map 
     // the link's first reply: each of its controls as it stands, QUANTIZE and the two LOAD
     // keys up, the left channel on air
     const levels = d.feed(.mixer, .{ .t_ns = 0, .seq = 0, .bytes = &f }, true, &out);
-    try testing.expectEqual(@as(usize, 9), levels.len);
+    try testing.expectEqual(@as(usize, 12), levels.len);
     try testing.expectEqual(Change{ .control = .quantize, .value = 0, .t_ns = 0, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .browse, .value = 0x8000, .t_ns = 0, .level = true }, levels[1]);
     try testing.expectEqual(Change{ .control = .{ .on_air = .left }, .value = 1, .t_ns = 0, .level = true }, levels[2]);
@@ -665,9 +670,9 @@ const placed = [_]struct { links.Id, u8, Field, ?Control }{
     .{ .mixer, 16, .{ .bits = 0x08 }, .menu },
     .{ .mixer, 16, .{ .bits = 0x10 }, null }, // rekordbox
     .{ .mixer, 16, .{ .bits = 0x20 }, null }, // LINK
-    .{ .mixer, 16, .{ .bits = 0x40 }, null }, // USB1
-    .{ .mixer, 16, .{ .bits = 0x80 }, null }, // USB2
-    .{ .mixer, 17, .{ .bits = 0x01 }, null }, // BACK
+    .{ .mixer, 16, .{ .bits = 0x40 }, .{ .usb_source = .usb_1 } },
+    .{ .mixer, 16, .{ .bits = 0x80 }, .{ .usb_source = .usb_2 } },
+    .{ .mixer, 17, .{ .bits = 0x01 }, .back },
     .{ .mixer, 17, .{ .bits = 0x02 }, null }, // TAG TRACK
     .{ .mixer, 17, .{ .bits = 0x04 }, null }, // TRACK FILTER
     .{ .mixer, 17, .{ .bits = 0x08 }, null }, // SHORTCUT

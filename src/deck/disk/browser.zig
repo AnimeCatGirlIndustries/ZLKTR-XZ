@@ -19,7 +19,17 @@ pub const Source = io.Source;
 
 pub const Selection = struct { generation: u32, row: u8 };
 /// What is asked of the browser, each with the generation of the page it was asked on.
-pub const Action = union(enum) { up: u32, refresh: u32, previous: u32, next: u32, enter: Selection };
+pub const Action = union(enum) {
+    up: u32,
+    refresh: u32,
+    previous: u32,
+    next: u32,
+    enter: Selection,
+    /// A source's first level, or the first page where it is not there to be entered.
+    source: struct { generation: u32, of: Source },
+    /// The first page.
+    sources: u32,
+};
 const Row = core.browser.Row;
 
 /// The first page's row of a source.
@@ -231,6 +241,7 @@ pub const Browser = struct {
     pub fn ask(self: *Browser, action: Action) void {
         const asked_on = switch (action) {
             .enter => |selection| selection.generation,
+            .source => |to| to.generation,
             inline else => |generation| generation,
         };
         if (asked_on != self.view.generation) return;
@@ -245,13 +256,16 @@ pub const Browser = struct {
                 }
             },
             .refresh => {},
+            .source => |to| if (self.now.opens(to.of)) self.enter(to.of) else {
+                self.place = null;
+            },
+            .sources => self.place = null,
             .enter => |selection| {
                 if (self.place == null) {
                     if (selection.row >= Source.all.len) return self.again();
                     const source = Source.all[selection.row];
                     if (!self.now.opens(source)) return self.again();
-                    self.place = source;
-                    self.path = Path.of(root(source)).?;
+                    self.enter(source);
                 } else {
                     const entry = self.selected(selection) orelse return self.again();
                     if (!entry.directory) return self.again();
@@ -281,6 +295,12 @@ pub const Browser = struct {
             },
         }
         self.restart();
+    }
+
+    /// At a source's first level.
+    fn enter(self: *Browser, source: Source) void {
+        self.place = source;
+        self.path = Path.of(root(source)).?;
     }
 
     /// An ask with nothing to do: the same page, a listing under way for it going on.
@@ -442,6 +462,35 @@ fn press(b: *Browser, what: enum { up, refresh, previous, next }) void {
     b.ask(switch (what) {
         inline else => |tag| @unionInit(Action, @tagName(tag), b.view.generation),
     });
+}
+
+test "a source asked for by its name is listed at its first level, from the first page, from a folder of it and from another; one that is not there is the first page, as the sources asked for are" {
+    const usb_1: Source = .{ .drive = .usb_1 };
+    const usb_2: Source = .{ .drive = .usb_2 };
+    var b = enteredAt(usb_1);
+    try startPage(&b);
+    try giveEntry(&b, "a folder", true);
+    try endPage(&b);
+    b.ask(.{ .enter = .{ .generation = b.view.generation, .row = 0 } });
+    for ([_]Source{ usb_1, usb_2, usb_1 }) |to| {
+        const was = b.view.generation;
+        b.ask(.{ .source = .{ .generation = was, .of = to } });
+        try testing.expectEqual(@as(?Source, to), b.view.place);
+        try testing.expectEqualStrings(root(to), b.path.slice());
+        try testing.expect(b.view.generation != was);
+        // one asked on a page since gone does nothing
+        b.ask(.{ .source = .{ .generation = was, .of = usb_2 } });
+        try testing.expectEqual(@as(?Source, to), b.view.place);
+    }
+    b.ask(.{ .sources = b.view.generation });
+    try testing.expectEqual(@as(?Source, null), b.view.place);
+    try testing.expectEqual(@as(u8, Source.all.len), b.view.count);
+
+    _ = b.sources(.{ .drives = .{ .present, .absent }, .peer = true });
+    b.ask(.{ .source = .{ .generation = b.view.generation, .of = usb_1 } });
+    try testing.expectEqual(@as(?Source, usb_1), b.view.place);
+    b.ask(.{ .source = .{ .generation = b.view.generation, .of = usb_2 } });
+    try testing.expectEqual(@as(?Source, null), b.view.place);
 }
 
 /// A browser with every source present, entered at `source`.

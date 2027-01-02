@@ -292,8 +292,7 @@ then one detent, one push, MENU and BACK. Nothing that reads the mixer's link is
 the program before it.
 
 The encoder's count is read through the deck's decoder, which takes the first reply as where
-it stands. BACK is bound to nothing in the control map today; it becomes a control with this
-program, and sends Core's `back`.
+it stands. BACK is the control map's `back`, and sends Core's `back`.
 
 ## How the program starts
 

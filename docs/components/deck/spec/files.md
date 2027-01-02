@@ -216,7 +216,7 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`, `overlook`).
 | Request | Asks |
 |---|---|
 | `load { deck, choice }` | the file a row of the navigator's page names, into the deck's lane. `choice` is the navigator's `{ generation, row }` |
-| `browse action` | the navigator: `up`, `refresh`, `previous`, `next`, each with the generation of the page it was asked on, and `enter { generation, row }` |
+| `browse action` | the navigator: `up`, `refresh`, `previous`, `next`, `sources` (the first page) and `source` (a source's first level, or the first page where it is not there to be entered), each with the generation of the page it was asked on, and `enter { generation, row }` |
 | `eject { socket }` | the socket's drive let go and left in its socket: what is owed it written first |
 
 `lane.Said` is all another thread hears of a load: two parts, `held` (the track the lane

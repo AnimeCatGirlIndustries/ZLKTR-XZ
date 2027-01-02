@@ -169,6 +169,8 @@ pub const Input = union(enum) {
     /// The touch screen's device has gone: a finger that was down is there no more, and a
     /// press of it not yet made is not made.
     touch_gone,
+    /// A keyboard has gone: what a key of it kept down was to do by itself is given up.
+    keyboard_gone,
     /// The settings read from a drive's `deck.conf`, as the disk thread published them.
     preferences: disk.preferences.Preferences,
     /// The file list, as published by the disk thread; the page generation scopes selection.
@@ -266,6 +268,20 @@ pub fn step(state: *State, input: Input) Effects {
                 // the machine's owner's: the controls thread hands it there, never here
                 .standby => {},
                 .browse_open => if (!change.level and change.value != 0) asked(state, .browser, 1, now, &effects),
+                // USB1 and USB2: the browser on that socket's drive, at its first level.
+                .usb_source => |socket| if (!change.level and change.value != 0) asked(state, switch (socket) {
+                    .usb_1 => .source_first,
+                    .usb_2 => .source_second,
+                }, 1, now, &effects),
+                // BACK, going down and coming up: one step back, and kept down in the browser
+                // its first page, which the interface's step times. With a deck's SHIFT down it
+                // is the decks, from anywhere. Found as it stands after a gap it is no press, and
+                // ends a hold that was begun.
+                .back => if (change.level) {
+                    ui.unheld(&state.model, .back);
+                } else if (change.value != 0 and shifted(state)) {
+                    asked(state, .home, 1, now, &effects);
+                } else asked(state, .back, @intFromBool(change.value != 0), now, &effects),
                 // A socket's STOP key, going down and coming up: the interface's step times it,
                 // and kept down its time it lets that socket's drive go. Found as it stands after
                 // a gap it is no press, and ends one that was begun.
@@ -279,7 +295,10 @@ pub fn step(state: *State, input: Input) Effects {
                     state.browse_count = change.value;
                     if (change.level or last == null) return effects;
                     const delta: i16 = @bitCast(change.value -% last.?);
-                    asked(state, .next, delta, now, &effects);
+                    // with a deck's SHIFT down and the browser up, as many rows a step as are in
+                    // sight
+                    const rows: i16 = if (state.model.over == .browser and shifted(state)) targets.browser_rows_fit else 1;
+                    asked(state, .next, delta *| rows, now, &effects);
                 },
                 // SHIFT: held, or let go into its cool-down, which is the knob's alone.
                 // The deck is given only whether it is down.
@@ -428,7 +447,11 @@ pub fn step(state: *State, input: Input) Effects {
         // it does, and a key that was down may have come up since, so its hold ends.
         .link => |link| {
             if (link.id == .mixer) state.mixer_answers = link.answers;
-            if (link.id == .erp and !link.answers) for (std.enums.values(board.usb.Socket)) |socket| ui.unheld(&state.model, ejectOf(socket));
+            if (!link.answers) switch (link.id) {
+                .erp => for (std.enums.values(board.usb.Socket)) |socket| ui.unheld(&state.model, ejectOf(socket)),
+                .mixer => ui.unheld(&state.model, .back),
+                else => {},
+            };
         },
         .warm_start => |from| {
             const held = from orelse mixer_frame.Held{};
@@ -446,6 +469,8 @@ pub fn step(state: *State, input: Input) Effects {
             // a press acts at its settled place; any other report only keeps up what it covers
             if (pressed) |at| touched(state, at, .press, now, &effects) else if (t.at) |at| touched(state, at, .move, now, &effects);
         },
+        // the kernel's own release of a key is not read once its node has gone
+        .keyboard_gone => ui.unheld(&state.model, .back),
         .touch_gone => {
             state.press = .{};
             state.touching = false;
@@ -550,6 +575,13 @@ fn ejectOf(socket: board.usb.Socket) ui.Action {
     };
 }
 
+/// Whether either deck's SHIFT is down: what a control that is no deck's goes by.
+pub fn shifted(state: *const State) bool {
+    return for (&state.controls) |*deck| {
+        if (deck.down()) break true;
+    } else false;
+}
+
 /// An action a control asks of the interface, at a time.
 fn asked(state: *State, action: ui.Action, value: i16, now: MonoNs, effects: *Effects) void {
     given(state, &.happened(now, .action, .{ .action = action, .value = value }), effects);
@@ -581,6 +613,8 @@ fn carry(state: *State, effect: ui.Effect, effects: *Effects) void {
         .next => effects.add(.{ .disk = .{ .browse = .{ .next = of.generation } } }),
         .refresh => effects.add(.{ .disk = .{ .browse = .{ .refresh = of.generation } } }),
         .enter => effects.add(.{ .disk = .{ .browse = .{ .enter = choice } } }),
+        .source => effects.add(.{ .disk = .{ .browse = .{ .source = .{ .generation = of.generation, .of = .{ .drive = @fromBackingInt(@intCast(of.row)) } } } } }),
+        .sources => effects.add(.{ .disk = .{ .browse = .{ .sources = of.generation } } }),
         // the first page's rows are the sources in their order: the row is a stick's socket
         .eject => switch (disk.browser.Source.all[of.row]) {
             .drive => |socket| effects.add(.{ .disk = .{ .eject = .{ .socket = socket } } }),
@@ -1082,6 +1116,93 @@ test "LOAD pressed with the browser closed opens it on the source last used and 
     try expectDisk(.{ .load = .{ .deck = .left, .choice = chosen_row } }, step(&state, changed(.{ .load = .left }, 1)));
     try expectDisk(.{ .load = .{ .deck = .right, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
     try expectNothing(step(&state, level(.{ .load = .right }, 1)));
+}
+
+test "USB1 and USB2 put the browser up on their socket's drive; let go, and found down after a gap, they do nothing" {
+    for (std.enums.values(board.usb.Socket)) |socket| {
+        var state: State = .{};
+        var page: disk.browser.View = .{ .generation = 7 };
+        page.offer(.{});
+        _ = step(&state, .{ .listing = &page });
+        const key: control_map.Control = .{ .usb_source = socket };
+        try expectNothing(step(&state, level(key, 1)));
+        try expectNothing(step(&state, changed(key, 0)));
+        try testing.expect(browserShown(&state) == null);
+        try expectDisk(.{ .browse = .{ .source = .{ .generation = 7, .of = .{ .drive = socket } } } }, step(&state, changed(key, 1)));
+        try testing.expect(browserShown(&state) != null);
+    }
+}
+
+test "BACK is the folder above, and kept down the first page; with a deck's SHIFT it is the decks, from a folder and from the menu; found down after a gap it is nothing, and ends its hold, as a silent link does" {
+    const hold_ms = core.constants.ui.back_hold_ms;
+    var page = listedPage(4);
+    page.up = true;
+    var state: State = .{};
+    _ = step(&state, .{ .listing = &page });
+    _ = step(&state, changed(.browse_open, 1));
+    try expectNothing(step(&state, level(.back, 1)));
+    try expectDisk(.{ .browse = .{ .up = 4 } }, step(&state, changedAt(.back, 1, 10)));
+    page.generation = 5;
+    _ = step(&state, .{ .listing = &page });
+    try expectNothing(step(&state, tickAt(9 + hold_ms)));
+    try expectDisk(.{ .browse = .{ .sources = 5 } }, step(&state, tickAt(10 + hold_ms)));
+    try expectNothing(step(&state, changedAt(.back, 0, 20 + hold_ms)));
+
+    page.generation = 6;
+    _ = step(&state, .{ .listing = &page });
+    try expectDisk(.{ .browse = .{ .up = 6 } }, step(&state, changedAt(.back, 1, 5_000)));
+    page.generation = 7;
+    _ = step(&state, .{ .listing = &page });
+    try expectNothing(step(&state, level(.back, 1)));
+    try expectNothing(step(&state, tickAt(9_000)));
+    // and so is it with its link silent
+    try expectDisk(.{ .browse = .{ .up = 7 } }, step(&state, changedAt(.back, 1, 10_000)));
+    page.generation = 8;
+    _ = step(&state, .{ .listing = &page });
+    try expectNothing(step(&state, .{ .link = .{ .id = .mixer, .answers = false } }));
+    try expectNothing(step(&state, tickAt(19_000)));
+
+    // SHIFT let go counts no more, though its cool-down still stands for the knob
+    page.generation = 9;
+    _ = step(&state, .{ .listing = &page });
+    _ = step(&state, changedAt(.{ .shift = .left }, 1, 20_000));
+    _ = step(&state, changedAt(.{ .shift = .left }, 0, 20_100));
+    try expectDisk(.{ .browse = .{ .up = 9 } }, step(&state, changedAt(.back, 1, 20_101)));
+
+    for (std.enums.values(board.Deck)) |deck| for ([_]control_map.Control{ .browse_open, .menu }) |view| {
+        var held: State = .{};
+        _ = step(&held, .{ .listing = &page });
+        _ = step(&held, changedAt(view, 1, 10));
+        _ = step(&held, changedAt(.{ .shift = deck }, 1, 11));
+        try expectNothing(step(&held, changedAt(.back, 1, 12)));
+        try testing.expectEqual(.none, held.model.over);
+        try expectNothing(step(&held, tickAt(9_000)));
+    };
+}
+
+test "the selector turned with a deck's SHIFT down goes by as many rows as are in sight in the browser, and by one in the menu" {
+    var page = listedPage(4);
+    for ([_]bool{ false, true }) |shift| {
+        var state: State = .{};
+        _ = step(&state, .{ .listing = &page });
+        _ = step(&state, changed(.browse_open, 1));
+        _ = step(&state, level(.browse, 0x8000));
+        if (shift) _ = step(&state, changedAt(.{ .shift = .right }, 1, 10));
+        _ = step(&state, changedAt(.browse, 0x8001, 11));
+        try testing.expectEqual(if (shift) targets.browser_rows_fit else 1, browserShown(&state).?.selected);
+        _ = step(&state, changedAt(.browse, 0x8000, 12));
+        try testing.expectEqual(0, browserShown(&state).?.selected);
+        // let go, and its cool-down running: a row
+        if (shift) _ = step(&state, changedAt(.{ .shift = .right }, 0, 12));
+        _ = step(&state, changedAt(.browse, 0x8001, 13));
+        try testing.expectEqual(1, browserShown(&state).?.selected);
+        _ = step(&state, changedAt(.browse, 0x8000, 13));
+        if (shift) _ = step(&state, changedAt(.{ .shift = .right }, 1, 13));
+        _ = step(&state, changedAt(.menu, 1, 13));
+        // the mark is shown already: one turn is one row
+        _ = step(&state, changedAt(.browse, 0x8001, 14));
+        try testing.expectEqual(1, focused(&state, .from(0)).?.index);
+    }
 }
 
 test "a socket's STOP key kept down two seconds ejects that socket's drive, once; let go sooner, found down after a gap, and with its link silent before its time, it ejects nothing" {
