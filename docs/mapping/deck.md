@@ -216,7 +216,9 @@ chooses: what each mode shows is not stated, and is learned by looking.
 | spec:deck/samples#play-sample | proposed: by a pad; how the pads are put to samples is open |
 | spec:deck/samples#take-sample | proposed: SHIFT and its pad is recommended, and open |
 | spec:deck/samples#sample-cue | proposed: by a pad, while a sample is on the record |
-| spec:deck/samples#shows-bank | proposed: by the pads' lights, with the actions |
+| spec:deck/samples#choose-sampler | proposed: on no control yet |
+| spec:deck/samples#shows-sampler | proposed: the decks' screen has no place for it yet |
+| spec:deck/samples#shows-places | proposed: by the pads' lights, with the actions |
 | spec:deck/samples#shows-on-record | proposed: the decks' screen has no place for it yet |
 | spec:deck/samples#shows-sample | proposed: the edit screen is not built |
 | The active loop | not built: a stored loop has no mark that it begins by itself |
