@@ -353,10 +353,10 @@ inputs are a control's change (from `links/control_map.zig`, each with its time 
 whether it is a level), the tick (its time and, from the decks' reports, each deck's load,
 whether it plays, and what the decks hold that a drive keeps: QUANTIZE and each tempo
 range), whether the mixer answers, that the disk thread's ring took a play asked or had no
-room for the browser's request, a touch on the screen, a drive's settings, the file list,
-the pairing dialog, and a pointing device's (`pointer`): a time and one of a motion (`dx`,
-`dy` in the device's counts), a button (which, down or up), the wheel's notches, a device
-there or one gone. Its effects are an event on a deck's
+room for the browser's request, a touch on the screen, the screen's device gone
+(`touch_gone`), a drive's settings, the file list, the pairing dialog, and a pointing
+device's (`pointer`): a time and one of a motion (`dx`, `dy` in the device's counts), a
+button (which, down or up), the wheel's notches, a device there or one gone. Its effects are an event on a deck's
 ring and a request to the disk or the network thread. What becomes of an event is noted beside it: a drive's tempo
 range that a deck's ring had no room for is owed the deck (`unsent`) until its levels are
 on the ring (`levelsSent`).
@@ -380,7 +380,7 @@ the model through `menuShown`, `browserShown`, `panelTimes` and `focused` (core'
 `ui.focused`: the target the selection's mark is on at a time, null while none shows).
 
 The thread (`threads/Controls.zig`) waits in one ring (`control.ring_entries`, 32: its 12
-polls and their taking back at the stop, the open of a pointing device's node, the close of
+polls and their taking back at the stop, the open of an input device's node, the close of
 one's descriptor, its wake, its tick, the motion's time and the stop's two limits are 31
 requests at the most):
 
@@ -388,32 +388,28 @@ requests at the most):
 |---|---|---|
 | each link it reads | a record waits | up to `control.records_a_wake` (16) records, each reply's changes to the step |
 | each jog's node | it takes a frame | the display's next frame |
-| the touch screen's device | a report waits | up to 16 reads, each report to the step |
 | the kernel's device events, a uevent socket of the thread's own | an event waits | up to 16 events: [Input devices found](#input-devices-found) |
-| each pointing device's node, `control.input_devices` (4) at the most | a report waits, or the device went | up to 16 reads of at most 33 reports: [A pointing device's reports](#a-pointing-devices-reports) |
-| the open of a pointing device's node, one at a time | the kernel has opened the node, or refused | the descriptor taken into the node's slot, or the refusal said: [Input devices found](#input-devices-found) |
-| the close of a pointing device's descriptor, one at a time | the kernel has closed it | the slot is free: [Input devices found](#input-devices-found) |
-| the tick, `control.tick_ms` (10) | every tick | the decks' reports and the rest looked at; a pointing device whose levels are owed after a loss read ([links.md](links.md), "A pointing device", a loss); the step given `tick` when the time it needs it at has come |
+| the touch screen's node, and each pointing device's, `control.input_devices` (4) at the most | a report waits, or the device went | up to 16 reads of at most 65 reports: each of the touch screen's to the step, [A pointing device's reports](#a-pointing-devices-reports) |
+| the open of an input device's node, one at a time | the kernel has opened the node, or refused | the descriptor taken into the node's slot, or the refusal said: [Input devices found](#input-devices-found) |
+| the close of an input device's descriptor, one at a time | the kernel has closed it | the slot is free: [Input devices found](#input-devices-found) |
+| the tick, `control.tick_ms` (10) | every tick | the decks' reports and the rest looked at; an input device whose levels are owed after a loss read ([links.md](links.md), "A pointing device", a loss); the step given `tick` when the time it needs it at has come |
 | the time the summed motion is due at | that time, armed only while motion is summed and not yet due | the sum given the step |
 | its wake | a stop asked | the stop |
 
 At a stop, once the machine's owner says the machine is off ([machine.md](machine.md)), it
-waits at most `control.let_go_within_ms` (200) for the open of a pointing device's node and
+waits at most `control.let_go_within_ms` (200) for the open of an input device's node and
 the close of one's descriptor that are still out, and closes the descriptor the open gives;
 one that has not ended by then is said, and a descriptor the open gives later, or the close
 has not closed, stays open until the process ends, which is once the program's threads have
 stopped. Then it takes its polls back, waiting at most as long again for them, and closes
 what it still holds itself.
 
-Nothing in the thread's turn allocates, and nothing waits but the open and the close of the
-touch screen's device. A pointing device's node is opened, and the descriptor of one that
-went is closed, by the ring's worker for that: the kernel's open of a USB input device
-sleeps 50 ms, and its close of an input node's last descriptor waits for the readers of the
-device's openers to be done ([links.md](links.md), "A pointing device", the open and Gone).
-The touch screen's device is opened and closed in the thread's turn, where its close waits
-the same way and its open runs the panel driver's own: the panel is on the board, and its
-node comes and goes only with its driver ([Open](#open)). Nothing is logged but a device
-coming or going and an open or a close refused.
+Nothing in the thread's turn allocates or waits. An input device's node is opened, and the
+descriptor of one that went is closed, by the ring's worker: the kernel's open of a USB
+input device sleeps 50 ms, and its close of an input node's last descriptor waits for the
+readers of the device's openers to be done ([links.md](links.md), "A pointing device", the
+open and Gone). Nothing is logged but a device coming or going and an open or a close
+refused.
 
 It publishes `Said` after every wake that read a link, in which an input device came, went or
 gave the step an input, when the summed motion's time has come and at each tick; a read of a
@@ -436,15 +432,16 @@ looks for a device.
 | | Rule |
 |---|---|
 | The device events' socket | opened first, before the look, so that no device that comes after is missed. One that does not open ends the thread, which says so in the log at err: no control is read. The disk thread ends the same way when its own does not open |
-| The touch screen's device | the node named `config.touch.name`, looked for at the start and, while it is not open, at each input node's event. One that went is closed by the read that says so and opened again when the kernel says a node has come |
-| A pointing device | a node with relative X and Y ([links.md](links.md), "A pointing device", which node). The kernel's word of it, the look or the event of the node added, gives it a free slot and marks its open wanted. Nothing is opened in the thread's turn |
-| The open | asked of the ring, one at a time, and made by the ring's worker (`os.uring.openAside`): read-only, never to wait at a read, closed on exec. A slot whose open is asked is given to no other node until its completion has been handled, so a descriptor is taken into the slot it was asked for, with the node's number it was asked with. Opened: the slot's device takes the descriptor ([links.md](links.md), the open), that is said in the log, and the step is told `device` present when it is the first open. Refused by the kernel: said in the log at warn with the kernel's error, and the slot is free. A descriptor that will not take the clock or say its levels: said at warn, and closed as a gone device's is (the close) |
+| The touch screen's device | the node named `config.touch.name`. One is open at once, in a slot of its own, which no pointing device takes |
+| A pointing device | a node with relative X and Y ([links.md](links.md), "A pointing device", which node) |
+| Wanted | the kernel's word of a device, the look or the event of the node added, gives it a free slot of its kind's and marks its open wanted. Nothing is opened in the thread's turn, so a device that is there at the start is open a moment after the thread has begun |
+| The open | asked of the ring, one at a time, and made by the ring's worker (`os.uring.openAside`): read-only, never to wait at a read, closed on exec. A slot whose open is asked is given to no other node until its completion has been handled, so a descriptor is taken into the slot it was asked for, with the node's number it was asked with. Opened: the slot's device takes the descriptor ([links.md](links.md), the open), that is said in the log, and the step is told `device` present when it is the first pointing device open. Refused by the kernel: said in the log at warn with the kernel's error, and the slot is free. A descriptor that will not take the clock or say its levels: said at warn, and closed as a gone device's is (the close) |
 | The close | of the descriptor of a device that went, and of one that would not be taken: asked of the ring, one at a time, and made by the ring's worker (`os.uring.closeAside`), once the slot's poll has answered. The ring's poll holds the node until it answers, and whichever lets the node go last waits for the kernel (`evdev_release`): asked after the poll's answer, that is the worker's close. The slot is given to no other node until the close's completion has been handled, and is free then. A close the kernel refuses is said at warn and not tried again |
-| Tried again | never by a timer. A node is wanted again only at the kernel's word that a device has come: the event of the node added, or a look. The kernel gives a node's number to the next device as soon as the one that had it has gone, whoever still holds that node open (`evdev_disconnect`). So the word of a node whose slot has its open out, or the descriptor of its device that went still to be closed, is the next device's, and is kept: the node is wanted again, once, when that open has given no device or that close is done |
-| How many | `control.input_devices` (4) open, being opened or being closed at once. One more is refused, and that is said once in the log, at warn, until a device that was open goes. The kernel says nothing more of the one refused, so when a device that was open goes after a refusal, or one is refused while a descriptor is still being closed, the thread looks at the input nodes again once no descriptor is still to be closed, and the one refused is given the slot. A slot freed by an open that gave no device starts no look |
-| A number given again | the node open at that number is read first, which finds it gone if it went, and its number's word is then kept as above; one that stays open, or whose open is wanted, is the same node found twice, and is left |
-| Events the kernel dropped (`ENOBUFS`) | the look at the start, made again |
-| Gone | a read of the node says so: the step is told `device` gone, after the motion still summed, and lets go what was held, which is no click. While another device is open the step is told next that one is there; a button that one held is let go too, since the step does not keep which device holds it. The kernel's own release of them, before the node goes, is no hand's and is not told ([links.md](links.md), "A pointing device"). Its descriptor is closed by the ring's worker (the close). Only an open device is read, so the step is told only of one it was told is present. A device that goes while its open is out: the open is refused; or it gives the node of the device that went, which the reader will not take (its first call on it is refused), and the descriptor is closed; or the first read of the node says gone |
+| Tried again | never by a timer. A node is wanted again only at the kernel's word that a device has come: the event of the node added, or a loss of events, which may have been its. The kernel gives a node's number to the next device as soon as the one that had it has gone, whoever still holds that node open (`evdev_disconnect`). So the word of a node whose slot has its open out, or the descriptor of its device that went still to be closed, is the next device's, and is kept: the node is looked at again, once, when that open has given no device or that close is done. The next device may be of the other kind, which gets a slot of its own at once. What the node is is looked at again once it is open, and one that is no longer of its slot's kind is said and closed as a gone device's is: the kernel makes a node before it says so, so an open can be of the next device before its word has been read |
+| How many | the touch screen's, and `control.input_devices` (4) others open, being opened or being closed at once. One more is refused, and that is said once in the log, at warn, until a slot is free again. The kernel says nothing more of the one refused, so the thread then looks at the input nodes again, and gives the slot to the first it finds with no slot that is of the slot's kind. The look passes over a node whose open gave no device since the kernel's last word of it: with its slot free by that open, a look would ask for the same open for ever |
+| A number given again | the node open at that number is read first, which finds it gone if it went, and its number's word is then kept as above; one that stays open is the same node found twice, and is left. So is one of the same kind whose open is wanted and not yet asked |
+| Events the kernel dropped (`ENOBUFS`) | each node of the look taken as one the kernel has just added |
+| Gone | a read of the node says so, and the step lets go what was held, which is no click and no press. The touch screen's: the step is given `touch_gone`, and a finger that was down makes no press. A pointing device's: the step is told `device` gone, after the motion still summed. While another device is open the step is told next that one is there; a button that one held is let go too, since the step does not keep which device holds it. The kernel's own release, before the node goes, is no hand's and is not told ([links.md](links.md), "A pointing device"). Its descriptor is closed by the ring's worker (the close). Only an open device is read, so the step is told only of one it was told is present. A device that goes while its open is out: the open is refused; or it gives the node of the device that went, which the reader will not take (its first call on it is refused), and the descriptor is closed; or the first read of the node says gone |
 
 ### A pointing device's reports
 
@@ -624,7 +621,7 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | core's `src/deck/model.zig` | core's `core-test` | every transition through `next` and a block's step and what the block leaves: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a load and PLAY during a hold, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
 | `src/deck/engine/deck.zig` | `deck` | what is heard of them, the block read from the arena: a resting hand silent, at this deck's band |
 | `src/deck/control/step.zig`, `deck_controls.zig` | `deck` | the slider; TEMPO RANGE; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the play meter: heard long enough, off the air, the right deck's byte, a ring that is full; a drive's settings; the loop keys, the pads, the pad mode keys, SEARCH, REV, QUANTIZE and SLIP: the exact event each input sends; a pointing device's inputs: a motion as places of the selection, a primary press of a menu's row as the touch's press there, a secondary click as the next tab, a notch as the next row. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
-| `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: the events a full ring refused (the slider, a key, SHIFT) dropped and counted, with every one after them until the ring has room for `released` and the levels as they stand, sent once, SHIFT let go with no room for its event among them, the settings published at a hand's change, a drive's file applied once; TEMPO RANGE's press not undone by the levels sent after an overflow, a drive's kept range that was dropped sent with them, and each deck's range kept as its report says it; a track a deck plays asked of the disk thread as a play, once, and not while it is paused, held still or its device's clock away; a deck held away with its SLIP by the place underneath in its track's grid, and by itself where the lane's marks are another load's; a pointing device's reports given the thread with their own times: 100 reports a millisecond apart as 7 motions and the eighth when its time has come, no count of them lost; a button after the motion before it, a notch with no motion, and one report's motion, button and notch given in that order; the selection's mark published, gone at a touch and shown again by a motion where the touch put the selection; a pointing device whose levels are owed read at the tick's call with no word of its node, and one that owes none left; a device gone with its button held as no click, with another open or none, after the motion summed before it; a control and a touch after that motion |
+| `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: the events a full ring refused (the slider, a key, SHIFT) dropped and counted, with every one after them until the ring has room for `released` and the levels as they stand, sent once, SHIFT let go with no room for its event among them, the settings published at a hand's change, a drive's file applied once; TEMPO RANGE's press not undone by the levels sent after an overflow, a drive's kept range that was dropped sent with them, and each deck's range kept as its report says it; a track a deck plays asked of the disk thread as a play, once, and not while it is paused, held still or its device's clock away; a deck held away with its SLIP by the place underneath in its track's grid, and by itself where the lane's marks are another load's; a pointing device's reports given the thread with their own times: 100 reports a millisecond apart as 7 motions and the eighth when its time has come, no count of them lost; a button after the motion before it, a notch with no motion, and one report's motion, button and notch given in that order; the selection's mark published, gone at a touch and shown again by a motion where the touch put the selection; a pointing device whose levels are owed read at the tick's call with no word of its node, and one that owes none left; a device gone with its button held as no click, with another open or none, after the motion summed before it; the touch screen's device gone with a finger down as no press; a control and a touch after that motion |
 | `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter turned through the wrap, stopped, let go turning and followed to rest with one reply late, the link dropped and back, CUE held when the link is lost, the display written to the same node meanwhile |
 | `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, its track's tempo and its deck's hot cues, a jog's device removed and added, the knob and the overlay's lock, a pad down and up in two modes on both decks, TEMPO RANGE with its range kept and written to its jog; the runner's pointing device: plugged with the thread running and opened at the kernel's event, no mark before a motion, a motion as a place of the selection, 24 reports of one motion as fewer motions, the secondary button as the menu's next tab, a press of a row as a touch there, a touch taking the mark away, pulled, and plugged again with the selection where it was; and one in before the thread starts, found by its look. Every other key's event is the host's: its bit by `control_map.zig`, what it sends by `control/step.zig` |
 
@@ -712,9 +709,6 @@ Unbuilt, or a stand-in:
 - SLIP is off at every start, stays on across a load, and is kept nowhere: first choices, for physical verification with what a deck does in slip (core's `docs/spec/deck.md`, "Slip" and its Open).
 - `deck.loop_hold_ms` (700) is a first value, never tried at the unit.
 - CDJ mode does not exist.
-- The touch screen's device is opened and closed in the controls thread's turn. The close of
-  an input node's last descriptor waits in the kernel, and the panel driver's open has not
-  been read for what it waits on. A pointing device's are made by the ring's worker.
 - Check BEAT and beat fraction controls with and without a tagged grid.
 - A preset chosen uncatches the knob, so a turn changes nothing until the knob reaches the preset's value. Asked for instead: a turn updates the time. Pickup behavior remains open.
 

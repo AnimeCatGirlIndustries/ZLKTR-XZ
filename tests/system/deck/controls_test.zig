@@ -749,17 +749,17 @@ test "a pointing device whose buttons' levels are owed is read at the tick's cal
     var fds: [2]i32 = undefined;
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, 0, &fds)));
     defer for (fds) |fd| os.sys.close(fd);
-    const slot = &controls.inputs.slots[0];
-    slot.device = .{ .fd = fds[0] };
+    const slot = &controls.inputs.slots[1];
+    slot.device = .{ .pointer = .{ .fd = fds[0] } };
     controls.inputs.readOwed(controls);
-    try testing.expectEqual(@as(?i32, fds[0]), slot.device.fd);
+    try testing.expectEqual(@as(?i32, fds[0]), slot.device.fd());
 
-    slot.device.levels_owed = true;
+    slot.device.pointer.levels_owed = true;
     controls.inputs.readOwed(controls);
     // it was read: nothing waited, so the levels were asked for, and the socket's refusal is
     // the device gone, its descriptor the slot's to have closed
-    try testing.expectEqual(@as(?i32, null), slot.device.fd);
-    try testing.expect(!slot.device.levels_owed);
+    try testing.expectEqual(@as(?i32, null), slot.device.fd());
+    try testing.expect(!slot.device.pointer.levels_owed);
     switch (slot.closing) {
         .wanted => |fd| try testing.expectEqual(fds[0], fd),
         .none, .asked => return error.TestUnexpectedResult,
@@ -781,14 +781,14 @@ test "a pointing device that goes with its secondary button held is no click, wi
         // a socket stands for each node; the far end of the first is closed, which is that
         // device gone
         var fds: [2][2]i32 = undefined;
-        for (&fds, controls.inputs.slots[0..2], 0..) |*ends, *slot, i| {
+        for (&fds, controls.inputs.slots[1..3], 0..) |*ends, *slot, i| {
             try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, 0, ends)));
-            if (i == 0 or another) slot.device = .{ .fd = ends[0] };
+            if (i == 0 or another) slot.device = .{ .pointer = .{ .fd = ends[0] } };
         }
         defer {
             os.sys.close(fds[0][0]);
             for (fds[1]) |fd| os.sys.close(fd);
-            for (controls.inputs.slots[0..2]) |*slot| slot.* = .{};
+            for (controls.inputs.slots[1..3]) |*slot| slot.* = .{};
         }
         controls.feed(changed(.menu, 1));
         // the mark on INFO's first row, the button down and a count across; then, sooner
@@ -802,7 +802,7 @@ test "a pointing device that goes with its secondary button held is no click, wi
         try testing.expectEqual(deck.control.menu.Menu{ .tab = .info }, (try saidBy(&made)).menu.?);
 
         // the kernel's own release of the button, which it writes before the node goes
-        controls.inputs.slots[0].device.decoder = .start(held);
+        controls.inputs.slots[1].device.pointer.decoder = .start(held);
         const release = [_]os.input.Event{
             .{ .sec = 1, .usec = 4_000, .type = os.input.EV_KEY, .code = os.input.BTN_RIGHT, .value = 0 },
             .{ .sec = 1, .usec = 4_000, .type = os.input.EV_SYN, .code = os.input.SYN_REPORT, .value = 1 },
@@ -810,9 +810,9 @@ test "a pointing device that goes with its secondary button held is no click, wi
         const bytes = std.mem.sliceAsBytes(&release);
         try testing.expectEqual(bytes.len, linux.write(fds[0][1], bytes.ptr, bytes.len));
         os.sys.close(fds[0][1]);
-        controls.inputs.slots[0].device.levels_owed = true;
+        controls.inputs.slots[1].device.pointer.levels_owed = true;
         controls.inputs.readOwed(controls);
-        try testing.expectEqual(@as(?i32, null), controls.inputs.slots[0].device.fd);
+        try testing.expectEqual(@as(?i32, null), controls.inputs.slots[1].device.fd());
         var said = try saidBy(&made);
         try testing.expectEqual(@as(u8, @intFromBool(another)), said.pointers);
         // no click; what was rolled is a roll with the button held, a tab to the right
@@ -828,6 +828,86 @@ test "a pointing device that goes with its secondary button held is no click, wi
         said = try saidBy(&made);
         try testing.expectEqual(deck.control.menu.Menu{ .tab = tab }, said.menu.?);
     }
+}
+
+test "the touch screen's device that goes with a finger down makes no press of it, and is said open no more; a finger still there makes its press by the kernel's time of its report" {
+    const linux = std.os.linux;
+    const targets = deck.scene.targets;
+    const settle_ns: u64 = deck.config.control.touch_settle_ms * std.time.ns_per_ms;
+    for ([_]bool{ false, true }) |goes| {
+        var made: Made = .{};
+        try made.begin();
+        defer made.end();
+        const controls = &made.controls;
+        controls.feed(changed(.menu, 1));
+        // a socket stands for the node, with one report of a finger on the DECK tab
+        var fds: [2]i32 = undefined;
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, 0, &fds)));
+        defer for (fds) |fd| os.sys.close(fd);
+        const slot = &controls.inputs.slots[0];
+        slot.device = .{ .touch = .{ .fd = fds[0] } };
+        defer slot.* = .{};
+        const tab = targets.tabBox(@backingInt(deck.control.menu.Tab.deck));
+        const raw = far.controls.touchRaw(tab.x + 10, tab.y + 10);
+        const input = os.input;
+        const press = [_]input.Event{
+            .{ .sec = 1, .usec = 0, .type = input.EV_KEY, .code = input.BTN_TOUCH, .value = 1 },
+            .{ .sec = 1, .usec = 0, .type = input.EV_ABS, .code = input.ABS_X, .value = raw[0] },
+            .{ .sec = 1, .usec = 0, .type = input.EV_ABS, .code = input.ABS_Y, .value = raw[1] },
+            .{ .sec = 1, .usec = 0, .type = input.EV_SYN, .code = input.SYN_REPORT, .value = 0 },
+        };
+        const bytes = std.mem.sliceAsBytes(&press);
+        try testing.expectEqual(bytes.len, linux.write(fds[1], bytes.ptr, bytes.len));
+        if (goes) {
+            // the read asks for the levels after the report, which the socket refuses: that is
+            // the device gone
+            slot.device.touch.levels_owed = true;
+            controls.inputs.readOwed(controls);
+            try testing.expectEqual(@as(?i32, null), slot.device.fd());
+        } else {
+            controls.touched(&.{.{ .at_ns = std.time.ns_per_s, .finger = .{ .held = .{ .x = raw[0], .y = raw[1] } } }});
+        }
+        try testing.expectEqual(deck.control.menu.Tab.info, (try saidBy(&made)).menu.?.tab);
+        // the press of a finger still there is made by the time since the report's own
+        controls.feed(.{ .decks = .{ .since_start_ms = (std.time.ns_per_s + settle_ns) / std.time.ns_per_ms, .kept = controls.state.kept } });
+        const said = try saidBy(&made);
+        try testing.expectEqual(!goes, said.touch);
+        try testing.expectEqual(if (goes) deck.control.menu.Tab.info else .deck, said.menu.?.tab);
+    }
+}
+
+test "an open that gives no device frees its slot and notes its node, and a descriptor of a node that is no pointing device is closed and not read" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const inputs = &made.controls.inputs;
+    const InputDevices = deck.links.InputDevices;
+    // the last slot's node asked and refused by the kernel (ENODEV), a device refused meanwhile
+    const slot = &inputs.slots[inputs.slots.len - 1];
+    slot.* = .{ .device = .{ .pointer = .{} }, .node = 7, .opening = .asked };
+    inputs.refused = true;
+    // the word of an open follows the polls'
+    inputs.completed(.{ .user_data = inputs.first + InputDevices.polls, .res = -@as(i32, @backingInt(std.os.linux.E.NODEV)), .flags = 0 }, &made.controls);
+    try testing.expectEqual(.none, slot.opening);
+    try testing.expectEqual(null, slot.device.fd());
+    try testing.expect(!inputs.refused);
+    try testing.expect(inputs.failed.isSet(7));
+    // the kernel's word of the node while its open was out is a later one, and is not undone
+    inputs.failed = .empty;
+    slot.* = .{ .device = .{ .pointer = .{} }, .node = 7, .opening = .asked, .said_again = true };
+    inputs.completed(.{ .user_data = inputs.first + InputDevices.polls, .res = -@as(i32, @backingInt(std.os.linux.E.NODEV)), .flags = 0 }, &made.controls);
+    try testing.expect(!inputs.failed.isSet(7));
+    // and a descriptor of a node that is no pointing device any more is not read as one: the
+    // host has no node of the last number looked at
+    var ends: [2]i32 = undefined;
+    try testing.expectEqual(std.os.linux.E.SUCCESS, std.os.linux.errno(std.os.linux.pipe2(&ends, .{ .CLOEXEC = true })));
+    defer for (ends) |fd| os.sys.close(fd);
+    slot.* = .{ .device = .{ .pointer = .{} }, .node = os.input.looked_through - 1, .opening = .asked };
+    inputs.completed(.{ .user_data = inputs.first + InputDevices.polls, .res = ends[0], .flags = 0 }, &made.controls);
+    try testing.expectEqual(null, slot.device.fd());
+    try testing.expectEqual(ends[0], slot.closing.wanted);
+    try testing.expect(!inputs.failed.isSet(os.input.looked_through - 1));
+    slot.* = .{};
 }
 
 test "a control and a touch act after the motion summed before them" {

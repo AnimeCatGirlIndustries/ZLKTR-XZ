@@ -1,9 +1,9 @@
-//! The kernel's input devices. One is found by the name its driver gives it
-//! (`/sys/class/input/eventN/device/name`): the kernel numbers the devices in the order their
-//! drivers come up, so the number is not the caller's to know. One that is known by what it
-//! reports, and by no name, is opened by its node's number (`/dev/input/eventN`) once the
-//! relative axes the node says it has show what it is. With them: an event's layout and the
-//! codes read from it, a node's clock, and its keys' and buttons' levels.
+//! The kernel's input devices. What a node is (`/dev/input/eventN`) is read from what the
+//! kernel says of its device: the name its driver gives it
+//! (`/sys/class/input/eventN/device/name`) or the relative axes it has. The kernel numbers
+//! the devices in the order their drivers come up, so the number is not the caller's to know.
+//! With them: an event's layout and the codes read from it, a node's clock, and the levels of
+//! its keys, its buttons and its absolute axes.
 const std = @import("std");
 const sys = @import("sys.zig");
 const ioctl = @import("ioctl.zig");
@@ -85,17 +85,21 @@ const name_max = 96;
 /// the name, or the one that has does not open.
 pub fn findByName(name: []const u8) ?i32 {
     for (0..looked_through) |n| {
-        var path: [64]u8 = undefined;
-        var text: [name_max]u8 = undefined;
-        const name_path = std.fmt.bufPrintSentinel(&path, "/sys/class/input/event{d}/device/name", .{n}, 0) catch unreachable;
-        const found = switch (sys.readFile(name_path, &text)) {
-            .whole => |whole| whole,
-            .too_long, .err => continue,
-        };
-        if (!std.mem.eql(u8, std.mem.trimEnd(u8, found, "\n"), name)) continue;
-        return open(@intCast(n));
+        if (isNamed(@intCast(n), name)) return open(@intCast(n));
     }
     return null;
+}
+
+/// Whether node `n` (`eventN`) is of the input device named `name`: false when it is not
+/// there. One file read.
+pub fn isNamed(n: u32, name: []const u8) bool {
+    var path: [64]u8 = undefined;
+    var text: [name_max]u8 = undefined;
+    const name_path = std.fmt.bufPrintSentinel(&path, "/sys/class/input/event{d}/device/name", .{n}, 0) catch unreachable;
+    return switch (sys.readFile(name_path, &text)) {
+        .whole => |found| std.mem.eql(u8, std.mem.trimEnd(u8, found, "\n"), name),
+        .too_long, .err => false,
+    };
 }
 
 /// The relative axes a node has, a bit an axis by its code (`REL_X`).
@@ -218,6 +222,22 @@ pub fn keyLevels(fd: i32) ?Keys {
     return if (sys.ioctl(fd, get_keys, @intFromPtr(&keys)) == .SUCCESS) keys else null;
 }
 
+/// A node's absolute axis as `EVIOCGABS` gives it (linux/input.h, `struct input_absinfo`).
+const AbsInfo = extern struct { value: i32, minimum: i32, maximum: i32, fuzz: i32, flat: i32, resolution: i32 };
+
+/// `EVIOCGABS(axis)`, `_IOR('E', 0x40 + axis, struct input_absinfo)` (linux/input.h):
+/// 0x80184540 for axis 0.
+fn getAxis(axis: u16) u32 {
+    return ioctl.number(.read, 'E', 0x40 + @as(u8, @intCast(axis)), @sizeOf(AbsInfo));
+}
+
+/// Where a node's absolute axis stands (`ABS_X`); null when the kernel refuses. Nothing is
+/// taken off this open's queue.
+pub fn axisLevel(fd: i32, axis: u16) ?i32 {
+    var info: AbsInfo = undefined;
+    return if (sys.ioctl(fd, getAxis(axis), @intFromPtr(&info)) == .SUCCESS) info.value else null;
+}
+
 const testing = std.testing;
 
 test "an input event is the kernel's size on the host and on the deck, and its time is nanoseconds" {
@@ -252,12 +272,15 @@ test "a node's path is /dev/input/eventN, ended by a zero, and the greatest numb
     try testing.expectEqual(@as(u8, 0), buf[longest.len]);
 }
 
-test "the two calls' numbers are the header's" {
+test "the three calls' numbers are the header's" {
     // EVIOCSCLOCKID: write, 4 bytes (an int), type 'E' (0x45), 0xa0
     try testing.expectEqual(@as(u32, 0x400445A0), set_clock_id);
     // EVIOCGKEY(96): read, 96 bytes (KEY_CNT's 768 bits), type 'E', 0x18
     try testing.expectEqual(@as(u32, 0x80604518), get_keys);
     try testing.expectEqual(96, @sizeOf(Keys));
+    // EVIOCGABS(0) and of the pressure, 0x18: read, 24 bytes, type 'E', 0x40 and the axis
+    try testing.expectEqual(@as(u32, 0x80184540), getAxis(ABS_X));
+    try testing.expectEqual(@as(u32, 0x80184558), getAxis(ABS_PRESSURE));
 }
 
 fn axesOf(text: []const u8, word_bits: u16) !Axes {
