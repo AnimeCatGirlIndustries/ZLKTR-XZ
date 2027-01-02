@@ -8,8 +8,8 @@ lists the controls, and says what a row's Status is.
 | Reaches | Control | Gesture | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | Discovery: on the network | The LINK sockets | a cable to the network a desktop is on | Built | [the network][net] | [net_test.zig][net test] |
-| Pairing: a code asked for | The settings menu | a touch on SYSTEM's `PAIR` | Built | [a touch][touch] | [controls_test.zig][controls] |
-| Pairing: a code given up | The pairing box | a touch on `CANCEL` | Built | [a touch][touch] | [controls_test.zig][controls] |
+| spec:link/pairing#ask-code | The settings menu | a touch on SYSTEM's `PAIR` | Built | [a touch][touch] | [controls_test.zig][controls] |
+| spec:link/pairing#cancel-code | The pairing box | a touch on `CANCEL` | Built | [a touch][touch] | [controls_test.zig][controls] |
 | Access by a drive: asked for | The USB 1 and USB 2 sockets | a drive plugged that is tied to a desktop | Proposed | [the drives][drives] | |
 | Access by a drive: a drive tied, asked for again, shown, untied | The browser | a row of the drive's page, and `OPEN` | Proposed | [a touch][touch] | |
 | Access by a drive: a tie ended, answered | The question box | a touch on `UNTIE` or `CANCEL` | Proposed | [a touch][touch] | |
@@ -20,15 +20,19 @@ lists the controls, and says what a row's Status is.
 |---|---|---|---|---|---|
 | Discovery: whether a desktop is there | The browser | `PRESENT` or `NO SERVER` at the end of its row | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
 | Discovery: which desktop, and whether it is connected | The settings menu | NETWORK's rows | Built | [the screen][menu] | [screen_model.zig][rows] |
-| Pairing: the code, and how it ended | The pairing box | six digits, the time and the tries left; then the end for 3 s | Built | [the screen][pairing] | Core's `src/scene/pairing.zig` |
+| spec:link/pairing#shows-code | The pairing box | six digits, the time and the tries left | Built | [the screen][pairing] | Core's `src/scene/pairing.zig` |
+| spec:link/pairing#shows-end | The pairing box | how the code ended, for 3 s | Built | [the screen][pairing] | Core's `src/scene/pairing.zig` |
 | Access by a drive: how the drive's tie stands | The browser | the second line of the drive's row | Proposed | [the screen][browser] | |
 | Access by a drive: what ending a tie means | The question box | its words | Proposed | the design's question.md | |
-| Pairing: with whom | The settings menu | INFO's `PEER` | Built | [the screen][menu] | [screen_model.zig][rows] |
+| spec:link/pairing#shows-paired | The settings menu | INFO's `PEER` | Built | [the screen][menu] | [screen_model.zig][rows] |
 
 ## Not on this target
 
 | Definition | Why |
 |---|---|
+| spec:link/pairing#give-code | a desktop's: a player types no code |
+| spec:link/pairing#give-up | the same |
+| spec:link/pairing#shows-why-not | the same |
 | Accounts and venues | proposed |
 | Libraries kept alike | proposed |
 | Linked players | not built: LINK is the key of a desktop's folders here |
