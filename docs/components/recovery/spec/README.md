@@ -10,14 +10,16 @@ controller's.
 Two of its programs are the unit's own tools, from
 [ZLKTR-Tools](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools) at the commit `build.zig.zon` names:
 [mtd-block-write](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/mtd-block-write.md) and
-[recovery-reboot](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/recovery-reboot.md). Their forms,
-words, statuses and own tests are there.
+[recovery-reboot](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/recovery-reboot.md).
+Their forms, words, statuses and own tests are there (the links are to its main). Each
+holds the tools' lock, `/run/zlktr-tools.lock`, while it works, and refuses with status 1
+when another tool has it; the supervisor's plan mounts `/run`.
 
 ## Where it is
 
 | File | Holds |
 |---|---|
-| `zbuild/recovery.zig` | the image's one description: its packages by version and SHA-256, what is kept of them, BusyBox's tools that have a name, ours, and the tools its manifest names |
+| `zbuild/recovery.zig` | the image's one description: its packages by version and SHA-256, what is kept of them, BusyBox's tools that have a name, this build's and ZLKTR-Tools' programs, and the tools its manifest names |
 | `zbuild/root.zig`, `tools/root_image.zig` | how a description is made into an image, checked, given its manifest and published: shared with the utility root |
 
 ## The image
@@ -61,12 +63,15 @@ Not in it: the deck program, a probe, a tracer, `strace`, a link for every tool 
 a host name file: nothing the controller calls is among them.
 
 The manifest has what the utility root's has (`image`, `sha256`, `bytes`, `commit`,
-`uncommitted_changes`, `authorized_keys`, `userland`, `ours`), with `kind` `recovery`, and:
+`uncommitted_changes`, `pinned`, `authorized_keys`, `userland`, `ours`), with `kind` `recovery`, and:
 
 | Key | Holds |
 |---|---|
 | `kernel_variant` | `recovery` |
-| `tools` | every tool: `command` (how it is called: its name, or `busybox nanddump`), `path` (its file in the image), and for a packaged one its `package` and that package's `version`; for the two of ours, `sha256` and `bytes` of the file as the build put it in |
+| `tools` | every tool: `command` (how it is called: its name, or `busybox nanddump`), `path` (its file in the image), and for a packaged one its `package` and that package's `version`; for ZLKTR-Tools' two, `sha256` and `bytes` of the file as the build put it in |
+
+`pinned` true: Core and the tools are the commits `build.zig.zon` names at `commit`. False: a
+trial, made with `-Dcore-unpinned`, which may be of a fork of either.
 
 ## Tests
 

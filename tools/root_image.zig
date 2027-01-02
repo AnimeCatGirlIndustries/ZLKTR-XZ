@@ -17,14 +17,16 @@
 //!
 //!   root_image manifest KIND STEP IMAGE KEYS OUT_DIR INSTALLED CHECKOUT LIMIT CONTAINER
 //!                       RELEASE ARCH [--package NAME=VERSION=SHA256]... [--ours=PATH=FILE]...
-//!                       [--tool=COMMAND=PATH=PACKAGE]... [--kernel-variant=NAME]
+//!                       [--tool=COMMAND=PATH=PACKAGE]... [--kernel-variant=NAME] [--unpinned]
 //!       IMAGE, a root image of the kind KIND (`utility`, `recovery`), is held to what the
 //!       kernel and the packaging project take (gzip, no more than LIMIT bytes), and copied
 //!       to OUT_DIR, which the build installs as INSTALLED under its prefix, with a
 //!       manifest: its kind, its SHA-256 and size, the commit of CHECKOUT it was made from
-//!       and whether that had changes not committed, how many keys it lets in (never the
-//!       keys), and what it was made of: the packages, and each file of ours (--ours) with
-//!       its SHA-256 as it went in. With --kernel-variant, the kernel store's variant it is
+//!       and whether that had changes not committed, whether Core and the unit's tools were
+//!       held to the commits that commit names (not with --unpinned: a trial, which may be
+//!       of a fork of either), how many keys it lets in (never the keys), and what it was
+//!       made of: the packages, and each file of ours (--ours) with its SHA-256 as it went
+//!       in. With --kernel-variant, the kernel store's variant it is
 //!       the root of. With --tool, a list of the image's tools, each as it is called
 //!       (COMMAND) with its file's PATH in the image and, for one of a package, that
 //!       package and its version; an empty PACKAGE is one of ours, and has its file's
@@ -202,6 +204,8 @@ const MadeOf = struct {
     ours: []const Ours,
     tools: []const Tool,
     kernel_variant: ?[]const u8,
+    /// Whether the build held Core and the unit's tools to build.zig.zon's commits.
+    pinned: bool,
 
     const Package = struct { name: []const u8, version: []const u8, sha256: []const u8 };
     /// A file of ours: its path in the image, from the image's root, and the file it was.
@@ -211,12 +215,13 @@ const MadeOf = struct {
     const Tool = struct { command: []const u8, path: []const u8, package: []const u8 };
 
     /// `--package NAME=VERSION=SHA256`, `--ours=PATH=FILE`, `--tool=COMMAND=PATH=PACKAGE`
-    /// and `--kernel-variant=NAME`, in any order. Anything else is not read.
+    /// `--kernel-variant=NAME` and `--unpinned`, in any order. Anything else is not read.
     fn read(arena: std.mem.Allocator, args: []const []const u8) error{ NotRead, OutOfMemory }!MadeOf {
         var packages: std.ArrayList(Package) = .empty;
         var ours: std.ArrayList(Ours) = .empty;
         var tools: std.ArrayList(Tool) = .empty;
         var kernel_variant: ?[]const u8 = null;
+        var pinned = true;
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
             const arg = args[i];
@@ -242,9 +247,11 @@ const MadeOf = struct {
             } else if (std.mem.cutPrefix(u8, arg, "--kernel-variant=")) |name| {
                 if (name.len == 0 or kernel_variant != null) return error.NotRead;
                 kernel_variant = name;
+            } else if (std.mem.eql(u8, arg, "--unpinned")) {
+                pinned = false;
             } else return error.NotRead;
         }
-        return .{ .packages = packages.items, .ours = ours.items, .tools = tools.items, .kernel_variant = kernel_variant };
+        return .{ .packages = packages.items, .ours = ours.items, .tools = tools.items, .kernel_variant = kernel_variant, .pinned = pinned };
     }
 
     /// The version of the package named `name`, or null when the image has none of that name.
@@ -297,7 +304,7 @@ fn manifest(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     try w.print("  \"kind\": \"{s}\",\n", .{kind});
     if (made.kernel_variant) |variant| try w.print("  \"kernel_variant\": \"{s}\",\n", .{variant});
     try w.print("  \"format\": \"newc cpio, gzip\",\n  \"target\": \"arm-linux-musleabihf, cortex-a9\",\n", .{});
-    try w.print("  \"commit\": \"{s}\",\n  \"uncommitted_changes\": {},\n  \"authorized_keys\": {d},\n", .{ commit, changes.len != 0, count });
+    try w.print("  \"commit\": \"{s}\",\n  \"uncommitted_changes\": {},\n  \"pinned\": {},\n  \"authorized_keys\": {d},\n", .{ commit, changes.len != 0, made.pinned, count });
     try w.print("  \"userland\": {{\n    \"container\": \"{s}\",\n    \"alpine\": \"{s}\",\n    \"arch\": \"{s}\",\n    \"packages\": [", .{ args[8], args[9], args[10] });
     for (made.packages, 0..) |package, n| {
         try w.print("{s}\n      {{ \"name\": \"{s}\", \"version\": \"{s}\", \"sha256\": \"{s}\" }}", .{ if (n == 0) "" else ",", package.name, package.version, package.sha256 });
@@ -334,9 +341,9 @@ fn manifest(arena: std.mem.Allocator, io: Io, args: []const []const u8) !u8 {
     try cwd.createDirPath(io, out_dir);
     try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, image_name }), image);
     try put(arena, io, try std.fs.path.join(arena, &.{ out_dir, manifest_name }), text.written());
-    std.debug.print("{s}: {s}/{s} under the prefix (zig-out/ unless --prefix says otherwise)\n{s}: the {s} root image, {d} bytes ({d} KiB of the {d} MiB a root may be), sha256 {s}\n{s}: commit {s}{s}; it lets in {d} SSH public key{s}; its manifest is {s} beside it\n", .{
-        step, installed, image_name, step,                                                                 kind,  image.len,                   image.len / 1024, limit / (1024 * 1024),
-        sha,  step,      commit,     if (changes.len != 0) " with changes that are not committed" else "", count, if (count == 1) "" else "s", manifest_name,
+    std.debug.print("{s}: {s}/{s} under the prefix (zig-out/ unless --prefix says otherwise)\n{s}: the {s} root image, {d} bytes ({d} KiB of the {d} MiB a root may be), sha256 {s}\n{s}: commit {s}{s}{s}; it lets in {d} SSH public key{s}; its manifest is {s} beside it\n", .{
+        step, installed, image_name, step,                                                                 kind,                                                                 image.len, image.len / 1024,            limit / (1024 * 1024),
+        sha,  step,      commit,     if (changes.len != 0) " with changes that are not committed" else "", if (made.pinned) "" else ", Core and the tools not held to its pins", count,     if (count == 1) "" else "s", manifest_name,
     });
     return 0;
 }
@@ -543,7 +550,7 @@ test "what is not a file of public keys is refused: none, a private key, a line 
     try testing.expectError(error.NotAKey, countKeys("ssh-ed25519 AAAAkey\nhello\n"));
 }
 
-test "what an image was made of is read from the arguments: its packages, the files of ours, its tools and its kernel's variant" {
+test "what an image was made of is read from the arguments: its packages, the files of ours, its tools, its kernel's variant and that its pins were not held to" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     // made here: one package, one file of ours, a tool of each, and a tool called by another's name
@@ -551,8 +558,9 @@ test "what an image was made of is read from the arguments: its packages, the fi
         "--package",                                 "flash-tools=2.2.1-r0=abc1",
         "--ours=sbin/writer=/cache/o/writer",        "--tool=writer=sbin/writer=",
         "--tool=eraser=usr/sbin/eraser=flash-tools", "--tool=box dump=bin/box=flash-tools",
-        "--kernel-variant=recovery",
+        "--kernel-variant=recovery",                 "--unpinned",
     });
+    try testing.expect(!made.pinned);
     try testing.expectEqual(@as(usize, 1), made.packages.len);
     try testing.expectEqualStrings("abc1", made.packages[0].sha256);
     try testing.expectEqualStrings("2.2.1-r0", made.versionOf("flash-tools").?);
@@ -564,10 +572,11 @@ test "what an image was made of is read from the arguments: its packages, the fi
     try testing.expectEqualStrings("box dump", made.tools[2].command);
     try testing.expectEqualStrings("bin/box", made.tools[2].path);
     try testing.expectEqualStrings("recovery", made.kernel_variant.?);
-    // an image with no tools and no variant named: the utility root's
+    // an image with no tools and no variant named, its pins held to: the utility root's
     const plain = try MadeOf.read(arena_state.allocator(), &.{ "--package", "flash-tools=2.2.1-r0=abc1" });
     try testing.expectEqual(@as(usize, 0), plain.tools.len);
     try testing.expectEqual(@as(?[]const u8, null), plain.kernel_variant);
+    try testing.expect(plain.pinned);
 }
 
 test "arguments that say nothing whole of what an image was made of are not read" {

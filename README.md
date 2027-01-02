@@ -29,7 +29,7 @@ written in Zig and runs on Linux only.
 | `tests/` | tests that need a kernel (`system/`), the emulated machine (`machine/`, `emulator/`), or reference encoders' files (`encoded/`); tests that need neither sit beside their code |
 | `zbuild/`, `build.zig`, `tools/` | the build and its host tools |
 | `image/` | what the root images hold beside the programs |
-| `build.zig.zon` | the commit of the shared library this tree builds with, and its hash |
+| `build.zig.zon` | the commits of the shared library and the unit's tools this tree builds with, and their hashes |
 | `kernel.lock`, `emulator.lock` | the kernel build this tree is built and tested with, and the emulator's release the checks on GitHub test it on |
 
 ## What to read
@@ -58,11 +58,13 @@ The unit's own tools, which the recovery image carries, are a package of
 same way, as `zlktr_tools`.
 
 To build against a Core checkout while changing both, pass `--fork=../zlktr-core` to
-`zig build`, from this component's root. Zig 0.17.1 keeps a fork's place as an earlier
-build spelt it, so a build of a program with a fork started in another directory, or
-given `--build-file`, would compile whatever lies there: it stops and says so. The steps that make an image for a unit
-(`root`, `recovery-root`, `system-volume`) refuse a forked Core or forked tools
-unless `-Dcore-unpinned` is passed for a trial.
+`zig build`, from this component's root (`--fork=../zlktr-tools` for the tools). Zig
+0.17.1 keeps a fork's place as an earlier build spelt it, so a build started in another
+directory, or given `--build-file`, would compile whatever lies there: a build of a
+program with a forked Core stops and says so; one with forked tools does not. The steps
+that make an image for a unit (`root`, `recovery-root`, `system-volume`) refuse a forked
+Core or forked tools unless `-Dcore-unpinned` is passed for a trial, whose manifest then
+has `pinned` false.
 
 For local iteration start with the affected boundary. `test-jog` runs natively
 every pure module between a jog's reply and what its deck plays and shows:

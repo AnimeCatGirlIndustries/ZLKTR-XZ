@@ -19,8 +19,9 @@
 //! The commit moves by `zig fetch --save` alone; a build from a clean checkout, as the
 //! checks on GitHub are, is what shows a commit and a hash that do not agree.
 //!
-//! The unit's own tools (zlktr_tools) are a package taken the same way, and their programs are
-//! in the recovery image: what is made for a unit is refused of a fork of them too.
+//! The unit's own tools (zlktr_tools) are a package taken the same way, and their programs
+//! are in the recovery image: what is made for a unit is refused of a fork of them too.
+//! `located` looks at core alone.
 const std = @import("std");
 
 const Named = struct {
@@ -71,8 +72,9 @@ pub fn locate(b: *std.Build, run: *std.Build.Step.Run) void {
     run.addArg(named.hash);
 }
 
-/// A step that fails, each time it is made, unless the core and the tools compiled are the fetched commits:
-/// what a unit's image is written and published after, whatever configuration Zig kept.
+/// A step that fails, each time it is made, unless the core and the tools compiled are the
+/// fetched commits: what a unit's image is written and published after, whatever
+/// configuration Zig kept.
 pub fn pinned(b: *std.Build) *std.Build.Step {
     const run = b.addSystemCommand(&.{
         "sh",   "-euc",
@@ -98,8 +100,8 @@ pub fn pinned(b: *std.Build) *std.Build.Step {
 }
 
 /// The checkout of a package given with `--fork`, or null where the build compiles the
-/// commit, as the configuration has it. The fetched package is the directory `zig-pkg/HASH` of this
-/// build; any other is a fork.
+/// commit, as the configuration has it. The fetched package is the directory
+/// `zig-pkg/HASH` of this build; any other is a fork.
 fn fork(b: *std.Build, comptime package_named: Named) ?*std.Build.Dependency {
     const io = b.graph.io;
     const dependency = b.dependency(package_named.name, .{});
@@ -110,15 +112,15 @@ fn fork(b: *std.Build, comptime package_named: Named) ?*std.Build.Dependency {
     return if (std.mem.eql(u8, given, fetched)) null else dependency;
 }
 
-/// Where core or the tools are a fork and `trial` is not given: the step that says so and fails, which a
-/// step that makes something for a unit is then made of alone, so that nothing of the image
-/// is begun. Null otherwise. `pinned` holds the same where the configuration is not to be
-/// believed.
+/// Where core or the tools are a fork and `trial` is not given: the step that says so and
+/// fails, which a step that makes something for a unit is then made of alone, so that
+/// nothing of the image is begun. Null otherwise. `pinned` holds the same where the
+/// configuration is not to be believed.
 pub fn refused(b: *std.Build, trial: bool) ?*std.Build.Step {
     if (trial) return null;
     inline for (.{ named, tools }) |each| if (fork(b, each)) |forked| {
         const directory = forked.builder.root.root_dir.path orelse ".";
-        return &b.addFail(b.fmt("refused: this step makes an image for a unit, and {s} is the fork at {s}, not commit {s} of build.zig.zon. Build without --fork, or pass -Dcore-unpinned for a trial; the build's version names the core it was made of", .{ each.name, directory, each.commit })).step;
+        return &b.addFail(b.fmt("refused: this step makes an image for a unit, and {s} is the fork at {s}, not commit {s} of build.zig.zon. Build without --fork, or pass -Dcore-unpinned for a trial, whose manifest says it is one", .{ each.name, directory, each.commit })).step;
     };
     return null;
 }

@@ -303,7 +303,8 @@ pub const Made = struct {
 /// The description's two steps, `<step>` and `<step>-publish`, for its image with the
 /// owner's keys. Where the build is `refused` (zbuild/core.zig) each step is that refusal
 /// alone, and nothing of the image is made. `pinned`, where there is one, holds before the
-/// manifest is written, and so before anything is installed or published.
+/// manifest is written, and so before anything is installed or published; where there is
+/// none (a trial) the manifest says so.
 pub fn steps(b: *std.Build, with: Owner, d: Root, refused: ?*std.Build.Step, pinned: ?*std.Build.Step) Made {
     const made = image(b, d, with.keys);
 
@@ -323,6 +324,7 @@ pub fn steps(b: *std.Build, with: Owner, d: Root, refused: ?*std.Build.Step, pin
         .file => |file| manifest.addPrefixedFileArg(b.fmt("--ours={s}=", .{entry.path}), file),
     };
     for (d.tools) |t| manifest.addArg(b.fmt("--tool={s}={s}={s}", .{ t.command, t.path, t.package orelse "" }));
+    if (pinned == null) manifest.addArg("--unpinned");
     if (d.kernel_variant) |variant| manifest.addArg(b.fmt("--kernel-variant={s}", .{variant}));
     const install = b.addInstallDirectory(.{ .source_dir = out, .install_dir = .prefix, .install_subdir = d.installed(b) });
     b.step(d.step, b.fmt("Make the {s} root image (needs Docker and the SSH keys' file; the network for a pinned package not in the store)", .{d.kind})).dependOn(refused orelse &install.step);

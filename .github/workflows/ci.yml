@@ -13,8 +13,8 @@
 # the emulator's release.
 #
 # The projects the machine tests need are checked out side by side, where the build looks for
-# them (zbuild/sibling.zig). zlktr-core is not one: the build fetches it at the commit
-# build.zig.zon names.
+# them (zbuild/sibling.zig). zlktr-core and zlktr-tools are not among them: the build
+# fetches each at the commit build.zig.zon names.
 name: ci
 
 on:

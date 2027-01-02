@@ -117,8 +117,8 @@ pub const busybox_nanddump = "busybox nanddump";
 pub const block_write_path = "sbin/mtd-block-write";
 pub const reboot_path = "sbin/recovery-reboot";
 
-/// Every tool of the image as its manifest names it: the unit's tools, the packaged programs, kexec,
-/// BusyBox's `nanddump` by BusyBox's name, and every tool of BusyBox's that has a name.
+/// Every tool of the image as its manifest names it: the unit's tools, the packaged
+/// programs, kexec, BusyBox's `nanddump` by BusyBox's name, and every tool of BusyBox's that has a name.
 pub const tools = ours_tools ++ packaged_tools ++ applet_tools;
 
 const ours_tools = [_]root.Tool{
