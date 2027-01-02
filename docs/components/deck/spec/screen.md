@@ -2,7 +2,7 @@
 
 What the deck program draws on the unit's panel, and how a touch or a key reaches it. The
 screen is a list of draw commands built from published values by zlktr-core's `scene` (core's
-`docs/spec/scene.md`), at the deck's layout (`src/deck/screen.zig`), drawn by
+`docs/spec/scene.md`), at the unit's layout (`src/devices/screen.zig`), drawn by
 the target's display (`src/deck/display/xdj_xz/`) on the draw thread
 (`src/deck/threads/Draw.zig`). The drawing library is zlktr-core's `draw` (core's
 `docs/spec/draw.md`) and knows neither.
@@ -25,7 +25,8 @@ is in [net.md](net.md).
 | core's `src/scene/browser.zig` | the file browser |
 | core's `src/scene/pairing.zig` | the pairing code's box |
 | core's `src/scene.zig`, core's `src/scene/layout.zig` | `Scene(layout)`, the namespace every part is reached through, and `Layout`, a machine's numbers for its screen as one compile-time value |
-| `src/deck/screen.zig` | the deck's one instance: the scene at the XDJ-XZ's layout, every number `config`'s |
+| `src/devices/screen.zig` | the scene at the XDJ-XZ's layout, every number `config`'s, for any program of the unit |
+| `src/deck/screen.zig` | the deck's one instance of it, with its menu's tabs |
 | core's `src/scene/targets.zig` | every touch target's place; read by the scene and by the controller |
 | `src/deck/control/menu.zig` | the settings menu's content, the program's: its tabs and their names, each tab's rows, what a touch on a row acts on |
 | core's `src/scene/overlay_times.zig` | when a deck's panel is out, from the controller's two times; read by both |

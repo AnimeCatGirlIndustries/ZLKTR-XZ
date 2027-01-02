@@ -21,6 +21,8 @@ pub const tone = @import("tone.zig");
 pub const seat = @import("seat.zig");
 pub const network = @import("network.zig");
 pub const controls = @import("controls.zig");
+/// What the programs of a start whose first program is the supervisor have said.
+pub const lines = @import("lines.zig");
 
 /// One line to the runner. The module's own files word their lines with it; a case asks by
 /// the functions that do.

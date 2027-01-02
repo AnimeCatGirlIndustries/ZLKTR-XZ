@@ -139,6 +139,63 @@ pub fn calibrate(x: u16, y: u16) Point {
     };
 }
 
+/// Where a touch presses: the median, axis by axis, of its first
+/// `config.control.touch_settle` held reports, given once at the last of them. A resistive
+/// panel's first reports are its least sure: the driver reads the two axes one after the
+/// other, so a report can hold one axis of the new place and the other of the old, and a
+/// finger spreads over tens of pixels while it settles, where a row is 40. A finger held still
+/// may give one report only (the input layer leaves out unchanged values), so a press not made
+/// by its reports is made `config.control.touch_settle_ms` after its first, at its last
+/// report; and a touch lifted before then presses at its last report.
+pub const Press = struct {
+    xs: [config.control.touch_settle]i32 = undefined,
+    ys: [config.control.touch_settle]i32 = undefined,
+    /// Reports kept of this touch; the press is made when they are all kept.
+    kept: u8 = 0,
+    made: bool = false,
+    /// When its first report came.
+    first_ns: u64 = 0,
+
+    /// The next report, `at` a place or null for a lift, the finger having been down before
+    /// it or not; the press's place when it is made by this report.
+    pub fn next(self: *Press, at: ?Point, was_down: bool, now_ns: u64) ?Point {
+        const p = at orelse {
+            defer self.* = .{};
+            if (!was_down or self.made or self.kept == 0) return null;
+            return .{ .x = self.xs[self.kept - 1], .y = self.ys[self.kept - 1] };
+        };
+        if (!was_down) self.* = .{};
+        if (self.made) return null;
+        if (self.kept == 0) self.first_ns = now_ns;
+        self.xs[self.kept] = p.x;
+        self.ys[self.kept] = p.y;
+        self.kept += 1;
+        if (self.kept < self.xs.len) return null;
+        self.made = true;
+        return .{ .x = median(self.xs), .y = median(self.ys) };
+    }
+
+    /// The press's place when it is made by the time alone: a finger down, its press not
+    /// made, `touch_settle_ms` since its first report. At its last report.
+    pub fn due(self: *Press, now_ns: u64) ?Point {
+        if (now_ns < self.dueAt() orelse return null) return null;
+        self.made = true;
+        return .{ .x = self.xs[self.kept - 1], .y = self.ys[self.kept - 1] };
+    }
+
+    /// When `due` makes the press, if no report does before; null with none to be made.
+    pub fn dueAt(self: *const Press) ?u64 {
+        if (self.made or self.kept == 0) return null;
+        return self.first_ns + config.control.touch_settle_ms * std.time.ns_per_ms;
+    }
+
+    fn median(of: [config.control.touch_settle]i32) i32 {
+        var sorted = of;
+        std.mem.sort(i32, &sorted, {}, std.sort.asc(i32));
+        return sorted[sorted.len / 2];
+    }
+};
+
 const testing = std.testing;
 
 fn ev(t: u16, c: u16, v: i32) input.Event {
@@ -285,4 +342,26 @@ test "the line's two axes: raw X high at the left and falling to the right, raw 
 test "a reading past the panel's edge is held to the edge" {
     try testing.expectEqual(Point{ .x = 799, .y = 0 }, calibrate(0, 0));
     try testing.expectEqual(Point{ .x = 0, .y = 479 }, calibrate(4095, 4095));
+}
+
+test "a touch presses at the median of its first reports, once: a half-read first report is outvoted, a held finger's wandering after it presses nothing" {
+    var p: Press = .{};
+    // the first report has the new X and the old Y; the next two agree
+    try testing.expectEqual(@as(?Point, null), p.next(.{ .x = 300, .y = 40 }, false, 0));
+    try testing.expectEqual(@as(?Point, null), p.next(.{ .x = 302, .y = 220 }, true, 0));
+    try testing.expectEqual(@as(?Point, .{ .x = 302, .y = 220 }), p.next(.{ .x = 305, .y = 221 }, true, 0));
+    // held on and moved: no second press, nor at the lift
+    try testing.expectEqual(@as(?Point, null), p.next(.{ .x = 330, .y = 260 }, true, 0));
+    try testing.expectEqual(@as(?Point, null), p.next(null, true, 0));
+    // the next touch starts afresh
+    try testing.expectEqual(@as(?Point, null), p.next(.{ .x = 10, .y = 10 }, false, 0));
+}
+
+test "a touch lifted before its press is settled presses at its last report; a lift with no touch presses nothing" {
+    var p: Press = .{};
+    try testing.expectEqual(@as(?Point, null), p.next(null, false, 0));
+    _ = p.next(.{ .x = 100, .y = 100 }, false, 0);
+    _ = p.next(.{ .x = 104, .y = 120 }, true, 0);
+    try testing.expectEqual(@as(?Point, .{ .x = 104, .y = 120 }), p.next(null, true, 0));
+    try testing.expectEqual(@as(?Point, null), p.next(null, false, 0));
 }

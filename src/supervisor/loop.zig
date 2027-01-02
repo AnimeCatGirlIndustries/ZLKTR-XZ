@@ -370,7 +370,7 @@ test "every plan's processes fit, the program marked; the first turn starts them
         const expected: usize = switch (kind) {
             .release => 3,
             .utility => 5,
-            .recovery => 4,
+            .recovery => 5,
         };
         try testing.expectEqual(expected, m.loop.n);
         const t = m.turn(100 * s, null, &.{}, false);
@@ -378,7 +378,7 @@ test "every plan's processes fit, the program marked; the first turn starts them
         for (m.loop.items[0..m.loop.n], 0..) |it, i| {
             try testing.expect(t.begin.due[i]);
             try testing.expect(it.state == .running);
-            try testing.expectEqual(std.mem.eql(u8, it.service.name, "deck"), it.is_program);
+            try testing.expectEqual(std.mem.eql(u8, it.service.name, if (kind == .recovery) "maintenance" else "deck"), it.is_program);
         }
         try testing.expectEqual(Stop.Action.none, t.end.action);
         // nothing is due by the clock: one kick period
@@ -586,15 +586,6 @@ test "with the power switch on nothing is signalled and nothing stops" {
         try testing.expect(t.end.n_pids == 0 and t.begin.kick);
     }
     try testing.expectEqual(@as(usize, 0), m.report.n_lines);
-}
-
-test "recovery has no program: the switch tells its services, and their exits are the power-off; the watchdog is always kicked" {
-    var m: Machine = .{ .loop = .init(plans.of(.recovery, false)) };
-    try testing.expect(m.turn(100 * s, null, &.{}, false).begin.kick);
-    try testing.expect(m.turn(10_000 * s, null, &.{}, false).begin.kick);
-    try testing.expectEqual(Stop.Action.tell, m.turn(10_002 * s, null, &.{}, true).end.action);
-    var exits: [max_supervised]os.process.Ended = undefined;
-    try testing.expectEqual(Stop.Action{ .finish = .{ .then = .power_off } }, m.turn(10_003 * s, null, m.allExited(&exits), true).end.action);
 }
 
 test "the program given up shows the diagnostic, and the machine stays up: the watchdog is kicked" {

@@ -12,8 +12,8 @@
         },
         // the unit's own tools, for the recovery image: taken as core is, at one commit
         .zlktr_tools = .{
-            .url = "git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools#5fe10ae753d2de31bb23c6cc3662f125ab9be83d",
-            .hash = "zlktr_tools-0.0.0-cVvFhYUeAwC9xt9ylJ0c1xnFQPz7gjkTtO5LHl1tFdvR",
+            .url = "git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools#63de75bd826f9c59fb992ce6a8c84280a56e4510",
+            .hash = "zlktr_tools-0.0.0-cVvFhb6FAwByg2424lyPULiYXYLJy1-eAz_mVjhYrvmw",
         },
     },
     .paths = .{

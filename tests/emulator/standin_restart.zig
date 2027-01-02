@@ -18,9 +18,9 @@ const say = standin.say;
 /// Beats before it asks for the restart: a second, with the supervisor's loop long open.
 const beats_before_asking = 2;
 /// The mode to ask for, in the root the build packs, and the file the supervisor reads
-/// (`plan.restart_mode_path`; a fixture is built with `os` alone).
+/// (`os.power.restart_mode_path`).
 const mode_path = "/restart.mode";
-const asked_path = "/run/zlktr-restart.mode";
+const asked_path = os.power.restart_mode_path;
 /// Where it mounts: a directory of the sticks' directory (`board.usb.sticks_dir`, which a
 /// fixture built with `os` alone does not import), as a stick's is. The restart's start
 /// looks for the supervisor's line unmounting it (zbuild/emulator.zig).

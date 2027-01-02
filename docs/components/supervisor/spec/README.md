@@ -40,7 +40,7 @@ isolation check reads the same line. The line is the kernel tree's: its `/chosen
 
 | Word | Plan | Is |
 |---|---|---|
-| `recovery` | recovery | the network, SSH and the serial shell; no program, no audio policy. It wins over `dev` |
+| `recovery` | recovery | the network, SSH, the serial shell and the maintenance program; no audio policy. It wins over `dev` |
 | `dev` | utility | the release plan with SSH, the serial shell, debugfs, and the two files that steer the program |
 | neither | release | the network and the program |
 | `emu`, with any | the same plan | an emulated machine: the frequency governor is not written |
@@ -121,6 +121,7 @@ no signal blocked, the supervisor's console as its output, and no session of its
 | `dropbear` | `/usr/sbin/dropbear -F -E -s -g -R` (SSH by key only) | `system` | utility, recovery |
 | `getty` | `/sbin/getty -n -l /bin/sh -L 115200 ttymxc0 vt100` (a root shell on the serial console) | `system` | utility, recovery |
 | `deck` | `/usr/bin/deck`, no arguments: the program | `rt` | release, utility |
+| `maintenance` | `/usr/bin/maintenance`, no arguments: the program ([maintenance](../../maintenance/spec/README.md)) | `io` | recovery |
 
 **The deck's address.** The interface holds two IPv4 addresses: the DHCP lease
 (`image/net/udhcpc.script`) and, always, a link-local one (`image/net/zcip.script`), so a
@@ -255,8 +256,8 @@ more before a kexec, since a tool may have begun during step 4. Outside a stop i
 only while a hung program has not ended after its SIGKILL, and while the panel's light is to be
 put out: reading the list makes every other taker of a lock on the machine wait.
 
-With nothing running and no tool at work an end asked is step 4 at once, and who asked is not said. With no program (the
-recovery plan, or a program held, waiting or given up) the services are told and waited for as
+With nothing running and no tool at work an end asked is step 4 at once, and who asked is not said. With no program (one
+held, waiting or given up) the services are told and waited for as
 in steps 1 to 3.
 
 The watchdog is kicked through steps 1 to 3 and not from step 4 on: a write-out, an
@@ -266,7 +267,7 @@ with the watchdog fed no more, said once (`the kernel did not end the run: the w
 fed no more, and resets the machine`), so the hardware watchdog resets the machine.
 
 **What a restart is for.** Who asks for a restart may first write a mode to
-`/run/zlktr-restart.mode` (`plan.restart_mode_path`), whole, one word; then it sends SIGTERM.
+`/run/zlktr-restart.mode` (`os.power.restart_mode_path`), whole, one word; then it sends SIGTERM.
 The stop is the same for every mode. The file is read once, when the stop has ended, so an asker
 that does not go on to its SIGTERM removes it: the next restart would take it for its own.
 
@@ -469,7 +470,7 @@ Nothing beyond what runs: the kernel project finds all of it in the release kern
 | The emulator, `restart` | `tests/emulator/standin_deck.zig`, `standin_restart.zig` | two starts with a stand-in for the program: the switch off, the program told to stop, and the switch on again, at which the erp controller itself starts the machine again with the stop unfinished; and SIGTERM to PID 1, the stand-in's mount under `/run/stick/` unmounted, the restart, the switch never moved; and a third with the deck program itself, the standby: a deck's SHIFT held and the second key pressed at the far end, the program's SIGUSR2, the stop, the kernel's power-off obeyed by the erp controller with its switch on, and the second key alone starting the machine again; and a fourth, the quiet restart, with the deck program and a hand where the plan has the console's shell (`tests/emulator/quiet_restart.zig`): the program ended alone by SIGKILL and then by SIGTERM, held by `/run/deck.hold` and started again, while the runner watches the lights and the display ([the machine](../../deck/spec/machine.md), "Tests"). And `standin_kexec.zig`: a kernel loaded and SIGTERM sent while a tool holds the lock; the stop outlasts the program and then the tool, and only then starts what is loaded, which says so. And a restart asked with `maintenance` in the mode's file, which the kernel restarts with |
 | The emulator, `restart` | `zbuild/emulator.zig`, `tools/tree_line.zig` | the release's plan with no program to run, on a line with a loader's words and without `dev`: given up after five failures, the machine restarts with `failed`; started with `zlktr.start=failed`, it says that it puts the panel's light out (that the level is 0 is the machine case's), no write of it is refused, it stays up for 10 s, and the switch then powers it off |
 | The emulator, `root` | `zbuild/root.zig`, `zbuild/emulator.zig` | the utility root image: everything the plan starts running, each in its group, an address by DHCP, the watchdog held open, the beat fresh; the file systems in RAM mounted in the plan's order, `/run` and `/var/log` taking no device and no program with its owner's rights; and the program started again by the supervisor after a stop it was told (TERM) and after a kill (KILL), each time another process in its group within the delay, still there four seconds on and beating |
-| The emulator, `recovery` | `zbuild/recovery.zig`, `zbuild/emulator.zig` | the recovery root image on the kernel's recovery variant: the recovery plan carried out (its three services and the console's shell running, no deck program, the watchdog held open, an address by DHCP, exactly its mounts and nothing of the flash); and, after a restart the image's own tool asks the kernel for, the plan carried out again, the switch off, and with no program to stop the power-off asked at once. What else that start asks is the recovery image's ([recovery](../../recovery/spec/README.md), "Tests") |
+| The emulator, `recovery` | `zbuild/recovery.zig`, `zbuild/emulator.zig` | the recovery root image on the kernel's recovery variant: the recovery plan carried out (its three services, the console's shell and the maintenance program running, no deck program, the watchdog held open, an address by DHCP, exactly its mounts and nothing of the flash); and, after a restart the image's own tool asks the kernel for, the plan carried out again, the switch off, the program told to stop and the power-off asked. What else that start asks is the recovery image's ([recovery](../../recovery/spec/README.md), "Tests") |
 | The build's own (run by `zig build test`) | `zbuild/flash.zig`, `tools/ubifs.zig`, `tools/sorted_dirs.zig` | the flash layout's numbers and what the `system` volume's file system is told from them; a UBIFS superblock's sizes, compressor, areas and UUID read, and what is not a whole one refused; two makings of one tree at two moments with two UUIDs made one image, every node sound after, another tree another UUID, and a damaged node, stray bytes, a node longer than its block, a signed image and a short one refused, the image left as it was; a directory's records handed out in their names' order |
 
 Every emulator start boots the utility plan with `emu`, but the recovery's, which boots the

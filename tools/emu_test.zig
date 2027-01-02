@@ -13,7 +13,7 @@
 //!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
 //!   [--also TEXT...] [--ends restart (--on-again-at TEXT | --switch stays-on) | --ends standby] [--never TEXT...]
 //!   [--line-words TEXT] [--stays SECONDS] [--sound yes]
-//!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)... [--restarted-says TEXT...]]
+//!   [--picture yes] [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)... [--restarted-says TEXT...]]
 //!
 //! EMULATOR is `--emulator-lock emulator.lock --emulators DIR`: the emulator's command is the
 //! build of the tag the lock names, in the store DIR (one directory a tag, each a checkout's
@@ -105,7 +105,8 @@
 //! the run fails unless the 3D core's stand-in refused nothing of what it was asked: a
 //! refused operation is not done, and each is a line of the run directory's `gpu3d.log`. A
 //! start without `--picture` is made without `--gpu-logs`; a test that asks for a picture in one
-//! fails the run.
+//! fails the run. In a first program's start what asks is a program of its root that is a
+//! test's, as for the sound.
 //!
 //! With NAMEs, the initramfs is the tests' (tools/initramfs.zig), whose init
 //! (tests/emulator/init.zig) runs each binary and writes how it ended to the console. It
@@ -3505,8 +3506,6 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     // a stick is its image, and what checks it, together; and only in a start of tests
     if ((args.stick.len != 0) != (args.stick_tools.len != 0) or (args.stick.len != 0) != (args.stick_container.len != 0)) return error.Usage;
     if (args.stick.len != 0 and args.names.len == 0) return error.Usage;
-    // and so is the machine's picture
-    if (args.picture and args.names.len == 0) return error.Usage;
     // a restart is a first program's start: told when the switch comes back on, or asked by
     // the first program with the switch never moved, everything said before it
     if (args.ends != .shutdown and args.names.len != 0) return error.Usage;
@@ -4789,7 +4788,7 @@ test "a pixel is judged against the last picture: a wrong one is kept for the ru
     try testing.expect((try picture.do(arena, testing.io, "", "", .{ .pixel = .{ .x = 1, .y = 0, .colour = 0 } })) != null);
 }
 
-test "a start may be asked for a picture only when it is a start of tests" {
+test "a start of either kind may be asked for a picture, by the one word" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -4797,5 +4796,5 @@ test "a start may be asked for a picture only when it is a start of tests" {
     try testing.expectEqual(true, (try parse(arena, &(first ++ [_][]const u8{ "--picture", "yes", "--area", "display", "display-machine" })))[0].picture);
     try testing.expectEqual(false, (try parse(arena, &(first ++ [_][]const u8{ "--area", "display", "display-machine" })))[0].picture);
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--picture", "no", "--area", "display", "display-machine" })));
-    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--picture", "yes", "--area", "boot", "--says", "x" })));
+    try testing.expectEqual(true, (try parse(arena, &(first ++ [_][]const u8{ "--picture", "yes", "--area", "maintenance", "--says", "x" })))[0].picture);
 }

@@ -130,7 +130,7 @@ const Hand = struct {
 test "a finger on a row and the encoder's push ask the same; a row that only says asks nothing" {
     var h: Hand = .{};
     try testing.expectEqual(operation.Input{ .row = .read }, h.touches(.{ .kind = .menu_row, .index = 0 }).?);
-    try testing.expect(h.touches(.{ .kind = .menu_row, .index = 1 }) == null);
+    for ([_]u8{ 1, 2 }) |says| try testing.expect(h.touches(.{ .kind = .menu_row, .index = says }) == null);
     // the next tab, down to its last row, and the push
     try testing.expect(h.touches(.{ .kind = .menu_tab, .index = 1 }) == null);
     for (0..3) |_| try testing.expect(h.does(.go_down) == null);
@@ -144,6 +144,12 @@ test "a finger on a row and the encoder's push ask the same; a row that only say
     h.now += guard_ns;
     for (0..2) |_| try testing.expect(h.does(.go_right) == null);
     try testing.expectEqual(operation.Input{ .row = .power_off }, h.does(.activate).?);
+}
+
+test "the first push shows the mark and does nothing else, and the next takes the row that the menu opens on" {
+    var h: Hand = .{};
+    try testing.expect(h.does(.activate) == null);
+    try testing.expectEqual(operation.Input{ .row = .read }, h.does(.activate).?);
 }
 
 test "a question's act waits for the guard, and one whose row can no longer be taken ends, says why for its time and is never a yes" {

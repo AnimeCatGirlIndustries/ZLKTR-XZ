@@ -53,6 +53,21 @@ pub fn kexec() linux.E {
 /// The supervisor of a machine whose init it is.
 pub const supervisor_pid: u32 = 1;
 
+/// What a restart is for, one word (the supervisor's `mode.Mode`), written whole by who asks for
+/// one before its SIGTERM; with no such file it is for the player.
+pub const restart_mode_path = "/run/zlktr-restart.mode";
+
+/// Ask the supervisor `pid` for a restart for `mode` after its orderly stop. False when it was
+/// not asked, and then no word is left for a later one.
+pub fn askRestart(pid: u32, mode: []const u8) bool {
+    const fd = sys.open(restart_mode_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o600) orelse return false;
+    const wrote = sys.write(fd, mode);
+    sys.close(fd);
+    if (wrote == .wrote and wrote.wrote == mode.len and !sys.failed(linux.kill(@intCast(pid), .TERM))) return true;
+    _ = sys.unlink(restart_mode_path);
+    return false;
+}
+
 /// Ask the supervisor `pid` for the machine's power-off after its orderly stop: SIGUSR2, as
 /// busybox's `poweroff` sends init. The kernel's error: SUCCESS when it was sent. Asked with
 /// the power switch on, the power-off ends in the erp controller's standby.

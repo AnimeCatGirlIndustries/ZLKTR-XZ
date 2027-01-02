@@ -33,10 +33,10 @@ test "the panel's mode is set, on the first buffer; and again by a card opened a
     {
         var card = try Card.open();
         defer card.close();
-        try card.modeSet();
+        try card.modeSet(.nothing);
     }
     // the card let go, another open takes it and sets the mode as the first did
     var card = try Card.open();
     defer card.close();
-    try card.modeSet();
+    try card.modeSet(.nothing);
 }

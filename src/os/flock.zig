@@ -1,5 +1,5 @@
 //! The kernel's lock on a file (`flock`), held by an open of it and gone with that open,
-//! however its process ends: looked for without being tried.
+//! however its process ends: taken, and looked for without being tried.
 const std = @import("std");
 const sys = @import("sys.zig");
 
@@ -7,6 +7,13 @@ const linux = std.os.linux;
 
 /// The most of the kernel's list of locks read: about sixty of them.
 const list_max = 4096;
+
+/// Take the lock of the file that is open at `fd`, not waiting for it. False when another open
+/// has it.
+pub fn take(fd: i32) bool {
+    // LOCK_EX and LOCK_NB, which the standard library does not have (asm-generic/fcntl.h)
+    return !sys.failed(linux.flock(fd, 2 | 4));
+}
 
 pub const Look = enum {
     free,

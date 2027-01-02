@@ -46,11 +46,12 @@ pub const Kind = enum {
 };
 
 /// What part of the tree a test binary is of, and so which a run on the emulator can be
-/// narrowed to. `boot`, `restart`, `root`, `recovery` and `release` have no binary: each is a start of the
+/// narrowed to. `boot`, `restart`, `root`, `recovery`, `maintenance` and `release` have no binary: each is a start of the
 /// machine with the supervisor as its first program (zbuild/emulator.zig), `root` from the
 /// utility root image, `release` from the system volume on the emulator's NAND as the release
 /// kernel's root, `recovery` from the recovery root image on the kernel's recovery variant
-/// (zbuild/recovery.zig). `program`, `drive`, `files` and `stream` are the areas whose binaries
+/// (zbuild/recovery.zig), `maintenance` from a small root with the maintenance program, its tools
+/// and a hand at the unit on that variant. `program`, `drive`, `files` and `stream` are the areas whose binaries
 /// need a stick, one binary each so that each is a start of a few minutes named by what changed
 /// (the whole program used by its keys, the load and play of a track, the file layer's volumes, a track streamed past its
 /// window): the tests' start is given the stick's image when one of them is among the areas
@@ -68,6 +69,7 @@ pub const Area = enum {
     stream_desktop,
     display,
     recovery,
+    maintenance,
     boot,
     restart,
     root,
@@ -95,7 +97,7 @@ pub const Area = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, board, zlktr_core, devices, deck, supervisor, far, links_chart };
+pub const Import = enum { os, board, zlktr_core, devices, deck, supervisor, maintenance, far, links_chart };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -144,6 +146,7 @@ pub const specs = [_]Spec{
     .{ .name = "devices", .kind = .pure, .on_deck = null, .root = .{ .module = .devices } },
     .{ .name = "deck", .kind = .pure, .on_deck = null, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .on_deck = null, .root = .{ .module = .supervisor } },
+    .{ .name = "maintenance", .kind = .pure, .on_deck = null, .root = .{ .module = .maintenance } },
     // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
     .{ .name = "links-chart", .kind = .pure, .on_deck = null, .root = .{ .module = .links_chart } },
     .{ .name = "os-system", .kind = .system, .on_deck = .{ .area = .os, .budget_s = 5 }, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
@@ -153,6 +156,8 @@ pub const specs = [_]Spec{
     // os-system took 587 ms when it took a quarter of that here, and this one was still running
     // at 6 s. So about twice its time there
     .{ .name = "deck-system", .kind = .system, .on_deck = .{ .area = .deck, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .devices, .deck, .far } } } },
+    // in the container alone: its tools are a shell's scripts
+    .{ .name = "maintenance-system", .kind = .system, .on_deck = null, .root = .{ .file = .{ .path = "tests/system/maintenance/follow_test.zig", .imports = &.{ .os, .maintenance } } } },
     .{ .name = "os-machine", .kind = .machine, .on_deck = .{ .area = .os, .budget_s = 2 }, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     // its turn cases start the deck program four times, and the program starts its
     // threads whole (its memory locked, both decks' devices prepared, the controls' links
@@ -223,13 +228,15 @@ comptime {
     // an area with no binary is a start of its own; every other has one, so that naming it
     // runs something
     for (std.enums.values(Area)) |area| {
-        if (area == .boot or area == .restart or area == .root or area == .recovery or area == .release) continue;
+        if (area == .boot or area == .restart or area == .root or area == .recovery or area == .maintenance or area == .release) continue;
         const has = for (specs) |spec| {
             if (spec.on_deck) |run| if (run.area == area) break true;
         } else false;
         std.debug.assert(has);
     }
-    for (specs) |spec| std.debug.assert((spec.on_deck != null) == spec.kind.onDeck());
+    // a system test may need what the emulator's tests do not have, a shell, and is then the
+    // container's alone; a machine test has nowhere else to run
+    for (specs) |spec| std.debug.assert(if (spec.on_deck != null) spec.kind.onDeck() else spec.kind != .machine);
 }
 
 /// The modules for one target and mode.
@@ -242,6 +249,7 @@ pub const Modules = struct {
     devices: *std.Build.Module,
     deck: *std.Build.Module,
     supervisor: *std.Build.Module,
+    maintenance: *std.Build.Module,
     /// What a machine test asks of the runner's far ends (tests/emulator/far.zig).
     far: *std.Build.Module,
     /// The charting probe (src/probes/links-chart/).
@@ -255,6 +263,7 @@ pub const Modules = struct {
             .devices => self.devices,
             .deck => self.deck,
             .supervisor => self.supervisor,
+            .maintenance => self.maintenance,
             .far => self.far,
             .links_chart => self.links_chart,
         };

@@ -56,6 +56,9 @@ pub fn pressed(tab: Tab, row: usize) ?operation.Row {
     };
 }
 
+/// The keys of either deck that do what a touch does (`Hands`), for a unit whose touch fails.
+const keys = "SEARCH MOVES, MEMORY PRESSES, DELETE GOES BACK";
+
 const ways = [_]struct { row: operation.Row, label: []const u8, value: []const u8 }{
     .{ .row = .to_player, .label = "PLAYER", .value = "RESTART INTO IT" },
     .{ .row = .to_maintenance, .label = "THIS MENU", .value = "RESTART INTO IT" },
@@ -83,7 +86,8 @@ const power_off: Words = .{
     .act = "SWITCH OFF",
     .ended = not_now,
 };
-const not_now = "THIS CANNOT BE DONE NOW";
+/// The one thing that takes a row away while its question stands.
+const not_now = "ANOTHER TOOL HAS STARTED";
 
 /// What a row does, above its question and its progress.
 fn headingOf(row: operation.Row) []const u8 {
@@ -123,7 +127,10 @@ pub const Page = struct {
     }
 
     fn status(page: *Page, seen: *const Seen) void {
+        // first, as it is where the mark comes up: the next push takes it
         page.add(.{ .label = "FLASH", .value = if (seen.flash == null) "CHECK IT" else "CHECK IT AGAIN", .touch = true, .dim = !seen.state.takes(.read) });
+        // in sight at once, for whoever finds that a touch does nothing
+        page.add(.{ .label = "KEYS", .value = keys });
         page.add(.{ .label = "STARTED", .value = if (seen.started.source) |source| switch (source) {
             .@"nand-a" => "BY THE LOADER, FROM KERNEL A",
             .@"nand-b" => "BY THE LOADER, FROM KERNEL B",
@@ -221,12 +228,13 @@ pub const Page = struct {
         switch (how) {
             .done, .died => {},
             .refused, .stopped => if (line) |l| if (l.reason) |reason| page.say(page.upped(reason)),
-            .hung => {
-                page.say("IT SAID NOTHING NEW FOR 5 MIN");
-                page.say("CHECK IT AGAIN");
-            },
+            .hung => page.say("IT SAID NOTHING NEW FOR 5 MIN"),
             .not_made => page.say(if (row == .power_off) "THE UNIT CANNOT SWITCH OFF NOW" else "THE UNIT CANNOT RESTART NOW"),
         }
+        if (row == .read) switch (how) {
+            .stopped, .hung, .died => page.say("CHECK IT AGAIN"),
+            .done, .refused, .not_made => {},
+        };
     }
 
     fn add(page: *Page, row: MenuRow) void {
@@ -297,7 +305,7 @@ test "the status: how the unit started, and after a read what each region holds,
     var seen: Seen = .{ .started = .{ .source = .@"nand-b", .word = .failed }, .state = &state };
     var page: Page = .{};
     try testing.expectEqualStrings("IT FAILED FIVE TIMES IN A MINUTE", valueOf(page.menu(&seen, .status, 0), "PLAYER").?);
-    try testing.expectEqual([2]u8{ 3, 3 }, tabRows(&seen));
+    try testing.expectEqual([2]u8{ 4, 3 }, tabRows(&seen));
     seen.flash = a_flash;
     const shown = page.menu(&seen, .status, 0);
     for ([_][2][]const u8{
@@ -371,6 +379,9 @@ test "every state's words have room, an end says that nothing was changed, and n
         const shown = page.progress(&.{ .started = .{}, .state = &state, .line = line }, 1 << 60, true);
         try testing.expect(shown.fit() and shown.is == .ended and shown.keep.len == 0);
         try testing.expect(how == .done or std.mem.indexOf(u8, shown.said[0], "CHANGED") != null);
+        // a check of the flash that came to no end of its own is to be made again
+        const again = row == .read and (how == .stopped or how == .hung or how == .died);
+        try testing.expectEqual(again, std.mem.eql(u8, shown.said[shown.said.len - 1], "CHECK IT AGAIN"));
     };
     var reads = line;
     reads.does = .reads;

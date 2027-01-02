@@ -23,22 +23,25 @@ node: ?i32 = null,
 /// total, which wraps.
 written: u32 = 0,
 
-/// What an opener does with a node: read and write it, or write it alone. Only an opener
+/// What an opener does with a node: read and write it, write it alone, or read it alone, which
+/// the driver of the erp controller's does not count as a holder of the outputs. Only an opener
 /// that reads takes the node's one reader; a second is refused by the driver. A deck reads
 /// its jog's node itself (threads/deck.zig), not through a link.
 pub const Use = enum {
     read_write,
     write,
+    read,
 
     fn accMode(use: Use) std.posix.ACCMODE {
         return switch (use) {
             .read_write => .RDWR,
             .write => .WRONLY,
+            .read => .RDONLY,
         };
     }
 
     pub fn reads(use: Use) bool {
-        return use == .read_write;
+        return use != .write;
     }
 };
 

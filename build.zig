@@ -226,14 +226,24 @@ pub fn build(b: *std.Build) void {
         check.dependOn(&tool.step);
         install_tools.dependOn(&b.addInstallArtifact(tool, .{ .dest_dir = .{ .override = .{ .custom = "sbin" } } }).step);
     }
+    // ---- the maintenance program, in the recovery image alone
+    const host_maintenance = program.maintenanceLibrary(b, host_core, host_os, host_board, host_devices);
+    const deck_maintenance = program.maintenanceLibrary(b, deck_core, deck_os, deck_board, deck_devices);
+    const deck_maintenance_program = program.maintenance(b, deck_maintenance, deck_os, true);
+    check.dependOn(&program.maintenance(b, host_maintenance, host_os, false).step);
+    check.dependOn(&deck_maintenance_program.step);
+    b.step("maintenance", "Install the maintenance program, built for the deck").dependOn(&b.addInstallArtifact(deck_maintenance_program, .{
+        .dest_dir = .{ .override = .{ .custom = "release/bin" } },
+    }).step);
+
     // what the recovery root image is made from, with the owner's keys and with the
     // emulator's start's
-    const recovery_parts: recovery.Parts = .{ .supervisor = deck_supervisor_installed, .unit_tools = recovery_tools };
+    const recovery_parts: recovery.Parts = .{ .supervisor = deck_supervisor_installed, .maintenance = deck_maintenance_program, .unit_tools = recovery_tools };
     const probe_parts: probe.Parts = .{ .supervisor = deck_supervisor_installed, .chart = deck_chart_program };
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
     const host_far = program.far(b, host_os, host_board, host_library, host_devices);
-    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .devices = host_devices, .deck = host_library, .supervisor = host_supervisor, .far = host_far, .links_chart = host_chart }, filters, .host);
+    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .devices = host_devices, .deck = host_library, .supervisor = host_supervisor, .maintenance = host_maintenance, .far = host_far, .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
         if (!kind.onHost()) continue;
@@ -273,7 +283,7 @@ pub fn build(b: *std.Build) void {
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
     const deck_far = program.far(b, deck_os, deck_board, deck_library, deck_devices);
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .zlktr_core = deck_core, .devices = deck_devices, .deck = deck_library, .supervisor = deck_supervisor, .far = deck_far, .links_chart = deck_chart }, filters, .deck);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .zlktr_core = deck_core, .devices = deck_devices, .deck = deck_library, .supervisor = deck_supervisor, .maintenance = deck_maintenance, .far = deck_far, .links_chart = deck_chart }, filters, .deck);
     // the pure tests built for the deck's processor, in an ARMv7 container: what a 32-bit
     // build changes of a pure test is seen without the emulator
     const pure_on_deck = b.step("test-pure-deck", "Run the pure tests built for the deck's processor (32-bit), in an ARMv7 container");
@@ -282,7 +292,7 @@ pub fn build(b: *std.Build) void {
     const on_deck = b.step("test-deck", "Run the system and machine tests, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {
-        emulator.suite(b, .{ .os = deck_os, .board = deck_board, .far = deck_far, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .recovery = recovery_parts, .areas = areas, .filters = filters }, on_deck, on_deck_compile);
+        emulator.suite(b, .{ .os = deck_os, .board = deck_board, .far = deck_far, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .maintenance = deck_maintenance, .recovery = recovery_parts, .areas = areas, .filters = filters }, on_deck, on_deck_compile);
     } else {
         // an area there is none of: nothing is run for it, and nothing is built as if it were asked for
         const no_area = b.addFail("-Dtest-area names no area; the areas are " ++ tests.Area.all_names);

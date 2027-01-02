@@ -281,11 +281,30 @@ fn lookup(fd: i32, obj_id: u32, obj_type: u32, name: []const u8) Error!struct { 
     return error.NoProperty;
 }
 
+/// The memory of buffer `index`, for the processor to draw into: what is written there is what
+/// the panel scans out, with no further call. Reading it back is slow: it is not cached. It is
+/// mapped until the program ends.
+pub fn map(self: *const Card, index: u8) Error![]u8 {
+    const buffer = &self.buffers[index];
+    var at: uapi.MapDumb = .{ .handle = buffer.handle };
+    try drm.call(self.fd, uapi.ioctl.mode_map_dumb, &at);
+    return os.sys.mapShared(self.fd, @as(usize, buffer.pitch) * self.mode.vdisplay, at.offset) orelse error.Refused;
+}
+
+/// What `modeSet` asks of the kernel beside the mode.
+pub const Told = enum {
+    nothing,
+    /// The event of the first buffer's flip, which is there to be read (`events`) when the call
+    /// is back: the driver waits for the flip and says nothing when it does not come, so with no
+    /// event then the panel never showed the buffer.
+    flip,
+};
+
 /// Set the panel's mode, on the first buffer: one commit that joins the panel to the CRTC,
 /// gives the CRTC its mode and puts the plane over the whole of it. The panel shows the
 /// first buffer from here; whatever showed before (the loader's picture) is gone. It waits
 /// for the kernel: it is called once, at the start.
-pub fn modeSet(self: *Card) Error!void {
+pub fn modeSet(self: *Card, told: Told) Error!void {
     const fd = self.fd;
     var blob: uapi.CreateBlob = .{ .data = @intFromPtr(&self.mode), .length = @sizeOf(uapi.ModeInfo), .blob_id = 0 };
     try drm.call(fd, uapi.ioctl.mode_createpropblob, &blob);
@@ -304,7 +323,10 @@ pub fn modeSet(self: *Card) Error!void {
     inline for (.{ .{ "SRC_X", 0 }, .{ "SRC_Y", 0 }, .{ "SRC_W", w << 16 }, .{ "SRC_H", h << 16 }, .{ "CRTC_X", 0 }, .{ "CRTC_Y", 0 }, .{ "CRTC_W", w }, .{ "CRTC_H", h } }) |nv| {
         req.set(try property(fd, self.plane_id, uapi.object_plane, nv[0]), nv[1]);
     }
-    var commit = req.atomic(uapi.atomic_allow_modeset, 0);
+    var commit = req.atomic(uapi.atomic_allow_modeset | switch (told) {
+        .nothing => 0,
+        .flip => uapi.atomic_flip_event,
+    }, 0);
     // a commit from a descriptor that is not the card's master is refused: another program
     // opened the card first and still holds it (an earlier instance still stopping, say).
     // Said as that, not as a mode the card would not take

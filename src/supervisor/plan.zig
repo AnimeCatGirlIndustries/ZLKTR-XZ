@@ -10,7 +10,8 @@
 //!   release    the deck as it ships: the network and the program
 //!   utility    the same with SSH, a shell on the serial console, debugfs, and the files a
 //!              test or a development host steers the program through
-//!   recovery   no program and no audio policy: the network, SSH and the serial shell
+//!   recovery   the maintenance program in the deck's place, and no audio policy: the network,
+//!              SSH and the serial shell beside it
 //!
 //! The memory and cgroup numbers are starting values chosen from the memory size and the
 //! core count; none has been tried on a deck.
@@ -128,7 +129,8 @@ pub const Step = union(enum) {
     /// children, and the key events of the input device of this name (the power switch).
     open_wakes: []const u8,
     service: Service,
-    /// The deck program: the one whose heartbeat gates the watchdog.
+    /// The plan's program, the deck or in recovery the maintenance program: the one whose
+    /// heartbeat gates the watchdog.
     program: Service,
 };
 
@@ -196,10 +198,6 @@ const logs: Mount = .{ .source = "tmpfs", .target = "/var/log", .fstype = "tmpfs
 /// `src/lock.zig`). A stop waits for its holder, and so does the putting out of the panel's light;
 /// for its sake the watchdog is kicked though a hung program does not end.
 pub const tools_lock = "/run/zlktr-tools.lock";
-
-/// What a restart is for (`mode.Mode`), written whole by who asks for one before its SIGTERM;
-/// with no such file it is for the player.
-pub const restart_mode_path = "/run/zlktr-restart.mode";
 
 /// The NAND's writable volumes in the `ubi` partition the kernel attaches: the system's
 /// configuration, and what the program keeps. The plans that have a program mount them, the
@@ -287,7 +285,6 @@ const interfaces = [_][:0]const u8{ "lo", identity.interface };
 
 /// The nodes of the microcontroller links the program opens, in the links' order. The
 /// panel's update port (`/dev/mcu-panel-update`) is not one: the program has no link to it.
-const erp_node = board.links.of(.erp).node;
 const program_nodes = blk: {
     var nodes: [board.links.count][:0]const u8 = undefined;
     for (board.links.table, &nodes) |link, *node| node.* = link.node;
@@ -313,27 +310,27 @@ const serial_shell: Service = .{ .name = "getty", .path = "/sbin/getty", .args =
 
 fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
     comptime {
-        const has_program = kind != .recovery;
+        const plays = kind != .recovery;
         const has_tools = kind != .release;
         var list: []const Step = &.{};
 
         // the pseudo file systems (devtmpfs gives /dev) and the RAM's; nothing from the NAND
         for (system) |m| list = list ++ [_]Step{.{ .mount = m }};
-        if (has_program) list = list ++ [_]Step{ .{ .mount = cache }, .{ .mount = logs } };
+        if (plays) list = list ++ [_]Step{ .{ .mount = cache }, .{ .mount = logs } };
         if (has_tools) list = list ++ [_]Step{ .{ .mount = terminals }, .{ .mount = debugfs } };
         // armed as soon as /dev exists: a loader that started the watchdog resets the machine
         // if nothing kicks it within its period, and the rest of the start can take seconds
         list = list ++ [_]Step{.watchdog};
 
         // system state
-        if (has_program) list = list ++ [_]Step{.{ .check_isolation = board.cores.audio }};
+        if (plays) list = list ++ [_]Step{.{ .check_isolation = board.cores.audio }};
         for (sysctls) |w| list = list ++ [_]Step{.{ .write = w }};
         // with the kernel's limit on user lines off (the last sysctl), every line from here
         list = list ++ [_]Step{.open_log};
-        if (has_program) for (volumes) |v| {
+        if (plays) for (volumes) |v| {
             list = list ++ [_]Step{.{ .mount = v }};
         };
-        if (has_program and has_tools) list = list ++ [_]Step{.{ .directory = host_keys }};
+        if (plays and has_tools) list = list ++ [_]Step{.{ .directory = host_keys }};
         list = list ++ [_]Step{.{ .write = .{ .path = cgroup_root ++ "/cgroup.subtree_control", .value = "+cpu +cpuset +memory +io +pids" } }};
         for (groups) |g| {
             const dir = cgroup_root ++ "/" ++ g.name;
@@ -344,17 +341,17 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         }
         if (!emulator) list = list ++ [_]Step{.{ .write = governor }};
         // the SDMA controller's interrupt: one a period, the deck threads' wake
-        if (has_program) list = list ++ [_]Step{.{ .audio_interrupt = .{ .name = "20ec000.dma-controller", .cpu = board.cores.audio, .priority = board.fifo.audio_interrupt } }};
+        if (plays) list = list ++ [_]Step{.{ .audio_interrupt = .{ .name = "20ec000.dma-controller", .cpu = board.cores.audio, .priority = board.fifo.audio_interrupt } }};
 
         // which interface the network is on; the unit's identity, before anything uses
         // the network; then the link
         list = list ++ [_]Step{.{ .find_ethernet = &board.ethernet_drivers }};
         list = list ++ [_]Step{.{ .identity = identity }};
         for (interfaces) |name| list = list ++ [_]Step{.{ .link_up = name }};
-        if (has_program) {
+        if (plays) {
             for (program_nodes) |node| list = list ++ [_]Step{.{ .expect = node }};
         } else {
-            list = list ++ [_]Step{.{ .expect = erp_node }};
+            for ([_]board.links.Id{ .erp, .mixer }) |link| list = list ++ [_]Step{.{ .expect = board.links.of(link).node }};
         }
 
         // what wakes the loop, then what it supervises: the services, none of them needed
@@ -362,7 +359,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
         list = list ++ [_]Step{.{ .open_wakes = switch_input }};
         list = list ++ [_]Step{ .{ .service = dhcp }, .{ .service = link_local } };
         if (has_tools) list = list ++ [_]Step{ .{ .service = dropbear }, .{ .service = serial_shell } };
-        if (has_program) list = list ++ [_]Step{.{ .program = .{
+        list = list ++ [_]Step{.{ .program = if (plays) .{
             .name = "deck",
             .path = "/usr/bin/deck",
             .args = &.{},
@@ -370,7 +367,7 @@ fn steps(comptime kind: Kind, comptime emulator: bool) []const Step {
             .hold_file = if (kind == .utility) program_hold_path else null,
             .exit_file = program_exit_path,
             .cgroup = "rt",
-        } }};
+        } else .{ .name = "maintenance", .path = "/usr/bin/maintenance", .cgroup = "io" } }};
 
         for (list) |step| switch (step) {
             .service, .program => |sv| std.debug.assert(sv.args.len <= max_args),
@@ -532,11 +529,15 @@ test "the utility plan is the release plan with SSH and its terminals, the seria
     }
 }
 
-test "recovery starts the network, SSH and the shell, and has no program, no audio policy and no scratch space" {
+test "recovery starts the network, SSH and the shell, and last the maintenance program beside them, and has no audio policy and no scratch space" {
     for (either) |emulator| {
         const plan = of(.recovery, emulator);
         try testing.expect(started(plan, "udhcpc") != null and started(plan, "dropbear") != null and started(plan, "getty") != null);
-        try testing.expect(first(plan, .program) == null);
+        try testing.expectEqual(plan.steps.len - 1, first(plan, .program).?);
+        const program = plan.steps[plan.steps.len - 1].program;
+        try testing.expectEqualStrings("/usr/bin/maintenance", program.path);
+        try testing.expectEqualStrings("io", program.cgroup);
+        try testing.expect(program.path_file == null and program.hold_file == null);
         try testing.expect(first(plan, .audio_interrupt) == null);
         try testing.expect(first(plan, .check_isolation) == null);
         try testing.expect(mounts(plan, "debugfs") and mounts(plan, "devpts"));
@@ -544,13 +545,14 @@ test "recovery starts the network, SSH and the shell, and has no program, no aud
             .mount => |m| try testing.expect(!std.mem.eql(u8, m.target, "/mnt/cache")),
             else => {},
         };
-        // the one node it waits for is the erp controller's
-        try testing.expectEqual(first(plan, .expect).?, last(plan, .expect).?);
+        // the nodes of the two links with keys to read
+        try testing.expectEqual(first(plan, .expect).? + 1, last(plan, .expect).?);
         try testing.expectEqualStrings("/dev/mcu-erp", plan.steps[first(plan, .expect).?].expect);
+        try testing.expectEqualStrings("/dev/mcu-mixer", plan.steps[last(plan, .expect).?].expect);
     }
 }
 
-test "a plan with a program has it last, in the rt group, after the four links' nodes are waited for" {
+test "a plan that plays has its program last, in the rt group, after the four links' nodes are waited for" {
     for ([_]Kind{ .release, .utility }) |kind| for (either) |emulator| {
         const plan = of(kind, emulator);
         try testing.expectEqual(plan.steps.len - 1, first(plan, .program).?);
@@ -600,7 +602,7 @@ fn firstVolume(plan: Plan) ?usize {
     return null;
 }
 
-test "the plans with a program mount the NAND's config and data volumes after the kernel's log, and let go of data then config at the stop; recovery mounts nothing of the NAND; no plan mounts the root's volume" {
+test "the plans that play mount the NAND's config and data volumes after the kernel's log, and let go of data then config at the stop; recovery mounts nothing of the NAND; no plan mounts the root's volume" {
     for (kinds) |kind| for (either) |emulator| {
         const plan = of(kind, emulator);
         // nothing of the NAND among the mounts made before the watchdog, and the volumes

@@ -37,13 +37,14 @@ As the utility root, one tree is one image, the same bytes at every making
 
 It is for the kernel's `recovery` variant, whose command line has the word `recovery`: the
 supervisor then runs its recovery plan ([supervisor](../../supervisor/spec/README.md), "The
-plan"): the network, SSH by key, a shell on the serial console, the watchdog; no deck
-program, and nothing of the flash mounted. That kernel has UBI and attaches nothing by
+plan"): the network, SSH by key, a shell on the serial console, the watchdog, the
+[maintenance program](../../maintenance/spec/README.md); no deck program, and nothing of the flash mounted. That kernel has UBI and attaches nothing by
 itself (its command line names no partition for it), so the flash is free for a writer.
 
 | In the image | From | Why |
 |---|---|---|
 | `/sbin/supervisor`, `/init` linked to it, `/usr/share/deck/udhcpc.script`, `zcip.script` | this build | the first program and the network's scripts, as in every root |
+| `/usr/bin/maintenance` | this build | the unit's own menu, which runs ZLKTR-Tools' programs |
 | `/sbin/mtd-block-write` | ZLKTR-Tools | one raw erase block written: a loader package's blocks, and the ROM's control blocks, whose layout the kernel's error correction cannot make |
 | `/sbin/recovery-reboot` | ZLKTR-Tools | the restart into the loader's second copy |
 | `/sbin/zlktr-state`, `/sbin/zlktr-backup` | ZLKTR-Tools | what the flash holds, by content and name, before and after a write; a region copied out, to go back to |

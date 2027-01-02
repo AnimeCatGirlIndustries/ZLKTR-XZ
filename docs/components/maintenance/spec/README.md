@@ -1,7 +1,8 @@
 # maintenance
 
-**Planned.** Nothing of it is built. This is the program the recovery system will run on the
-unit's screen: a menu for everything that interrupts playing and has to follow a sequence.
+**In part built.** The program runs and writes nothing yet: [what is built](#what-is-built) says
+what there is, and the rest of this page is the plan. It is the program the recovery system runs
+on the unit's screen: a menu for everything that interrupts playing and has to follow a sequence.
 It updates the unit from a stick, follows an update across its restarts, formats the NAND's
 volumes and a USB drive, backs a region up, and restarts the unit. It is built as the deck
 is: the [supervisor](../../supervisor/spec/README.md) is PID 1, and its plan names one
@@ -39,6 +40,36 @@ much of that is planned as well:
 | A player that will not stay up | a still picture never stands for good. When the deck program has failed five times in 60 s, the release restarts into this menu, which says so; where that restart cannot be made, the light of the panel is put out |
 | The pop at the outputs | a fault to be fixed in the stop, not a property of this design |
 
+## What is built
+
+`src/maintenance/`, one program (`/usr/bin/maintenance` in the recovery image, the recovery
+plan's program), over the operation's step in ZLKTR-Tools. It changes nothing on the unit.
+
+| File | Holds |
+|---|---|
+| `started.zig` | how this kernel came to run, by the loader's words on its command line |
+| `screen.zig` | what the rows, the questions and a tool's progress say |
+| `Interface.zig` | Core's model with no decks: an input to what it asks, a state to its picture |
+| `Hands.zig` | the touch screen, the erp link's keys and what is on USB, as the interface's inputs |
+| `Attempt.zig` | the display opened and its first picture shown, on a thread of its own |
+| `Follow.zig` | the running tool: started, noted, heard, told to stop, taken in |
+| `Program.zig`, `main.zig` | all of it on one ring: what the step says is carried out |
+
+The menu has two tabs. STATUS checks the flash (`zlktr-state`), says how the unit was started and
+what each region holds. RESTART has the player (`zlktr-load --slot a`, then a restart
+by kexec, or through the loader where the load is refused), this menu again and the power off,
+each behind its box.
+
+| In `/run` | Is |
+|---|---|
+| `maintenance.lock` | held by the one copy that runs |
+| `maintenance.display` | the mark: there while an attempt at the display has not ended well |
+| `maintenance.tool` | the running tool's name, process number and start time |
+| `maintenance.progress`, `maintenance.output` | that tool's standard error, which is its progress, and its standard output. Written anew by each tool |
+
+Not built: the mixer's link and with it the encoder, MENU and BACK; the erp's lights put out at a
+start; a go; every tool that writes; the self test.
+
 ## The processes
 
 ```
@@ -66,10 +97,11 @@ recovery kernel
   progress file's last line since it is not that tool's parent. A lock that is free with no
   result in the file means that the tool died. Then it goes on. It starts nothing twice, and
   does not repeat a tool that refused or stopped under this kernel.
-- A stop asked of a program that did not start the running tool is passed on all the same.
-  The progress file's line gives the tool's process number and its start time. The program
-  opens that process, checks the start time of what it opened, and only then signals through
-  what it opened: a number that another process has been given meanwhile is never signalled.
+- A stop asked of a program whose tool an earlier run started is passed on all the same: the
+  note of the run ("A tool that hangs", below) gives its process number and start time. The
+  program opens that process, checks the start time of what it opened, and only then signals
+  through what it opened: a number that another process has been given meanwhile is never
+  signalled.
 - A program that fails five times in 60 s is not started again, as any program of a plan.
   In an update that means: a tool that writes finishes, no next step is made, SSH stays, and
   turning the unit off and on goes on from what the chip holds. At the give-up the
@@ -104,8 +136,10 @@ recovery kernel
   kernel. The progress line does not say who started a tool, so the program notes the run it
   starts, by name, process number and start time, in `/run/maintenance.tool`, as soon as the fork
   has given it the number, and removes the note at the tool's end. A tool with no such note
-  is another's, the Mac's command over SSH for one: the program shows its progress, passes
-  on a stop that is asked, and does nothing for a stale line. Whoever started it bounds it.
+  is another's, the Mac's command over SSH for one: the program says that it was started
+  elsewhere, takes no row while it holds the lock, and waits for its end, at a stop too. It
+  never signals it: most tools take no stop, and a signal could end one inside a write.
+  Whoever started it bounds it.
 - A stick is mounted under `/run/stick/`, which the stop lets go of. A tool that mounts a
   volume of the NAND lets it go itself.
 - Two threads, and a third while the self test's result is saved to a stick ([how it is
@@ -266,7 +300,7 @@ its box that the screen goes dark before it leaves.
 | Input | From | |
 |---|---|---|
 | Touch | the touch controller | |
-| Keys named on the screen | the erp link, opened read-only: an open for writing is what the kernel's driver counts as holding the outputs. The lights are the one exception: [the self test](#the-self-test)'s, and the dark ones each run writes once at its start | for a unit whose touch fails. Which keys, and what each does, is set with the program |
+| Keys named on the screen | the erp link, opened read-only: an open for writing is what the kernel's driver counts as holding the outputs. The lights are the one exception: [the self test](#the-self-test)'s, and the dark ones each run writes once at its start | for a unit whose touch fails. Of either deck: SEARCH goes to the next row or the one before, and past a tab's last to the next tab, or to a box's other button; MEMORY presses it; DELETE goes back. With no mark in sight the first of them shows it and does nothing else. The second row of the first tab names them |
 | The encoder, its push, MENU, BACK | the mixer's link, opened read-only | the selection, the yes, and the way back |
 
 With a go found at the start the inputs are opened when the tool has ended. While any tool
@@ -564,8 +598,10 @@ The recovery kernel drives all that the checks above ask for. These are "not tes
 | Unit | the step run against a made-up tool and chip with cuts, restarts and the program ended at every point: it ends at the release or stops with a stated reason, never with two goes or two tools | zlktr-tools |
 | Unit | the self test's step: each check's four results; no word for the whole; a null `verified` never passed; a link whose `transfers` stand, failed; the lock seen held in the flash's read; a key stuck from the start and one that never comes up, with the rest of its ladder; a BACK stuck down and a slider that trembles, which neither end a step nor hold it open; the BACK that ended a step not called stuck in the next; a key that chatters or a touch that stands at a question, which gives no "as it says"; each way out of a step, each with every light dark after it; no effect that writes the flash or the mixer or asks the mute, in any state; the controls asked for are exactly those the map says a person can move; the saved file with no hash, UUID, address or drive's name | here, host and 32-bit |
 | Unit | each screen's draw list and the painter's picture of it | ZLKTR-Core |
-| Integration | the program built for the host with a display in memory and its inputs as lines, the real tools over a file that stands for the chip and a directory that stands for the stick: a whole update with its restarts made by ending and starting the program; the program ended in a write and started again; a display that does not open; with the supervisor beside it, a display lost in both forms (a call that never comes back, and one back with no flip), each with a go: the beat stays fresh, the tool is started when the 3 s are over, with the display thread stuck by then in the first form, runs once, the result is written, the go removed and the restart asked, with no screen; after the flip lost, a second start that opens no display; the same with a write longer than the heartbeat's limit and the watchdog's period together, which completes uncut; a stop passed on to a tool the program did not start, and not to another process that has its number; a tool that renews its line no more, which is told to stop and, holding the lock still, restarted away from, and the start after it showing the menu with the go left alone; a second copy started by hand; each screen's picture | here, in the Linux container |
+| Integration | the program built for the host with a display in memory and its inputs as lines, the real tools over a file that stands for the chip and a directory that stands for the stick: a whole update with its restarts made by ending and starting the program; the program ended in a write and started again; a display that does not open; with the supervisor beside it, a display lost in both forms (a call that never comes back, and one back with no flip), each with a go: the beat stays fresh, the tool is started when the 3 s are over, with the display thread stuck by then in the first form, runs once, the result is written, the go removed and the restart asked, with no screen; after the flip lost, a second start that opens no display; the same with a write longer than the heartbeat's limit and the watchdog's period together, which completes uncut; a stop passed on to a tool an earlier run started, and not to another process that has its number, nor to a tool started elsewhere; a tool that renews its line no more, which is told to stop and, holding the lock still, restarted away from, and the start after it showing the menu with the go left alone; a second copy started by hand; each screen's picture | here, in the Linux container |
 | Machine | an area of its own, `maintenance`: the recovery image on the recovery kernel with a NAND file and a stick. The supervisor starts the program; the picture; a touch, the erp keys and the encoder at the far ends through the menu; `data` formatted; a stick formatted and then initialised, its scan stopped and gone on with, and the stick pulled in each; the program ended and started again, its last picture standing until the first frame of the new run; a start with the word `failed` on the kernel's line, the menu saying so; a run with no display, the backlight out, and the light given back by a run whose display comes into use; the self test with every control moved at the far ends, which passes what is there, and again with a key held down, a link that does not answer, replies that fail their check and a page of the flash past mending, each of which fails by name (the two faults of a link are to be made at the emulator's far ends, which have neither today); the lights read at the far ends, dark after the step and after a stop in it, and after a kill once the next run has started; a go carried out with no card in the tree, and with the end of a frame held back; "Back to the player" by kexec into the release | `zig build test-deck -Dtest-area=maintenance` |
+| Integration, built | a tool started, heard and taken in, a shell's script for the tool: by the run that started it, and by a later one that finds its note, which also tells it to stop; a note of another process | `tests/system/maintenance/follow_test.zig`, in the container |
+| Machine, built | of that area, one start: a small root with the program and its tools on the recovery kernel and a blank chip, and a hand where the plan has the console's shell. The picture compared with the painter's at points all over it; a copy by hand, which ends; the flash read by the erp keys; a tool started elsewhere, seen and left alone; the program killed while its tool reads, the next run finding that tool, ending it and starting none; by touch a question cancelled, and the player asked for, whose load a blank chip refuses, so that the restart which the supervisor makes is the loader's | `tests/emulator/maintenance_hand.zig` |
 | Machine | the real release, its root on UBIFS, to recovery and back by kexec, the volumes read back whole after one written | here |
 | The unit | the two kexecs timed, heard and looked at; the menu by hand | by separate direction for each change to the unit |
 
@@ -578,6 +614,7 @@ program.
 |---|---|
 | That the mixer fills the encoder's and the keys' bytes before it has had a frame | the sitting in [the inputs](#the-inputs) |
 | How long the panel is dark across a kexec, and what the new kernel's backlight driver does at its probe | the machine's picture, then one look at the unit |
+| That REC/WAKE starts the unit again after the power off asked here, as its box says. The unit has been seen to do it from the release, and recovery's kernel has the same driver | the key pressed after a power off from recovery, at a sitting. If it does not, the box's line changes |
 | The pop at the outputs at a kexec, a restart and a power-off | the kernel's part of the stop made quiet, with its test; the outputs measured on the unit |
 | The restart an update makes into the new loader is today's `recovery-reboot`, which restarts at once with the supervisor's stop not run and refuses while a stick is mounted. So that restart is outside the one stop | a restart with a mode is asked of the supervisor. In an update the tool writes its note and syncs it, then asks; the supervisor runs its one stop, which lets the sticks go, and ends it with the restart and its mode; a stick that something still holds is made read-only, or left mounted with its writes out, and the restart goes on; the note says which step is next. The tool's own restart, and its refusal while a stick is mounted, then go. The supervisor's part is built ([supervisor](../../supervisor/spec/README.md#how-a-run-ends), "How a run ends"); the tool's is to be specified in the tools' document |
 | A tool that hangs while the program is given up or cannot be ended, or whose note was not written because the program ended between starting it and noting it, is bounded by nothing: the unit waits for a person, who stops it by the switch or over SSH, a stop that has the 85 s | not planned |

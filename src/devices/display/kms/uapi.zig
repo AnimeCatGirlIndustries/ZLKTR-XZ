@@ -77,6 +77,7 @@ pub const CreateDumb = extern struct {
     pitch: u32,
     size: u64,
 };
+pub const MapDumb = extern struct { handle: u32, pad: u32 = 0, offset: u64 = 0 };
 pub const FbCmd = extern struct {
     fb_id: u32,
     width: u32,
@@ -134,6 +135,7 @@ pub const ioctl = struct {
     pub const mode_getproperty = iowr(0xaa, GetProperty);
     pub const mode_addfb = iowr(0xae, FbCmd);
     pub const mode_create_dumb = iowr(0xb2, CreateDumb);
+    pub const mode_map_dumb = iowr(0xb3, MapDumb);
     pub const mode_getplaneresources = iowr(0xb5, GetPlaneRes);
     pub const mode_getplane = iowr(0xb6, GetPlane);
     pub const mode_obj_getproperties = iowr(0xb9, ObjGetProperties);
@@ -174,6 +176,7 @@ comptime {
     std.debug.assert(ioctl.mode_getconnector == 0xC05064A7);
     std.debug.assert(ioctl.mode_getencoder == 0xC01464A6);
     std.debug.assert(ioctl.mode_create_dumb == 0xC02064B2);
+    std.debug.assert(ioctl.mode_map_dumb == 0xC01064B3);
     std.debug.assert(ioctl.mode_addfb == 0xC01C64AE);
     std.debug.assert(ioctl.mode_getproperty == 0xC04064AA);
     std.debug.assert(ioctl.mode_getplaneresources == 0xC01064B5);

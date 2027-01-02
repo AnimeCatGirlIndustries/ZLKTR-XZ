@@ -73,66 +73,6 @@ fn say(comptime format: []const u8, args: anytype) void {
     _ = os.sys.write(1, line);
 }
 
-/// The two programs' lines, read from the kernel's log from its beginning: the supervisor
-/// and the deck program both copy every line there.
-const Log = struct {
-    fd: i32,
-    text: [256 * 1024]u8 = undefined,
-    len: usize = 0,
-
-    fn open() GaveUp!Log {
-        return .{ .fd = os.sys.open("/dev/kmsg", .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) orelse {
-            say("gave up: the kernel's log cannot be opened", .{});
-            return error.GaveUp;
-        } };
-    }
-
-    /// Take what has been said since the last look: the text of each record of the
-    /// supervisor's or the program's owner's, a line each.
-    fn look(self: *Log) GaveUp!void {
-        var record: [2048]u8 = undefined;
-        while (true) {
-            const whole = switch (os.sys.read(self.fd, &record)) {
-                .bytes => |bytes| bytes,
-                .err => |e| switch (e) {
-                    .AGAIN => return,
-                    // records overwritten before they were read: the next read is of the
-                    // oldest there is
-                    .PIPE => continue,
-                    else => {
-                        say("gave up: the kernel's log cannot be read ({t})", .{e});
-                        return error.GaveUp;
-                    },
-                },
-            };
-            const text = whole[(std.mem.indexOfScalar(u8, whole, ';') orelse continue) + 1 ..];
-            const line = text[0 .. (std.mem.indexOfScalar(u8, text, '\n') orelse continue) + 1];
-            if (std.mem.indexOf(u8, line, "supervisor: ") == null and std.mem.indexOf(u8, line, "machine: ") == null) continue;
-            if (self.len + line.len > self.text.len) {
-                say("gave up: the lines kept are full", .{});
-                return error.GaveUp;
-            }
-            @memcpy(self.text[self.len..][0..line.len], line);
-            self.len += line.len;
-        }
-    }
-
-    /// How many lines so far hold `what`.
-    fn count(self: *Log, what: []const u8) GaveUp!usize {
-        try self.look();
-        return std.mem.count(u8, self.text[0..self.len], what);
-    }
-
-    /// Wait until `what` has been said in `n` lines.
-    fn await(self: *Log, what: []const u8, n: usize) GaveUp!void {
-        const wait: far.Wait = .within(patience_ms);
-        while (try self.count(what) < n) wait.again(2) catch {
-            say("gave up: never said, {d} times: {s}", .{ n, what });
-            return error.GaveUp;
-        };
-    }
-};
-
 /// The backlight's level as the kernel's backlight class holds it.
 fn backlightLevel() GaveUp!u32 {
     var buf: [16]u8 = undefined;
@@ -152,55 +92,18 @@ const said = struct {
     const screen_shown = "machine: screen: its first frame shown";
 };
 
-/// The transfers a link's driver has made, by its own count
-/// (`/sys/class/misc/mcu-<label>/stats`, its first number).
-fn transfers(comptime link: board.links.Link) GaveUp!u64 {
-    var buf: [256]u8 = undefined;
-    const text = switch (os.sys.readFile("/sys/class/misc/mcu-" ++ link.label ++ "/stats", &buf)) {
-        .whole => |whole| whole,
-        .too_long, .err => "",
-    };
-    var words = std.mem.tokenizeAny(u8, text, " \n");
-    if (words.next()) |name| if (std.mem.eql(u8, name, "transfers")) {
-        if (std.fmt.parseInt(u64, words.next() orelse "", 10)) |n| return n else |_| {}
-    };
-    say("gave up: the driver's count of {s}'s transfers cannot be read", .{link.label});
-    return error.GaveUp;
-}
-
 /// Returns once every link has made two transfers more: what each driver was to send at
 /// the event before this has then gone out, and the far ends have it.
-fn exchanged() GaveUp!void {
+fn exchanged() !void {
     var from: [board.links.count]u64 = undefined;
-    inline for (board.links.table, &from) |link, *n| n.* = try transfers(link);
+    inline for (board.links.table, &from) |link, *n| n.* = try far.lines.transfers(link);
     const wait: far.Wait = .within(patience_ms);
     inline for (board.links.table, from) |link, n| {
-        while (try transfers(link) < n + 2) wait.again(1) catch {
+        while (try far.lines.transfers(link) < n + 2) wait.again(1) catch {
             say("gave up: {s} made no two transfers", .{link.label});
             return error.GaveUp;
         };
     }
-}
-
-/// The process named `deck`, by the kernel's list.
-fn deckPid() GaveUp!u32 {
-    var dir = os.dir.open("/proc") orelse {
-        say("gave up: /proc cannot be listed", .{});
-        return error.GaveUp;
-    };
-    defer dir.close();
-    while (dir.next()) |name| {
-        const pid = std.fmt.parseInt(u32, name, 10) catch continue;
-        var path: [48]u8 = undefined;
-        var comm: [32]u8 = undefined;
-        const text = switch (os.sys.readFile(std.fmt.bufPrintSentinel(&path, "/proc/{d}/comm", .{pid}, 0) catch unreachable, &comm)) {
-            .whole => |whole| whole,
-            .too_long, .err => continue,
-        };
-        if (std.mem.eql(u8, std.mem.trimEnd(u8, text, "\n"), "deck")) return pid;
-    }
-    say("gave up: no process is named deck", .{});
-    return error.GaveUp;
 }
 
 /// MENU pressed and let go at the mixer's far end, and its light waited for: the menu is
@@ -254,11 +157,11 @@ fn send(pid: u32, signal: linux.SIG) GaveUp!void {
 }
 
 /// One restart of the program alone, the runner told where it has got to.
-fn restarted(log: *Log, comptime restart: Restart) !void {
+fn restarted(log: *far.lines.Lines, comptime restart: Restart) !void {
     const name = @tagName(restart);
     os.sys.sleepNs(risen_ms * std.time.ns_per_ms);
     try openMenu();
-    const pid = try deckPid();
+    const pid = try far.lines.pidOf("deck");
     const runs = try log.count(said.running);
     const holds = try log.count(said.held);
     const taken = try log.count(said.mixer_taken);
@@ -274,7 +177,7 @@ fn restarted(log: *Log, comptime restart: Restart) !void {
     };
     os.sys.close(hold);
     try send(pid, restart.signal());
-    try log.await(said.held, holds + 1);
+    try log.await(said.held, holds + 1, patience_ms);
     try exchanged();
     try far.quietStill(name, "ended", try backlightLevel());
     os.sys.sleepNs(frames_ms * std.time.ns_per_ms);
@@ -293,9 +196,9 @@ fn restarted(log: *Log, comptime restart: Restart) !void {
         say("gave up: {s} cannot be removed ({t})", .{ hold_path, gone });
         return error.GaveUp;
     }
-    try log.await(said.mixer_taken, taken + 1);
-    try log.await(said.screen_shown, shown + 1);
-    const next = try deckPid();
+    try log.await(said.mixer_taken, taken + 1, patience_ms);
+    try log.await(said.screen_shown, shown + 1, patience_ms);
+    const next = try far.lines.pidOf("deck");
     try send(next, .STOP);
     errdefer send(next, .CONT) catch {};
     try exchanged();
@@ -306,15 +209,15 @@ fn restarted(log: *Log, comptime restart: Restart) !void {
 
     for (std.enums.values(board.Deck)) |deck| far.soundClock(deck, .run);
     try far.caughtUp();
-    try log.await(said.running, runs + 1);
+    try log.await(said.running, runs + 1, patience_ms);
     // the new program's menu is closed: with MENU's light out it has shown its own
     try menuLight(.out);
     say("{s}: restarted", .{name});
 }
 
 fn both() !void {
-    var log: Log = try .open();
-    try log.await(said.running, 1);
+    var log: far.lines.Lines = try .open(&.{ "supervisor: ", "machine: " });
+    try log.await(said.running, 1, patience_ms);
     try restarted(&log, .kill);
     try restarted(&log, .stop);
 }

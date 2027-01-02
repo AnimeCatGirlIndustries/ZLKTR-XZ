@@ -54,7 +54,7 @@ test "a frame's path: a stream submitted gives a fence, a flip carrying it is sh
         defer os.sys.close(exported);
         handle.* = try gpu.import(exported);
     }
-    try card.modeSet();
+    try card.modeSet(.nothing);
 
     var last: ?u32 = null;
     // of the flips asked for with their drawing done, those shown at the next refresh

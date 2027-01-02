@@ -26,6 +26,7 @@ the unit's commands and the flash writers).
 |---|---|---|
 | supervisor | `src/supervisor/` | PID 1. It mounts, sets the machine up, starts and restarts the services and the deck program, kicks the hardware watchdog, and stops the machine. It allocates nothing. Of this project's modules it imports only `os` and `board` |
 | deck | `src/deck/` | one process: the two decks' sound, the control surface, the screen, the drives and the network. It reads no arguments |
+| maintenance | `src/maintenance/` | the recovery system's menu on the unit's screen ([maintenance](components/maintenance/spec/README.md)): what the flash holds, and the restarts, each tool a program it starts. Only in the recovery root image. It reads no arguments |
 | mtd-block-write, recovery-reboot, zlktr-state, zlktr-backup, zlktr-load | the package `zlktr_tools` ([ZLKTR-Tools](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools)) | the recovery image's tools: one raw erase block of a NAND partition written, a restart asked of the kernel with a word, what the flash holds, a region copied out, and a kernel put in memory for the next restart. Only in the recovery root image |
 | measure | `src/measure/` | times the deck's hot paths (`measure BLOCKS`, `measure load`). Run by hand on the unit with the deck program stopped; in no image |
 | links-chart | `src/probes/links-chart/` | says which bytes of which link's reply a control moves, and sets the lights as the firmware analysis states them, a step at a time. Run by hand on the unit; in the probe image alone (`zbuild/probe.zig`) |
@@ -40,8 +41,8 @@ light. The drawing library, a list of draw
 commands with no I/O, is zlktr-core's `draw`.
 
 `src/deck/config.zig`, the deck's numbers, is a module of its own (`config`). The screen
-as data is zlktr-core's `scene`, made once at the deck's layout in `src/deck/screen.zig` from
-`config`; the program's side of the screen, what it says of the program's state, is
+as data is zlktr-core's `scene`, made at the unit's layout in `src/devices/screen.zig` from
+`config`, once by the deck (`src/deck/screen.zig`) and once by the maintenance program; the program's side of the screen, what it says of the program's state, is
 `threads/screen_model.zig`.
 
 The shared library, ZLKTR-Core, is imported as `zlktr_core`. It is a Zig package at the
@@ -289,7 +290,7 @@ node has one reader, so a jog's node is opened twice: read by its deck, written 
 controls thread, which sends the jog its display frames and PLAY, CUE and loop lights.
 The controls thread writes the mixer's selected settings. The panel port is separate.
 
-**The screen** ([screen.md](components/deck/spec/screen.md)). The scene (core's `scene`, at the deck's layout: `src/deck/screen.zig`)
+**The screen** ([screen.md](components/deck/spec/screen.md)). The scene (core's `scene`, at the unit's layout: `src/devices/screen.zig`)
 builds a list of draw commands from what the threads publish and from nothing else. The
 unit's display (`src/deck/display/xdj_xz/`) draws the list on the 800 by 480 panel: the
 painter turns it into the 3D core's command stream, the stream is submitted to the graphics
@@ -445,7 +446,7 @@ the kernel is the deck's and a call's arguments are 32 bits wide. A machine test
 (`tests/machine/<area>/`) needs the whole machine and runs on the emulator only. The catalog is
 `zbuild/tests.zig`. `zig build test` also runs the build tools' own tests and checks the decoders
 against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
-32-bit machine, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is fourteen starts of the
+32-bit machine, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is fifteen starts of the
 machine, one after another:
 
 1. The tests: every system and machine test binary, run by an init that ends any still running at its budget.
@@ -460,8 +461,9 @@ machine, one after another:
 10. The restart into a loaded kernel, a tool still changing the unit when it is asked for.
 11. The root: the utility root image with the deck program, an address by DHCP, questions asked over SSH and a switch-off.
 12. The recovery: the recovery root image on the kernel's `recovery` variant.
-13. The release's volumes laid out, on the `recovery` variant.
-14. The release: the system volume as the root, on the kernel's `release` variant.
+13. The maintenance program on that variant and a blank flash, with a hand at the unit: the flash read, the program killed and started again beside its tool, and the restart asked in its menu.
+14. The release's volumes laid out, on the `recovery` variant.
+15. The release: the system volume as the root, on the kernel's `release` variant.
 
 `-Dtest-area` narrows a run to named areas and `-Dtest-filter` to named cases. The emulator
 is not the unit: the links' microcontrollers are a test's own frames, the graphics core

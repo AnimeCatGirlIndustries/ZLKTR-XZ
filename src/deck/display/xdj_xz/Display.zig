@@ -288,7 +288,7 @@ pub fn show(self: *Display, list: anytype, waves: []const draw_.wave.Source) Err
     const fence, _ = try self.submit(0, list, waves);
     defer os.sys.close(fence);
     if (!os.sys.poll(fence, linux.POLL.IN, config.display.first_frame_ms)) return error.FirstFrameNotDrawn;
-    try self.card.modeSet();
+    try self.card.modeSet(.nothing);
     self.frames += 1;
     log.info("the first frame is on the panel, with the mode set", .{});
 }

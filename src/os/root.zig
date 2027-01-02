@@ -14,7 +14,10 @@
 //!   dir         a directory's entries, one name at a time
 //!   cmdline     the kernel's command line: a word on it, a key's value
 //!   mount       a file system put in its place and taken out; what is mounted where
-//!   process     a child started; a child that ended taken in
+//!   process     a child started; a child that ended taken in; a process held by a descriptor,
+//!               and when it was started
+//!   watch       what happens to a directory's files, by name
+//!   timer       a time of the monotonic clock as a descriptor
 //!   power       the machine turned off, restarted
 //!   signals     the handled signals as a descriptor
 //!   watchdog    the hardware watchdog: armed by its opening, kicked
@@ -26,7 +29,7 @@
 //!               buttons' levels
 //!   sched       a thread's name, core and class; memory locked in place
 //!   Thread      the frame a program's threads are started in
-//!   flock       whether a file is locked, by the kernel's list
+//!   flock       a file locked, and whether one is, by the kernel's list
 //!   futex       a word one thread sleeps on until another changes it
 //!   log         std.log's sink: the console, and a copy to the kernel's log
 //!   heartbeat   the deck program's beat to the supervisor, and its age
@@ -38,6 +41,8 @@ pub const dir = @import("dir.zig");
 pub const cmdline = @import("cmdline.zig");
 pub const mount = @import("mount.zig");
 pub const process = @import("process.zig");
+pub const watch = @import("watch.zig");
+pub const timer = @import("timer.zig");
 pub const power = @import("power.zig");
 pub const signals = @import("signals.zig");
 pub const watchdog = @import("watchdog.zig");
@@ -60,6 +65,8 @@ test {
     _ = cmdline;
     _ = mount;
     _ = process;
+    _ = watch;
+    _ = timer;
     _ = power;
     _ = signals;
     _ = watchdog;

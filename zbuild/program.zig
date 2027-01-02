@@ -241,6 +241,47 @@ pub fn supervisor(b: *std.Build, module: *std.Build.Module) *std.Build.Step.Comp
     return b.addExecutable(.{ .name = "supervisor", .root_module = module });
 }
 
+/// The unit's tools' library, for one target and mode: what the maintenance program is made of
+/// beside the unit's devices. Its package makes it for the unit alone.
+pub fn tools(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.dependency("zlktr_tools", .{}).path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
+/// The maintenance program's library (src/maintenance/), the recovery system's menu, over the same
+/// modules the deck's is made of and the unit's tools' library.
+pub fn maintenanceLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, devices_module: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/maintenance/root.zig"),
+        .target = core_module.resolved_target,
+        .optimize = core_module.optimize,
+        .imports = &.{
+            .{ .name = "zlktr_core", .module = core_module },
+            .{ .name = "zlktr_tools", .module = tools(b, core_module.resolved_target.?, core_module.optimize.?) },
+            .{ .name = "os", .module = os_module },
+            .{ .name = "board", .module = board_module },
+            .{ .name = "devices", .module = devices_module },
+        },
+    });
+}
+
+/// The maintenance program over its library.
+pub fn maintenance(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.Module, strip: bool) *std.Build.Step.Compile {
+    return b.addExecutable(.{
+        .name = "maintenance",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/maintenance/main.zig"),
+            .target = library.resolved_target,
+            .optimize = library.optimize,
+            .strip = strip,
+            .imports = &.{ .{ .name = "maintenance", .module = library }, .{ .name = "os", .module = os_module } },
+        }),
+    });
+}
+
 /// The recovery image's own tools (`recovery.unit_tools`): programs of the unit's tools'
 /// package, which builds them for the deck with their safety checks on, stripped.
 pub fn recoveryTools(b: *std.Build) [recovery.unit_tools.len]*std.Build.Step.Compile {

@@ -127,7 +127,7 @@ pub fn spawn(sv: plan.Service, path: [:0]const u8, args: []const [:0]const u8) ?
     for (args, 1..) |arg, i| argv[i] = kernel.interface(arg).ptr;
     var group: [kernel.path_max]u8 = undefined;
     const procs = std.fmt.bufPrintSentinel(&group, "/sys/fs/cgroup/{s}/cgroup.procs", .{sv.cgroup}, 0) catch unreachable;
-    return os.process.spawn(path.ptr, &argv, &environment, procs.ptr) orelse {
+    return os.process.spawn(path.ptr, &argv, &environment, .{ .cgroup = procs.ptr }) orelse {
         log.warn("spawn {s}: no process could be made", .{sv.name});
         return null;
     };
@@ -205,7 +205,7 @@ pub fn finish(stopped: Finish, given_up: bool, sticks_dir: []const u8, volumes: 
     // a tool may have begun while the writing out took its time
     var last = stopped;
     if (loaded and !last.changing) last.changing = os.flock.look(plan.tools_lock) == .held;
-    const mode = if (stopped.then == .power_off) .normal else modes.ofRestart(given_up, restartMode(plan.restart_mode_path));
+    const mode = if (stopped.then == .power_off) .normal else modes.ofRestart(given_up, restartMode(os.power.restart_mode_path));
     const calls = last.calls(loaded, mode);
     if (loaded and calls[0] == .restart) log.warn("restart: through the loader, not into the loaded kernel: something still runs", .{});
     for (calls) |call| switch (call) {

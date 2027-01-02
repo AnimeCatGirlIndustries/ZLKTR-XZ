@@ -2,7 +2,7 @@
 //! 32-bit ARM system on our own kernel. Run only when asked for (zig build test-deck): it
 //! takes tens of seconds.
 //!
-//! Fourteen starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
+//! Fifteen starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
 //! names and an initramfs made here. The tests' start is also given a stick's image when
 //! an area that has one (zbuild/tests.zig, `Area.sticks`) is run
 //! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
@@ -10,10 +10,10 @@
 //! that is wrong.
 //!
 //! The whole set is every test binary but the pure ones, the boot, the restart, the root, the
-//! recovery and the release.
+//! recovery, the maintenance program and the release.
 //! With -Dtest-area the run is narrowed to the areas named (zbuild/tests.zig, `Area`): the
 //! tests' start packs only those areas' binaries, and the boot, the restart, the root, the
-//! recovery and the release each run only when named. It is the same step, runner and init either way,
+//! recovery, the maintenance program and the release each run only when named. It is the same step, runner and init either way,
 //! and a narrowed run says in its pass line that it is one.
 //!
 //! Each start's run directory is made beside the projects, in `.run/zlktr-xz/`: on the
@@ -555,6 +555,28 @@ fn recoveryAsks(b: *std.Build) []const Asked {
     return b.allocator.dupe(Asked, &asks) catch @panic("OOM");
 }
 
+/// What the maintenance program's start says: its hand's steps (tests/emulator/maintenance_hand.zig),
+/// then the restart that the hand asks for in the menu and the supervisor makes.
+const maintenance_says = [_][]const u8{
+    "hand: the menu is shown",
+    "hand: a copy ends",
+    "hand: the flash is read",
+    "hand: another's tool is seen",
+    "hand: the next run ends the read it finds",
+    "hand: a question is cancelled",
+    "maintenance: load_release: refused it is no whole image",
+    "maintenance: asks the supervisor: player",
+    "supervisor: maintenance exited with status 0",
+    "reboot: Restarting system",
+};
+
+/// What ends that start and fails it: what its hand could not see through, and an attempt at the
+/// display that did not end well.
+const maintenance_never = [_][]const u8{ "hand: gave up", "maintenance: no display in this run", "maintenance: the display is lost" };
+
+/// Seconds that start may take to its last line: the root's, and the blank flash read whole twice.
+const maintenance_s = 300;
+
 /// Seconds the recovery's start may take to the last line it is to say: the root's, with
 /// more questions, a block erased, written and read back several times, and a second boot.
 const recovery_s = 180;
@@ -587,6 +609,8 @@ pub const Suite = struct {
     supervisor: *std.Build.Step.Compile,
     /// The deck program as it is installed on the deck.
     deck: *std.Build.Step.Compile,
+    /// The maintenance program's library, for the deck: what its start's hand is made of.
+    maintenance: *std.Build.Module,
     /// What the recovery root image is made from.
     recovery: recovery.Parts,
     /// The areas to run: every one, or those -Dtest-area named.
@@ -609,6 +633,11 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     const quiet_hand = program(b, "getty", "tests/emulator/quiet_restart.zig", s.os);
     quiet_hand.root_module.addImport("board", s.board);
     quiet_hand.root_module.addImport("far", s.far);
+    const maintenance_hand = program(b, "getty", "tests/emulator/maintenance_hand.zig", s.os);
+    maintenance_hand.root_module.addImport("board", s.board);
+    maintenance_hand.root_module.addImport("far", s.far);
+    maintenance_hand.root_module.addImport("maintenance", s.maintenance);
+    for ([_][]const u8{ "zlktr_core", "zlktr_tools", "devices" }) |name| maintenance_hand.root_module.addImport(name, s.maintenance.import_table.get(name).?);
     compile_step.dependOn(&s.deck.step);
     const runner = runnerProgram(b);
     const whole = s.areas.count() == std.enums.values(catalog.Area).len and s.filters.len == 0;
@@ -830,6 +859,20 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (recoveryAsks(b)) |asked| run.addArgs(&.{ "--ssh", asked.command, "--ssh-says", asked.says });
     }
 
+    // the maintenance program, at work on a blank chip, with a hand in the console's shell's place
+    const pack_maintenance = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
+    const maintenance_initramfs = pack_maintenance.addOutputFileArg("maintenance.cpio");
+    pack_maintenance.addPrefixedArtifactArg("init=", s.supervisor);
+    pack_maintenance.addPrefixedArtifactArg("usr/bin/maintenance=", s.recovery.maintenance);
+    pack_maintenance.addPrefixedArtifactArg("sbin/getty=", maintenance_hand);
+    for (recovery.unit_tools, s.recovery.unit_tools) |name, unit_tool| pack_maintenance.addPrefixedArtifactArg(b.fmt("sbin/{s}=", .{name}), unit_tool);
+    if (s.areas.contains(.maintenance)) {
+        start(b, run, &groups, recovery.kernel_variant, maintenance_initramfs, maintenance_s, "the area maintenance");
+        run.addArgs(&.{ "--area", "maintenance", "--picture", "yes", "--ends", "restart", "--switch", "stays-on" });
+        for (maintenance_says) |text| run.addArgs(&.{ "--says", text });
+        for (maintenance_never) |text| run.addArgs(&.{ "--never", text });
+    }
+
     // the release: two starts on one chip. The layout start, the recovery image on its
     // kernel, lays the `ubi` partition out on a blank chip and writes the system volume made
     // from the utility root with this run's key; then the release kernel, with no RAM root,
@@ -870,6 +913,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     compile_step.dependOn(&pack_kexec.step);
     compile_step.dependOn(&pack_quiet.step);
     compile_step.dependOn(&pack_hung.step);
+    compile_step.dependOn(&pack_maintenance.step);
     compile_step.dependOn(&runner.step);
 }
 

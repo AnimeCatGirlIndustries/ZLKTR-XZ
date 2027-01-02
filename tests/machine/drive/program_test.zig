@@ -188,7 +188,7 @@ test "LOAD pressed on both decks, the second ready before the first is whole, an
 
     const argv = [_:null]?[*:0]const u8{program};
     const envp = [_:null]?[*:0]const u8{};
-    const pid = os.process.spawn(program, &argv, &envp, null) orelse return error.TestUnexpectedResult;
+    const pid = os.process.spawn(program, &argv, &envp, .{}) orelse return error.TestUnexpectedResult;
     errdefer _ = os.process.signal(pid, .KILL);
     try log.await("started: a beat every", 1);
 

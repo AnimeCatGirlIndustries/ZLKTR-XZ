@@ -31,7 +31,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     say("started");
     const argv = [_:null]?[*:0]const u8{ "deck", "tool" };
     const envp = [_:null]?[*:0]const u8{};
-    _ = os.process.spawn("/proc/self/exe", &argv, &envp, null) orelse return 1;
+    _ = os.process.spawn("/proc/self/exe", &argv, &envp, .{}) orelse return 1;
     while (!os.sys.exists(holding_path)) standin.beat();
     if (!load()) {
         say("the kernel was not loaded");

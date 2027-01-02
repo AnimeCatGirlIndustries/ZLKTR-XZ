@@ -17,8 +17,10 @@
 //! What it holds, and why each is there:
 //!
 //!   the supervisor, as /init     its recovery plan (src/supervisor/plan.zig): the network,
-//!                                SSH, the serial console's shell; no deck program, and
-//!                                nothing of the flash mounted
+//!                                SSH, the serial console's shell, the maintenance program;
+//!                                no deck program, and nothing of the flash mounted
+//!   maintenance                  the unit's own menu (src/maintenance/), which runs the tools
+//!                                below
 //!   every root's userland        zbuild/root.zig: BusyBox's shell and tools, the SSH
 //!                                server, kexec (the controller starts the next kernel from
 //!                                this one with it, as from the utility root)
@@ -183,10 +185,11 @@ comptime {
     };
 }
 
-/// What the image is made from, built for the deck: the supervisor, and the unit's tools in
-/// `unit_tools`' order.
+/// What the image is made from, built for the deck: the supervisor, the maintenance program, and
+/// the unit's tools in `unit_tools`' order.
 pub const Parts = struct {
     supervisor: *std.Build.Step.Compile,
+    maintenance: *std.Build.Step.Compile,
     unit_tools: [unit_tools.len]*std.Build.Step.Compile,
 };
 
@@ -200,7 +203,7 @@ pub fn description(b: *std.Build, parts: Parts) root.Root {
         .packages = &(root.packages ++ flash_packages),
         .kept = &kept,
         .applets = &applets,
-        .ours = b.allocator.dupe(root.Ours, &(root.supervised(b, parts.supervisor) ++ ours)) catch @panic("OOM"),
+        .ours = b.allocator.dupe(root.Ours, &(root.supervised(b, parts.supervisor) ++ [_]root.Ours{.{ .path = "usr/bin/maintenance", .from = .{ .program = parts.maintenance } }} ++ ours)) catch @panic("OOM"),
         .tools = &tools,
         .kernel_variant = kernel_variant,
     };
