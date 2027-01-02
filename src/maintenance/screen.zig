@@ -62,6 +62,39 @@ const ways = [_]struct { row: operation.Row, label: []const u8, value: []const u
     .{ .row = .power_off, .label = "POWER", .value = "SWITCH THE UNIT OFF" },
 };
 
+/// What is asked before a row is taken; null for one that is taken at once, as it changes
+/// nothing and keeps the display.
+pub fn asks(row: operation.Row) ?*const scene.question.Words {
+    return switch (row) {
+        .read => null,
+        .to_player => &to_player,
+        .to_maintenance => &to_maintenance,
+        .power_off => &power_off,
+    };
+}
+
+const Words = scene.question.Words;
+const comes_back = "THE DISPLAY GOES DARK AND COMES BACK BY ITSELF";
+const to_player: Words = .{ .what = headingOf(.to_player), .means = &.{comes_back}, .act = "RESTART", .ended = not_now };
+const to_maintenance: Words = .{ .what = headingOf(.to_maintenance), .means = &.{comes_back}, .act = "RESTART", .ended = not_now };
+const power_off: Words = .{
+    .what = headingOf(.power_off),
+    .means = &.{ "THE DISPLAY GOES DARK AND STAYS DARK", "PRESS REC/WAKE TO START THE UNIT AGAIN" },
+    .act = "SWITCH OFF",
+    .ended = not_now,
+};
+const not_now = "THIS CANNOT BE DONE NOW";
+
+/// What a row does, above its question and its progress.
+fn headingOf(row: operation.Row) []const u8 {
+    return switch (row) {
+        .read => "CHECK THE FLASH",
+        .to_player => "RESTART INTO THE PLAYER",
+        .to_maintenance => "RESTART INTO THIS MENU",
+        .power_off => "SWITCH THE UNIT OFF",
+    };
+}
+
 /// A frame's words, kept while it is built.
 pub const Page = struct {
     rows: [rows_most]MenuRow = undefined,
@@ -196,15 +229,6 @@ pub const Page = struct {
         }
     }
 
-    fn headingOf(row: operation.Row) []const u8 {
-        return switch (row) {
-            .read => "CHECK THE FLASH",
-            .to_player => "RESTART INTO THE PLAYER",
-            .to_maintenance => "RESTART INTO THIS MENU",
-            .power_off => "SWITCH THE UNIT OFF",
-        };
-    }
-
     fn add(page: *Page, row: MenuRow) void {
         page.rows[page.n] = row;
         page.n += 1;
@@ -305,6 +329,16 @@ test "a row that takes a press is one that can be taken, and is dim while it can
             }
         }
     }
+}
+
+test "each row of the restart tab asks first, in words the box has room for; the flash's check does not" {
+    try testing.expect(asks(.read) == null);
+    for (ways) |way| {
+        const words = asks(way.row).?;
+        try testing.expect(words.fit() and words.ended.len != 0);
+        try testing.expectEqualStrings(headingOf(way.row), words.what);
+    }
+    try testing.expectEqualStrings("SWITCH OFF", asks(.power_off).?.act);
 }
 
 test "a tool's progress: what was begun, its step, its bar, and how long it has said nothing" {

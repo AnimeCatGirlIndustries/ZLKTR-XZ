@@ -357,7 +357,9 @@ format or initialise a USB drive; let a drive go). Backup (a region to the stick
 the player, through the loader, power off).
 
 Every row that changes the unit shows what will be done and takes a yes in a box, never
-under the row.
+under the row. So does each row of the restart tab, as it takes the display away: a restart's
+box says that the display comes back by itself, and the power off's that it stays dark until
+REC/WAKE is pressed. A box whose row can no longer be taken says so and goes, and is no yes.
 
 - Laying the NAND out removes the release: its box says that the unit then has no player
   until an update puts one in, and the tools' contract gives the order it is done in.
