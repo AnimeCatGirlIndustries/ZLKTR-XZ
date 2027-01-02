@@ -13,11 +13,9 @@ it stands, and Core's `src/deck/model.zig` holds what the deck then does.
 | Reaches | Control | Gesture | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | Play and pause: starts or stops | PLAY/PAUSE | a press | Built | [the jog][jog] | [reply.zig][reply] |
-| The cue point: set, or returned to | CUE | a press | Built | [the jog][jog] | [reply.zig][reply] |
-| The cue point: sounded | CUE | kept up, on the cue point | Built | [the jog][jog] | [jog_test.zig][far jog] |
-| The cue point: played on from | CUE + PLAY/PAUSE | PLAY/PAUSE pressed while CUE is kept up | Built | [the jog][jog] | Core's `src/deck/model.zig` |
-| The cue point: moved by the smallest step | SEARCH, back | a press let go, the deck stopped on its cue point | Provisional | [the erp controller's reply][erp] | |
-| The cue point: moved by the smallest step | SEARCH, on | a press let go, the deck stopped on its cue point | Provisional | [the erp controller's reply][erp] | |
+| spec:deck/cue#cue | CUE | a press | Built | [the jog][jog] | [reply.zig][reply] |
+| spec:deck/cue#cue | CUE | kept up, on the cue point | Built | [the jog][jog] | [jog_test.zig][far jog] |
+| spec:deck/cue#sound-play | CUE + PLAY/PAUSE | PLAY/PAUSE pressed while CUE is kept up | Built | [the jog][jog] | Core's `src/deck/model.zig` |
 | Auto cue: on or off | TIME MODE/AUTO CUE | kept up for 1 s; with a deck's SHIFT down, for that deck alone | Provisional | [the mixer's reply][mixer] | |
 | spec:deck/brake-start-lift#set-brake | VINYL SPEED ADJUST | turned | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/brake-start-lift#set-start | SHIFT + VINYL SPEED ADJUST | turned with SHIFT down | Built | [the erp controller's reply][erp] | [step.zig][step] |
@@ -63,19 +61,19 @@ it stands, and Core's `src/deck/model.zig` holds what the deck then does.
 
 | Reaches | Control | Gesture | Status | Carried by | Held by |
 |---|---|---|---|---|---|
-| Slip: on or off | SLIP | a press | Built | [the erp controller's reply][erp] | [step.zig][step] |
+| spec:deck/slip#slip | SLIP | a press | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | Reverse and censor: reverse on or off | REV | a press | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | Reverse and censor: censor | SHIFT + REV | kept up, pressed with SHIFT down | Built | [the erp controller's reply][erp] | [step.zig][step] |
-| Search: a tap, a scan | SEARCH, back | a press let go; kept up | Built | [the erp controller's reply][erp] | [step.zig][step] |
-| Search: a tap, a scan | SEARCH, on | a press let go; kept up | Built | [the erp controller's reply][erp] | [step.zig][step] |
+| Search: a tap, and kept up | SEARCH, back | a press let go; kept up | Built | [the erp controller's reply][erp] | [step.zig][step] |
+| Search: a tap, and kept up | SEARCH, on | a press let go; kept up | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | Search: a long tap | SHIFT + SEARCH, back | a press let go, with SHIFT down | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | Search: a long tap | SHIFT + SEARCH, on | a press let go, with SHIFT down | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | Search by the jog | SEARCH, back + The jog's rim | turned while the key is kept up | Proposed | [the erp controller's reply][erp], [the jog][jog] | |
 | Search by the jog | SEARCH, back + The jog's top | turned while the key is kept up | Proposed | [the erp controller's reply][erp], [the jog][jog] | |
 | Search by the jog | SEARCH, on + The jog's rim | turned while the key is kept up | Proposed | [the erp controller's reply][erp], [the jog][jog] | |
 | Search by the jog | SEARCH, on + The jog's top | turned while the key is kept up | Proposed | [the erp controller's reply][erp], [the jog][jog] | |
-| Track search: the track before | TRACK SEARCH, back | a press, and kept up | Proposed | [the erp controller's reply][erp] | |
-| Track search: the track after | TRACK SEARCH, on | a press, and kept up | Proposed | [the erp controller's reply][erp] | |
+| spec:deck/track-search#track-previous | TRACK SEARCH, back | a press, and kept up | Proposed | [the erp controller's reply][erp] | |
+| spec:deck/track-search#track-next | TRACK SEARCH, on | a press, and kept up | Proposed | [the erp controller's reply][erp] | |
 | Needle search | The decks | a touch on a deck's strip, the deck stopped or its record held | Proposed | [a touch][touch] | |
 
 ### The jog
@@ -102,9 +100,8 @@ it stands, and Core's `src/deck/model.zig` holds what the deck then does.
 | Hot cues: set, or gone to; on a stopped deck, sounded | Pads 1 to 8 | a press, and kept up, in HOT CUE | Built | [the erp controller's reply][erp] | [controls_test.zig][far] |
 | Hot cues: cleared | SHIFT + Pads 1 to 8 | a press with SHIFT down, in HOT CUE | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | Hot cues: played on from | Pads 1 to 8 + PLAY/PAUSE | PLAY/PAUSE pressed while the pad sounds a stopped deck | Built | [the erp controller's reply][erp], [the jog][jog] | Core's `src/deck/model.zig` |
-| The slip loop pads | Pads 1 to 8 | kept up, in SLIP LOOP: 1/4, 1/2, 1, 2, 4, 8, 16 and 32 beats | Built | [the erp controller's reply][erp] | [step.zig][step] |
-| A jump of beats | Pads 1 to 8 | a press, in BEAT JUMP: 1 back, 1 on, 2 back, 2 on, 4 back, 4 on, 8 back and 8 on | Built | [the erp controller's reply][erp] | [step.zig][step] |
-| A loop moved | Pads 1 to 8 | a press, in BEAT JUMP while a loop plays: the same beats | Built | [the erp controller's reply][erp] | Core's `src/deck/model.zig` |
+| spec:deck/slip#slip-loop | Pads 1 to 8 | kept up, in SLIP LOOP: 1/4, 1/2, 1, 2, 4, 8, 16 and 32 beats | Built | [the erp controller's reply][erp] | [step.zig][step] |
+| spec:deck/beat-jump#jump | Pads 1 to 8 | a press, in BEAT JUMP: 1 back, 1 on, 2 back, 2 on, 4 back, 4 on, 8 back and 8 on | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | Hot cues called and kept: a track's, called onto the pads | HOT CUE | a press, in HOT CUE | Provisional | [the erp controller's reply][erp] | |
 
 ### The tempo
@@ -128,15 +125,15 @@ What each blink's time is, is in [the numbers](#the-targets-numbers).
 | Reaches | Shown by | Says | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | Play and pause: whether it plays | PLAY/PAUSE's light | lit playing and through a load, blinking stopped, out with no track | Built | [the jog's frame][patterns] | [lights/root.zig][lights] |
-| The cue point: whether the deck stands on it | CUE's light | lit playing and on the cue point, blinking stopped elsewhere, out with no track and through a load | Built | [the jog's frame][patterns] | [lights/root.zig][lights] |
-| The cue point: one marked | LOOP IN's light | blinks for 1.5 s | Built | [the jog's frame][patterns] | [lights/root.zig][lights] |
+| spec:deck/cue#shows-on-cue | CUE's light | lit playing and on the cue point, blinking stopped elsewhere, out with no track and through a load | Built | [the jog's frame][patterns] | [lights/root.zig][lights] |
+| spec:deck/cue#shows-marked | LOOP IN's light | blinks for 1.5 s | Built | [the jog's frame][patterns] | [lights/root.zig][lights] |
 | A load, and a track's end: a track loading | LOOP IN's light | blinks until the track is ready | Built | [the jog's frame][patterns] | [lights/root.zig][lights] |
 | spec:deck/loop#shows-started | LOOP IN's light | blinks, LOOP OUT's light lit | Built | [the jog's frame][loop lights] | [lights/root.zig][lights] |
 | spec:deck/loop#shows-looping | LOOP IN's light | blinks; lit in every state that has no blink of it here | Built | [the jog's frame][loop lights] | [lights/root.zig][lights] |
 | spec:deck/loop#shows-looping | LOOP OUT's light | blinks with LOOP IN's; lit in every other state of the deck | Built | [the jog's frame][loop lights] | [lights/root.zig][lights] |
 | spec:deck/loop#shows-looping | RELOOP/EXIT's light | blinks with LOOP IN's | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
 | spec:deck/loop#shows-set | RELOOP/EXIT's light | lit | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
-| Slip: whether it is on | SLIP's light | lit | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
+| spec:deck/slip#shows-slip | SLIP's light | lit | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
 | Instant start: whether it is on | SLIP's light | turned over for a moment each second | Built | [the erp controller's state][shows] | Core's `src/deck/lights.zig` |
 | Reverse and censor: whether the deck goes backwards | REV's light | lit | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
 | The pads: which mode they are in | The pad mode keys' lights | the chosen one full, the others dim: HOT CUE white, BEAT LOOP orange, SLIP LOOP blue, BEAT JUMP red | Built | [the erp controller's state][shows] | [deck_block.zig][block] |
@@ -153,7 +150,7 @@ What each blink's time is, is in [the numbers](#the-targets-numbers).
 | Reaches | Shown by | Says | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | Play and pause: whether it plays | The decks | `PLAY` or `PAUSE` on the band | Built | [the screen][band] | Core's `src/scene/decks.zig` |
-| The cue point: where it is | The decks | a tick on the strip, a line on the lane, its time on the band | Built | [the screen][points] | Core's `src/scene/decks.zig` |
+| spec:deck/cue#shows-cue | The decks | a tick on the strip, a line on the lane, its time on the band | Built | [the screen][points] | Core's `src/scene/decks.zig` |
 | Hot cues: where each is | The decks | a tick on the strip, a line with its number on the lane | Built | [the screen][points] | [thread_test.zig][draw]; the number, Core's `src/scene/decks.zig` |
 | spec:deck/loop#shows-started | The decks | the start's line on the lane | Built | [the screen][points] | Core's `src/scene/decks.zig` |
 | spec:deck/loop#shows-set | The decks | its span and both its lines | Built | [the screen][points] | Core's `src/scene/decks.zig` |
@@ -161,15 +158,17 @@ What each blink's time is, is in [the numbers](#the-targets-numbers).
 | spec:deck/loop#shows-span | The decks | tinted on the strip and on the lane | Built | [the screen][points] | Core's `src/scene/decks.zig` |
 | spec:deck/loop#shows-length | The decks | `LOOP 4 BEATS` or `LOOP 2.00 S` on the band, while it plays | Built | [the screen][points] | Core's `src/scene/decks.zig` |
 | spec:deck/loop#shows-stored | The decks | tinted on the strip, two lines on the lane | Built | [the screen][points] | [thread_test.zig][draw] |
-| Slip: whether it is on | The decks | `S` on the band | Built | [the screen][band] | Core's `src/scene/decks.zig` |
+| spec:deck/slip#shows-slip | The decks | `S` on the band | Built | [the screen][band] | Core's `src/scene/decks.zig` |
 | Quantize: whether it is on | The decks | `Q` on the band | Built | [the screen][band] | Core's `src/scene/decks.zig` |
 | The pads: which mode they are in | The decks | the mode's name on the band | Built | [the screen][band] | Core's `src/scene/decks.zig` |
 | spec:deck/tempo#shows-tempo | The decks | in parts of a hundred, on the band | Built | [the screen][band] | Core's `src/scene/decks.zig` |
 | spec:deck/tempo#shows-bpm | The decks | on the band | Built | [the screen][band] | Core's `src/scene/decks.zig` |
 | spec:deck/jog#shows-place | The decks | the mark on the strip, the lane under the playhead's line | Built | [the screen][strip] | Core's `src/scene/decks.zig` |
+| spec:deck/slip#shows-underneath | The decks | a second, fainter playhead on the strip and the lane | Proposed | the design's waveform.md | |
+| spec:deck/track-search#shows-track | The decks | the track's name; `LOADING` while it is waited for | Proposed | [the screen][band] | |
 | A load, and a track's end: what is loading, or why it was refused | The decks | `LOADING` and its name, blinking; `NOT LOADED` and why | Built | [the screen][band] | Core's `src/scene/decks.zig` |
 | spec:deck/brake-start-lift#shows-times | A deck's panel | on the flank block, always | Built | [the screen][panel] | Core's `src/scene/overlay.zig` |
-| spec:deck/brake-start-lift#shows-set | A deck's panel | a bar under the time the knob sets; while it is not caught, where the knob stands, blinking in the time's place. For 1.5 s after a change | Built | [the screen][panel] | Core's `src/scene/overlay.zig`; the 1.5 s, its `overlay_times.zig` |
+| spec:deck/brake-start-lift#shows-set | A deck's panel | a bar under the time the knob sets; while it is not caught, where the knob stands, blinking in the time's place. For 1.5 s after the knob's last turn or the last touch | Built | [the screen][panel] | Core's `src/scene/overlay.zig`; the 1.5 s, its `overlay_times.zig` |
 | spec:deck/brake-start-lift#shows-preset | A deck's panel | a bar under the preset | Built | [the screen][panel] | Core's `src/scene/overlay.zig` |
 | spec:deck/brake-start-lift#shows-times-locked | A deck's panel | a bar under `LOCK`, the rest dark, the flank block too | Built | [the screen][panel] | Core's `src/scene/overlay.zig` |
 
@@ -181,10 +180,11 @@ chooses: what each mode shows is not stated, and is learned by looking.
 | Reaches | Shown by | Says | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | Play and pause: whether it plays | A jog's display | cued, playing or paused | Built | [its frame][jog display] | [jog_view.zig][jog view] |
-| The cue point: where it is | A jog's display | its time | Built | [its frame][jog display] | [jog_view.zig][jog view] |
+| spec:deck/cue#shows-cue | A jog's display | its time | Built | [its frame][jog display] | [jog_view.zig][jog view] |
 | Hot cues: where each is | A jog's display | each one's time, with no colour | Built | [its frame][jog display] | [controls_test.zig][far] |
 | spec:deck/loop#shows-span | A jog's display | its two times | Built | [its frame][jog display] | [jog_view.zig][jog view] |
-| Slip: whether it is on, and the place underneath | A jog's display | on or off; the place's time while the deck is away | Built | [its frame][jog display] | [lights/root.zig][lights], on or off; [jog_view.zig][jog view], the place |
+| spec:deck/slip#shows-slip | A jog's display | on or off | Built | [its frame][jog display] | [lights/root.zig][lights] |
+| spec:deck/slip#shows-underneath | A jog's display | the place's time, while the deck is away | Built | [its frame][jog display] | [jog_view.zig][jog view] |
 | spec:deck/tempo#shows-tempo | A jog's display | in parts of a hundred | Built | [its frame][jog display] | [jog_view.zig][jog view] |
 | spec:deck/tempo#shows-bpm | A jog's display | to a tenth | Built | [its frame][jog display] | [jog_display.zig][jog frame] |
 | spec:deck/tempo#shows-range | A jog's display | 6, 10, 16 or `WIDE` | Built | [its frame][jog display] | [jog_view.zig][jog view] |
@@ -194,6 +194,8 @@ chooses: what each mode shows is not stated, and is learned by looking.
 
 | Definition | Why |
 |---|---|
+| spec:deck/beat-jump#shows-refused | proposed, and the design has no place for it |
+| spec:deck/track-search#shows-in-list | proposed: the browser shows no list of a library |
 | spec:deck/loop#shows-refused | proposed, and the design has no place for it |
 | spec:deck/brake-start-lift#shows-instant | proposed, and the design has no place for it. SLIP's light says it |
 | spec:deck/jog#shows-held | proposed, and the design has no place for it |
@@ -216,6 +218,7 @@ chooses: what each mode shows is not stated, and is learned by looking.
 | The selector | kept up with the decks in sight: the unit's manual has its turn then move the track's grid, and nothing here changes a grid | [the mixer's reply][mixer] |
 | TRACK SEARCH, back | kept up with the jog turned: the manual does not say what it moves through | [the erp controller's reply][erp] |
 | TRACK SEARCH, on | the same | [the erp controller's reply][erp] |
+| Pads 1 to 8 | pressed with SHIFT down in BEAT LOOP, SLIP LOOP or BEAT JUMP: SHIFT has no meaning there, and the pad does what it does without it | [the erp controller's reply][erp] |
 | TEMPO RESET's light | dark | [the erp controller's state][erp lights] |
 
 ## The target's numbers
