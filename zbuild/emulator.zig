@@ -390,6 +390,9 @@ const block_written = "set -e; " ++ block_setup ++
     "[ \"$(back 0)\" = \"$blank\" ] && [ \"$(back $((2 * e)))\" = \"$blank\" ] || { echo 'a block beside it is not as it was'; exit 1; }; " ++
     "echo written";
 
+/// The SHA-256 of nothing: of a region with every page erased.
+const empty_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
 /// What `mtd-block-write` must refuse, each with its word and status 1: a file one byte
 /// short of a raw block, an offset one page into a block, and the block past the
 /// partition's end. The block written before is then still there, as it was.
@@ -509,9 +512,14 @@ fn recoveryAsks(b: *std.Build) []const Asked {
         .{ .command = recovery.busybox_nanddump ++ " --help 2>&1 | awk 'NR == 1 { print $1 } $1 == \"Usage:\" { print $2, $3 }'", .says = "BusyBox\nnanddump [-no]" },
         // kexec runs, and the kernel has it
         .{ .command = "kexec --version | awk '{ print $1 }'; cat /sys/kernel/kexec_loaded", .says = "kexec-tools\n0" },
-        // the unit's tools' two: the writer says its version, and each refuses what is not its form
-        .{ .command = "/" ++ recovery.block_write_path ++ " --version; mtd-block-write 2>&1; echo $?", .says = "mtd-block-write v1\nArguments\n1" },
-        .{ .command = "/" ++ recovery.reboot_path ++ "; echo $?; recovery-reboot primary; echo $?; recovery-reboot normal secondary; echo $?", .says = "2\n2\n2" },
+        // the unit's tools, each the one found by its name
+        .{ .command = b.fmt("for t in {s}; do [ \"$(command -v $t)\" = /sbin/$t ] || echo \"no $t\"; done; echo all", .{std.mem.join(b.allocator, " ", &recovery.unit_tools) catch @panic("OOM")}), .says = "all" },
+        // the writer says its version, and the two that act refuse what is not their form
+        .{ .command = "mtd-block-write --version; mtd-block-write 2>&1; echo $?", .says = "mtd-block-write v1\nArguments\n1" },
+        .{ .command = "recovery-reboot; echo $?; recovery-reboot primary; echo $?; recovery-reboot normal secondary; echo $?", .says = "2\n2\n2" },
+        // the kernel slot of a blank chip: read as empty, copied out as nothing, and no kernel
+        // taken from it
+        .{ .command = "zlktr-state kernel_a 2>/dev/null | awk '{ print (index($0, \"\\\"sha256\\\":\\\"" ++ empty_sha256 ++ "\\\"\") > 0) }'; zlktr-backup kernel_a 2>/dev/null >/tmp/copy && sha256sum < /tmp/copy; zlktr-load --slot a 2>/dev/null; echo $?; cat /sys/kernel/kexec_loaded", .says = "1\n" ++ empty_sha256 ++ "  -\n1\n0" },
         // the write, and what is refused
         .{ .command = block_written, .says = "written" },
         .{ .command = block_refused, .says = "InvalidLength\n1\nInvalidGeometry\n1\nInvalidGeometry\n1\nunchanged" },
@@ -521,7 +529,7 @@ fn recoveryAsks(b: *std.Build) []const Asked {
         .{ .command = volumes_laid_out, .says = "3 volumes, the first written and read back\ndetached" },
         // last: the restart into the loader's second copy, asked for as the controller's
         // script asks, a second after this command has answered
-        .{ .command = "nohup sh -c 'sleep 1; /" ++ recovery.reboot_path ++ " secondary' >/dev/null 2>&1 & echo asked", .says = "asked" },
+        .{ .command = "nohup sh -c 'sleep 1; recovery-reboot secondary' >/dev/null 2>&1 & echo asked", .says = "asked" },
     };
     return b.allocator.dupe(Asked, &asks) catch @panic("OOM");
 }

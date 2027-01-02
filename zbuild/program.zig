@@ -7,6 +7,7 @@
 //! as an entry made from the deck's library (`src/probes/<name>/`, `src/measure/`).
 const std = @import("std");
 const core = @import("core.zig");
+const recovery = @import("recovery.zig");
 
 /// The kernel as the programs call it (src/os/), for one target and mode.
 pub fn os(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
@@ -221,15 +222,11 @@ pub fn supervisor(b: *std.Build, module: *std.Build.Module) *std.Build.Step.Comp
     return b.addExecutable(.{ .name = "supervisor", .root_module = module });
 }
 
-/// The recovery image's own tools: programs of the unit's tools' package (zlktr_tools in
-/// build.zig.zon), which builds them for the deck with their safety checks on, stripped. The
-/// name is the program's file in the image, which the controller's software calls it by.
-pub const RecoveryTools = struct {
-    block_write: *std.Build.Step.Compile,
-    reboot: *std.Build.Step.Compile,
-};
-
-pub fn recoveryTools(b: *std.Build) RecoveryTools {
+/// The recovery image's own tools (`recovery.unit_tools`): programs of the unit's tools'
+/// package, which builds them for the deck with their safety checks on, stripped.
+pub fn recoveryTools(b: *std.Build) [recovery.unit_tools.len]*std.Build.Step.Compile {
     const package = b.dependency("zlktr_tools", .{});
-    return .{ .block_write = package.artifact("mtd-block-write"), .reboot = package.artifact("recovery-reboot") };
+    var made: [recovery.unit_tools.len]*std.Build.Step.Compile = undefined;
+    for (recovery.unit_tools, &made) |name, *tool| tool.* = package.artifact(name);
+    return made;
 }

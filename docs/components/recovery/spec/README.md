@@ -7,13 +7,16 @@ there. This spec is what the image holds; what is written
 to the flash, in which order, and whether it then reads back as it should, is the
 controller's.
 
-Two of its programs are the unit's own tools, from
+Five of its programs are the unit's own tools, from
 [ZLKTR-Tools](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools) at the commit `build.zig.zon` names:
-[mtd-block-write](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/mtd-block-write.md) and
-[recovery-reboot](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/recovery-reboot.md).
-Their forms, words, statuses and own tests are there (the links are to its main). Each
-holds the tools' lock, `/run/zlktr-tools.lock`, while it works, and refuses with status 1
-when another tool has it; the supervisor's plan mounts `/run`.
+[mtd-block-write](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/mtd-block-write.md),
+[recovery-reboot](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/recovery-reboot.md),
+[zlktr-state](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/zlktr-state.md),
+[zlktr-backup](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/zlktr-backup.md) and
+[zlktr-load](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/zlktr-load.md).
+Their forms, words, statuses and own tests are there (the links are to its main). Those
+that change something hold the tools' lock, `/run/zlktr-tools.lock`, while they do, and refuse with
+status 1 when another tool has it; the supervisor's plan mounts `/run`.
 
 ## Where it is
 
@@ -43,6 +46,8 @@ itself (its command line names no partition for it), so the flash is free for a 
 | `/sbin/supervisor`, `/init` linked to it, `/usr/share/deck/udhcpc.script`, `zcip.script` | this build | the first program and the network's scripts, as in every root |
 | `/sbin/mtd-block-write` | ZLKTR-Tools | one raw erase block written: a loader package's blocks, and the ROM's control blocks, whose layout the kernel's error correction cannot make |
 | `/sbin/recovery-reboot` | ZLKTR-Tools | the restart into the loader's second copy |
+| `/sbin/zlktr-state`, `/sbin/zlktr-backup` | ZLKTR-Tools | what the flash holds, by content and name, before and after a write; a region copied out, to go back to |
+| `/sbin/zlktr-load` | ZLKTR-Tools | a kernel from a FIT or a slot, checked and put in memory for the next restart |
 | `/bin/busybox` and a link for each tool named in `zbuild/recovery.zig` | `busybox` | the shell; what the supervisor's plan starts (`udhcpc`, `zcip`, `getty`, `sh`) and its scripts run (`ip`); the ends of a run (`reboot`, `poweroff`); what the controller calls (`sh`, `awk`, `cat`, `chmod`, `df`, `echo`, `head`, `kill`, `ls`, `mkdir`, `mv`, `nohup`, `pidof`, `printf`, `readlink`, `rm`, `sleep`, `test`, `true`, `umount`, `uname`, `sha256sum`, `dd`, `sync`, `reboot`); and for a person at the shell `dmesg`, `ps`, `mount`, `cp`, `ln`, `tail`, `top`, `free`, `find`, `hexdump`, `ping`, `touch` |
 | `busybox nanddump` | `busybox`, with no link | a block read raw with its spare bytes (`-n -o`), as the controller reads one back. BusyBox's `-o` puts the spare bytes in and mtd-utils' leaves them out, so each is called its own way |
 | `/usr/sbin/dropbear` | `dropbear` | SSH |
@@ -68,7 +73,7 @@ The manifest has what the utility root's has (`image`, `sha256`, `bytes`, `commi
 | Key | Holds |
 |---|---|
 | `kernel_variant` | `recovery` |
-| `tools` | every tool: `command` (how it is called: its name, or `busybox nanddump`), `path` (its file in the image), and for a packaged one its `package` and that package's `version`; for ZLKTR-Tools' two, `sha256` and `bytes` of the file as the build put it in |
+| `tools` | every tool: `command` (how it is called: its name, or `busybox nanddump`), `path` (its file in the image), and for a packaged one its `package` and that package's `version`; for each of ZLKTR-Tools', `sha256` and `bytes` of the file as the build put it in |
 
 `pinned` true: Core and the tools are the commits `build.zig.zon` names at `commit`. False: a
 trial, made with `-Dcore-unpinned`, which may be of a fork of either.
@@ -78,7 +83,7 @@ trial, made with `-Dcore-unpinned`, which may be of a fork of either.
 | Kind | Where | Checks |
 |---|---|---|
 | The build's own (run by `zig build test`) | `tools/root_image.zig`, `tools/newc.zig`, `tools/emu_test.zig` | what an image was made of read from the manifest step's arguments, and what is not whole refused; two archivers' archives of one tree made one archive, inode numbers given in order with a hard link's kept, and what is not a whole newc archive refused; a gzip stream with no time or name, the same at every making, reading back whole; a start's variant, and a restart on its way, read from the runner's arguments |
-| The emulator, `recovery` (start) | `zbuild/emulator.zig` | the image on the `recovery` variant of the kernel in `kernel.lock`. The supervisor from `/init` on a command line with `recovery`; `udhcpc`, `zcip`, `dropbear` and the console's shell running, no deck program run or there; the watchdog open; an address by DHCP; exactly the plan's mounts and nothing of the flash; a UBI control device and nothing attached; the `ubi` partition formatted, attached, its three volumes made at the layout's sizes (`zbuild/flash.zig`), the first written by a volume update and read back, and detached; `/tmp` with room; `/sys/firmware/fdt`; `reboot_modes` holding the seven words a restart may be for; the flash's seven partitions by name through `mtdinfo`, and `ubi` from 25 MiB for 230 MiB; each partition's ten sysfs attributes the controller reads, and the chip's geometry with no bad block; root's path; every BusyBox tool of the description linked and BusyBox's; every mtd-utils program at its path saying its name and version 2.2.1; `busybox nanddump` being BusyBox's while `nanddump` is mtd-utils'; `kexec`; `mtd-block-write --version` and its refusal of no arguments; `recovery-reboot`'s status 2 for what is not its form. Then the write: one raw erase block made on the machine (one page left erased), written by `mtd-block-write` to the second block of `bb1`, read back by `busybox nanddump -n -o --bb=padbad` with the same SHA-256, the blocks on either side unchanged. Then the refusals: a file one byte short (`InvalidLength`), an offset one page into a block and the block past the partition's end (`InvalidGeometry`), each status 1, the written block unchanged after them. Last, `recovery-reboot secondary`: the kernel says it restarts with that word, the machine starts again, the supervisor's loop opens; then the switch goes off and the supervisor asks for the power-off |
+| The emulator, `recovery` (start) | `zbuild/emulator.zig` | the image on the `recovery` variant of the kernel in `kernel.lock`. The supervisor from `/init` on a command line with `recovery`; `udhcpc`, `zcip`, `dropbear` and the console's shell running, no deck program run or there; the watchdog open; an address by DHCP; exactly the plan's mounts and nothing of the flash; a UBI control device and nothing attached; the `ubi` partition formatted, attached, its three volumes made at the layout's sizes (`zbuild/flash.zig`), the first written by a volume update and read back, and detached; `/tmp` with room; `/sys/firmware/fdt`; `reboot_modes` holding the seven words a restart may be for; the flash's seven partitions by name through `mtdinfo`, and `ubi` from 25 MiB for 230 MiB; each partition's ten sysfs attributes the controller reads, and the chip's geometry with no bad block; root's path; every BusyBox tool of the description linked and BusyBox's; every mtd-utils program at its path saying its name and version 2.2.1; `busybox nanddump` being BusyBox's while `nanddump` is mtd-utils'; `kexec`; `mtd-block-write --version` and its refusal of no arguments; `recovery-reboot`'s status 2 for what is not its form; each of ZLKTR-Tools' programs found at `/sbin`; the blank `kernel_a` said by `zlktr-state` to be empty, copied out by `zlktr-backup` as nothing, and refused by `zlktr-load`. Then the write: one raw erase block made on the machine (one page left erased), written by `mtd-block-write` to the second block of `bb1`, read back by `busybox nanddump -n -o --bb=padbad` with the same SHA-256, the blocks on either side unchanged. Then the refusals: a file one byte short (`InvalidLength`), an offset one page into a block and the block past the partition's end (`InvalidGeometry`), each status 1, the written block unchanged after them. Last, `recovery-reboot secondary`: the kernel says it restarts with that word, the machine starts again, the supervisor's loop opens; then the switch goes off and the supervisor asks for the power-off |
 
 The start's chip is the emulator's blank one in memory. `bb1` is the partition written
 because nothing of ours or of the loader's reads it.
@@ -87,10 +92,10 @@ because nothing of ours or of the loader's reads it.
 
 | | |
 |---|---|
-| With these programs, not on the unit | The unit holds an earlier image (root 94b8ecc7, with the same two programs built here), in its second kernel slot. This one, with ZLKTR-Tools' build of them, has run on the emulator only |
+| With these programs, not on the unit | The unit holds an earlier image (root 94b8ecc7, with the first two of ZLKTR-Tools' programs, built here), in its second kernel slot. This one, with ZLKTR-Tools' builds, has run on the emulator only |
 | mtd-utils' raw tools | `flash_erase`, `nandwrite` and `nanddump` were each run once by hand on the emulator's blank chip and did their work; no start runs them beyond their `--version`. The UBI tools are run by the start, on a blank chip only: not over a partition already laid out, and not over the stock software's contents |
 | A failed erase or program | No test here makes the kernel refuse an erase or a page: that the write stops there, with nothing tried again, is read from the program (ZLKTR-Tools, `src/bin/mtd_block_write.zig`, `run`). The boot loader's project runs it: its recovery suite's power-cut and write-failure cases for both loader copies and both kernel slots go through this `mtd-block-write` on the emulator (`../xz-uboot`) |
 | What `secondary` starts | This project's emulator start runs no boot ROM, so which loader copy a `secondary` restart starts is not shown here. The boot loader's project shows it: its loader-install cases run this `recovery-reboot secondary` from the boot ROM's captured reset, and the ROM starts the second copy. Not shown on the unit |
-| The manifest's two hashes | `sha256` of `/sbin/mtd-block-write` and `/sbin/recovery-reboot` is of the files the build gave the container, which installs them unchanged; the build does not unpack the image to hold it to them. Checked once by hand |
+| The manifest's hashes of ZLKTR-Tools' programs | `sha256` of each is of the files the build gave the container, which installs them unchanged; the build does not unpack the image to hold it to them. Checked once by hand |
 | The size limit is the utility root's | 32 MiB; the image is under 2 MiB. The slot a recovery image lies in on the unit holds 10 MiB, kernel and tree with it; no limit of this build is derived from that |
 | The serial console's shell | Whoever holds the serial cable has a root shell with no password, as in the utility root |

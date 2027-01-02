@@ -211,13 +211,13 @@ pub fn build(b: *std.Build) void {
     // ---- the recovery image's own tools, the unit's tools' package's: installed with the
     // supervisor, and in no root but the recovery image
     const recovery_tools = program.recoveryTools(b);
-    for ([_]*std.Build.Step.Compile{ recovery_tools.block_write, recovery_tools.reboot }) |tool| {
+    for (recovery_tools) |tool| {
         check.dependOn(&tool.step);
         install_tools.dependOn(&b.addInstallArtifact(tool, .{ .dest_dir = .{ .override = .{ .custom = "sbin" } } }).step);
     }
     // what the recovery root image is made from, with the owner's keys and with the
     // emulator's start's
-    const recovery_parts: recovery.Parts = .{ .supervisor = deck_supervisor_installed, .block_write = recovery_tools.block_write, .reboot = recovery_tools.reboot };
+    const recovery_parts: recovery.Parts = .{ .supervisor = deck_supervisor_installed, .unit_tools = recovery_tools };
     const probe_parts: probe.Parts = .{ .supervisor = deck_supervisor_installed, .chart = deck_chart_program };
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)

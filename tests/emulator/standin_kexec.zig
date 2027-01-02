@@ -46,7 +46,8 @@ pub fn main(init: std.process.Init.Minimal) u8 {
 
 fn tool() u8 {
     const program = os.process.parent();
-    tools.lock.take(tools.lock.path) catch return 1;
+    // held until this process ends
+    _ = tools.lock.take(tools.lock.path) catch return 1;
     say("the tool holds the lock");
     os.sys.close(os.sys.open(holding_path, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644) orelse return 1);
     while (os.process.parent() == program) standin.sleepMs(50);

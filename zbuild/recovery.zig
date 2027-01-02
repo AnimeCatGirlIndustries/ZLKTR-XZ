@@ -28,6 +28,10 @@
 //!                                cannot lay out
 //!   recovery-reboot              of the unit's tools: the restart into the loader's second
 //!                                copy
+//!   zlktr-state, zlktr-backup    of the unit's tools: what the flash holds, and a region of
+//!                                it copied out
+//!   zlktr-load                   of the unit's tools: a kernel checked and put in memory for
+//!                                the next restart
 //!   mtd-utils' programs          `tools`, below: a partition laid out for UBI, its volumes
 //!                                made and written, a partition erased, written and read
 //!                                through the kernel's error correction, the table shown
@@ -113,17 +117,25 @@ pub const applets = root.applets ++ controller_calls;
 /// own way of calling it.
 pub const busybox_nanddump = "busybox nanddump";
 
-/// The unit's tools' two programs' paths in the image.
-pub const block_write_path = "sbin/mtd-block-write";
-pub const reboot_path = "sbin/recovery-reboot";
+/// The unit's tools' programs in the image, by the names their package (zlktr_tools in
+/// build.zig.zon) builds them under. The name is the file's, which the controller's software
+/// calls it by.
+pub const unit_tools = [_][]const u8{ "mtd-block-write", "recovery-reboot", "zlktr-state", "zlktr-backup", "zlktr-load" };
+
+/// Where each of them lies in the image.
+pub fn unitToolPath(comptime name: []const u8) []const u8 {
+    return "sbin/" ++ name;
+}
 
 /// Every tool of the image as its manifest names it: the unit's tools, the packaged
-/// programs, kexec, BusyBox's `nanddump` by BusyBox's name, and every tool of BusyBox's that has a name.
+/// programs, kexec, BusyBox's `nanddump` by BusyBox's name, and every tool of BusyBox's that
+/// has a name.
 pub const tools = ours_tools ++ packaged_tools ++ applet_tools;
 
-const ours_tools = [_]root.Tool{
-    .{ .command = "mtd-block-write", .path = block_write_path, .package = null },
-    .{ .command = "recovery-reboot", .path = reboot_path, .package = null },
+const ours_tools = named: {
+    var list: [unit_tools.len]root.Tool = undefined;
+    for (unit_tools, 0..) |name, i| list[i] = .{ .command = name, .path = unitToolPath(name), .package = null };
+    break :named list;
 };
 
 const packaged_tools = flash: {
@@ -171,25 +183,24 @@ comptime {
     };
 }
 
-/// What the image is made from: the supervisor and the unit's two tools, built for the deck.
+/// What the image is made from, built for the deck: the supervisor, and the unit's tools in
+/// `unit_tools`' order.
 pub const Parts = struct {
     supervisor: *std.Build.Step.Compile,
-    block_write: *std.Build.Step.Compile,
-    reboot: *std.Build.Step.Compile,
+    unit_tools: [unit_tools.len]*std.Build.Step.Compile,
 };
 
 /// The recovery root's description.
 pub fn description(b: *std.Build, parts: Parts) root.Root {
+    var ours: [unit_tools.len]root.Ours = undefined;
+    inline for (unit_tools, parts.unit_tools, &ours) |name, tool, *each| each.* = .{ .path = unitToolPath(name), .from = .{ .program = tool } };
     return .{
         .kind = "recovery",
         .step = "recovery-root",
         .packages = &(root.packages ++ flash_packages),
         .kept = &kept,
         .applets = &applets,
-        .ours = b.allocator.dupe(root.Ours, &(root.supervised(b, parts.supervisor) ++ [_]root.Ours{
-            .{ .path = block_write_path, .from = .{ .program = parts.block_write } },
-            .{ .path = reboot_path, .from = .{ .program = parts.reboot } },
-        })) catch @panic("OOM"),
+        .ours = b.allocator.dupe(root.Ours, &(root.supervised(b, parts.supervisor) ++ ours)) catch @panic("OOM"),
         .tools = &tools,
         .kernel_variant = kernel_variant,
     };
