@@ -705,7 +705,8 @@ pub const load = struct {
 
     /// A choice: the loads' requests of a peer in flight at once, whichever lanes they are for:
     /// 262,100 bytes, 22 ms of a 100 Mbit/s wire, which is over the disk thread's longest
-    /// turn measured (8.6 ms) and a round trip together. A first value.
+    /// turn measured (8.6 ms) and a round trip together; a long tag's one move
+    /// (`window_move_most`) may leave the wire idle once. A first value.
     pub const peer_reads = 4;
 
     /// The bytes of a peer's file asked for in one read: what one message of the session
@@ -713,11 +714,12 @@ pub const load = struct {
     pub const peer_read_bytes = core.ninep.header.maxRead(net.msize);
 
     /// A choice: the most bytes still to be used that the window moves to its start to make
-    /// room for reads. It moves only once what is left to use is this little, so a byte is
-    /// moved once at most and a move is short, while what is read ahead stays between this
-    /// and the whole window. More than the most a page or a frame needs whole (a 96,000 Hz
-    /// 24-bit page's frames are 53 KiB), so a page that waits for bytes never holds the move
-    /// up; and less than the window by a read. A window moved whenever a read does not fit
+    /// room for reads while pages are still to be made. It moves only once what is left to use
+    /// is this little, so a byte is moved once at most and a move is short, while what is read
+    /// ahead stays between this and the whole window. With every page made, a tag begun in a
+    /// full window is moved whole, up to the window: about 20 ms. More than the most a page or
+    /// a frame needs whole (a 96,000 Hz 24-bit page's frames are 53 KiB), so a page that waits
+    /// for bytes never holds the move up; and less than the window by a read. A window moved whenever a read does not fit
     /// stays full for a file made slower than it is read, and moves about 4 MB for each
     /// page's 50 KB: 52 s of a 240 s 96,000 Hz track's 89 s load, measured on the unit.
     pub const window_move_most = 2 * read_bytes;
@@ -725,8 +727,8 @@ pub const load = struct {
     /// A choice: how long a turn of the disk thread may spend making pages and the rows a
     /// moved window gained before it looks at its ring again. It is looked at between a
     /// page's blocks of 128 frames, its decoded frames and the rows' pages, so a turn runs
-    /// past it by one of those at most: a 96,000 Hz page took about 10 ms on the unit, a
-    /// thirty-second of that a block.
+    /// past it by one of those at most, or by a long tag's move: a 96,000 Hz page took
+    /// about 10 ms on the unit, a thirty-second of that a block.
     pub const turn_budget_us = 5_000;
 
     /// A choice: pages resident from a track's start before it is said to be ready: two

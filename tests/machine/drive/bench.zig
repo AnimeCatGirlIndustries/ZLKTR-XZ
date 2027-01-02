@@ -491,9 +491,13 @@ pub fn geobFrame(out: *Made, name: []const u8, data: []const u8) void {
     out.add(data);
 }
 
+/// The ten bytes an ID3v2.3 tag of `size` bytes of frames begins with.
+pub fn id3Head(size: u32) [10]u8 {
+    return .{ 'I', 'D', '3', 3, 0, 0, @intCast(size >> 21 & 0x7F), @intCast(size >> 14 & 0x7F), @intCast(size >> 7 & 0x7F), @intCast(size & 0x7F) };
+}
+
 /// An ID3v2.3 tag around `frames`.
 pub fn id3Tag(out: *Made, frames: []const u8) void {
-    const size: u32 = @intCast(frames.len);
-    out.add(&.{ 'I', 'D', '3', 3, 0, 0, @intCast(size >> 21 & 0x7F), @intCast(size >> 14 & 0x7F), @intCast(size >> 7 & 0x7F), @intCast(size & 0x7F) });
+    out.add(&id3Head(@intCast(frames.len)));
     out.add(frames);
 }

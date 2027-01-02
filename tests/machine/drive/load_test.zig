@@ -766,26 +766,42 @@ test "files whose bytes end where the loader did not look for them: an empty fil
 /// A picture's bytes that say they are this one: never decoded, only compared.
 const cover = "\xFF\xD8a front cover\xFF\xD9";
 
-/// The tone's WAV with an `id3 ` chunk after its audio: a tag of one `APIC` frame, a front
-/// cover with no description, its MIME image/jpeg. Between the two, when `junk` is not 0, a
-/// chunk of that many bytes.
-fn wavWithCover(buf: []u8, frames: u32, comptime junk: u32) []const u8 {
+/// What lies before a cover in its file: a chunk of `chunk` bytes between the audio and the
+/// tag, and in the tag a program's own frame (`PRIV`) of `frame` bytes before the picture's.
+/// None of either that is 0.
+const Before = struct { chunk: u32 = 0, frame: u32 = 0 };
+
+/// The tone's WAV with an `id3 ` chunk after its audio: a tag with an `APIC` frame, a front
+/// cover with no description, its MIME image/jpeg, behind what `before` says.
+fn wavWithCover(buf: []u8, frames: u32, before: Before) []const u8 {
     const picture = "\x00image/jpeg\x00\x03\x00" ++ cover;
-    var apic_bytes: [64]u8 = undefined;
-    var apic: bench.Made = .{ .buf = &apic_bytes };
-    apic.add("APIC");
-    apic.word(picture.len, .big);
-    apic.add(&.{ 0, 0 });
-    apic.add(picture);
-    var tag_of: [96]u8 = undefined;
-    var tag: bench.Made = .{ .buf = &tag_of };
-    bench.id3Tag(&tag, apic.slice());
     var file: bench.Made = .{ .buf = buf, .len = makeWav(buf, 44_100, frames).len };
-    if (junk != 0) tracks.addChunk(&file, "JUNK", &struct {
-        var bytes: [junk]u8 = @splat(0);
-    }.bytes);
-    tracks.addChunk(&file, "id3 ", tag.slice());
+    if (before.chunk != 0) {
+        file.add("JUNK");
+        file.word(before.chunk, .little);
+        zeros(&file, before.chunk);
+    }
+    const tag_len = 10 + (if (before.frame != 0) 10 + before.frame else 0) + 10 + @as(u32, picture.len);
+    file.add("id3 ");
+    file.word(tag_len, .little);
+    file.add(&bench.id3Head(tag_len - 10));
+    if (before.frame != 0) {
+        file.add("PRIV");
+        file.word(before.frame, .big);
+        zeros(&file, 2 + before.frame);
+    }
+    file.add("APIC");
+    file.word(picture.len, .big);
+    file.add(&.{ 0, 0 });
+    file.add(picture);
+    if (tag_len & 1 == 1) file.add(&.{0});
+    std.mem.writeInt(u32, buf[4..8], @intCast(file.len - 8), .little);
     return file.slice();
+}
+
+fn zeros(file: *bench.Made, n: usize) void {
+    @memset(file.buf[file.len..][0..n], 0);
+    file.len += n;
 }
 
 test "a picture in a chunk after a WAV's audio: found as the file's end arrives, and published as the picture of the lane's load, the cover's bytes as they lie; a WAV with none publishes none for its load" {
@@ -796,7 +812,7 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     const left = lane.of(.left);
     try bench.stickIn(shared, .usb_1);
     errdefer far.stickPull(.usb_1);
-    try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes, tone_frames, 0));
+    try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes, tone_frames, .{}));
 
     try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, "a tone.wav");
     const ready = (try awaitLane(shared, left, .ready)).held.ready;
@@ -811,7 +827,7 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     // page is made seconds before the tag arrives. The load waits for it, keeping the bytes
     // from the audio's end, and the picture is found
     try bench.takeFile("/run/stick/1/a tone.wav");
-    try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes, tone_frames, 768 * 1024));
+    try bench.putFile("/run/stick/1/a tone.wav", wavWithCover(&file_bytes, tone_frames, .{ .chunk = 768 * 1024 }));
     const view = try bench.browseTo(shared, .{ .drive = .usb_1 });
     try bench.slowStick(.usb_1, "/run/stick/1/a tone.wav", 200_000);
     const row: u8 = for (view.rows[0..view.count], 0..) |r, i| {
@@ -834,6 +850,46 @@ test "a picture in a chunk after a WAV's audio: found as the file's end arrives,
     try testing.expectEqual(@as(u16, 0), art.len);
 
     try bench.takeFile("/run/stick/1/a tone.wav");
+    try bench.stickOut(shared, .usb_1);
+}
+
+test "a picture further behind a WAV's audio than the load window holds: what the search has passed is let go, a chunk larger than the window and, with every page made, all that lies before the tag it waits for" {
+    var running: bench.Running = undefined;
+    try running.begin();
+    defer running.end();
+    const shared = &running.shared;
+    const left = lane.of(.left);
+    const window = deck.config.load.window_bytes;
+    const audio_end = 44 + tone_frames * 4;
+    try bench.stickIn(shared, .usb_1);
+    errdefer far.stickPull(.usb_1);
+
+    // one chunk as a long track's waveform is, more than the window; then a tag whose first
+    // part is more than the window moves while pages are made, and whose picture lies past
+    // the window that holds its start
+    const passed: Before = .{ .chunk = window + 512 * 1024 };
+    const split: Before = .{ .chunk = 2816 * 1024, .frame = 1536 * 1024 };
+    comptime {
+        const tag_at = audio_end + 8 + split.chunk;
+        std.debug.assert(window - tag_at > deck.config.load.window_move_most);
+        std.debug.assert(tag_at + split.frame > window);
+    }
+    inline for (.{ "a chunk passed.wav", "a tag split.wav" }, .{ passed, split }) |name, before| {
+        const path = "/run/stick/1/" ++ name;
+        try bench.putFile(path, wavWithCover(&long_file, tone_frames, before));
+        try bench.forgetFiles();
+        try bench.loadNamed(shared, .left, .{ .drive = .usb_1 }, name);
+        const ready = (try awaitLane(shared, left, .ready)).held.ready;
+        const wait: far.Wait = .within(within_ms);
+        var art: deck.disk.lane.Artwork = undefined;
+        while (shared.artwork[left].read(&art) == null or art.len == 0 or !std.meta.eql(art.of, @as(?deck.arena.Loaded, ready.loaded))) wait.again(5) catch |e| {
+            std.debug.print("{s}: no picture came\n", .{name});
+            return e;
+        };
+        try testing.expectEqualStrings(cover, art.jpeg());
+        try lanes.expectTone(running.arena(), ready.loaded, 0, tone_frames, tone_frames);
+        try bench.takeFile(path);
+    }
     try bench.stickOut(shared, .usb_1);
 }
 

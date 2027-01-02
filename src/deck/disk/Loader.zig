@@ -241,6 +241,26 @@ const Load = struct {
     fn flying(load: *const Load) u8 {
         return @intFromBool(load.opening) + load.reads.flying();
     }
+
+    /// The first byte the looks for a WAV's or an AIFF's picture and tags still need: where
+    /// each stands among the file's chunks, or the picture or the tag's chunk it has found. Past
+    /// what has arrived when a chunk both have stepped over ends there.
+    fn soughtFrom(load: *const Load) u64 {
+        var from: u64 = std.math.maxInt(u64);
+        if (load.find) |find| from = switch (find.where) {
+            .chunks => |walk| if (walk) |w| w.at else 0,
+            .copy => |found| found.offset,
+            // the other containers' places, and a look that has ended
+            .flac, .mp3, .done => from,
+        };
+        if (load.marks) |tags| from = @min(from, if (tags.place) |place| switch (place) {
+            // its chunk's header, where the picture's look stands in the same tag: one move
+            // is then both's
+            .id3 => |tag| tag.offset -| 8,
+            .flac => from,
+        } else if (tags.where.walk) |w| w.at else 0);
+        return from;
+    }
 };
 
 /// A load's tags looked for: the walk to where they are, and their place once it is found,
@@ -1401,6 +1421,11 @@ fn request(self: *Loader, w: *Work) !bool {
         return self.ask(w, .open, .{ .open = .{ .volume = load.source.volume(), .path = w.path.slice(), .access = .read } }, null);
     }
     if (load.reads.ended()) return false;
+    // a refill's pages are all it reads for
+    if (load.refill and load.info != null and load.next_page >= load.end_page) {
+        self.refilled(w);
+        return false;
+    }
     const file = load.file orelse return false;
     const step: u32 = switch (load.source) {
         .drive => config.load.read_bytes,
@@ -1410,14 +1435,9 @@ fn request(self: *Loader, w: *Work) !bool {
     // the window full, and no read of its own still to fill it: only its pages make room
     if (free == 0 and load.reads.settled()) {
         if (load.next_page >= load.end_page) {
-            // every page made and the window full of what follows the audio. A refill looks for
-            // nothing there
-            if (load.refill) {
-                self.refilled(w);
-                return false;
-            }
-            // the tag is not in reach, and the load ends without its picture and its marks
-            log.warn("lane {d}: the tag lies past the load window's {d} bytes after the audio: not looked for further", .{ l, w.region.len });
+            // every page made and the window full of one tag, which goes on past it: the load
+            // ends without what is still looked for
+            log.warn("lane {d}: a tag after the audio is longer than the load window's {d} bytes: not looked for further", .{ l, w.region.len });
             load.find = null;
             if (load.marks != null) {
                 self.marks_out.marks = .{};
@@ -1459,14 +1479,17 @@ fn room(_: *const Loader, w: *Work, step: u32) usize {
     // the first byte any page from the next on needs: the next's first source frame, or a
     // compressed file's next frame to decode
     // with every page made, what is still read is for the picture and the marks: a WAV's or
-    // an AIFF's tag after its audio, which their finds walk to from the audio's end
-    const keep_from = if (load.counting) |counting| @min(load.reads.arrived, counting.walk.at) else if (load.next_page >= load.end_page) switch (load.info.?) {
-        .pcm => |info| @min(load.reads.arrived, info.audio_offset + info.audio_bytes),
+    // an AIFF's tag after its audio. What their looks have passed is let go, the waveform a
+    // desktop's file carries before its pictures with it
+    const all_made = load.info != null and load.next_page >= load.end_page;
+    const keep_from = if (load.counting) |counting| @min(load.reads.arrived, counting.walk.at) else if (all_made) switch (load.info.?) {
+        .pcm => @min(load.reads.arrived, load.soughtFrom()),
         .flac, .mp3 => load.reads.arrived,
     } else if (load.mark) |form_mark| @min(load.reads.arrived, storedAt(form_mark, load.next_page)) else @min(load.reads.arrived, w.decoding.keepFrom(load.info.?, Convert.needs(load.next_page, load.info.?.rate(), load.info.?.frames())));
     // moved once what is still to be used is little: until then the reads fill the room
-    // there is and the pages use what is held, so a byte is moved once at most
-    if (keep_from > load.base and load.reads.arrived - keep_from <= config.load.window_move_most) {
+    // there is and the pages use what is held, so a byte is moved once at most. With every
+    // page made no page makes it less: a tag begun in the window is moved to its start whole
+    if (keep_from > load.base and (all_made or load.reads.arrived - keep_from <= config.load.window_move_most)) {
         const began = os.sys.monotonicNs();
         const from: usize = @intCast(keep_from - load.base);
         const to: usize = @intCast(load.reads.arrived - load.base);
@@ -1673,23 +1696,25 @@ test "a load's picture is published before its lane is told ready" {
     try testing.expect(artworks_seen[0].generation() != 0);
 }
 
-test "a refill whose pages are made and whose window is full of what follows the audio is over as any refill is, and its lane may have another" {
+test "a refill whose pages are made asks for no more of its file and is over, its window full or not, and its lane may have another" {
     const full = window_seen.len;
-    const loader = ofOnePage(.{
-        .lane = 0,
-        .asked_ns = 0,
-        .source = .{ .drive = .usb_1 },
-        .refill = true,
-        .file = .{ .slot = 0, .generation = 0 },
-        .file_bytes = 2 * full,
-        .reads = .{ .arrived = full, .asked = full, .end = 2 * full },
-        .info = .{ .pcm = .{ .audio_offset = 0, .audio_bytes = 0, .frames = 0, .rate = config.arena.rate, .depth = .s16, .order = .little } },
-    });
-    loader.lane[0].refill = .running;
-    try testing.expect(!try loader.request(&loader.work[0]));
-    try testing.expectEqual(null, loader.work[0].load);
-    try testing.expectEqual(.waiting, loader.lane[0].refill);
-    try testing.expectEqual(.ready, loader.lane[0].holds);
+    for ([_]usize{ full, full / 2 }) |held| {
+        const loader = ofOnePage(.{
+            .lane = 0,
+            .asked_ns = 0,
+            .source = .{ .drive = .usb_1 },
+            .refill = true,
+            .file = .{ .slot = 0, .generation = 0 },
+            .file_bytes = 2 * full,
+            .reads = .{ .arrived = held, .asked = held, .end = 2 * full },
+            .info = .{ .pcm = .{ .audio_offset = 0, .audio_bytes = 0, .frames = 0, .rate = config.arena.rate, .depth = .s16, .order = .little } },
+        });
+        loader.lane[0].refill = .running;
+        try testing.expect(!try loader.request(&loader.work[0]));
+        try testing.expectEqual(null, loader.work[0].load);
+        try testing.expectEqual(.waiting, loader.lane[0].refill);
+        try testing.expectEqual(.ready, loader.lane[0].holds);
+    }
 }
 
 test "a socket's drive is being read from when a load of it is begun, its file not yet open, until its reading stops or its last op is back, with pages still to make or not" {
