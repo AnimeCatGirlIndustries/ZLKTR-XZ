@@ -324,10 +324,11 @@ on its cue point is `view.on_cue`, the deck's own rule.
 | `view.transport`, `view.on_cue` | `stopped` or `playing`; stopped exactly on the cue point, the frame and no part of one |
 | `view.cue` | the cue point, a whole frame of the load, 0 when the deck is empty: read by the disk thread, which keeps a streamed track's pages from it ([files.md](files.md), "A track longer than its lane's share") |
 | `view.loop` | the deck's loop (core's `LoopView`): its state, `none`, `started`, `set` or `looping`, and its `in` and `out`, whole frames of the load (a start alone has `in` only) |
-| `view.slip` | while slip holds the deck away, the whole frame its motor has gone on to underneath, where the deck returns to; null while nothing holds it away: shown by the jog's display as the slip time |
+| `view.slip` | while slip holds the deck away, the whole frame its motor has gone on to underneath, where the deck returns to; null while nothing holds it away: shown by the jog's display as the slip time, and read by the lights for SLIP's ([links.md](links.md), "The lights module") |
 | `view.tempo`, `view.locked`, `view.caught` | the deck's tempo, its lock, and whether the slider has caught it; the lock and the catch are read by the trace's state line |
 | `view.range` | the tempo's range, its place in core's `control.tempo.ranges_ppm`: read by the jog's display (status byte 16) and by the controls for what a drive keeps |
-| `view.slip_on`, `view.instant`, `view.quantize`, `view.shift`, `view.pads` | the deck's levels: SLIP, instant start (read by nothing yet), QUANTIZE, SHIFT and what its pads do. The screen's band and the jog's frame read SLIP, QUANTIZE and the pads here, and the trace's state line SHIFT; the controls read the left deck's QUANTIZE to keep it on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
+| `view.reverse`, `view.rev_slip` | the deck's direction is reverse; a rev slip is held: read by the lights for REV's |
+| `view.slip_on`, `view.instant`, `view.quantize`, `view.shift`, `view.pads` | the deck's levels: SLIP, instant start, QUANTIZE, SHIFT and what its pads do. The lights read SLIP, instant start and the pads, the screen's band and the jog's frame read SLIP, QUANTIZE and the pads here, and the trace's state line SHIFT; the controls read the left deck's QUANTIZE to keep it on a drive ([controls.md](controls.md), "The pads and the rest of the cue and loop keys") |
 | `clock` | `audio.clock.Clock`: the device's stream, and its last period's end in frames and in time |
 | `written` | frames written to the device in this stream, the last block included |
 | `step` | the signed step the last block ended at, 0 after a turn that made none |

@@ -196,7 +196,7 @@ controls thread's clock.
 | Other source | Published by | Becomes |
 |---|---|---|
 | the lane's `waveform.Overview` | the disk thread | the strip, when whole and of the load shown |
-| the lane's `lane.Marks` (the file's tags' grid) | the disk thread | the track's grid, kept a jog when the marks are published anew (`threads/Controls.zig`, `viewJogs`); given to `of` only while it is of the load the deck reports, so another load's grid is never this track's tempo |
+| the lane's `lane.Marks` (the file's tags' grid) | the disk thread | the track's grid, kept a jog when the marks are published anew (`threads/Controls.zig`, `viewJogs`); given to `of` and to the lights only while it is of the load the deck reports, so another load's grid is never this track's tempo or beat |
 | the lane's `lane.Artwork` | the disk thread | the picture, when it fits and is of the load shown |
 | the deck's `engine.report.Points` | the deck's thread, when they change | the `3f` record's entries, while they are of the load shown |
 | `step.State.jog_display` | the controls thread's own state | byte 4 of every frame, both jogs |
@@ -293,8 +293,8 @@ sample.
 - The kinds `2d`, `30` and `3f` go in rounds, where jog.md has them on a change only.
 - Slip's fields are written as jog.md names them and none has been seen at the unit: SLIP on
   as the header's bit, status 17's and the Slip light; the deck held away as status 14's bit
-  with the slip time. Whether the Slip light blinks while a deck is held away is not known:
-  it is steady with SLIP.
+  with the slip time. Whether the display's Slip light is to blink while a deck is held away,
+  as the SLIP key's does, is not known: it is steady with SLIP.
 - The hot cues' list has not been seen at the unit: whether the jog draws a hot cue from
   this program's `3f`, with what state 1 and colour 0 look like. Which of the states 1 and 2
   is which, and the colours' table, are not read: both are first values.

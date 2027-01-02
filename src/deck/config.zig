@@ -477,6 +477,9 @@ pub const lights = struct {
         /// choice.
         pub const instant_every_ms = 1000;
         pub const instant_for_ms = 100;
+        /// SLIP while something holds the deck away from its place underneath and no beat passes
+        /// there: none is known, or the place has stood still for as long. A choice.
+        pub const away_ms = 250;
     };
 
     /// A choice: how long each group of lights takes to come up at a start with the mute open, in
