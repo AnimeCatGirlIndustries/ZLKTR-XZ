@@ -69,6 +69,8 @@ pub const Control = union(enum) {
     browse_open,
     /// The standby key, labelled REC: 1 while pressed, on the erp controller's link.
     standby,
+    /// A USB socket's STOP key: 1 while it is down, on the erp controller's link.
+    usb_stop: board.usb.Socket,
     /// The QUANTIZE key, one for both decks: 1 while pressed, on the mixer's link.
     quantize,
     /// A deck's channel on air, by the mixer's own rule: not 0 while it is.
@@ -302,8 +304,8 @@ pub const map = [_]Row{
     .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x02 }, .reads = .{ .control = .{ .search_back = .right } } },
     // USB STOP: the left deck's byte's bit is USB1 STOP and the right deck's USB2 STOP, both
     // keys on the right deck's board. Not pressed at the sitting
-    .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x10 }, .reads = .charted },
-    .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x10 }, .reads = .charted },
+    .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .usb_stop = .usb_1 } } },
+    .{ .link = .erp, .offset = 22, .field = .{ .bits = 0x10 }, .reads = .{ .control = .{ .usb_stop = .usb_2 } } },
     // The standby key (REC/WAKE), 1 from a quarter of a millisecond after it goes down until
     // 20 ms after it comes up; and TRACK MARK, a key of the right deck's board
     .{ .link = .erp, .offset = links.erp_second_key_byte, .field = .{ .bits = 0x01 }, .reads = .{ .control = .standby } },
@@ -470,7 +472,7 @@ test "a reply off the unit passes the check and gives both tempo sliders where t
     try testing.expectEqual(links.check(first[0..n]), std.mem.readInt(u16, first[n..][0..links.check_len], .big));
     const levels = d.feed(.erp, .{ .t_ns = 5, .seq = 40, .bytes = &first }, true, &out);
     // the link's first reply: every control on it as it stands, the sliders first
-    try testing.expectEqual(@as(usize, 61), levels.len);
+    try testing.expectEqual(@as(usize, 63), levels.len);
     try testing.expectEqual(Change{ .control = .{ .tempo = .left }, .value = 8156, .t_ns = 5, .level = true }, levels[0]);
     try testing.expectEqual(Change{ .control = .{ .tempo = .right }, .value = 0, .t_ns = 5, .level = true }, levels[1]);
     // its keys up and its knobs at 0
@@ -505,7 +507,7 @@ test "a reply that repeats tells nothing; a reply the reader gives after a gap t
     try testing.expectEqual(@as(usize, 0), d.feed(.erp, .{ .t_ns = 1, .seq = 1, .bytes = &same }, false, &out).len);
     // the reader says replies were lost: nothing is known of what happened between
     const after = d.feed(.erp, .{ .t_ns = 3, .seq = 3, .bytes = &same }, true, &out);
-    try testing.expectEqual(@as(usize, 61), after.len);
+    try testing.expectEqual(@as(usize, 63), after.len);
     for (after) |change| try testing.expect(change.level);
 }
 
@@ -601,7 +603,7 @@ const placed = [_]struct { links.Id, u8, Field, ?Control }{
     .{ .erp, 10, .{ .bits = 0x02 }, .{ .search_back = .left } },
     .{ .erp, 10, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
     .{ .erp, 10, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
-    .{ .erp, 10, .{ .bits = 0x10 }, null }, // USB1 STOP
+    .{ .erp, 10, .{ .bits = 0x10 }, .{ .usb_stop = .usb_1 } },
     .{ .erp, 11, .{ .bits = 0x01 }, .{ .shift = .left } },
     .{ .erp, 12, .word, .{ .vinyl_speed = .right } },
     .{ .erp, 14, .word, .{ .tempo = .right } },
@@ -638,7 +640,7 @@ const placed = [_]struct { links.Id, u8, Field, ?Control }{
     .{ .erp, 22, .{ .bits = 0x02 }, .{ .search_back = .right } },
     .{ .erp, 22, .{ .bits = 0x04 }, null }, // TRACK SEARCH forward
     .{ .erp, 22, .{ .bits = 0x08 }, null }, // TRACK SEARCH back
-    .{ .erp, 22, .{ .bits = 0x10 }, null }, // USB2 STOP
+    .{ .erp, 22, .{ .bits = 0x10 }, .{ .usb_stop = .usb_2 } },
     .{ .erp, 23, .{ .bits = 0x01 }, .{ .shift = .right } },
     .{ .erp, 24, .{ .bits = 0x01 }, .standby },
     .{ .erp, 25, .{ .bits = 0x01 }, null }, // TRACK MARK

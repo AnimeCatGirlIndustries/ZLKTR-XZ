@@ -232,6 +232,24 @@ test "a deck held away from its place underneath: its SLIP goes by that place in
     }
 }
 
+test "a socket's STOP key kept down is that drive's eject on the disk thread's ring, and its wake, at the thread's tick two seconds on" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    const hold_ms = deck.core.constants.ui.eject_hold_ms;
+    var request: deck.disk.Request = undefined;
+    controls.feed(.{ .control = .{ .control = .{ .usb_stop = .usb_2 }, .value = 1, .t_ns = 1_000 * std.time.ns_per_ms, .level = false } });
+    controls.seeDecks(999 + hold_ms);
+    try testing.expect(!made.requests.pop(&request));
+    controls.seeDecks(1_000 + hold_ms);
+    try testing.expect(made.requests.pop(&request));
+    try testing.expectEqual(deck.disk.Request{ .eject = .{ .socket = .usb_2 } }, request);
+    controls.seeDecks(1_020 + hold_ms);
+    try testing.expect(!made.requests.pop(&request));
+    try testing.expectEqual(@as(u64, 1), os.sys.taken(made.disk_wake));
+}
+
 test "a request the disk thread's ring has no room for is counted and wakes nobody" {
     var made: Made = .{};
     try made.begin();

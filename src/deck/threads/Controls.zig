@@ -462,13 +462,16 @@ fn run(self: *Controls, thread: *Thread) !void {
 
         var cqes: [ring_entries]linux.io_uring_cqe = undefined;
         const n = try os.uring.wait(&io, &cqes);
+        // the tick goes after what came with it, however late the thread ran: a key that came up
+        // before the tick's time is up by then
+        var ticked = false;
         for (cqes[0..n]) |cqe| {
             if (cqe.user_data == wake_tag) {
                 armed.wake = false;
                 _ = os.sys.taken(self.shared.wake);
             } else if (cqe.user_data == tick_tag) {
                 armed.tick = false;
-                self.onTick();
+                ticked = true;
             } else if (cqe.user_data == motion_tag) {
                 armed.motion = false;
                 self.motionAt(os.sys.monotonicNs());
@@ -483,6 +486,7 @@ fn run(self: *Controls, thread: *Thread) !void {
                 self.read(@intCast(cqe.user_data));
             }
         }
+        if (ticked) self.onTick();
     }
     // the owner's stop has run, and the loop ended on its word that the machine is off: the
     // decks faded and their channels off the links, the lights and the outputs as they were.
@@ -557,9 +561,8 @@ fn read(self: *Controls, i: usize) void {
                         if (!self.takenByMachine(change)) self.feed(.{ .control = change });
                     }
                 },
-                // whether a device answers is the driver's to say and the links' to count; the
-                // mixer's word on what is heard stands only while it does
-                .state => |said| if (of.id == .mixer) self.feed(.{ .mixer_answers = said.now == .answering }),
+                // whether a device answers is the driver's to say and the links' to count
+                .state => |said| self.feed(.{ .link = .{ .id = of.id, .answers = said.now == .answering } }),
             },
             .skipped => {},
             .nothing => break,
@@ -688,7 +691,7 @@ pub fn feed(self: *Controls, input: step.Input) void {
         .touch => |t| t.t_ns,
         .pointer => |p| p.t_ns,
         .key => |k| k.t_ns,
-        .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .warm_start, .play_asked, .touch_gone => os.sys.monotonicNs(),
+        .decks, .preferences, .listing, .pairing, .browse_refused, .link, .warm_start, .play_asked, .touch_gone => os.sys.monotonicNs(),
     };
     // a control, a touch or a key acts on the selection as the motion read before it leaves it
     switch (input) {
@@ -830,8 +833,10 @@ pub fn look(self: *Controls) void {
         if (self.disk.lanes[loader.lane.of(deck)].read(&said) != null) self.jogs[@backingInt(deck)].loading = said.asked == .loading;
     }
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
-    // its node gone, until the driver of one added again says that it answers
-    if (!self.links[@backingInt(board.links.Id.mixer)].isOpen()) self.feed(.{ .mixer_answers = false });
+    // one whose node has gone, until the driver of one added again says that it answers
+    for (&self.links) |*link| {
+        if (link.use.reads() and !link.isOpen()) self.feed(.{ .link = .{ .id = link.reader.link, .answers = false } });
+    }
     self.seeDecks(now_ms);
     const erp = &self.links[@backingInt(board.links.Id.erp)];
     // what the driver holds of the state last given: carried, and the mute open

@@ -9,8 +9,8 @@ The two USB sockets, what is set and kept on a drive, and letting a drive go.
 |---|---|---|---|---|---|
 | Layout: a drive read | The USB 1 and USB 2 sockets | a drive plugged | Built | [the drives][drives] | [disk_test.zig][disk] |
 | Eject: a drive let go in order | The browser | a touch on `EJECT`, on the drive's row | Built | [a touch][touch] | [step.zig][step] |
-| Eject: a drive let go in order | USB1 STOP | kept up for 2 s | Proposed | [the erp controller's reply][erp] | |
-| Eject: a drive let go in order | USB2 STOP | kept up for 2 s | Proposed | [the erp controller's reply][erp] | |
+| Eject: a drive let go in order | USB1 STOP | kept up for 2 s | Built | [the erp controller's reply][erp] | [step.zig][step] |
+| Eject: a drive let go in order | USB2 STOP | kept up for 2 s | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | Eject: a drive pulled | The USB 1 and USB 2 sockets | a drive pulled | Built | [the drives][drives] | [disk_test.zig][disk] |
 | Settings: the menu put up, or taken down | MENU | a press | Built | [the mixer's reply][mixer] | [controls_test.zig][far]; taken down, [step.zig][step] |
 | Settings: along the rows of a tab | The selector | turned, with the menu up | Built | [the mixer's reply][mixer] | [step.zig][step] |
@@ -46,6 +46,7 @@ None.
 | Name | Value | Unit |
 |---|---|---|
 | How long after the last change the settings are written | 5,000 | ms |
+| How long USB1 STOP and USB2 STOP are kept up to eject (Core's `constants.ui.eject_hold_ms`) | 2,000 | ms |
 | The blink of a USB STOP light while its drive is let go, lit and then out | 250 | ms |
 
 [drives]: ../components/deck/spec/library.md#managing-a-drive

@@ -47,8 +47,8 @@ build check refuses an allocator in the turn.
 Move the map from a deck's control to its command, and a deck's vinyl knob and
 slider, from `control/step.zig` to Core. The step keeps the touch screen's
 press, the mixer and what core's `ui.step` leaves it to carry out. MASTER,
-BEAT SYNC, MASTER TEMPO, TRACK SEARCH both ways and USB STOP are known and
-bound to nothing ([links.md](spec/links.md)): each is bound with what it does.
+BEAT SYNC, MASTER TEMPO and TRACK SEARCH both ways are known and bound to
+nothing ([links.md](spec/links.md)): each is bound with what it does.
 
 ## 3. Key lock
 

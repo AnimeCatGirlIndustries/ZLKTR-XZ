@@ -91,6 +91,18 @@ nanoseconds, its number, the payload's length, the kind), then the payload (`rec
 
 Anything else is `malformed`; a kind not known is passed over and counted `unknown`.
 
+`not_answering` is a fault of the SoC's own transfer, told at the first that fails, and
+`answering` comes with the next that works. The two are told as neither where nothing was read
+in between. A controller that is dead or held in reset while the bus works gives no record, and
+its link stays `answering`:
+
+| Link | What a dead controller looks like |
+|---|---|
+| `erp` | its replies fail their check, are counted by the driver (`bad-check` in the node's `stats`) and are not given |
+| `mixer`, the jogs | no ready line, so no transfer: the same as at rest. A line that stays asserted gives a transfer every 500 ms, which the driver counts as stalled |
+
+When it is back, its next good reply is given only where it differs from the last one given.
+
 ### Reading and owning a node
 
 `Link` owns a node as a descriptor it has or has not. It is made with its `Use`, `read_write`
@@ -140,7 +152,7 @@ times the mute and takes the standby request. Its node, its calls and every iden
 | 9, `0x80` | `tempo_reset` left | TEMPO RESET, 1 while down | as 6 |
 | 10, `0x01`, `0x02` | `search_forward`, `search_back` left | SEARCH forward and back, 1 while down | as 6 |
 | 10, `0x04`, `0x08` | known, bound to nothing | TRACK SEARCH forward and back, 1 while down | as 6 |
-| 10, `0x10` | known, bound to nothing | USB1 STOP, 1 while down: a key of the right deck's board, told in the left deck's byte | read |
+| 10, `0x10` | `usb_stop` USB 1 | USB1 STOP, 1 while down: a key of the right deck's board, told in the left deck's byte | read |
 | 11, `0x01` | `shift` left | SHIFT, 1 while down | as 6 |
 | 12–23 | the right deck's | each the left's byte plus 12; byte 22 `0x10` is USB2 STOP | as the left's |
 | 24, `0x01` | `standby` | the standby key, printed REC/WAKE: 1 from a quarter of a millisecond after it goes down until 20 ms after it comes up; a press is its 0 to 1 edge ([controls.md](controls.md), "Standby and wake") | seen: pressed with SHIFT under this program; its times read |

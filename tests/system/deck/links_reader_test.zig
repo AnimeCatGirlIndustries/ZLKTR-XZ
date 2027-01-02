@@ -77,6 +77,29 @@ test "each read is a record; a gap in the numbers is replies lost; then nothing 
     try testing.expectEqual(@as(u32, 2), reader.lost);
 }
 
+test "the first reply after the device did not answer follows the one before it: what changed in between is a change, not a level" {
+    const fds = try pair();
+    defer for (fds) |fd| {
+        _ = linux.close(fd);
+    };
+    var reader: Reader = .{ .link = .jog_l };
+    try send(fds[1], 1, 0, 24, 0);
+    _ = reader.next(fds[0]);
+    try testing.expect(reader.fresh);
+    for ([_]u8{ 1, 0 }) |stopped| {
+        var said: [record.header_len + 4]u8 = @splat(0);
+        std.mem.writeInt(u16, said[12..14], 4, .little);
+        std.mem.writeInt(u16, said[14..16], 1, .little);
+        said[record.header_len] = stopped;
+        try testing.expectEqual(said.len, linux.write(fds[1], &said, said.len));
+        const now = reader.next(fds[0]).record.state.now;
+        try testing.expectEqual(stopped == 0, now == .answering);
+    }
+    try send(fds[1], 2, 0, 24, 0);
+    _ = reader.next(fds[0]);
+    try testing.expect(!reader.fresh);
+}
+
 test "what is not a record of the link is counted and said as passed over, one a read, so the caller's bound counts it" {
     const fds = try pair();
     defer for (fds) |fd| {

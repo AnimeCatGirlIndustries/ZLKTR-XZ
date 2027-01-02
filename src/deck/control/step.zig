@@ -156,8 +156,8 @@ pub const Input = union(enum) {
     /// one a reply's time is on), each deck as it plays, and what the decks hold that a
     /// drive keeps.
     decks: struct { since_start_ms: u64, playing: [board.decks]Playing = @splat(.{}), kept: Kept },
-    /// The mixer answers its link, or does not, or its node is gone.
-    mixer_answers: bool,
+    /// A link's device answers, or does not, or its node is gone.
+    link: struct { id: board.links.Id, answers: bool },
     /// The program started with the mute open: the mixer holds what a program before set, which
     /// is what its frame says; null when that is not known.
     warm_start: ?mixer_frame.Held,
@@ -266,6 +266,13 @@ pub fn step(state: *State, input: Input) Effects {
                 // the machine's owner's: the controls thread hands it there, never here
                 .standby => {},
                 .browse_open => if (!change.level and change.value != 0) asked(state, .browser, 1, now, &effects),
+                // A socket's STOP key, going down and coming up: the interface's step times it,
+                // and kept down its time it lets that socket's drive go. Found as it stands after
+                // a gap it is no press, and ends one that was begun.
+                .usb_stop => |socket| {
+                    const action = ejectOf(socket);
+                    if (change.level) ui.unheld(&state.model, action) else asked(state, action, @intFromBool(change.value != 0), now, &effects);
+                },
                 // the encoder's count, turned: the selection along the list it is in
                 .browse => {
                     const last = state.browse_count;
@@ -401,6 +408,8 @@ pub fn step(state: *State, input: Input) Effects {
             const now_ns = decks.since_start_ms * std.time.ns_per_ms;
             const now: MonoNs = .from(now_ns);
             for (&state.controls) |*d| d.follow(now);
+            // a hold of the interface's whose time is up
+            given(state, &.tick(now), &effects);
             // a finger held still past the settling time: its press made where it rests
             if (state.press.due(now_ns)) |at| touched(state, at, .press, now, &effects);
             // what the decks hold that a drive keeps: once a hand has changed anything, a deck's
@@ -415,7 +424,12 @@ pub fn step(state: *State, input: Input) Effects {
                 if (meter.due()) |of| effects.add(.{ .disk = .{ .played = .{ .deck = deck, .loaded = @bitCast(of) } } });
             }
         },
-        .mixer_answers => |answers| state.mixer_answers = answers,
+        // A link's device answers, or has stopped: what the mixer says is heard stands only while
+        // it does, and a key that was down may have come up since, so its hold ends.
+        .link => |link| {
+            if (link.id == .mixer) state.mixer_answers = link.answers;
+            if (link.id == .erp and !link.answers) for (std.enums.values(board.usb.Socket)) |socket| ui.unheld(&state.model, ejectOf(socket));
+        },
         .warm_start => |from| {
             const held = from orelse mixer_frame.Held{};
             state.mixer = held.settings;
@@ -528,6 +542,14 @@ pub fn focused(state: *const State, now: MonoNs) ?ui.Target {
     return ui.focused(scene, &state.model, now);
 }
 
+/// The interface's action of a socket's STOP key.
+fn ejectOf(socket: board.usb.Socket) ui.Action {
+    return switch (socket) {
+        .usb_1 => .eject_first,
+        .usb_2 => .eject_second,
+    };
+}
+
 /// An action a control asks of the interface, at a time.
 fn asked(state: *State, action: ui.Action, value: i16, now: MonoNs, effects: *Effects) void {
     given(state, &.happened(now, .action, .{ .action = action, .value = value }), effects);
@@ -564,6 +586,8 @@ fn carry(state: *State, effect: ui.Effect, effects: *Effects) void {
             .drive => |socket| effects.add(.{ .disk = .{ .eject = .{ .socket = socket } } }),
             .peer => {},
         },
+        // a source with a key of its own is a socket, by its number
+        .eject_source => effects.add(.{ .disk = .{ .eject = .{ .socket = @fromBackingInt(@intCast(of.row)) } } }),
         .load => effects.add(.{ .disk = .{ .load = .{ .deck = @fromBackingInt(@intCast(of.deck)), .choice = choice } } }),
         .cancel => effects.add(.{ .net = .cancel }),
         .part => pressedPart(state, @fromBackingInt(@intCast(of.deck)), @fromBackingInt(@intCast(of.row)), effects),
@@ -1058,6 +1082,46 @@ test "LOAD pressed with the browser closed opens it on the source last used and 
     try expectDisk(.{ .load = .{ .deck = .left, .choice = chosen_row } }, step(&state, changed(.{ .load = .left }, 1)));
     try expectDisk(.{ .load = .{ .deck = .right, .choice = chosen_row } }, step(&state, changed(.{ .load = .right }, 1)));
     try expectNothing(step(&state, level(.{ .load = .right }, 1)));
+}
+
+test "a socket's STOP key kept down two seconds ejects that socket's drive, once; let go sooner, found down after a gap, and with its link silent before its time, it ejects nothing" {
+    const hold_ms = core.constants.ui.eject_hold_ms;
+    for (std.enums.values(board.usb.Socket)) |socket| {
+        var state: State = .{};
+        const key: control_map.Control = .{ .usb_stop = socket };
+        try expectNothing(step(&state, changedAt(key, 1, 100)));
+        try expectNothing(step(&state, tickAt(99 + hold_ms)));
+        try expectDisk(.{ .eject = .{ .socket = socket } }, step(&state, tickAt(100 + hold_ms)));
+        try expectNothing(step(&state, tickAt(200 + hold_ms)));
+        try expectNothing(step(&state, changedAt(key, 0, 300 + hold_ms)));
+
+        try expectNothing(step(&state, changedAt(key, 1, 10_000)));
+        try expectNothing(step(&state, changedAt(key, 0, 9_999 + hold_ms)));
+        try expectNothing(step(&state, tickAt(20_000)));
+
+        // found down at a link's first reply; and a hold a gap broke off
+        var found = changedAt(key, 1, 20_500);
+        found.control.level = true;
+        try expectNothing(step(&state, found));
+        try expectNothing(step(&state, tickAt(30_000)));
+        try expectNothing(step(&state, changedAt(key, 1, 40_000)));
+        found.control.t_ns = 40_500 * std.time.ns_per_ms;
+        try expectNothing(step(&state, found));
+        try expectNothing(step(&state, tickAt(50_000)));
+        // the gap read only after the hold's time
+        try expectNothing(step(&state, changedAt(key, 1, 51_000)));
+        found.control.t_ns = 59_000 * std.time.ns_per_ms;
+        try expectNothing(step(&state, found));
+
+        // its link silent, the key may have come up; the mixer's silence says nothing of it
+        try expectNothing(step(&state, changedAt(key, 1, 60_000)));
+        try expectNothing(step(&state, .{ .link = .{ .id = .erp, .answers = false } }));
+        try expectNothing(step(&state, tickAt(70_000)));
+        try expectNothing(step(&state, changedAt(key, 1, 80_000)));
+        try expectNothing(step(&state, .{ .link = .{ .id = .mixer, .answers = false } }));
+        try expectNothing(step(&state, .{ .link = .{ .id = .erp, .answers = true } }));
+        try expectDisk(.{ .eject = .{ .socket = socket } }, step(&state, tickAt(80_000 + hold_ms)));
+    }
 }
 
 test "on the browser's first page a touch on a present stick's row end ejects it; on an absent one, the desktop's, or a folder's row, it chooses the row" {
@@ -1902,13 +1966,13 @@ test "the left deck off the air or not playing is not heard; before the mixer ha
     {
         var state: State = .{};
         _ = step(&state, level(.{ .on_air = .left }, 0));
-        try expectNothing(step(&state, .{ .mixer_answers = false }));
+        try expectNothing(step(&state, .{ .link = .{ .id = .mixer, .answers = false } }));
         var ran = playFor(&state, 1000, heard_ms, on);
         try testing.expectEqual(@as(u32, 0), ran.asked[0]);
-        try expectNothing(step(&state, .{ .mixer_answers = true }));
+        try expectNothing(step(&state, .{ .link = .{ .id = .mixer, .answers = true } }));
         ran = playFor(&state, ran.now, long, on);
         try testing.expectEqual(@as(u32, 0), ran.asked[0]);
-        try expectNothing(step(&state, .{ .mixer_answers = false }));
+        try expectNothing(step(&state, .{ .link = .{ .id = .mixer, .answers = false } }));
         try testing.expect(playFor(&state, ran.now, 2 * config.control.tick_ms, on).asked[0] > 0);
     }
     {
