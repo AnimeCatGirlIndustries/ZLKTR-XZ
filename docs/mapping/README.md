@@ -86,7 +86,7 @@ What only powers the unit or fastens it is not listed.
 | USB2 | the centre, a source key | [library](library.md) |
 | LINK | the centre, a source key | [library](library.md) |
 | rekordbox | the centre, a source key | [link](link.md) |
-| MENU | the centre | [drive](drive.md) |
+| MENU | the centre | [drive](drive.md), [library](library.md) |
 | USB1 STOP | by the USB sockets | [drive](drive.md) |
 | USB2 STOP | by the USB sockets | [drive](drive.md) |
 | REC/WAKE | by the USB sockets | [system](system.md) |

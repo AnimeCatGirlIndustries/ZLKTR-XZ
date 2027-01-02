@@ -16,6 +16,7 @@ is not built.
 | spec:library/finding-a-track#open | LOAD 1 | a press, with the browser closed | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:library/finding-a-track#open | LOAD 2 | a press, with the browser closed | Built | [the mixer's reply][mixer] | none |
 | spec:library/finding-a-track#open | The settings menu | a touch on NETWORK's `FILES`. `CLOSE` then shows the menu again | Built | [a touch][touch] | [step.zig][step] |
+| spec:library/finding-a-track#close | MENU | a press, with the browser up: the menu takes its place | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:library/finding-a-track#move | The selector | turned, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:library/finding-a-track#enter | The selector | pushed, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:library/finding-a-track#what-can-be-done | The selector | pushed on a track | Provisional | [the mixer's reply][mixer] | |
@@ -26,7 +27,7 @@ is not built.
 | spec:library/finding-a-track#read-again | The browser | a touch on `REFRESH` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
 | spec:library/finding-a-track#close | The browser | a touch on `CLOSE` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
 | spec:library/finding-a-track#back | BACK | a press | Proposed | [the mixer's reply][mixer] | |
-| spec:library/finding-a-track#to-devices | BACK | kept up for 1 s, with the browser up | Provisional | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-devices | BACK | kept up for 1 s, with the browser up | Proposed | [the mixer's reply][mixer] | |
 | spec:library/finding-a-track#to-the-decks | SHIFT + BACK | a press with SHIFT down | Proposed | [the mixer's reply][mixer] | |
 | spec:library/finding-a-track#by-text | BROWSE | kept up for 1 s | Provisional | [the mixer's reply][mixer] | |
 | spec:library/finding-a-track#to-a-device | USB1 | a press | Provisional | [the mixer's reply][mixer] | |
@@ -55,7 +56,7 @@ is not built.
 | Reaches | Shown by | Says | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | spec:library/finding-a-track#shows-open | BROWSE's light | lit | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
-| spec:library/finding-a-track#shows-place | The browser | the path, cut to 64 characters | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
+| spec:library/finding-a-track#shows-place | The browser | the path, cut to 64 bytes | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
 | spec:library/finding-a-track#shows-rows | The browser | the rows: a name, and `DIR` or `FILE`; of a device, `EMPTY`, `EJECT` or `EJECTED`, `PRESENT` or `NO SERVER` | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
 | spec:library/finding-a-track#shows-chosen | The browser | the chosen row marked | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
 | spec:library/finding-a-track#shows-how-far | The browser | `33-64 OF 900` and `2 NOT SHOWN`, at the path's end | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
