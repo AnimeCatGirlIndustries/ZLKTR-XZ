@@ -220,7 +220,6 @@ reaches by itself.
 | Tracks in memory | what a load leaves in memory. Nothing shows it |
 | Plays | counted while a deck is heard |
 | A play sent | sent when a play is counted |
-| Who talks to whom | what a player asks of a desktop |
 | A machine's files | what the browser lists of a desktop |
 | A machine's state | what another machine would be told |
 | Identity | how the unit is known to another machine |
