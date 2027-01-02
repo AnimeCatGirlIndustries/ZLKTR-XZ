@@ -364,26 +364,21 @@ under the row.
   waiting go, saves, which are a unit's way back, or that the drive cannot be looked into.
   Only after such a box is the tool told that it may erase that too. The tool looks for itself
   and refuses what it was not told.
-- Initialising a drive keeps its files. It is for a drive that is exFAT already, and has two
-  steps behind one yes: the first makes our folder and the drive's uid in it, in seconds, the
-  second scans the drive's audio files and writes the library. It follows a format by itself,
-  under the format's yes, with the `identity` that the format gave at its end. After a format
-  that did not end done it does not.
-- The scan runs straight after the first step, with a stop on its screen, and goes on where
-  it was when the row is taken again. Nothing plays here, so nothing competes for the drive.
-  The unit is no player meanwhile, for hours on a large drive: the application does the same
-  with the drive in the Mac.
-- On a drive whose library is whole the row has two choices: bring it up to date, which
-  opens only the files that are new or changed, and check everything, which opens each.
-- While the scan counts the files its progress has no total. It holds the unit's lock all
-  the time, so an update asked from the Mac is refused meanwhile.
+- Initialising a drive keeps its files and makes our library on it, in the two steps of
+  [Core's contract](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/scan.md#a-library-made-on-a-drive),
+  mark and fill, behind one yes. It follows a format by itself, under the format's yes, with
+  the `identity` that the format gave at its end. After a format that did not end done it
+  does not.
+- Fill runs straight after mark, with a stop on its screen. The unit is no player meanwhile,
+  for hours on a large drive: the application does the same with the drive in the Mac. Fill
+  holds the unit's lock all the time, so an update asked from the Mac is refused.
+- On a drive whose library is whole the row has two choices: bring it up to date, and check
+  everything, which is the contract's `--full`.
 - No other tool has a stop on the screen, the format neither: it ends in its own time, or at the
   unit's switch.
 
-The two drive tools' contracts are
-[ZLKTR-Tools'](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/tree/main/docs). Those
-of the two steps of the initialise are to be Core's, with what a drive is whose scan has not ended,
-and Core does not hold them yet ([Open](#open)).
+The contracts of `zlktr-drive-state` and `zlktr-drive-format` are
+[ZLKTR-Tools'](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/tree/main/docs).
 
 ## The self test
 
@@ -590,8 +585,8 @@ program.
 | The self test's figures are chosen: 5 s, 2,000, 500 and one in a hundred for a link, 10 s before a jog's, 40 pixels, 2 %, 60 s, 2 s, 1 s | the first run on the unit |
 | Which of the mixer's switches it tells before it is given its start-up flag, which this program never gives | the sitting in [the inputs](#the-inputs) |
 | The USB drive's tools are not built, and how long a format takes is not measured | the tools, then a drive on the unit by the owner's word |
-| How long the scan takes. Worked out from [one flash drive's readings](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/library.md) at 0.15 to 0.25 s a file, a first one is 10 to 17 minutes for 4,000 files and 2 to 3 hours for 44,000 | the unit, on a drive the owner gives for it |
-| The initialise's two steps have no tool, no name and no contract | Core's text on a drive, then the tools |
+| How long the scan takes: [Core's figures](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/scan.md#how-long) are worked out and not measured | the unit, on a drive the owner gives for it |
+| The initialise's two steps have a contract and no name, and are not built | the program that does them |
 | What the library's code adds to the recovery image. The last one with the kernel before this was 3.9 MB, in a slot of 10 MiB | the image, when that code exists |
 | A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release until the loader knows the word `failed`, which the kernel and the supervisor have | a count of failed starts, which is not built; and the loader's part of the word |
 | The loader's part of the word `failed` is in the tools' document's change, which has not landed. The kept picture and the close of the card that makes no commit are the kernel's, read and not seen with this program | that change landed, and the machine's case of a program ended with its picture standing |
