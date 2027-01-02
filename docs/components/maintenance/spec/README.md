@@ -143,7 +143,8 @@ kernel, or for a power-off.
 | Says, never does | the step reads no clock, file or device. One performer carries out each effect and hands back what became of it as an input |
 | One tool at a time | the state holds at most one running tool, and no row of the step starts one while it does |
 | No write without a go | a tool that writes is started only from the state that a person's go, or a go found at the start, leads to. The plan shown is the tool's own; the program never works out what will be written |
-| A stop does not tear a write | a stop asked is passed on to the tool, which ends where what it writes is sound (the tools' contract). No input of the menu stops a tool that writes the flash. A drive's scan has a stop ([the menu](#the-menu)), and [the self test](#the-self-test)'s read is ended by a person too. The unit's switch does, through the supervisor's stop, and the program does when the tool's line has gone stale |
+| A restart asked for is the last thing | once it is asked of the supervisor no tool is started: one could take the loaded kernel out again before the stop has ended |
+| A stop does not tear a write | a stop asked is passed on to the tool, which ends where what it writes is sound (the tools' contract). No input of the menu stops a tool, but for two: a drive's scan ([the menu](#the-menu)) and [the self test](#the-self-test)'s read. The unit's switch does, through the supervisor's stop, and the program does when the tool's line has gone stale |
 | What is not reached is undone | a kernel loaded for a restart that is then not made is taken out again |
 
 ## One instance
@@ -358,21 +359,30 @@ under the row.
   signature and its volume's label, since two sticks of one model share name and size. What
   `zlktr-drive-state` gave as its `identity` goes with the yes, and each tool that writes the
   drive refuses another. So a drive pulled between the question and the act is not written.
-- Formatting a USB drive erases it to exFAT (`zlktr-drive-format`). A drive that holds a
-  waiting go or an open set of saves is formatted only when the box said that too. The
-  initialising follows by itself, under the same yes. Both tools' contracts are
-  [ZLKTR-Tools'](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/tree/main/docs),
-  and neither is built.
-- Initialising a drive keeps its files, and is two steps behind one yes. The first makes our
-  folder and the drive's profile file, in seconds. The second scans the drive's audio files
-  and writes the library. It runs here and not in the player: nothing plays here, so nothing
-  competes for the drive, and the player never scans. What they write, and what a drive is
-  whose second step has not ended, is Core's to say
-  ([a drive](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/drive.md)).
-- The scan can take hours. So its screen has a stop, which no tool that writes the flash has.
-  A stop or a pull loses nothing that was done: the same row goes on, and on a drive that is
-  initialised already it brings the library up to date. While the scan counts the files its
-  progress has no total. It holds the unit's lock all the time, so an update waits for it.
+- Formatting a USB drive erases it to exFAT (`zlktr-drive-format`). The program looks at the
+  drive before it asks, as it does for a stick's releases, and the box says what it found: a
+  waiting go, saves, which are a unit's way back, or that the drive cannot be looked into.
+  Only after such a box is the tool told that it may erase that too. The tool looks for itself
+  and refuses what it was not told.
+- Initialising a drive keeps its files. It is for a drive that is exFAT already, and has two
+  steps behind one yes: the first makes our folder and the drive's uid in it, in seconds, the
+  second scans the drive's audio files and writes the library. It follows a format by itself,
+  under the format's yes, with the `identity` that the format gave at its end. After a format
+  that did not end done it does not.
+- **Proposed, and not decided: the scan runs here**, straight after the first step, with a stop
+  on its screen, and goes on where it was when the row is taken again. Nothing plays here, so
+  nothing competes for the drive, and the player would never scan. Against it: the unit is no
+  player meanwhile, for hours on a large drive, and Core's text still has an earlier answer, that a
+  deck's scan may make a library. On a drive that has a library the same row brings it up to
+  date. While the scan counts the files its progress has no total. It holds the unit's lock all
+  the time, so an update asked from the Mac is refused meanwhile.
+- No other tool has a stop on the screen, the format neither: it ends in its own time, or at the
+  unit's switch.
+
+The two drive tools' contracts are
+[ZLKTR-Tools'](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/tree/main/docs). Those
+of the two steps of the initialise are to be Core's, with what a drive is whose scan has not ended,
+and Core does not hold them yet ([Open](#open)).
 
 ## The self test
 
@@ -545,12 +555,12 @@ What the recovery kernel does not drive is "not tested", by name:
 
 | Level | What | Where |
 |---|---|---|
-| Unit | the operation's step: every input in every state; one tool at most; no write without a go; a stale line of another's tool, for which nothing is done; a stop during a write; with a go, the mark and the display before the tool, and the tool started at the attempt's word or when the 3 s are over, whichever is first; a line gone stale, the stop passed on, and the restart with `maintenance` asked only with the lock still held; no display with the mark found, and the backlight put out in each case that has no picture of the run's own; from every row of the start's table the first effect; every light written dark at a start; the self test's read killed at its end or a stop, no tool that writes killed in any state, and after a read that cannot be killed no tool, in the next run either, with the power-off and the restarts that load no kernel still taken | zlktr-tools, host and 32-bit |
+| Unit | the operation's step: every input in every state; one tool at most; no write without a go; a stale line of another's tool, for which nothing is done; a stop during a write; with a go, the mark and the display before the tool, and the tool started at the attempt's word or when the 3 s are over, whichever is first; a line gone stale, the stop passed on, and the restart with `maintenance` asked only with the lock still held; no display with the mark found, and the backlight put out in each case that has no picture of the run's own; from every row of the start's table the first effect; every light written dark at a start; the self test's read killed at its end or a stop, no tool that writes killed in any state, and after a read that cannot be killed no tool, in the next run either, with the power-off and the restarts that load no kernel still taken; no tool once a restart is asked for; a drive formatted only after a yes and with the identity the box was for, another drive put in between refused; the box's words for a go, for saves and for a drive that cannot be looked into; no initialise after a format that was refused or stopped, and after one that is done the initialise given the new identity; a stop offered for the scan and for no other tool | zlktr-tools, host and 32-bit |
 | Unit | the step run against a made-up tool and chip with cuts, restarts and the program ended at every point: it ends at the release or stops with a stated reason, never with two goes or two tools | zlktr-tools |
 | Unit | the self test's step: each check's four results; no word for the whole; a null `verified` never passed; a link whose `transfers` stand, failed; the lock seen held in the flash's read; a key stuck from the start and one that never comes up, with the rest of its ladder; a BACK stuck down and a slider that trembles, which neither end a step nor hold it open; the BACK that ended a step not called stuck in the next; a key that chatters or a touch that stands at a question, which gives no "as it says"; each way out of a step, each with every light dark after it; no effect that writes the flash or the mixer or asks the mute, in any state; the controls asked for are exactly those the map says a person can move; the saved file with no hash, UUID, address or drive's name | here, host and 32-bit |
 | Unit | each screen's draw list and the painter's picture of it | ZLKTR-Core |
 | Integration | the program built for the host with a display in memory and its inputs as lines, the real tools over a file that stands for the chip and a directory that stands for the stick: a whole update with its restarts made by ending and starting the program; the program ended in a write and started again; a display that does not open; with the supervisor beside it, a display lost in both forms (a call that never comes back, and one back with no flip), each with a go: the beat stays fresh, the tool is started when the 3 s are over, with the display thread stuck by then in the first form, runs once, the result is written, the go removed and the restart asked, with no screen; after the flip lost, a second start that opens no display; the same with a write longer than the heartbeat's limit and the watchdog's period together, which completes uncut; a stop passed on to a tool the program did not start, and not to another process that has its number; a tool that renews its line no more, which is told to stop and, holding the lock still, restarted away from, and the start after it showing the menu with the go left alone; a second copy started by hand; each screen's picture | here, in the Linux container |
-| Machine | an area of its own, `maintenance`: the recovery image on the recovery kernel with a NAND file and a stick. The supervisor starts the program; the picture; a touch, the erp keys and the encoder at the far ends through the menu; `data` formatted; the program ended and started again, its last picture standing until the first frame of the new run; a start with the word `failed` on the kernel's line, the menu saying so; a run with no display, the backlight out, and the light given back by a run whose display comes into use; the self test with every control moved at the far ends, which passes what is there, and again with a key held down, a link that does not answer, replies that fail their check and a page of the flash past mending, each of which fails by name (the two faults of a link are to be made at the emulator's far ends, which have neither today); the lights read at the far ends, dark after the step and after a stop in it, and after a kill once the next run has started; a go carried out with no card in the tree, and with the end of a frame held back; "Back to the player" by kexec into the release | `zig build test-deck -Dtest-area=maintenance` |
+| Machine | an area of its own, `maintenance`: the recovery image on the recovery kernel with a NAND file and a stick. The supervisor starts the program; the picture; a touch, the erp keys and the encoder at the far ends through the menu; `data` formatted; a stick formatted and then initialised, its scan stopped and gone on with, and the stick pulled in each; the program ended and started again, its last picture standing until the first frame of the new run; a start with the word `failed` on the kernel's line, the menu saying so; a run with no display, the backlight out, and the light given back by a run whose display comes into use; the self test with every control moved at the far ends, which passes what is there, and again with a key held down, a link that does not answer, replies that fail their check and a page of the flash past mending, each of which fails by name (the two faults of a link are to be made at the emulator's far ends, which have neither today); the lights read at the far ends, dark after the step and after a stop in it, and after a kill once the next run has started; a go carried out with no card in the tree, and with the end of a frame held back; "Back to the player" by kexec into the release | `zig build test-deck -Dtest-area=maintenance` |
 | Machine | the real release, its root on UBIFS, to recovery and back by kexec, the volumes read back whole after one written | here |
 | The unit | the two kexecs timed, heard and looked at; the menu by hand | by separate direction for each change to the unit |
 
@@ -578,7 +588,9 @@ program.
 | What the lights' steps say is read in the firmware, and none has been looked at: a "not as it says" may be the reading's fault and not the unit's | the probe's walk on the unit ([the unit's checks](../../../unit.md#the-lights)), before the self test judges a light by it |
 | The self test's figures are chosen: 5 s, 2,000, 500 and one in a hundred for a link, 10 s before a jog's, 40 pixels, 2 %, 60 s, 2 s, 1 s | the first run on the unit |
 | Which of the mixer's switches it tells before it is given its start-up flag, which this program never gives | the sitting in [the inputs](#the-inputs) |
-| The USB drive's tools are not built. How long a format takes is not measured. The scan is worked out, from readings of one flash drive, at 0.15 to 0.25 s a file: 10 to 17 minutes for 4,000 files, 2 to 3 hours for 44,000 | the tools, then drives on the unit by the owner's word |
+| The USB drive's tools are not built, and how long a format takes is not measured | the tools, then a drive on the unit by the owner's word |
+| Where the scan that fills a drive's library runs: here, as proposed in [the menu](#the-menu), or in the player. Worked out from [one flash drive's readings](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/library.md) at 0.15 to 0.25 s a file it takes 10 to 17 minutes for 4,000 files and 2 to 3 hours for 44,000 | the owner |
+| The initialise's two steps have no tool, no name and no contract | Core's text on a drive, then the tools |
 | What the library's code adds to the recovery image. The image with its kernel is 3.9 MB today, in a slot of 10 MiB | the image, when that code exists |
 | A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release until the word `failed` is in the loader, the kernel and the supervisor | a count of failed starts, which is not built; and the three parts of the word |
 | The loader's part of the word `failed` is in the tools' document's change, which has not landed. The kept picture and the close of the card that makes no commit are the kernel's, read and not seen with this program | that change landed, and the machine's case of a program ended with its picture standing |
