@@ -14,7 +14,7 @@ use the umbrella's worktree procedure. Keep the component branch in its own clon
 4. Record the integrated revision in the umbrella and run the workspace checks.
    Report the commit, checks performed and unresolved validation.
 
-Steps 3 and 4 are the umbrella's `tools/land` (`../DEVELOPMENT.md`, "Isolated changes"),
+Steps 3 and 4 are the umbrella's `tools/land` (its `docs/development/landing.md`),
 run from the task's worktree with this checkout on the branch:
 
     tools/land zlktr-xz COMMIT --review NAME
@@ -27,8 +27,8 @@ pushed and checked again first.
 
 `zig build` and `zig build test` each start as many compilers as the host has processors
 (the ARM test roots, seven at once), so in an umbrella they run with a job cap,
-at once, whatever else builds. The rule is the umbrella's (`DEVELOPMENT.md`, "Wide builds",
-and `tools/wide`); this project holds no cap of its own beside it:
+at once, whatever else builds. The rule is the umbrella's (`docs/development/builds.md`, "Wide
+builds", and `tools/wide`); this project holds no cap of its own beside it:
 
     ../tools/wide sh -c 'zig build -j"$ZLKTR_BUILD_JOBS" test'
 

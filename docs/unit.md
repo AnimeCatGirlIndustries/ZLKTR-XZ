@@ -98,8 +98,8 @@ the host's time from the machine's appearing to its being done (the emulator's s
 is not in it), over the machine's clock at its last reading.
 The three rows of a mode and a given-up program were read on 2027-01-02, emulator v20270102-1,
 kernel 2296342ff70d.
-Why the round is bounded is in the umbrella's `DEVELOPMENT.md` ("Emulator time", the
-paragraph "The counted boot's spread, measured").
+Why the round is bounded is in the umbrella's `docs/development/emulator.md`
+("Why the clock is counted").
 
 The storage areas, each alone as a start of one test binary:
 
