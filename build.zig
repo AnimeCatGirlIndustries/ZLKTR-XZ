@@ -1,7 +1,8 @@
-//! Every program for the XDJ-XZ: the deck program, the supervisor, each under
-//! src/<program>/, and the recovery image's tools, which are the unit's tools' package's. Targets and steps only; how each program is put together is
-//! zbuild/program.zig, the machines are zbuild/target.zig, zlktr-core is found by
-//! zbuild/core.zig, and the tests are the catalog in zbuild/tests.zig.
+//! Every program for the XDJ-XZ: the deck program and the supervisor, each under
+//! src/<program>/, and the recovery image's tools, which are the unit's tools' package's.
+//! Targets and steps only; how each program is put together is zbuild/program.zig, the
+//! machines are zbuild/target.zig, zlktr-core is found by zbuild/core.zig, and the tests are
+//! the catalog in zbuild/tests.zig.
 //!
 //!   zig build                 everything and every test compiled, for the host and the
 //!                             deck; the deck's programs installed under the prefix. Runs
