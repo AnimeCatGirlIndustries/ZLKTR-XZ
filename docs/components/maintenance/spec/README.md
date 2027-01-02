@@ -14,10 +14,10 @@ much of that is planned as well:
 |---|---|---|
 | The tools that write the flash, their lock and progress file, the go, the saves, the steps of an update, the word a restart leaves | ZLKTR-UBoot `docs/flash-tool.md` | the adopted design. Its maintenance menu, its progress file and its word for the next start are in a change to that document that has not landed. The renewal of a progress line every 5 s is agreed for it and not written there |
 | The loader's two pictures and the register that holds the word | ZLKTR-UBoot `docs/display.md` | planned |
-| One kernel starting the other, and what each device is left as | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | planned; today it says only that devices are handed over as the kernel before left them |
+| One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | planned; today it says only that devices are handed over as the kernel before left them. The kept picture and the words are in a change there that has not landed |
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
-| The stop and its wait for a tool that holds the unit's lock, a restart with a mode, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop, the watchdog's gate and the heartbeat's limit of 10 s; the rest is planned: today the recovery plan has no program, the stop knows nothing of the unit's lock and a restart carries no mode |
-| The menu, a box for a yes, the cursor, the focus, `back`, a CPU painter | ZLKTR-Core `docs/spec/ui.md` | the menu; the rest is proposed or planned there |
+| The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop, the watchdog's gate and the heartbeat's limit of 10 s; the rest is planned: today the recovery plan has no program, the stop knows nothing of the unit's lock and a restart carries no mode, and a program that is given up leaves the machine up with two lines in the log and nothing on the screen |
+| The menu, a box for a yes, the cursor, the focus, `back`, a CPU painter | ZLKTR-Core `docs/spec/ui.md` | the menu's tab and scroll, and a pointing device's cursor. The focus and `back` are proposed there; a box for a yes and a CPU painter are in no document of Core's yet |
 | The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its two tools' contracts are in ZLKTR-Tools |
 
 ## What is decided
@@ -32,6 +32,8 @@ much of that is planned as well:
 | The go | given only in this menu. The deck's row says that a stick has releases or that an update is waiting, and starts recovery |
 | Formats | the NAND's, and a USB drive's, which takes a yes of its own that names the drive |
 | Several starts | a restart leaves one word for the loader, kept in the processor until the power goes. The loader shows the picture that goes with it and hands the word to the kernel, so an update goes on with no input |
+| The picture when a program goes away | the kernel keeps the last picture, the display's controller and the backlight until the next program's first frame. A restart or a kexec turns the display off |
+| A player that will not stay up | a still picture never stands for good. When the deck program has failed five times in 60 s, the release restarts into this menu, which says so; where that restart cannot be made, the light of the panel is put out |
 | The pop at the outputs | a fault to be fixed in the stop, not a property of this design |
 
 ## The processes
@@ -65,7 +67,10 @@ recovery kernel
   what it opened: a number that another process has been given meanwhile is never signalled.
 - A program that fails five times in 60 s is not started again, as any program of a plan.
   In an update that means: a tool that writes finishes, no next step is made, SSH stays, and
-  turning the unit off and on goes on from what the chip holds.
+  turning the unit off and on goes on from what the chip holds. At the give-up, also
+  while a tool still writes, the supervisor puts the backlight out and says so in the log,
+  so that the program's last picture does not stand as if it were live (planned, the
+  supervisor's). It makes no restart into this same menu.
 - Of what the supervisor's plan ties to a program, the recovery plan takes the program's
   path, a heartbeat file of its own (`/run/maintenance.heartbeat`), the limit on a heartbeat
   that every plan has (10 s), the link nodes waited for (the erp's and the mixer's) and the
@@ -88,11 +93,11 @@ recovery kernel
   step hung is written to the result without waiting for the write, since a tool most
   likely hangs on the stick, where that write would hang too.
 - That bound is for a tool the program started, in this run or an earlier one under this
-  kernel. The progress line does not say who started a tool, so the program notes the run
-  it starts, by process number and start time, in `/run/maintenance.tool`, as soon as the
-  fork has given it the number, and removes the note at the tool's end. A tool with no such note is another's, the Mac's command over SSH
-  for one: the program shows its progress, passes on a stop that is asked, and does nothing
-  for a stale line. Whoever started it bounds it.
+  kernel. The progress line does not say who started a tool, so the program notes the run it
+  starts, by process number and start time, in `/run/maintenance.tool`, as soon as the fork
+  has given it the number, and removes the note at the tool's end. A tool with no such note
+  is another's, the Mac's command over SSH for one: the program shows its progress, passes
+  on a stop that is asked, and does nothing for a stale line. Whoever started it bounds it.
 - A stick is mounted under `/run/stick/`, which the stop lets go of. A tool that mounts a
   volume of the NAND lets it go itself.
 - Two threads. The main one has one io_uring: the inputs, the tool's end, the watch on
@@ -120,13 +125,15 @@ The third row is what makes an update over several starts safe: there is no plac
 The operation's inputs: what the interface's step left to be done (a row, a yes, a cancel);
 a tool's progress line; a tool's end (done; refused, with nothing changed; stopped, with
 something changed); the unit's lock seen held or free; a stick in or out; what the start
-found (the command line's words, a go, the display's mark, the note of a tool's run); what became of the display; a
-stop asked; the time.
+found (the command line's words, a go, the display's mark, the note of a tool's run); what
+became of the display; the backlight found out; a stop asked; the time.
 
 Its effects, a fixed list: start a tool with these arguments; pass a stop on to the running
-tool; write or remove the go; write the result; write or remove the display's mark; note the tool's run or remove the note; open
-the display; open the inputs; load a kernel; take a loaded kernel out; ask the supervisor
-for a restart with a mode, for the start of a loaded kernel, or for a power-off.
+tool; write or remove the go; write the result; write or remove the display's mark; note the
+tool's run or remove the note; open the display; put the backlight out or give it its
+light; open the inputs; load a kernel; take a
+loaded kernel out; ask the supervisor for a restart with a mode, for the start of a loaded
+kernel, or for a power-off.
 
 | Rule | |
 |---|---|
@@ -149,6 +156,14 @@ for a restart with a mode, for the start of a loaded kernel, or for a power-off.
 
 The recovery kernel has the panel and no GPU, so the CPU paints every picture, in Core's
 compiled-in face whatever face a deck is set to. Nothing is read at run time for a picture.
+A picture is in the panel's own mode, 800 by 480, XRGB8888 with 3,200 bytes a line.
+
+**A picture stands until the next one.** When a program that shows a picture goes away, by a
+stop, a kill or a failure, the kernel keeps its last picture, the display's controller and
+the backlight. The next program's first frame in the same mode, format and line length
+replaces it by a flip, with no mode set. So this program's last picture stands until a later
+run's first frame, and the program makes no call on the card at its end. A restart or a
+kexec turns the display off, and the first frame after one is a mode set.
 
 **The screen comes first, and no update depends on it.** With a go to carry out, the program
 tries the display, waits for what became of the attempt for at most 3 s, and then starts the
@@ -163,57 +178,76 @@ a go and without:
 
 1. The main thread writes the mark, the file `/run/maintenance.display`. If it cannot be
    written, no display is tried.
-2. It paints the first picture into memory of the program's own: with a go to carry out or
-   a tool running, that the unit is being updated and must stay on; else the menu. Then it starts the display
-   thread and goes on with its own work.
+2. It paints the first picture into memory of the program's own: with a go to carry out or a
+   tool running, that the unit is being updated and must stay on; else the menu. Then it
+   starts the display thread and goes on with its own work.
 3. The display thread opens the card, makes a buffer and maps it, copies that picture into
-   it, and makes one mode set, asking for the flip's event on that commit. Each call is made
+   it, and makes one commit, that first frame, asking for the flip's event on it. The
+   commit is the same call whatever stands on the panel: it names the whole state (the
+   mode, the buffer, the controller on) and allows a mode set. The kernel makes a flip of
+   it over a standing picture, and a mode set after a restart or a kexec. Each call is made
    once and none is retried. The thread has no painter and no draw list: its work is the
    card's calls and that one copy.
-4. When the mode set is back, the display thread reads the event without waiting for it,
+4. When the commit is back, the display thread reads the event without waiting for it,
    hands the main thread what became of the attempt, with the buffer's memory, and ends.
    The main thread copies nothing into the buffer before that.
 
 | What became of it | Then |
 |---|---|
-| The flip's event is there when the mode set is back | the display is in use, whenever the word comes, also after the 3 s; the main thread removes the mark. It opens the inputs at once, or, with a go to carry out or a tool running, when the tool has ended |
-| The mode set is back with no event to read | the display is lost. The program keeps the card's descriptor until it ends and makes no other call on it. The mark stays |
+| The flip's event is there when the commit is back | the display is in use, whenever the word comes, also after the 3 s; the main thread removes the mark. It opens the inputs at once, or, with a go to carry out or a tool running, when the tool has ended. A backlight it finds out is given the deck's default light, by [the deck's rule](../../deck/spec/machine.md) and its figure (`config.lights.panel`) |
+| The commit is back with no event to read | the display is lost. The program makes no other call on the card. The mark stays |
 | A call fails | said in the log; no display in this run; the mark is removed |
 | A call has not come back | nothing waits for it, and nothing can end it. The mark stays |
-| The mark is there at the program's start | an earlier run did not finish its attempt: no display under this kernel |
-| Started again while a tool runs | neither display nor inputs until the tool has ended |
+| The mark is there at the program's start | an earlier run did not finish its attempt: no display under this kernel, and no call on a controller that may be stuck |
+| Started again while a tool runs | neither display nor inputs until the tool has ended. The backlight is put out meanwhile: the picture of the run before, its progress, would else stand still and lit |
 
 With no display there is no menu and no input is opened. An update goes on all the same:
 the main thread beats, follows the tool, writes the result, removes the go, lets the stick
 go and asks for the restart the update needs, exactly as with a screen. SSH stays.
 
-Why a lost flip is final, read in the kernel's source at ZLKTR-Linux d366c53f and not
-measured: the driver's commit waits at most 10 s for the flip, cannot be interrupted while
-it does, and reports success whether the flip came or not, so only the event tells. The next
-commit on that display then waits for the lost flip again, 10 s for each of the CRTC, the
-connector and the plane it touches, 20 to 30 s. Closing the card is such a commit, and so is
-the end of a program that holds it.
+A run puts the backlight out whenever it shows no picture of its own, and says so in the
+log. That is: the mark found; the mark not written; started again while a tool runs; a call
+failed; the flip lost; and 3 s gone since the attempt began with nothing heard, with a go
+or without. A picture that stood before, the loader's or an earlier run's, would else stand
+lit with no program behind it. If the attempt's word comes later and the display is in use,
+the light is given back as the table says.
 
-So a program whose display is lost does not end when it is told to. After a lost flip its
-end takes 20 to 30 s; with a call that has not come back it does not end at all. A kill is
-not obeyed meanwhile. What follows is the supervisor's, by
+Putting it out is level 0 written to the backlight's `brightness` file, at the deck's path
+for it, and no call on the card. The write is asked through the io_uring and nothing waits
+for it: by reading, it can wait behind a commit that is inside the backlight's update, and
+the main thread waits in nothing of the display's.
+
+Why a lost flip is final, read in the kernel's source at ZLKTR-Linux d366c53f and, for the
+close, in its change that keeps the picture, which has not landed; none of it measured: the
+driver's commit waits at most 10 s for the flip, cannot be interrupted while
+it does, and reports success whether the flip came or not, so only the event tells. The next
+commit on that display, a later run's or the kernel's own when it stops the display, then
+waits for the lost flip again, 10 s for each of the CRTC, the connector and the plane it
+touches, and may lose its own. So a run that finds the mark makes no commit. The close of
+the card is no commit: the kernel gives up the program's frame buffers and keeps the
+picture.
+
+So a program whose display is lost ends as any other does, unless its display thread is
+inside the commit at that moment: its end then waits for that call, and a kill is not obeyed
+meanwhile. What follows is the supervisor's, by
 [its watchdog](../../supervisor/spec/README.md#the-watchdog) and its stop as they are today:
 
 | When | What happens |
 |---|---|
-| The main thread beats | nothing but the screen is lost. The program ends only in a stop |
-| A stop | the program is still there at the stop's deadline and after its kill, and the stop goes on to the kernel's end. A loaded kernel is then not started: the stop gives the kexec up for a restart through the loader (planned, the supervisor's). By the same reading of the source the kernel writes the restart's mode before it stops its devices, so the mode is written whatever follows. The kernel's own stop of the display then waits for the lost commit once more, 30 s after a lost mode set, with the watchdog kicked by nobody. The restart is late, the kernel's after that wait or the watchdog's if its time runs out first, and in the mode asked. That the mode is still there after the watchdog's reset is not measured |
-| After a lost flip, the main thread hangs or the program fails | the supervisor kills the program at the heartbeat's limit, finds it still there a second later and withholds the kicks until it has ended, for less than 30 s. The watchdog's period is longer (60 s from the loader, 128 s after a kexec), so the unit is not restarted. The program is started again, finds the mark and opens no display. A tool that writes goes on |
-| With a call that has not come back, the main thread hangs or the program fails | the killed program never ends, the kicks are withheld for good and the watchdog restarts the unit. A tool that writes is cut. The tools' order of writes is made for a cut at any point, and the next start goes on from what the chip holds. These are two faults at once, and nothing is added for them |
+| The main thread beats | nothing but the screen is lost |
+| A stop after a lost flip | the program ends in time. The kernel's own stop of the display then waits for the lost commit, up to 30 s, with the watchdog kicked by nobody. The restart or the kexec is late, by that wait or by the watchdog if its time runs out first, and in the mode asked: by the same reading the kernel writes the restart's mode before it stops its devices. That the mode is still there after the watchdog's reset is not measured |
+| The program is killed or fails with its display thread inside the commit | its end waits for the call, at most 10 s by the reading above. Killed for a stale beat, it is still there a second later, and the supervisor withholds the kicks until it has ended. The watchdog's period is longer (60 s from the loader, 128 s after a kexec), so the unit is not restarted. The program is started again, finds the mark and opens no display. A tool that writes goes on |
+| The same with a call that never comes back | the killed program never ends, the kicks are withheld for good and the watchdog restarts the unit. A tool that writes is cut. The tools' order of writes is made for a cut at any point, and the next start goes on from what the chip holds. At a stop such a program is still there after its kill, the stop goes on to the kernel's end, and a loaded kernel is not started: the stop gives the kexec up for a restart through the loader (planned, the supervisor's). These are two faults at once, and nothing is added for them |
 
 A run of the program makes one commit on the display. Every later picture is painted by the
 main thread into memory of the program's own and its changed rows copied into the buffer
 being shown, which is mapped memory and no call. By the same reading of the source the panel
 scans that buffer's memory and the driver has no call to tell it of a change, so the copy is
-seen with no further call. A copy can tear for one frame.
+seen with no further call. A copy can tear for one frame, and a program that ends in the
+middle of one leaves the part-copied picture standing until the next run's first frame.
 
 Before a kexec the kernel's shutdown stops the display and the backlight. By reading, the
-panel is then dark until the next program's first mode set; what the next kernel's backlight
+panel is then dark until the next program's first frame; what the next kernel's backlight
 driver does at its probe is not read, and nothing of it is measured. The program says in
 its box that the screen goes dark before it leaves.
 
@@ -261,6 +295,7 @@ it.
 | any way | `update` | one whose hash is the package's | the update goes on by itself |
 | any way | `update` | none, or another package's | the menu; the word alone writes nothing |
 | any way | `maintenance` | any | the menu; a go is left alone until a person takes it up |
+| any way | `failed` | any | the menu, saying that the player failed to start five times in a minute; a go is left alone |
 | by the loader from `kernel_b` (`nand-b`) | none | one | the update goes on by itself: a power cut in an update, or a release that no longer starts |
 | by the loader from `kernel_b` (`nand-b`) | none | none | the menu, saying the release did not start |
 | by the loader from the network (`tftp`), or by a kexec | none | any | the menu; a go is left alone |
@@ -275,9 +310,24 @@ Back: "Back to the player" loads the release from `kernel_a` and asks for the st
 restart through the loader where the update needs the loader to have run, or where a load is
 refused.
 
-A restart's mode is one of six: `normal`, `maintenance` and `update`, each for the first
-copy of the loader or, as `secondary`, for the second. It names the loader's copy and the
-word together.
+A restart's mode is one of seven: `normal`, `maintenance` and `update`, each for the first
+copy of the loader or, as `secondary`, for the second; and `failed`, which has no secondary
+form. It names the loader's copy and the word together.
+
+`failed` is asked by the supervisor alone. All of the following is planned. The word is in
+the kernel's and the loader's changes that have not landed; the give-up is to be specified
+in the supervisor's document.
+
+- In the release plan, when the deck program is given up after five failures in 60 s, the
+  supervisor makes one restart with the mode `failed` through its one stop.
+- The loader is to treat the word as `maintenance`: recovery's picture, and `kernel_b`
+  first. Where `kernel_b` does not start, the loader's order comes to the release again,
+  with the word on its line. So a release that was itself started with `failed` makes no
+  such restart at its give-up: it would go round without end.
+- Where that restart is not made, the supervisor puts the backlight out and says so in the
+  log: in a release started with `failed`, where the kernel or the loader does not know
+  the word (a `normal` restart would start the failing program again without end), and in
+  the plans that keep the machine up for SSH.
 
 A word reaches the next system in one of two ways, never both. At a kexec it is on the
 loaded kernel's command line, put there when the kernel was loaded, and the restart asked of
@@ -309,11 +359,11 @@ under the row.
 
 | Level | What | Where |
 |---|---|---|
-| Unit | the operation's step: every input in every state; one tool at most; no write without a go; a stale line of another's tool, for which nothing is done; a stop during a write; with a go, the mark and the display before the tool, and the tool started at the attempt's word or when the 3 s are over, whichever is first; a line gone stale, the stop passed on, and the restart with `maintenance` asked only with the lock still held; no display with the mark found; from every row of the start's table the first effect | zlktr-tools, host and 32-bit |
+| Unit | the operation's step: every input in every state; one tool at most; no write without a go; a stale line of another's tool, for which nothing is done; a stop during a write; with a go, the mark and the display before the tool, and the tool started at the attempt's word or when the 3 s are over, whichever is first; a line gone stale, the stop passed on, and the restart with `maintenance` asked only with the lock still held; no display with the mark found, and the backlight put out in each case that has no picture of the run's own; from every row of the start's table the first effect | zlktr-tools, host and 32-bit |
 | Unit | the step run against a made-up tool and chip with cuts, restarts and the program ended at every point: it ends at the release or stops with a stated reason, never with two goes or two tools | zlktr-tools |
 | Unit | each screen's draw list and the painter's picture of it | ZLKTR-Core |
 | Integration | the program built for the host with a display in memory and its inputs as lines, the real tools over a file that stands for the chip and a directory that stands for the stick: a whole update with its restarts made by ending and starting the program; the program ended in a write and started again; a display that does not open; with the supervisor beside it, a display lost in both forms (a call that never comes back, and one back with no flip), each with a go: the beat stays fresh, the tool is started when the 3 s are over, with the display thread stuck by then in the first form, runs once, the result is written, the go removed and the restart asked, with no screen; after the flip lost, a second start that opens no display; the same with a write longer than the heartbeat's limit and the watchdog's period together, which completes uncut; a stop passed on to a tool the program did not start, and not to another process that has its number; a tool that renews its line no more, which is told to stop and, holding the lock still, restarted away from, and the start after it showing the menu with the go left alone; a second copy started by hand; each screen's picture | here, in the Linux container |
-| Machine | an area of its own, `maintenance`: the recovery image on the recovery kernel with a NAND file and a stick. The supervisor starts the program; the picture; a touch, the erp keys and the encoder at the far ends through the menu; `data` formatted; the program ended and started again; a go carried out with no card in the tree, and with the end of a frame held back; "Back to the player" by kexec into the release | `zig build test-deck -Dtest-area=maintenance` |
+| Machine | an area of its own, `maintenance`: the recovery image on the recovery kernel with a NAND file and a stick. The supervisor starts the program; the picture; a touch, the erp keys and the encoder at the far ends through the menu; `data` formatted; the program ended and started again, its last picture standing until the first frame of the new run; a start with the word `failed` on the kernel's line, the menu saying so; a run with no display, the backlight out, and the light given back by a run whose display comes into use; a go carried out with no card in the tree, and with the end of a frame held back; "Back to the player" by kexec into the release | `zig build test-deck -Dtest-area=maintenance` |
 | Machine | the real release, its root on UBIFS, to recovery and back by kexec, the volumes read back whole after one written | here |
 | The unit | the two kexecs timed, heard and looked at; the menu by hand | by separate direction for each change to the unit |
 
@@ -336,4 +386,6 @@ program.
 | That the restart's mode outlasts the watchdog's reset | the unit, with the loader that reads it |
 | The kernel's stop of the display after a lost commit, and the late restart it makes, are read in the source and not made to happen | the machine with the end of a frame held back |
 | The USB drive's format has no tool and no contract | the tool, with its contract in the tools' document ([the menu](#the-menu)) |
-| A release that starts and fails before this menu can be reached still needs the Mac | a count of failed starts, which is not built |
+| A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release until the word `failed` is in the loader, the kernel and the supervisor | a count of failed starts, which is not built; and the three parts of the word |
+| The kept picture, the close of the card that makes no commit and the word `failed` are read in a change to the kernel that has not landed. The loader's part of the word is in the tools' document's change, not landed either, and the supervisor's give-up is in no document yet | those changes landed, and the machine's case of a program ended with its picture standing |
+| A unit that updates with no display is dark, and says nothing to a person in front of it | not planned |
