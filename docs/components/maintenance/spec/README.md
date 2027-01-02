@@ -143,7 +143,7 @@ kernel, or for a power-off.
 | Says, never does | the step reads no clock, file or device. One performer carries out each effect and hands back what became of it as an input |
 | One tool at a time | the state holds at most one running tool, and no row of the step starts one while it does |
 | No write without a go | a tool that writes is started only from the state that a person's go, or a go found at the start, leads to. The plan shown is the tool's own; the program never works out what will be written |
-| A restart asked for is the last thing | once it is asked of the supervisor no tool is started: one could take the loaded kernel out again before the stop has ended |
+| A restart asked for is the last thing | once it is asked of the supervisor no tool is started: one could take the loaded kernel out again before the stop has ended. Only when the supervisor says that it makes none is the kernel taken out, by the rule below |
 | A stop does not tear a write | a stop asked is passed on to the tool, which ends where what it writes is sound (the tools' contract). No input of the menu stops a tool, but for two: a drive's scan ([the menu](#the-menu)) and [the self test](#the-self-test)'s read. The unit's switch does, through the supervisor's stop, and the program does when the tool's line has gone stale |
 | What is not reached is undone | a kernel loaded for a restart that is then not made is taken out again |
 
