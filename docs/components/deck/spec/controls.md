@@ -415,9 +415,9 @@ the same way and its open runs the panel driver's own: the panel is on the board
 node comes and goes only with its driver ([Open](#open)). Nothing is logged but a device
 coming or going and an open or a close refused.
 
-It publishes `Said` after every wake that read an input or the kernel's device events, when
-a pointing device's node has been opened, when the summed motion's time has come and at each
-tick; a read of a pointing device publishes only when it gave the step an input
+It publishes `Said` after every wake that read a link, in which an input device came, went or
+gave the step an input, when the summed motion's time has come and at each tick; a read of a
+pointing device that was only summed publishes nothing
 ([A pointing device's reports](#a-pointing-devices-reports)). It says each deck's
 panel, the menu and the browser while shown, `focused` (the target the selection's mark is
 on at the time it is published, null while none shows), the jogs' display's mode, the mixer's settings, whether the touch screen's device
@@ -427,7 +427,8 @@ outputs, the machine's state and the counts of what was dropped and of each link
 
 ### Input devices found
 
-The touch screen's device and the pointing devices are found the same way: the thread
+The touch screen's device and the pointing devices are found the same way, by
+`links/InputDevices.zig`, which the thread owns and runs on its ring: it
 opens its device events' socket, then looks once at the kernel's input nodes (`event0` to
 `event31`), and after that hears the kernel's event of each input node it adds. No timer
 looks for a device.

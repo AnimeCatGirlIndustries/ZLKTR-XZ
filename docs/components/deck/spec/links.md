@@ -30,9 +30,10 @@ is [controls.md](controls.md), "The jog's reply".
 | `src/deck/links/TouchDevice.zig` | the touch controller's input device, found by its name, read, closed |
 | `src/deck/links/pointer.zig` | a pointing device's input events as reports (`Decoder`, `Report`), and the motion summed between the motions sent on (`Summed`) |
 | `src/deck/links/PointerDevice.zig` | a pointing device's event node: its descriptor taken once the node is open, read, closed |
+| `src/deck/links/InputDevices.zig` | the touch device and the pointing devices together, for the one thread that reads them on its ring: found by the kernel's device events, a slot each, opened, read and closed; what they say is given the owner through calls of its own ([controls.md](controls.md), "Input devices found") |
 | `src/os/input.zig` | the kernel's input interface: a device found by its name; an event's layout and codes; the relative axes a node has and the rule that makes it a pointer; a node's number from a device event's name; a node's path and how it is opened, its clock, its keys' and buttons' levels |
 | `src/os/uring.zig` | a thread's ring: its wait, polls taken back, and an open and a close made by the ring's worker (`openAside`, `closeAside`) |
-| `src/deck/threads/Controls.zig` | the thread that opens the erp controller's and the mixer's links to read and write, each jog's to write, and the touch device; that hears the kernel's device events, by which it finds the touch device and the pointing devices; and that has each pointing device's node opened and reads it |
+| `src/deck/threads/Controls.zig` | the thread that opens the erp controller's and the mixer's links to read and write, each jog's to write, and that owns the input devices (`InputDevices`) and gives the step what they say |
 | `src/deck/threads/deck.zig` | each deck's thread, which opens its own jog's node to read ([controls.md](controls.md)) |
 | `src/deck/config.zig` | `touch` (the device's name, the line to the panel's pixels, the greatest pressure), `control.records_a_wake`, `control.input_devices` (the pointing devices open, being opened or being closed at once) |
 | `src/probes/links-chart/` | a probe, not part of the program: every link opened and each changed byte said as a line, for charting at the unit |

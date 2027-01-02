@@ -707,13 +707,13 @@ test "a pointing device whose buttons' levels are owed is read at the tick's cal
     var fds: [2]i32 = undefined;
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, 0, &fds)));
     defer for (fds) |fd| os.sys.close(fd);
-    const slot = &controls.pointers[0];
+    const slot = &controls.inputs.slots[0];
     slot.device = .{ .fd = fds[0] };
-    controls.readOwed();
+    controls.inputs.readOwed(controls);
     try testing.expectEqual(@as(?i32, fds[0]), slot.device.fd);
 
     slot.device.levels_owed = true;
-    controls.readOwed();
+    controls.inputs.readOwed(controls);
     // it was read: nothing waited, so the levels were asked for, and the socket's refusal is
     // the device gone, its descriptor the slot's to have closed
     try testing.expectEqual(@as(?i32, null), slot.device.fd);
@@ -739,14 +739,14 @@ test "a pointing device that goes with its secondary button held is no click, wi
         // a socket stands for each node; the far end of the first is closed, which is that
         // device gone
         var fds: [2][2]i32 = undefined;
-        for (&fds, controls.pointers[0..2], 0..) |*ends, *slot, i| {
+        for (&fds, controls.inputs.slots[0..2], 0..) |*ends, *slot, i| {
             try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, 0, ends)));
             if (i == 0 or another) slot.device = .{ .fd = ends[0] };
         }
         defer {
             os.sys.close(fds[0][0]);
             for (fds[1]) |fd| os.sys.close(fd);
-            for (controls.pointers[0..2]) |*slot| slot.* = .{};
+            for (controls.inputs.slots[0..2]) |*slot| slot.* = .{};
         }
         controls.feed(changed(.menu, 1));
         // the mark on INFO's first row, the button down and a count across; then, sooner
@@ -760,7 +760,7 @@ test "a pointing device that goes with its secondary button held is no click, wi
         try testing.expectEqual(deck.control.menu.Menu{ .tab = .info }, (try saidBy(&made)).menu.?);
 
         // the kernel's own release of the button, which it writes before the node goes
-        controls.pointers[0].device.decoder = .start(held);
+        controls.inputs.slots[0].device.decoder = .start(held);
         const release = [_]os.input.Event{
             .{ .sec = 1, .usec = 4_000, .type = os.input.EV_KEY, .code = os.input.BTN_RIGHT, .value = 0 },
             .{ .sec = 1, .usec = 4_000, .type = os.input.EV_SYN, .code = os.input.SYN_REPORT, .value = 1 },
@@ -768,9 +768,9 @@ test "a pointing device that goes with its secondary button held is no click, wi
         const bytes = std.mem.sliceAsBytes(&release);
         try testing.expectEqual(bytes.len, linux.write(fds[0][1], bytes.ptr, bytes.len));
         os.sys.close(fds[0][1]);
-        controls.pointers[0].device.levels_owed = true;
-        controls.readOwed();
-        try testing.expectEqual(@as(?i32, null), controls.pointers[0].device.fd);
+        controls.inputs.slots[0].device.levels_owed = true;
+        controls.inputs.readOwed(controls);
+        try testing.expectEqual(@as(?i32, null), controls.inputs.slots[0].device.fd);
         var said = try saidBy(&made);
         try testing.expectEqual(@as(u8, @intFromBool(another)), said.pointers);
         // no click; what was rolled is a roll with the button held, a tab to the right
