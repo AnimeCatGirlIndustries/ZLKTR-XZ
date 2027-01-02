@@ -65,7 +65,7 @@ it stands, and Core's `src/deck/model.zig` holds what the deck then does.
 |---|---|---|---|---|---|
 | spec:deck/slip#slip | SLIP | a press | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/reverse-rev-slip#reverse | REV | a press | Built | [the erp controller's reply][erp] | [step.zig][step] |
-| spec:deck/reverse-rev-slip#reverse | REV | kept up, pressed with SLIP on and the deck playing forwards, for a rev slip | Proposed | [the erp controller's reply][erp] | |
+| spec:deck/reverse-rev-slip#reverse | REV | kept up, pressed with SLIP on and the deck playing forwards, for a rev slip | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/reverse-rev-slip#rev-slip | SHIFT + REV | kept up, pressed with SHIFT down | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/search#tap | SEARCH, back | a press let go within 330 ms | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/search#keep-up | SEARCH, back | kept up | Built | [the erp controller's reply][erp] | [step.zig][step] |
