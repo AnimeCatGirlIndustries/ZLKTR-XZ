@@ -263,8 +263,8 @@ scratch, a fast move, a spin or a coast. PLAY and CUE use key edges. CDJ mode is
 
 **The controls thread** ([controls.md](components/deck/spec/controls.md)). `deck-controls`
 waits for the erp and mixer links to be readable, each jog's node to be writable,
-the touch screen's device, the kernel's device events, each pointing device's node and the
-open of one, a 10 ms tick, the time the pointing devices' summed motion is due at and its
+the kernel's device events, the touch screen's node and each pointing device's, the open of
+one and the close of one's descriptor, a 10 ms tick, the time the pointing devices' summed motion is due at and its
 wake. A reply goes to the control map's
 decoder (`links/control_map.zig`), which says what changed. Each change goes to
 `control/step.zig`, one pure function that is the only writer of the controls' state. The

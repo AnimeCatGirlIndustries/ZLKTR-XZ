@@ -9,21 +9,27 @@
 //! drops. The circuit predicts it and the emulator's model gives it; the unit's events
 //! around a release have not been recorded, so this is not yet seen on the unit.
 const std = @import("std");
+const os = @import("os");
 const deck = @import("deck");
 const far = @import("far");
 
 const testing = std.testing;
 const touch = deck.links.touch;
+const event_node = deck.links.event_node;
 
-/// The touch controller's device, as the program opens it, and its reports one at a time.
+/// The touch controller's device, as the program reads it, and its reports one at a time.
 const Device = struct {
-    device: deck.links.TouchDevice = .{},
-    buf: [deck.links.TouchDevice.events_a_read]touch.Report = undefined,
+    device: event_node.Device(touch) = .{},
+    buf: [event_node.reports_a_read]touch.Report = undefined,
     pending: []const touch.Report = &.{},
 
     fn open(self: *Device) !void {
-        if (self.device.open()) return;
-        std.debug.print("no input device named \"{s}\" opens\n", .{deck.config.touch.name});
+        const fd = os.input.findByName(deck.config.touch.name) orelse {
+            std.debug.print("no input device named \"{s}\" opens\n", .{deck.config.touch.name});
+            return error.TestUnexpectedResult;
+        };
+        if (self.device.adopt(fd)) return;
+        os.sys.close(fd);
         return error.TestUnexpectedResult;
     }
 
@@ -51,7 +57,7 @@ test "a touch at the far end: a held report at its place, a move, and one lift a
     defer device.device.close();
 
     far.touch(1000, 2000, 300);
-    const pressed = (try device.next()).held;
+    const pressed = (try device.next()).finger.held;
     try testing.expectEqual(@as(u16, 1000), pressed.x);
     try testing.expectEqual(@as(u16, 2000), pressed.y);
     // by the measured line: 799.3 - 0.20062 * 1000 across, 0.12107 * 2000 - 12.7 down
@@ -61,13 +67,13 @@ test "a touch at the far end: a held report at its place, a move, and one lift a
     // the driver reads the two axes one after the other, so a report may hold one axis of
     // the new place and the other of the old (seen: X 3000 with Y still 2000); the next
     // has both
-    var moved = (try device.next()).held;
-    while (moved.x != 3000 or moved.y != 500) moved = (try device.next()).held;
+    var moved = (try device.next()).finger.held;
+    while (moved.x != 3000 or moved.y != 500) moved = (try device.next()).finger.held;
 
     far.touchUp();
-    var report = try device.next();
+    var finger = (try device.next()).finger;
     // a report still on its way from before the release is a held one; the report at the
     // limit, which the driver gives here as the plates part, is none
-    while (report == .held) report = try device.next();
-    try testing.expectEqual(touch.Report.lifted, report);
+    while (finger == .held) finger = (try device.next()).finger;
+    try testing.expectEqual(touch.Report.Finger.lifted, finger);
 }

@@ -27,7 +27,8 @@ const far = @import("far");
 const testing = std.testing;
 const input = os.input;
 const pointer = deck.links.pointer;
-const PointerDevice = deck.links.PointerDevice;
+const event_node = deck.links.event_node;
+const PointerDevice = event_node.Device(pointer);
 
 /// How long a report is waited for.
 const read_within_ms = 5_000;
@@ -49,7 +50,7 @@ const Plugged = struct {
     in: bool = false,
     node: u32 = 0,
     device: PointerDevice = .{},
-    buf: [PointerDevice.reports_a_read]pointer.Report = undefined,
+    buf: [event_node.reports_a_read]pointer.Report = undefined,
     pending: []const pointer.Report = &.{},
 
     /// No pointer is in, a case's start: none of the kernel's event nodes is one. Waited
@@ -102,7 +103,7 @@ const Plugged = struct {
 
     /// The reader read until it says the device is gone: every report of those reads, into
     /// `out`. The reader has given the descriptor up by then, and it is closed here.
-    fn readToGone(self: *Plugged, out: *[PointerDevice.reports_a_read]pointer.Report) ![]const pointer.Report {
+    fn readToGone(self: *Plugged, out: *[event_node.reports_a_read]pointer.Report) ![]const pointer.Report {
         try testing.expectEqual(@as(usize, 0), self.pending.len);
         var n: usize = 0;
         const wait: far.Wait = .within(read_within_ms);
@@ -292,7 +293,7 @@ test "a pointer plugged is the kernel's one pointer and opens with nothing held;
     // with nothing to release, and gives its descriptor up
     try plugged.pull();
     try node.refused();
-    var released: [PointerDevice.reports_a_read]pointer.Report = undefined;
+    var released: [event_node.reports_a_read]pointer.Report = undefined;
     try testing.expectEqual(@as(usize, 0), (try plugged.readToGone(&released)).len);
     try testing.expectEqual(@as(?i32, null), plugged.device.fd);
 }
@@ -309,7 +310,7 @@ test "a button held when the pointer is pulled is not told up, though the kernel
     // the kernel lets the button go before it ends the node (`input_disconnect_device`): a
     // read that falls between the two has that report, and none is made of it
     try plugged.pull();
-    var released: [PointerDevice.reports_a_read]pointer.Report = undefined;
+    var released: [event_node.reports_a_read]pointer.Report = undefined;
     try testing.expectEqual(@as(usize, 0), (try plugged.readToGone(&released)).len);
     try testing.expectEqual(@as(?i32, null), plugged.device.fd);
 
@@ -348,6 +349,6 @@ test "a button held when the reader takes the node is not told as a press: a mot
     const up = try plugged.next();
     try testing.expectEqual(pointer.Report{ .at_ns = up.at_ns, .changed = .{ .primary = true }, .held = .{} }, up);
     try plugged.pull();
-    var released: [PointerDevice.reports_a_read]pointer.Report = undefined;
+    var released: [event_node.reports_a_read]pointer.Report = undefined;
     try testing.expectEqual(@as(usize, 0), (try plugged.readToGone(&released)).len);
 }
