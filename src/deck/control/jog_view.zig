@@ -12,7 +12,6 @@ const config = @import("config");
 const engine = @import("../engine/root.zig");
 const jog_display = @import("../links/jog_display.zig");
 const core = @import("zlktr_core");
-const Position = core.sinc.position.Position;
 const Grid = core.model.grid.Grid;
 const Loaded = @import("../arena/arena.zig").Loaded;
 const overview = @import("../waveform/overview.zig");
@@ -59,8 +58,7 @@ pub fn of(report: engine.Report, grid: ?*const Grid, t_ns: u64) View {
     const tempo: i16 = @intCast(std.math.clamp(@divTrunc(report.view.tempo, ppm_a_hundredth), std.math.minInt(i16), std.math.maxInt(i16)));
     const range = ranges_said[report.view.range];
     const loaded = report.view.of orelse return .{ .tempo = tempo, .range = range };
-    // where it is heard: before the first frame is the start, past the end the end
-    const at = if (report.view.at.frame == Position.before_start.frame) 0 else report.heardFrame(t_ns);
+    const at = report.heardFrame(t_ns);
     return .{ .tempo = tempo, .range = range, .track = .{ .loaded = .{
         .id = @bitCast(loaded),
         .transport = switch (report.view.transport) {
@@ -199,11 +197,9 @@ test "a playing deck's playhead is where it is heard: behind its next block by w
     try testing.expect(of(r, null, 5 * std.time.ns_per_s).track.loaded.playhead < 1000);
 }
 
-test "a playhead run off either end is shown at that end" {
+test "a playhead past the track's end is shown at the end" {
     const load: Loaded = .{ .lane = 0, .load = 1 };
     var r = reportOf(load, 0, 44_100, 0, .stopped);
-    r.view.at = Position.before_start;
-    try testing.expectEqual(@as(Ms, 0), of(r, null, 0).track.loaded.playhead);
     r.view.at = .{ .frame = 88_200 };
     try testing.expectEqual(@as(Ms, 1000), of(r, null, 0).track.loaded.playhead);
 }

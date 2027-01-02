@@ -361,7 +361,14 @@ the device, which had taken `clock.edge_frames` of them at `clock.edge_ns` and t
 every 1/44,100 s. At a time t the frame leaving the device is
 `written − (clock.edge_frames + frames from clock.edge_ns to t)` output frames behind `at`,
 at `step` a frame. The count is signed: for a t ahead of what is queued it is negative and
-the place is past `at`. Exact while the step and the transport hold.
+the place is past `at`. On a deck that plays a loop the place goes round it as the audio
+does, on both sides of `at` and both ways. What is queued of a deck still on its way to its
+loop came there straight.
+
+Exact while the step, the transport and the loop hold. After a jump, or a loop begun, left
+or changed in length, a place among the blocks queued from before is reckoned on the way the
+deck goes now, until they have been played: 5.8 ms at the most. So for that long a loop
+begun where the deck is can show its end.
 
 ## Cues and loops
 
