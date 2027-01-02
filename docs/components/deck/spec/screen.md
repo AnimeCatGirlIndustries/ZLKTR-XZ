@@ -583,6 +583,21 @@ selection is on `CANCEL` then. The browse knob's first turn or push shows its ma
 does nothing else, so that a push meant for what the box came over cancels nothing; a push
 after that is a touch on it, and a turn is nothing.
 
+### The question box and a progress
+
+Two parts of core's scene that this program never puts up: it asks no question and has no
+tool at work. What an input does to them is core's `docs/spec/ui.md` ("A question", "A
+progress"). Their sizes are in `config.screen` because the scene is made for a panel with all
+of its sizes.
+
+| Number | Entry | Value |
+|---|---|---:|
+| The question box: its place and size | the pairing box's | |
+| Its two buttons | each of CANCEL's size, CANCEL left; the space between them `question_button_gap` | 40 |
+| A progress: its place and size | the menu's | |
+| From the menu's top to its heading, to the line that the unit must stay on, and to the step | `progress_heading_top`, `progress_keep_top`, `progress_step_top` | 16, 48, 96 |
+| To its bar, the bar's height, to its figures, and to the lines of what was said | `progress_bar_top`, `progress_bar_height`, `progress_figures_top`, `progress_said_top` | 120, 16, 144, 192 |
+
 ### The blink
 
 One blink for the whole screen (`screen.Frame.blinkOn`): on for

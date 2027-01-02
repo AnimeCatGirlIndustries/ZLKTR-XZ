@@ -112,6 +112,21 @@ pub const screen = struct {
     pub const pairing_left_gap = 16;
     pub const pairing_name_gap = 4;
 
+    /// The question box, at the pairing box's place and size
+    /// (docs/components/deck/spec/screen.md, "The question box and a progress"): the space
+    /// between its two buttons. A choice.
+    pub const question_button_gap = 40;
+
+    /// A tool's progress, over the menu (the same section). Each a choice: how far under the
+    /// menu's top its lines and its bar are, and the bar's height.
+    pub const progress_heading_top = 16;
+    pub const progress_keep_top = 48;
+    pub const progress_step_top = 96;
+    pub const progress_bar_top = 120;
+    pub const progress_figures_top = 144;
+    pub const progress_said_top = 192;
+    pub const progress_bar_height = 16;
+
     /// A choice: how dark the overlay is drawn while locked, but for the lock's toggle: the
     /// background's ink over it at this cover of 255.
     pub const overlay_dark = 176;
@@ -467,12 +482,12 @@ pub const lights = struct {
         pub const play_stopped_ms = 500;
         /// CUE on a deck stopped elsewhere: 2 Hz.
         pub const cue_stopped_ms = 250;
-        /// LOOP IN while a track loads, and after a cue is set or returned to: about 0.3 s.
+        /// LOOP IN and LOAD while a track loads, and LOOP IN after a cue is set or returned to: about 0.3 s.
         pub const loop_in_ms = 300;
         /// How long LOOP IN blinks after a cue is set or returned to: about 1.5 s.
         pub const marked_for_ms = 1500;
-        /// LOOP IN, LOOP OUT and RELOOP together while a deck plays round its loop: a
-        /// choice, no capture having a loop played. A started loop blinks at `loop_in_ms`.
+        /// LOOP IN, LOOP OUT, RELOOP and the loop's pad together while a deck plays round its
+        /// loop: a choice, no capture having a loop played. A started loop blinks at `loop_in_ms`.
         pub const looping_ms = 500;
         /// SLIP with instant start on: its pulse once a second, a tenth of a second long. A
         /// choice.
@@ -481,6 +496,8 @@ pub const lights = struct {
         /// SLIP while something holds the deck away from its place underneath and no beat passes
         /// there: none is known, or the place has stood still for as long. A choice.
         pub const away_ms = 250;
+        /// A jog's ring while its deck's track runs out. A choice.
+        pub const ending_ms = 400;
     };
 
     /// A choice: how long each group of lights takes to come up at a start with the mute open, in

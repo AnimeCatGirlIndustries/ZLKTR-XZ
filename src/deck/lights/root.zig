@@ -31,7 +31,10 @@ const deck_block = devices.lights.deck_block;
 const Lines = devices.lights.Lines;
 
 /// A deck's rule: Core's, over the deck's view.
-const Rule = core.deck.lights.Of(engine.deck.View);
+const Rule = core.deck.lights.Of(engine.deck.View, config.arena.rate);
+
+/// What a deck's lights go by beside its view: Core's.
+pub const About = core.deck.lights.About;
 
 /// The blinks' times, as the configuration has them: the one place they are written. Each
 /// of Core's times is the configuration's of the same name.
@@ -99,12 +102,10 @@ pub const Lights = struct {
         return @min(self.risen -| @as(u16, @backingInt(carrier)) * rise_ticks, rise_ticks);
     }
 
-    /// The deck's view as it is seen at `now_ms`, with the hot cues set in the track it
-    /// holds and that track's grid, null where none is known; `loading` while its lane loads.
-    pub fn seen(self: *Lights, deck: board.Deck, view: *const engine.deck.View, hot: Hot, grid: ?*const Grid, loading: bool, now_ms: u64) void {
+    /// The deck's view as it is seen at `now_ms`, and what its lights go by beside it.
+    pub fn seen(self: *Lights, deck: board.Deck, view: *const engine.deck.View, about: About, now_ms: u64) void {
         const rule = &self.rules[@backingInt(deck)];
-        const first_half = if (view.slip) |under| if (grid) |g| g.firstHalf(under) else null else null;
-        rule.* = rule.seen(view, hot, first_half, loading, now_ms);
+        rule.* = rule.seen(view, about, now_ms);
     }
 
     /// What the deck's jog is sent at `now_ms`. Its deck's SLIP is the rule's own record of
@@ -150,7 +151,7 @@ test "each of core's times is the configuration's" {
 
 // times no two alike and none a multiple of another, and not the configuration's: a value
 // that read the wrong one differs
-const odd: core.deck.lights.Times = .{ .play_at_cue_ms = 510, .play_stopped_ms = 430, .cue_stopped_ms = 190, .loop_in_ms = 310, .marked_for_ms = 1370, .looping_ms = 570, .instant_every_ms = 1_010, .instant_for_ms = 130, .away_ms = 270 };
+const odd: core.deck.lights.Times = .{ .play_at_cue_ms = 510, .play_stopped_ms = 430, .cue_stopped_ms = 190, .loop_in_ms = 310, .marked_for_ms = 1370, .looping_ms = 570, .instant_every_ms = 1_010, .instant_for_ms = 130, .away_ms = 270, .ending_ms = 370 };
 
 const play = 0x01;
 const cue = 0x02;
@@ -168,7 +169,7 @@ test "a deck's states in order, its jog's byte 6 written out at each: each patte
     // no track: LOOP IN and LOOP OUT, steady
     try testing.expectEqual(@as(u8, loop_in | loop_out), byte6(&lights, 777));
     // its lane loading from 1,000: PLAY lit, LOOP IN blinking at its own time
-    lights.seen(.left, &.{}, no_hot, null, true, 1_000);
+    lights.seen(.left, &.{}, .{ .loading = true }, 1_000);
     try testing.expectEqual(@as(u8, play | loop_in | loop_out), byte6(&lights, 1_000));
     try testing.expectEqual(@as(u8, play | loop_out), byte6(&lights, 1_000 + odd.loop_in_ms));
     try testing.expectEqual(@as(u8, play | loop_in | loop_out), byte6(&lights, 1_000 + 2 * odd.loop_in_ms));
@@ -176,73 +177,73 @@ test "a deck's states in order, its jog's byte 6 written out at each: each patte
     // and no mark
     var on_cue = track;
     on_cue.on_cue = true;
-    lights.seen(.left, &on_cue, no_hot, null, false, 3_000);
+    lights.seen(.left, &on_cue, .{}, 3_000);
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 3_000 + odd.loop_in_ms));
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 3_000 + odd.play_stopped_ms));
     try testing.expectEqual(@as(u8, cue | loop_in | loop_out), byte6(&lights, 3_000 + odd.play_at_cue_ms));
     // playing from 4,000: all four, steady
     var playing = track;
     playing.transport = .playing;
-    lights.seen(.left, &playing, no_hot, null, false, 4_000);
+    lights.seen(.left, &playing, .{}, 4_000);
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 4_000 + odd.play_stopped_ms));
     // stopped away from its cue from 5,000: PLAY and CUE each at its own time, counted from
     // 5,000 (counted from the clock's zero, PLAY would be lit at 5,430)
     var stopped = track;
     stopped.at = .{ .frame = 500 };
-    lights.seen(.left, &stopped, no_hot, null, false, 5_000);
+    lights.seen(.left, &stopped, .{}, 5_000);
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 5_000));
     try testing.expectEqual(@as(u8, play | loop_in | loop_out), byte6(&lights, 5_000 + odd.cue_stopped_ms));
     try testing.expectEqual(@as(u8, cue | loop_in | loop_out), byte6(&lights, 5_000 + odd.play_stopped_ms));
     try testing.expectEqual(@as(u8, loop_in | loop_out), byte6(&lights, 5_000 + odd.play_stopped_ms + odd.cue_stopped_ms));
     // back on its cue point from 8,000: a cue marked, LOOP IN alone blinking for its time
-    lights.seen(.left, &on_cue, no_hot, null, false, 8_000);
+    lights.seen(.left, &on_cue, .{}, 8_000);
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 8_000));
     try testing.expectEqual(@as(u8, play | cue | loop_out), byte6(&lights, 8_000 + odd.loop_in_ms));
     try testing.expectEqual(@as(u8, cue | loop_in | loop_out), byte6(&lights, 8_000 + odd.marked_for_ms + odd.loop_in_ms));
     // the same track's cue point moved at 12,000, the deck stopped on it: marked again
     var moved = on_cue;
     moved.cue = 9_000;
-    lights.seen(.left, &moved, no_hot, null, false, 12_000);
+    lights.seen(.left, &moved, .{}, 12_000);
     try testing.expectEqual(@as(u8, play | cue | loop_out), byte6(&lights, 12_000 + odd.loop_in_ms));
     // playing from 20,000 with a loop started at 21,000: LOOP IN alone blinking
     var started = playing;
     started.cue = 9_000;
-    lights.seen(.left, &started, no_hot, null, false, 20_000);
+    lights.seen(.left, &started, .{}, 20_000);
     started.loop = .{ .state = .started, .in = 100 };
-    lights.seen(.left, &started, no_hot, null, false, 21_000);
+    lights.seen(.left, &started, .{}, 21_000);
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 21_000));
     try testing.expectEqual(@as(u8, play | cue | loop_out), byte6(&lights, 21_000 + odd.loop_in_ms));
     // played round from 22,000: LOOP IN and LOOP OUT together, at the loop's own time
     var looping = started;
     looping.loop = .{ .state = .looping, .in = 100, .out = 200 };
-    lights.seen(.left, &looping, no_hot, null, false, 22_000);
+    lights.seen(.left, &looping, .{}, 22_000);
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 22_000 + odd.loop_in_ms));
     try testing.expectEqual(@as(u8, play | cue), byte6(&lights, 22_000 + odd.looping_ms));
     // the loop set and not played, from 23,000: steady
     looping.loop.state = .set;
-    lights.seen(.left, &looping, no_hot, null, false, 23_000);
+    lights.seen(.left, &looping, .{}, 23_000);
     try testing.expectEqual(@as(u8, play | cue | loop_in | loop_out), byte6(&lights, 23_000 + odd.looping_ms));
     // stopped with a loop started at 30,000, then on its cue point at 30,100, a cue marked:
     // the loop's blink is LOOP IN's, not the mark's, which is lit at this instant
     var marked = moved;
     marked.on_cue = false;
     marked.loop = .{ .state = .started, .in = 100 };
-    lights.seen(.left, &marked, no_hot, null, false, 30_000);
+    lights.seen(.left, &marked, .{}, 30_000);
     marked.on_cue = true;
-    lights.seen(.left, &marked, no_hot, null, false, 30_100);
+    lights.seen(.left, &marked, .{}, 30_100);
     try testing.expectEqual(@as(u8, play | cue | loop_out), byte6(&lights, 30_000 + odd.loop_in_ms));
     // played round from 31,000, then on its cue point at 31,100, a cue marked: the loop's
     // blink again, both lights off where the mark's is lit
     marked.on_cue = false;
     marked.transport = .playing;
     marked.loop = .{ .state = .looping, .in = 100, .out = 200 };
-    lights.seen(.left, &marked, no_hot, null, false, 31_000);
+    lights.seen(.left, &marked, .{}, 31_000);
     marked.on_cue = true;
     marked.transport = .stopped;
-    lights.seen(.left, &marked, no_hot, null, false, 31_100);
+    lights.seen(.left, &marked, .{}, 31_100);
     try testing.expectEqual(@as(u8, cue), byte6(&lights, 31_100 + 2 * odd.loop_in_ms));
     // its lane loading from 40,000 while it holds the track and plays: the load's pattern
-    lights.seen(.left, &playing, no_hot, null, true, 40_000);
+    lights.seen(.left, &playing, .{ .loading = true }, 40_000);
     try testing.expectEqual(@as(u8, play | loop_in | loop_out), byte6(&lights, 40_000));
     try testing.expectEqual(@as(u8, play | loop_out), byte6(&lights, 40_000 + odd.loop_in_ms));
 }
@@ -250,11 +251,11 @@ test "a deck's states in order, its jog's byte 6 written out at each: each patte
 test "each jog is sent its own deck's lights, with the levels" {
     var lights: Lights = .{ .levels = .{ .jog = .{ .buttons = 3, .display = 4, .ring = 1 } }, .blinks = odd };
     const playing: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1000, .transport = .playing };
-    lights.seen(.left, &playing, no_hot, null, false, 1_000);
+    lights.seen(.left, &playing, .{}, 1_000);
     try testing.expectEqual(jog.Jog{ .keys = .{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.left, 1_500));
     try testing.expectEqual(jog.Jog{ .keys = .{ .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.right, 1_500));
     // a load on the right deck's lane is the right jog's alone
-    lights.seen(.right, &.{}, no_hot, null, true, 3_000);
+    lights.seen(.right, &.{}, .{ .loading = true }, 3_000);
     try testing.expectEqual(jog.Jog{ .keys = .{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.left, 3_000));
     try testing.expectEqual(jog.Jog{ .keys = .{ .play = true, .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.right, 3_000));
 }
@@ -275,11 +276,11 @@ test "a deck held away: SLIP goes by the beat of the place underneath and not of
         const now = 1_000 + n * 100;
         view.at = .{ .frame = one.at };
         view.slip = one.under;
-        lights.seen(.left, &view, no_hot, &grid, false, now);
+        lights.seen(.left, &view, .{ .grid = &grid }, now);
         try testing.expectEqual(one.lit, lights.rules[0].at(odd, now).slip);
     }
     // no grid known: from when the deck went away, at 1,000
-    lights.seen(.left, &view, no_hot, null, false, 1_000 + odd.away_ms);
+    lights.seen(.left, &view, .{}, 1_000 + odd.away_ms);
     try testing.expect(!lights.rules[0].at(odd, 1_000 + odd.away_ms).slip);
     try testing.expect(lights.rules[0].at(odd, 1_000 + 2 * odd.away_ms).slip);
 }
@@ -304,7 +305,7 @@ test "a jog's value carries its deck's SLIP as the view last seen said it: its o
     var lights: Lights = .{ .blinks = odd };
     try testing.expect(!lights.jogAt(.left, 0).slip);
     const slipped: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1000, .transport = .playing, .slip_on = true, .instant = true };
-    lights.seen(.left, &slipped, no_hot, null, false, 1_000);
+    lights.seen(.left, &slipped, .{}, 1_000);
     // the pulse's first moment: SLIP's key of the deck's block turned over, the jog's value not
     const slip_key = 0x02;
     try testing.expectEqual(@as(u8, 0), lights.erpAt(1_000)[0][deck_block.keys_at] & slip_key);
@@ -326,10 +327,10 @@ test "each deck's block of the erp controller's state is its own deck's lights: 
     var hot = no_hot;
     hot[2] = true;
     const left: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1_000_000, .transport = .playing, .slip_on = true, .loop = .{ .state = .set, .in = 100, .out = 200 } };
-    lights.seen(.left, &left, hot, null, false, 1_000);
+    lights.seen(.left, &left, .{ .hot = hot }, 1_000);
     const right: engine.deck.View = .{ .of = .{ .lane = 1, .load = 2 }, .frames = 1_000_000, .reverse = true, .pads = .beat_jump };
     // hot cues handed in with another mode chosen light no pad
-    lights.seen(.right, &right, hot, null, false, 1_000);
+    lights.seen(.right, &right, .{ .hot = hot }, 1_000);
     const blocks = lights.erpAt(1_500);
 
     var want_left = deck_block.dark;
@@ -354,14 +355,14 @@ test "each deck's block of the erp controller's state is its own deck's lights: 
     var held = right;
     held.reverse = false;
     held.rev_slip = true;
-    lights.seen(.right, &held, hot, null, false, 1_500);
+    lights.seen(.right, &held, .{ .hot = hot }, 1_500);
     try testing.expectEqual(want_right, lights.erpAt(1_500)[@backingInt(board.Deck.right)]);
 }
 
 test "a loop played round blinks RELOOP in the deck's block at the loop's own time" {
     var lights: Lights = .{ .blinks = odd };
     const looping: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1_000_000, .transport = .playing, .loop = .{ .state = .looping, .in = 100, .out = 200 } };
-    lights.seen(.left, &looping, no_hot, null, false, 2_000);
+    lights.seen(.left, &looping, .{}, 2_000);
     const reloop = 0x01;
     try testing.expectEqual(@as(u8, reloop), lights.erpAt(2_000)[0][deck_block.keys_at]);
     try testing.expectEqual(@as(u8, 0), lights.erpAt(2_000 + odd.looping_ms)[0][deck_block.keys_at]);

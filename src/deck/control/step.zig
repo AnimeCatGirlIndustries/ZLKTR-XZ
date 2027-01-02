@@ -549,6 +549,8 @@ fn carry(state: *State, effect: ui.Effect, effects: *Effects) void {
         .cancel => effects.add(.{ .net = .cancel }),
         .part => pressedPart(state, @fromBackingInt(@intCast(of.deck)), @fromBackingInt(@intCast(of.row)), effects),
         .row => pressedRow(state, @fromBackingInt(of.tab), of.row, effects),
+        // this program asks no question and has no tool at work
+        .answered, .stop, .read => unreachable,
     }
 }
 
@@ -1584,8 +1586,7 @@ test "the secondary button goes through the menu's tabs, and the primary on MIXE
     const tab = targets.tabBox(@backingInt(menus.Tab.mixer));
     _ = tap(&by_touch, touchAt(tab.x + 5, tab.y + 5, 1));
     _ = step(&by_touch, lifted(1));
-    // the menu opens on INFO: a click that shows the mark, then NETWORK, DECK and MIXER
-    try nextSection(&by_click, 1);
+    // the menu opens on INFO: the first click goes on from it, with no mark shown before
     try testing.expectEqual(menus.Tab.info, menuShown(&by_click).?.tab);
     for ([_]menus.Tab{ .network, .deck, .mixer }) |to| {
         try nextSection(&by_click, 1);

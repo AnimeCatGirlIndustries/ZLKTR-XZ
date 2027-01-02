@@ -691,15 +691,15 @@ test "a pointing device's button goes at once, after the motion summed before it
     controls.feed(changed(.menu, 1));
     try testing.expectEqual(deck.control.menu.Menu{ .tab = .info }, (try saidBy(&made)).menu.?);
 
-    // the secondary button alone: the mark shown, then NETWORK, DECK and MIXER, no motion sent
+    // the secondary button alone, from INFO: NETWORK, DECK and MIXER, no motion sent
     const from = 9_000 * ms;
-    for (0..4) |i| controls.pointed(&.{
+    for (0..3) |i| controls.pointed(&.{
         .{ .at_ns = from + i * ms, .changed = .{ .secondary = true }, .held = .{ .secondary = true } },
         .{ .at_ns = from + i * ms, .changed = .{ .secondary = true }, .held = .{} },
     });
     var said = try saidBy(&made);
     try testing.expectEqual(deck.control.menu.Menu{ .tab = .mixer }, said.menu.?);
-    try testing.expectEqual(@as(u32, 8), said.pointer_reports);
+    try testing.expectEqual(@as(u32, 6), said.pointer_reports);
     try testing.expectEqual(@as(u32, 0), said.pointer_motions);
     try testing.expectEqual(rowAt(0), said.focused);
 
@@ -731,7 +731,7 @@ test "a pointing device's button goes at once, after the motion summed before it
         .{ .at_ns = from + 13 * ms, .dy = @intCast(stride), .changed = .{ .primary = true }, .held = .{ .primary = true }, .wheel = 1 },
     });
     said = try saidBy(&made);
-    try testing.expectEqual(@as(u32, 12), said.pointer_reports);
+    try testing.expectEqual(@as(u32, 10), said.pointer_reports);
     try testing.expectEqual(@as(u32, 3), said.pointer_motions);
     try testing.expectEqual(rowAt(3), said.focused);
     want.master_attenuator = said.mixer.master_attenuator;

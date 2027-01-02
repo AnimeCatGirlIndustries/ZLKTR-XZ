@@ -835,7 +835,7 @@ pub fn viewJogs(self: *Controls, now_ns: u64) void {
         if (jog_of.deck.of != null and std.meta.eql(jog_of.hot_of, jog_of.deck.of)) {
             for (&hot, jog_of.hot) |*set, at| set.* = at != null;
         }
-        self.lights.seen(which, &jog_of.deck, hot, grid, jog_of.loading, now_ms);
+        self.lights.seen(which, &jog_of.deck, .{ .hot = hot, .grid = grid, .loading = jog_of.loading }, now_ms);
         jog_of.budget = if (self.lights.risenOf(.jogs) != 0) config.control.jog_frames_a_tick else 0;
         // the strip, made again only when the overview has moved and is whole
         if (self.disk.overviews[loader.lane.of(which)].news(&jog_of.overview_seen, &self.overview_read) == .read) {

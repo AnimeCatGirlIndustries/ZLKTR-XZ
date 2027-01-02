@@ -370,7 +370,13 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         break :shown .{ .selection = b, .page = &page };
     } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
-    scene.screen.build(list, &decks, open, browsing, pairing, &says.overlays, says.focused, at);
+    scene.screen.build(list, .{
+        .decks = .{ .views = &decks, .panels = &says.overlays },
+        .menu = open,
+        .browser = browsing,
+        .pairing = pairing,
+        .selection = says.focused,
+    }, at);
     self.dropped +%= list.dropped;
     self.unread = 0;
     for (list.items()) |c| if (c.op == .wave_up) {

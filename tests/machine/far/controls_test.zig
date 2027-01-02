@@ -1248,12 +1248,10 @@ test "a pointing device plugged while the controls thread runs is opened at the 
     try testing.expectEqual(@as(?Target, null), (try running.said()).focused);
     far.touchUp();
 
-    // to NETWORK again by a roll with the button held, and two rows down it: the first click
-    // only shows the mark. Each of the three is read before the next is made: a mouse that is
-    // asked for its report late says a press and the motion after it in one, which is the
-    // motion and then the press
-    try click(&running, .secondary);
-    try testing.expectEqual(menus.Menu{ .tab = .deck }, (try running.said()).menu.?);
+    // to NETWORK again by a roll with the button held, with no mark showing, and two rows down
+    // it. Each of the three is read before the next is made: a mouse that is asked for its
+    // report late says a press and the motion after it in one, which is the motion and then
+    // the press
     const before = (try running.said()).pointer_reports;
     far.pointer.button(.secondary, true);
     _ = try awaitReports(&running, before + 1);
