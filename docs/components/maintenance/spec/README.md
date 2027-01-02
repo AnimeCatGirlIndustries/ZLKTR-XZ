@@ -541,12 +541,13 @@ The jogs are not in the map, and are read by their own reply's layout.
 
 ### What it cannot test
 
-The recovery kernel drives all that the checks above ask for. These are
-"not tested", by name:
+The recovery kernel drives all that the checks above ask for. These are "not tested", by name:
 
 | Part | Why |
 |---|---|
 | The jogs' displays | no step shows a picture on them |
+| The mixer section's lights and the channel meters | they are lit by what is written to the mixer, and it is written nothing ([what it must not do](#what-it-must-not-do)) |
+| The panel controller's link | the recovery kernel leaves it off: it carries that controller's update and nothing else |
 | The mixer section's faders, knobs and headphone keys | its controller acts on them itself and does not tell the SoC |
 | The mixer section's switches, its effect's state and the touch strip, which it does tell | it is not known that it tells them before the start-up flag, which this program never gives ([Open](#open)) |
 | Sound, in and out | see [Open](#open) |
@@ -591,7 +592,7 @@ program.
 | The USB drive's tools are not built, and how long a format takes is not measured | the tools, then a drive on the unit by the owner's word |
 | How long the scan takes. Worked out from [one flash drive's readings](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/library.md) at 0.15 to 0.25 s a file, a first one is 10 to 17 minutes for 4,000 files and 2 to 3 hours for 44,000 | the unit, on a drive the owner gives for it |
 | The initialise's two steps have no tool, no name and no contract | Core's text on a drive, then the tools |
-| What the library's code adds to the recovery image. The image with its kernel is 3.9 MB today, in a slot of 10 MiB | the image, when that code exists |
-| A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release until the word `failed` is in the loader, the kernel and the supervisor | a count of failed starts, which is not built; and the three parts of the word |
+| What the library's code adds to the recovery image. The last one with the kernel before this was 3.9 MB, in a slot of 10 MiB | the image, when that code exists |
+| A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release until the loader knows the word `failed`, which the kernel and the supervisor have | a count of failed starts, which is not built; and the loader's part of the word |
 | The loader's part of the word `failed` is in the tools' document's change, which has not landed. The kept picture and the close of the card that makes no commit are the kernel's, read and not seen with this program | that change landed, and the machine's case of a program ended with its picture standing |
 | A unit that updates with no display is dark, and says nothing to a person in front of it | not planned |
