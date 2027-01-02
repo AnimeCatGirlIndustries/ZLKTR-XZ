@@ -189,12 +189,12 @@ A deck starts at a tempo of 0, unlocked and caught, so the slider's first readin
 tempo. A touch never locks the tempo.
 
 **The range is the deck's.** Its ranges are core's `control.tempo.ranges_ppm`, the options
-of the settings row `tempo.range`: 6, 10, 16 and 50 parts a hundred at the slider's stop, a
-deck beginning at 10 (the owner's choice). TEMPO RANGE takes the next, the first after the
-last, each deck its own. The controls send where the slider stands and hold no range; the
-jog's display and what a drive keeps read the range from the deck's report
-(`view.range`). Core's `docs/spec/deck.md`, "The tempo's range", has the rule. Master
-tempo is not built: a deck's speed and pitch move together over every range.
+of the settings row `tempo.range`: 6, 10, 16 and 50 parts a hundred at the slider's stop,
+a deck beginning at 10 (the owner's choice). TEMPO RANGE takes the next, the first after
+the last, each deck its own. The controls send where the slider stands and hold a range
+only as the deck reports it; the jog's display and what a drive keeps read the range from
+the deck's report (`view.range`). Core's `docs/spec/deck.md`, "The tempo's range", has the
+rule. Master tempo is not built: a deck's speed and pitch move together over every range.
 
 **A change of the tempo is at once** (`setTempo`): a playing motor that is at the old
 tempo's step is at the new one from the next block, an exact step; a start or a brake goes on

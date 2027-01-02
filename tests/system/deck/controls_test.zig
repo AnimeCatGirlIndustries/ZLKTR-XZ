@@ -418,7 +418,7 @@ test "a drive's kept tempo range dropped by a full ring is owed the deck: sent w
     try testing.expectEqual(@as(?engine.Command, null), sent(&again, .right));
 }
 
-test "TEMPO RANGE's change is kept as its deck reports it, the left deck's and the right's each its own; gone all the way round, what is held is kept after the wait" {
+test "TEMPO RANGE's change is kept as its deck reports it, the left deck's and the right's each its own; until it reports, and when it reports nothing new, what it last said is" {
     var made: Made = .{};
     try made.begin();
     defer made.end();
@@ -428,10 +428,11 @@ test "TEMPO RANGE's change is kept as its deck reports it, the left deck's and t
     for (&made.reports) |*report| report.publish(&reportOf(1));
     controls.look();
     try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
-    // the left deck's key: nothing is kept until the deck says what it made of it
+    // the left deck's key: the range is as the deck last said it until it says another
     controls.feed(changed(.{ .tempo_range = .left }, 1));
     try testing.expectEqual(@as(?engine.Command, .tempo_range), sent(&made, .left));
-    try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
+    try testing.expect(made.shared.preferences.read(&held) != null);
+    try testing.expectEqual([board.decks]u8{ 1, 1 }, held.tempo_range);
     made.reports[0].publish(&reportOf(2));
     controls.look();
     try testing.expect(made.shared.preferences.read(&held) != null);
@@ -444,14 +445,14 @@ test "TEMPO RANGE's change is kept as its deck reports it, the left deck's and t
     try testing.expect(made.shared.preferences.read(&held) != null);
     try testing.expectEqual([board.decks]u8{ 2, 0 }, held.tempo_range);
     // a press the deck reports nothing new of (its range gone all the way round between two
-    // looks): kept as it is held once the wait is over, and not before
-    const before = made.shared.preferences.generation();
+    // looks): kept as it is held, and published by the press alone
     controls.feed(changed(.{ .tempo_range = .left }, 0));
+    const before = made.shared.preferences.generation();
     controls.feed(changed(.{ .tempo_range = .left }, 1));
-    controls.look();
-    try testing.expectEqual(before, made.shared.preferences.generation());
-    controls.look();
-    try testing.expect(made.shared.preferences.generation() != before);
+    const pressed = made.shared.preferences.generation();
+    try testing.expect(pressed != before);
+    for (0..3) |_| controls.look();
+    try testing.expectEqual(pressed, made.shared.preferences.generation());
     try testing.expect(made.shared.preferences.read(&held) != null);
     try testing.expectEqual([board.decks]u8{ 2, 0 }, held.tempo_range);
 }
@@ -474,7 +475,8 @@ test "QUANTIZE's change is kept as the left deck reports it, and is what an over
     turned.view.quantize = !began;
     made.reports[1].publish(&turned);
     controls.look();
-    try testing.expectEqual(@as(?u32, null), made.shared.preferences.read(&held));
+    try testing.expect(made.shared.preferences.read(&held) != null);
+    try testing.expectEqual(began, held.quantize);
     made.reports[0].publish(&turned);
     controls.look();
     try testing.expect(made.shared.preferences.read(&held) != null);

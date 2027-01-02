@@ -1,5 +1,7 @@
 //! What every input means to the controls: one function, `step`, which is the only writer of
-//! the controls' state and says what is to be done as effects.
+//! the controls' state but for `owed_range`, and says what is to be done as effects. That one
+//! says what became of an event: a drive's tempo range a ring refused (`unsent`), then sent
+//! (`levelsSent`).
 //! Pure: it reads no link, pushes no ring and makes no call. The controls thread feeds it
 //! each input and carries out each effect, and nothing else decides what a control does.
 //!
@@ -50,9 +52,10 @@ pub const State = struct {
     /// (`Press`).
     press: Press = .{},
     /// Changes a hand has made to what is kept on a drive (brake, start, lift, the lock): a
-    /// knob's turn that set a value, a preset, the lock touched. Not what a drive's file
-    /// brought. While it is 0 nothing was changed since the start, and a drive's file is
-    /// applied.
+    /// knob's turn that set a value, a preset, the lock touched, QUANTIZE's or TEMPO RANGE's
+    /// key, and from the first of them what the decks then report of those two. Not what a
+    /// drive's file brought. While it is 0 nothing was changed since the start, and a
+    /// drive's file is applied.
     changed: u32 = 0,
     /// What the jogs' displays show, one for the machine: a setting of the menu's, kept on a
     /// drive, SIMPLE by default (the owner's; spec/jog-display.md, "The display mode").
@@ -142,8 +145,9 @@ pub const Input = union(enum) {
     /// is the control as it stands and not a change seen.
     control: control_map.Change,
     /// The thread's tick: how long it is since the kernel's start (the monotonic clock, the
-    /// one a reply's time is on), and each deck as it plays.
-    decks: struct { since_start_ms: u64, playing: [board.decks]Playing = @splat(.{}) },
+    /// one a reply's time is on), each deck as it plays, and what the decks hold that a
+    /// drive keeps.
+    decks: struct { since_start_ms: u64, playing: [board.decks]Playing = @splat(.{}), kept: Kept },
     /// The mixer answers its link, or does not, or its node is gone.
     mixer_answers: bool,
     /// The disk thread's ring took the play asked for this deck's load.
@@ -367,6 +371,12 @@ pub fn step(state: *State, input: Input) Effects {
             for (&state.controls) |*d| d.follow(now);
             // a finger held still past the settling time: its press made where it rests
             if (state.press.due(now_ns)) |at| touched(state, at, .press, now, &effects);
+            // what the decks hold that a drive keeps: once a hand has changed anything, a deck's
+            // answer to its key is a hand's change too
+            if (!std.meta.eql(state.kept, decks.kept)) {
+                state.kept = decks.kept;
+                if (state.changed != 0) state.changed +%= 1;
+            }
             // a load heard long enough is a play: asked at every tick until the ring takes it
             for (&state.plays, decks.playing, state.on_air, on_air_sure, std.enums.values(board.Deck)) |*meter, seen, on_air, sure, deck| {
                 meter.tick(if (seen.of) |of| @bitCast(of) else null, .from(now_ns), seen.playing, if (sure and state.mixer_answers) on_air else null);
@@ -654,7 +664,12 @@ fn changedAt(control: control_map.Control, value: u16, ms: u64) Input {
 
 /// The thread's tick at `ms`.
 fn tickAt(ms: u64) Input {
-    return .{ .decks = .{ .since_start_ms = ms } };
+    return heldAt(ms, .{});
+}
+
+/// The thread's tick at `ms`, the decks holding `kept`.
+fn heldAt(ms: u64, kept: Kept) Input {
+    return .{ .decks = .{ .since_start_ms = ms, .kept = kept } };
 }
 
 /// A knob's change told at `ms` milliseconds.
@@ -689,7 +704,9 @@ test "TEMPO RANGE is sent its deck at a press, a hand's change kept as the decks
     var state: State = .{};
     try expectCommand(.left, .tempo_range, step(&state, changedAt(.{ .tempo_range = .left }, 1, 10)));
     try testing.expectEqual(@as(u32, 1), state.changed);
-    state.kept.tempo_range = .{ 3, 0 };
+    // the decks' answer is a change too, once
+    for (0..2) |_| try expectNothing(step(&state, heldAt(0, .{ .tempo_range = .{ 3, 0 } })));
+    try testing.expectEqual(@as(u32, 2), state.changed);
     try testing.expectEqual([2]u8{ 3, 0 }, preferences(&state).tempo_range);
     // a drive's file after the press is not applied
     try expectNothing(step(&state, .{ .preferences = .{ .tempo_range = .{ 0, 0 } } }));
@@ -1214,7 +1231,7 @@ test "a drive's settings are applied while no hand has changed anything: each de
     try testing.expect(!state.controls[0].vinyl.knob.caught);
     try testing.expectEqual(@as(u32, 0), state.changed);
     try testing.expectEqual(jog_display.Mode.artwork, state.jog_display);
-    state.kept = .{ .quantize = read.quantize, .tempo_range = read.tempo_range };
+    try expectNothing(step(&state, heldAt(0, .{ .quantize = read.quantize, .tempo_range = read.tempo_range })));
     try testing.expectEqual(read, preferences(&state));
     // a hand's change on the right deck; then another drive's file: not applied to either
     _ = step(&state, level(.{ .vinyl_speed = .right }, 0));
@@ -1409,11 +1426,14 @@ test "QUANTIZE pressed sends both decks the other of what they last reported, a 
     try expectNothing(step(&state, level(.quantize, 1)));
     try expectNothing(step(&state, changed(.quantize, 0)));
     try testing.expectEqual(@as(u32, 0), state.changed);
-    for ([_]bool{ false, true }, 1..) |on, presses| {
-        state.kept.quantize = on;
+    for ([_]bool{ false, true }) |on| {
+        // as the decks report before any press it is no hand's change
+        try expectNothing(step(&state, heldAt(0, .{ .quantize = on })));
+        if (!on) try testing.expectEqual(@as(u32, 0), state.changed);
+        const before = state.changed;
         const pressed = step(&state, changed(.quantize, 1));
         try testing.expectEqualSlices(Effect, &.{ .{ .deck = .{ .deck = .left, .command = .{ .quantize = !on } } }, .{ .deck = .{ .deck = .right, .command = .{ .quantize = !on } } } }, pressed.slice());
-        try testing.expectEqual(@as(u32, @intCast(presses)), state.changed);
+        try testing.expectEqual(before + 1, state.changed);
         try expectNothing(step(&state, changed(.quantize, 0)));
         try testing.expectEqual(on, preferences(&state).quantize);
     }
@@ -1442,7 +1462,7 @@ fn playFor(state: *State, from: u64, for_ms: u32, playing: [board.decks]Playing)
     var plays_asked: [board.decks]u32 = @splat(0);
     for (0..for_ms / config.control.tick_ms) |_| {
         now += config.control.tick_ms;
-        const effects = step(state, .{ .decks = .{ .since_start_ms = now, .playing = playing } });
+        const effects = step(state, .{ .decks = .{ .since_start_ms = now, .playing = playing, .kept = state.kept } });
         for (effects.slice()) |effect| {
             const play = effect.disk.played;
             std.debug.assert(play.loaded == playing[@backingInt(play.deck)].of.?);

@@ -183,6 +183,8 @@ said: [sockets]std.meta.Tag(volume.State) = @splat(.absent),
 saving_said: [sockets]preferences.Saving = @splat(.yes),
 /// The settings kept on a drive.
 keeper: preferences.Keeper = .{},
+/// The generation of the controls' settings last given the keeper.
+preferences_seen: u32 = 0,
 /// An eject asked of a socket's drive, carried out once nothing owed it is in hand.
 ejecting: [sockets]bool = @splat(false),
 /// The peer: where its connection is (core's ninep.md, Reaching a peer), its session and
@@ -521,10 +523,8 @@ fn eject(self: *Disk, all: *Files) !void {
 fn keep(self: *Disk, all: *Files) !void {
     const now = os.sys.monotonicNs();
     if (self.shared.preferences) |held| {
-        if (self.keeper.seen == null or self.keeper.seen.? != held.generation()) {
-            var value: preferences.Preferences = undefined;
-            if (held.read(&value)) |generation| self.keeper.heard(&value, generation, now);
-        }
+        var value: preferences.Preferences = undefined;
+        if (held.news(&self.preferences_seen, &value) == .read) self.keeper.heard(&value, now);
     }
     var present: [sockets]bool = undefined;
     var reading: [sockets]bool = undefined;

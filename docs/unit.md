@@ -120,17 +120,20 @@ the GPU executes 2D only, audio has no clock master, and timing means nothing. S
 ## The unit
 
 Physical trials, power cycles, deployment and flash writes require separate
-authorization. Reserve the unit in Services, check the active image and keep
-a verified recovery path. An emulator pass does not establish physical timing.
+authorization. Check the active image and keep a verified recovery path. An
+emulator pass does not establish physical timing.
 
-The unit's lease is taken with Services' `xs`, under the name `ZLKTR_HOLDER` gives, in the
-one store every worktree shares, which `XS_STORE` names by its absolute path:
+The unit is reached with Services' `xs`:
 
 ```sh
-export ZLKTR_HOLDER='<unique holder>' XS_STORE='<shared store>'
 xs() { "${ZLKTR_SERVICES_DIR:-../zlktr-services}/.venv/bin/xs" "$@"; }
-xs lease status
+xs unit status
 ```
+
+A command that changes the unit holds it for its own run, and a second is refused at once
+with exit status 75 and a line that names who has it. Nothing is reserved beforehand, and
+reading asks for nothing. `xs unit ssh` holds nothing, whatever is done in it, and a sitting
+of several commands is held only while each runs: whoever shares the unit agrees on those.
 
 ### A new image
 

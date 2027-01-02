@@ -14,7 +14,9 @@
 //! the copy of a save a pull cut is written again as it was read, which finishes that save.
 //!
 //! The controller publishes once at its start, and then only when a hand changes something:
-//! a knob's turn, a preset, the lock. The first value is the start's and writes nothing.
+//! a knob's turn, a preset, the lock, QUANTIZE's or TEMPO RANGE's key, and for those two
+//! again when the deck reports what it made of it. The first value is the start's and writes
+//! nothing.
 //! After a change, the whole held value is written whenever the drive does not hold it:
 //! `config.preferences.write_after_ms` after the last change, and at once to a drive that
 //! comes later. With no drive that has a file, it goes to the first present. A write is not
@@ -184,9 +186,8 @@ pub const Saving = enum {
 };
 
 pub const Keeper = struct {
-    /// What the controller last published, and its generation: null before the first.
-    held: Preferences = .{},
-    seen: ?u32 = null,
+    /// What the controller last published: null before the first.
+    held: ?Preferences = null,
     /// A hand changed something since the start.
     changed: bool = false,
     /// When the last change was made.
@@ -248,11 +249,9 @@ pub const Keeper = struct {
 
     const wait_ns: u64 = config.preferences.write_after_ms * std.time.ns_per_ms;
 
-    /// What the controller published, read at `generation`.
-    pub fn heard(self: *Keeper, value: *const Preferences, generation: u32, now_ns: u64) void {
-        if (self.seen == generation) return;
-        const first = self.seen == null;
-        self.seen = generation;
+    /// What the controller published anew. The first is what it starts with, and no change.
+    pub fn heard(self: *Keeper, value: *const Preferences, now_ns: u64) void {
+        const first = self.held == null;
         self.held = value.*;
         if (first) return;
         self.changed = true;
@@ -263,9 +262,7 @@ pub const Keeper = struct {
     /// Whether what is held is to be written: a hand changed something and the drive does not
     /// hold it.
     fn owed(self: *const Keeper) bool {
-        if (!self.changed) return false;
-        const on = self.on_drive orelse return true;
-        return !std.meta.eql(on, self.held);
+        return self.changed and !std.meta.eql(self.on_drive, self.held);
     }
 
     /// Whether a drive is not to be written now: it takes no writes, or one on it failed.
@@ -334,11 +331,10 @@ pub const Keeper = struct {
             return null;
         }
         self.drive = d;
-        const values = self.held.values();
         const defaults: Table.Values = .defaults();
         // the table's own lines always have room, and a person's text what they leave
         comptime std.debug.assert(Codec.rows_bytes_most <= core.config_file.max_bytes);
-        const text = if (owes) Codec.write(&values, &defaults, self.had[0..self.had_len], self.buffer[0..core.config_file.max_bytes]).? else self.buffer[0..self.cut.?];
+        const text = if (owes) Codec.write(&self.held.?.values(), &defaults, self.had[0..self.had_len], self.buffer[0..core.config_file.max_bytes]).? else self.buffer[0..self.cut.?];
         self.job = .{ .socket = d, .work = .{ .writing = .{ .machine = .init(io.volumeOf(d), file_name, text), .of = if (owes) self.held else self.on_drive } } };
         self.cut = null;
         return self.job.?.next();
@@ -589,14 +585,14 @@ test "every setting, each away from its default, is its own line of deck.conf an
 
 test "the start's value writes nothing; a change is written whole to USB 1 the wait after it, and nothing more until the next" {
     var k: Keeper = .{};
-    k.heard(&brake(700), 1, 0);
+    k.heard(&brake(700), 0);
     try noneHaveFiles(&k, 0, both);
     try testing.expectEqual(@as(?Op, null), k.next(60 * sec, both, none));
     try testing.expect(!k.waiting());
 
     // the wait is ticked out: held back a nanosecond short of it, the thread looks again
     // whatever its clock reads after, and the look at the wait's end begins the write
-    k.heard(&brake(1500), 2, 70 * sec);
+    k.heard(&brake(1500), 70 * sec);
     try testing.expectEqual(@as(?Op, null), k.next(75 * sec - 1, both, none));
     try testing.expect(k.waiting());
     const op = k.next(75 * sec, both, none).?;
@@ -612,25 +608,25 @@ test "the start's value writes nothing; a change is written whole to USB 1 the w
 
 test "a change in the wait starts it again; settings changed back to what the drive holds are not written" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     try noneHaveFiles(&k, 0, both);
-    k.heard(&brake(100), 2, 10 * sec);
-    k.heard(&brake(200), 3, 13 * sec);
+    k.heard(&brake(100), 10 * sec);
+    k.heard(&brake(200), 13 * sec);
     try testing.expectEqual(@as(?Op, null), k.next(15 * sec, both, none));
     const op = k.next(18 * sec, both, none).?;
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 200\n", k.job.?.work.writing.machine.bytes);
     _ = try through(&k, op, 18 * sec, both, &noFile);
     // turned away and back: the drive holds it already
-    k.heard(&brake(300), 4, 20 * sec);
-    k.heard(&brake(200), 5, 21 * sec);
+    k.heard(&brake(300), 20 * sec);
+    k.heard(&brake(200), 21 * sec);
     try testing.expectEqual(@as(?Op, null), k.next(30 * sec, both, none));
     try testing.expect(!k.waiting());
 }
 
 test "with no drive nothing is written; a drive that comes later is looked at, then written at once; pulled, the next drive is looked at and written without another change" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
-    k.heard(&brake(700), 2, 10 * sec);
+    k.heard(&.{}, 0);
+    k.heard(&brake(700), 10 * sec);
     try testing.expectEqual(@as(?Op, null), k.next(20 * sec, none, none));
     // the wait is not ticked out with nowhere to write: the drive's coming wakes the thread
     try testing.expect(!k.waiting());
@@ -648,9 +644,9 @@ test "with no drive nothing is written; a drive that comes later is looked at, t
 
 test "a write is not begun while its drive is read for a load; one that fails is tried again at the next change" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     try noneHaveFiles(&k, 0, usb_1_only);
-    k.heard(&brake(700), 2, 10 * sec);
+    k.heard(&brake(700), 10 * sec);
     try testing.expectEqual(@as(?Op, null), k.next(15 * sec, usb_1_only, .{ true, false }));
     // held back by the load's read, which ends with no word to this: looked at on the tick
     try testing.expect(k.waiting());
@@ -664,13 +660,13 @@ test "a write is not begun while its drive is read for a load; one that fails is
     // a drive that comes with a write owed and the wait over, its file's first op refused as
     // it was asked: the look that asked it is behind, and the next begins the write
     var late: Keeper = .{};
-    late.heard(&.{}, 1, 0);
-    late.heard(&brake(700), 2, 10 * sec);
+    late.heard(&.{}, 0);
+    late.heard(&brake(700), 10 * sec);
     try testing.expect(late.next(60 * sec, usb_1_only, none) != null);
     _ = late.done(.{ .failed = .no_space });
     try testing.expect(late.job == null and late.waiting());
     try testing.expect(late.next(60 * sec, usb_1_only, none) != null);
-    k.heard(&brake(800), 3, 61 * sec);
+    k.heard(&brake(800), 61 * sec);
     // said until a save is made, not until one is tried
     const more = k.next(66 * sec, usb_1_only, none).?;
     try testing.expectEqual(Saving.full, k.saving(.usb_1));
@@ -688,12 +684,12 @@ fn noSync(op: Op) Done {
 
 test "a drive a sync failed on is not written again while it is in: not at a change, not at the stop, and an eject does not wait; in again, it is" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     try noneHaveFiles(&k, 0, usb_1_only);
-    k.heard(&brake(700), 2, 10 * sec);
+    k.heard(&brake(700), 10 * sec);
     const op = k.next(15 * sec, usb_1_only, none).?;
     try testing.expectEqual(Ended{ .failed = .{ .socket = .usb_1, .why = .late, .until = .mounted } }, try through(&k, op, 15 * sec, usb_1_only, &noSync));
-    k.heard(&brake(800), 3, 20 * sec);
+    k.heard(&brake(800), 20 * sec);
     try testing.expectEqual(@as(?Op, null), k.next(30 * sec, usb_1_only, none));
     try testing.expect(!k.waiting());
     try testing.expect(!k.holds(.usb_1, usb_1_only));
@@ -712,11 +708,11 @@ test "a drive that takes no writes: its settings are read, nothing is asked of i
     says = "deck2.vinyl.brake_ms = 700\n";
     for ([_]*const fn (Op) Done{ &hasFile, &cutSave }) |answer| {
         var k: Keeper = .{ .read_only = usb_1_only };
-        k.heard(&.{}, 1, 0);
+        k.heard(&.{}, 0);
         const read = try through(&k, k.next(1 * sec, both, none).?, 1 * sec, both, answer);
         try testing.expectEqual(brake(700), read.read.preferences);
         try testing.expectEqual(@as(?Op, null), k.next(2 * sec, both, none));
-        k.heard(&brake(800), 2, 3 * sec);
+        k.heard(&brake(800), 3 * sec);
         try testing.expectEqual(@as(?Op, null), k.next(30 * sec, both, none));
         try testing.expect(!k.waiting() and !k.holds(.usb_1, both));
         k.hurry(.usb_1);
@@ -725,9 +721,9 @@ test "a drive that takes no writes: its settings are read, nothing is asked of i
         try testing.expectEqual(@as(?Op, null), k.next(32 * sec, both, none));
     }
     var k: Keeper = .{ .read_only = usb_1_only };
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     try noneHaveFiles(&k, 1 * sec, both);
-    k.heard(&brake(800), 2, 3 * sec);
+    k.heard(&brake(800), 3 * sec);
     try testing.expect(!k.holds(.usb_1, both) and k.holds(.usb_2, both));
     try testing.expectEqual(Saving.read_only, k.saving(.usb_1));
     try testing.expectEqual(Saving.yes, k.saving(.usb_2));
@@ -735,8 +731,8 @@ test "a drive that takes no writes: its settings are read, nothing is asked of i
     try testing.expectEqual(io.volumeOf(.usb_2), op.open.volume);
     // pulled, and one that takes writes put in: it is written
     var next: Keeper = .{ .read_only = usb_1_only };
-    next.heard(&.{}, 1, 0);
-    next.heard(&brake(800), 2, 3 * sec);
+    next.heard(&.{}, 0);
+    next.heard(&brake(800), 3 * sec);
     try noneHaveFiles(&next, 4 * sec, usb_1_only);
     try testing.expectEqual(@as(?Op, null), next.next(20 * sec, none, none));
     try noneHaveFiles(&next, 21 * sec, usb_1_only);
@@ -753,7 +749,7 @@ fn cutSave(op: Op) Done {
 
 test "a save a pull cut, read from its copy, is finished at once with the bytes read, no hand having changed anything; not while its drive is read for a load, and once" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     says = "deck2.vinyl.brake_ms = 700\n";
     const op = k.next(1 * sec, usb_1_only, none).?;
     const read = try through(&k, op, 1 * sec, usb_1_only, &cutSave);
@@ -774,17 +770,17 @@ test "a save a pull cut, read from its copy, is finished at once with the bytes 
 
     // a drive that takes no write is asked once
     var f: Keeper = .{};
-    f.heard(&.{}, 1, 0);
+    f.heard(&.{}, 0);
     _ = try through(&f, f.next(1 * sec, usb_1_only, none).?, 1 * sec, usb_1_only, &cutSave);
     try testing.expect(try through(&f, f.next(2 * sec, usb_1_only, none).?, 2 * sec, usb_1_only, &readOnly) == .failed);
     try testing.expectEqual(@as(?Op, null), f.next(60 * sec, usb_1_only, none));
     // its copy holds the settings whole: not said to have failed until a hand changes one
     try testing.expectEqual(Saving.yes, f.saving(.usb_1));
-    f.heard(&brake(800), 2, 61 * sec);
+    f.heard(&brake(800), 61 * sec);
     try testing.expectEqual(Saving.failed, f.saving(.usb_1));
     // pulled before it was finished: what is in the buffer is no other drive's
     var g: Keeper = .{};
-    g.heard(&.{}, 1, 0);
+    g.heard(&.{}, 0);
     _ = try through(&g, g.next(1 * sec, usb_1_only, none).?, 1 * sec, usb_1_only, &cutSave);
     try testing.expectEqual(@as(?Op, null), g.next(2 * sec, none, none));
     try testing.expect(g.next(3 * sec, usb_2_only, none) != null);
@@ -800,14 +796,14 @@ fn readOnly(op: Op) Done {
 
 test "at the stop what is owed is written at once, neither its wait nor a load waited for, and no drive is looked at; with nothing owed nothing is asked" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     k.stop();
     try testing.expectEqual(@as(?Op, null), k.next(1 * sec, usb_1_only, none));
 
     var owing: Keeper = .{};
-    owing.heard(&.{}, 1, 0);
+    owing.heard(&.{}, 0);
     try noneHaveFiles(&owing, 1 * sec, usb_1_only);
-    owing.heard(&brake(700), 2, 10 * sec);
+    owing.heard(&brake(700), 10 * sec);
     try testing.expectEqual(@as(?Op, null), owing.next(11 * sec, usb_1_only, .{ true, false }));
     owing.stop();
     const op = owing.next(11 * sec, usb_1_only, .{ true, false }).?;
@@ -817,18 +813,18 @@ test "at the stop what is owed is written at once, neither its wait nor a load w
 
 test "changes made while a save is under way are one more save, of the last, the wait after it; a changed drive is written once at a time" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     try noneHaveFiles(&k, 0, usb_1_only);
-    k.heard(&brake(100), 2, 10 * sec);
+    k.heard(&brake(100), 10 * sec);
     var op = k.next(15 * sec, usb_1_only, none).?;
-    var generation: u32 = 3;
+    var more: u16 = 0;
     var now: u64 = 15 * sec;
     // a change at every op of a save slower than the wait
     const kept = while (true) {
         k.asked();
         now += 6 * sec;
-        k.heard(&brake(@intCast(100 + generation)), generation, now);
-        generation += 1;
+        more += 1;
+        k.heard(&brake(100 + more), now);
         try testing.expectEqual(@as(?Op, null), k.next(now, usb_1_only, none));
         if (k.done(noFile(op))) |ended| break ended;
         op = k.next(now, usb_1_only, none).?;
@@ -837,16 +833,16 @@ test "changes made while a save is under way are one more save, of the last, the
     try testing.expectEqual(@as(?Op, null), k.next(now + 5 * sec - 1, usb_1_only, none));
     now += 5 * sec;
     _ = try through(&k, k.next(now, usb_1_only, none).?, now, usb_1_only, &noFile);
-    try testing.expectEqual(brake(@intCast(100 + generation - 1)), k.on_drive.?);
+    try testing.expectEqual(brake(100 + more), k.on_drive.?);
     try testing.expectEqual(@as(?Op, null), k.next(now + 60 * sec, usb_1_only, none));
 }
 
 test "an eject hurries what is owed: written at once, not after the wait; the drive it goes to is held until it is written, another is not" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     try noneHaveFiles(&k, 1 * sec, both);
     try testing.expect(!k.holds(.usb_1, both));
-    k.heard(&brake(700), 2, 10 * sec);
+    k.heard(&brake(700), 10 * sec);
     // owed, and in its wait: USB 1, the first present, is the drive it goes to
     try testing.expect(k.holds(.usb_1, both));
     try testing.expect(!k.holds(.usb_2, both));
@@ -866,21 +862,21 @@ test "an eject hurries what is owed: written at once, not after the wait; the dr
 
 test "an eject with nothing owed hurries no later save: the next drive's change waits" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     try noneHaveFiles(&k, 1 * sec, usb_1_only);
     k.hurry(.usb_1);
     try testing.expectEqual(@as(?Op, null), k.next(2 * sec, usb_1_only, none));
     try testing.expectEqual(@as(?Op, null), k.next(3 * sec, none, none));
     try testing.expect(!k.pressed());
     try noneHaveFiles(&k, 4 * sec, usb_1_only);
-    k.heard(&brake(700), 2, 5 * sec);
+    k.heard(&brake(700), 5 * sec);
     try testing.expectEqual(@as(?Op, null), k.next(6 * sec, usb_1_only, none));
     try testing.expect(k.waiting());
 }
 
 test "a drive's file is read at the start for the controller, and its drive kept on; nothing is written back until a hand changes something" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     says = "# the DJ's\ndeck2.vinyl.brake_ms = 700\nvinyl.locked = on\n";
     const op = k.next(1 * sec, both, none).?;
     try testing.expectEqualStrings("deck.conf.ready", op.open.path);
@@ -894,7 +890,7 @@ test "a drive's file is read at the start for the controller, and its drive kept
     // a change: the whole held value written to the drive kept on
     var changed = want;
     changed.deck[0].times.start_ms = 300;
-    k.heard(&changed, 2, 61 * sec);
+    k.heard(&changed, 61 * sec);
     const write = k.next(66 * sec, both, none).?;
     try testing.expectEqual(io.volumeOf(.usb_1), write.open.volume);
     try testing.expectEqualStrings("# the DJ's\ndeck2.vinyl.brake_ms = 700\nvinyl.locked = on\ndeck1.vinyl.start_ms = 300\n", k.job.?.work.writing.machine.bytes);
@@ -902,8 +898,8 @@ test "a drive's file is read at the start for the controller, and its drive kept
 
 test "the first drive with a file is the one kept on: USB 1 without one, USB 2 with one; a hand's change before the file was read is written over it at once" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
-    k.heard(&brake(1200), 2, 1 * sec);
+    k.heard(&.{}, 0);
+    k.heard(&brake(1200), 1 * sec);
     // USB 1 has none
     const first = k.next(10 * sec, both, none).?;
     try testing.expectEqual(Ended{ .absent = .usb_1 }, try through(&k, first, 10 * sec, both, &noFile));
@@ -921,7 +917,7 @@ test "the first drive with a file is the one kept on: USB 1 without one, USB 2 w
 
 test "a wrong line costs only itself: it is said, the rest is applied, and nothing is written until a change, which keeps the person's text and makes the wrong line a comment" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     says = "# the DJ's\nvinyl.brake_ms = 700 # slow\nvinyl.start_ms = fast\nvinyl.locked = on";
     const op = k.next(1 * sec, usb_1_only, none).?;
     const read = (try through(&k, op, 1 * sec, usb_1_only, &hasFile)).read;
@@ -932,18 +928,18 @@ test "a wrong line costs only itself: it is said, the rest is applied, and nothi
     try testing.expectEqual(@as(?Op, null), k.next(60 * sec, usb_1_only, none));
     // three changes, the first not saved and the others saved: each is made in the file as it was read
     var values = read.preferences;
-    for ([_]struct { u16, []const u8 }{ .{ 200, "jog.display = info\n" }, .{ 300, "" }, .{ 400, "" } }, 2..) |change, generation| {
-        const at = 60 * sec * @as(u64, generation);
+    for ([_]struct { u16, []const u8 }{ .{ 200, "jog.display = info\n" }, .{ 300, "" }, .{ 400, "" } }, 2..) |change, minute| {
+        const at = 60 * sec * @as(u64, minute);
         values.deck[1].times.start_ms = change[0];
         values.jog_display = if (change[1].len > 0) .info else .simple;
-        k.heard(&values, @intCast(generation), at);
+        k.heard(&values, at);
         const write = k.next(at + 5 * sec, usb_1_only, none).?;
         var text: [256]u8 = undefined;
         const want = try std.fmt.bufPrint(&text, "# the DJ's\nvinyl.brake_ms = 700 # slow\n# vinyl.start_ms = fast\nvinyl.locked = on\ndeck2.vinyl.start_ms = {d}\n{s}", change);
         try testing.expectEqualStrings(want, k.job.?.work.writing.machine.bytes);
         // the text is kept for the next, whatever became of this save
-        const went = try through(&k, write, at + 5 * sec, usb_1_only, if (generation == 2) &full else &noFile);
-        try testing.expect(if (generation == 2) went == .failed else went == .kept);
+        const went = try through(&k, write, at + 5 * sec, usb_1_only, if (minute == 2) &full else &noFile);
+        try testing.expect(if (minute == 2) went == .failed else went == .kept);
     }
     // the drive gone, its text is no other drive's
     try noneHaveFiles(&k, 300 * sec, usb_2_only);
@@ -952,7 +948,7 @@ test "a wrong line costs only itself: it is said, the rest is applied, and nothi
 
 test "more wrong lines than are named are counted" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     const lines = config.preferences.wrong_named + 4;
     says = comptime repeated: {
         var text: []const u8 = "vinyl.brake_ms = 700\n";
@@ -968,7 +964,7 @@ test "more wrong lines than are named are counted" {
 
 test "a file that cannot be read is not tried again while its drive is in" {
     var u: Keeper = .{};
-    u.heard(&.{}, 1, 0);
+    u.heard(&.{}, 0);
     const look = u.next(1 * sec, usb_1_only, none).?;
     try testing.expect(try through(&u, look, 1 * sec, usb_1_only, &unreadable) == .unreadable);
     try testing.expectEqual(@as(?Op, null), u.next(2 * sec, usb_1_only, none));
@@ -986,13 +982,13 @@ fn unreadable(op: Op) Done {
 
 test "a file longer than core's codec reads is said, not applied, and written over at a change: its drive is the one kept on, before one with no file" {
     var k: Keeper = .{};
-    k.heard(&.{}, 1, 0);
+    k.heard(&.{}, 0);
     const long: [core.config_file.max_bytes + 1]u8 = @splat('#');
     says = &long;
     try testing.expectEqual(Ended{ .absent = .usb_1 }, try through(&k, k.next(1 * sec, both, none).?, 1 * sec, both, &noFile));
     try testing.expectEqual(Ended{ .too_long = .usb_2 }, try through(&k, k.next(1 * sec, both, none).?, 1 * sec, both, &hasFile));
     try testing.expectEqual(@as(?Op, null), k.next(60 * sec, both, none));
-    k.heard(&brake(10), 2, 61 * sec);
+    k.heard(&brake(10), 61 * sec);
     _ = k.next(66 * sec, both, none).?;
     try testing.expectEqual(Socket.usb_2, k.job.?.socket);
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 10\n", k.job.?.work.writing.machine.bytes);

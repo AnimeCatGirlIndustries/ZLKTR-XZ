@@ -18,7 +18,7 @@ The sibling projects are other repositories:
 [ZLKTR-UBoot](https://github.com/AnimeCatGirlIndustries/ZLKTR-UBoot) (the boot loader),
 [ZLKTR-Emulation](https://github.com/AnimeCatGirlIndustries/ZLKTR-Emulation) (the emulator)
 and [ZLKTR-Services](https://github.com/AnimeCatGirlIndustries/ZLKTR-Services) (packaging,
-leases and the flash writers).
+the unit's commands and the flash writers).
 
 ## 1. The programs and the modules
 

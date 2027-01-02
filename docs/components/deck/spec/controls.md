@@ -347,13 +347,17 @@ first reply holds the platter at once.
 
 ## The controls thread's state
 
-`control/step.zig`: one pure function, `step(state, input)`, the one writer of `State`, which
-returns effects the thread carries out. Its inputs are a control's change (from
-`links/control_map.zig`, each with its time and whether it is a level), the tick (its time,
-and each deck's load and whether it plays, from its report), whether the mixer answers, that
-the disk thread's ring took a play asked or had no room for the browser's request, a touch on
-the screen, a drive's settings, the file list and the pairing dialog. Its effects are an event
-on a deck's ring and a request to the disk or the network thread.
+`control/step.zig`: one pure function, `step(state, input)`, the one writer of `State` but
+for what became of an event (below), which returns effects the thread carries out. Its
+inputs are a control's change (from `links/control_map.zig`, each with its time and
+whether it is a level), the tick (its time and, from the decks' reports, each deck's load,
+whether it plays, and what the decks hold that a drive keeps: QUANTIZE and each tempo
+range), whether the mixer answers, that the disk thread's ring took a play asked or had no
+room for the browser's request, a touch on the screen, a drive's settings, the file list
+and the pairing dialog. Its effects are an event on a deck's ring and a request to the
+disk or the network thread. What becomes of an event is noted beside it: a drive's tempo
+range that a deck's ring had no room for is owed the deck (`unsent`) until its levels are
+on the ring (`levelsSent`).
 
 The interface is core's (`src/ui`, core's `docs/spec/ui.md`): `State.model` is a `ui.Model`,
 the menu's tab and scroll, the browser's choice, each deck's panel in time and the pairing
@@ -379,8 +383,9 @@ takes its polls back, waiting at most `control.let_go_within_ms` (200) for them.
 | `controls[deck]` | SHIFT, JOG MODE, the vinyl settings, the slider's last place | SHIFT held, or let go less than its cool-down ago, turns the brake knob to the start, and JOG MODE the same to the lift; the lock keeps the knob from setting anything. The deck is sent each change of SHIFT, the three times and the slider's place, and holds its own; JOG MODE and the lock stay here |
 | (LOAD) | nothing is kept of it | LOAD pressed with the browser open on a file asks the disk thread to load that row's file; on a folder or the browser's first page (the sources), nothing; with the browser closed it opens it (the menu closes) on the source last used and asks nothing. The deck takes its track from its lane itself ([deck.md](deck.md), "The deck's track") |
 | (the outputs) | not the step's | the machine's owner asks them, in its order ([machine.md](machine.md), "The start") |
-| `changed` | the changes a hand has made to what is kept on a drive | while it is 0 a drive's settings are applied; after a hand's change, none are |
+| `changed` | the changes a hand has made to what is kept on a drive, a deck's answer to QUANTIZE or TEMPO RANGE among them | while it is 0 a drive's settings are applied; after a hand's change, none are. Each change publishes the settings as they stand: at either key as the deck last said them, and again when its report says another. The disk thread's wait after a change (`config.preferences.write_after_ms`) keeps the value of before the key off the drive. An eject has no wait. One asked before the deck's report of the key has come, about a block and a tick, lets the drive go without the change when nothing else is owed it or in hand there; the change is then written to the next drive the settings go to while the program runs. A save in hand holds the drive, and a report that comes during it is saved there too before the drive goes |
 | `jog_display` | what the jogs' displays show | a setting of the menu's, kept on a drive |
+| `kept` | QUANTIZE and each deck's tempo range as the decks' reports last said them | the decks' own, held for QUANTIZE's next press and its light, for a deck's levels after lost events, and for the drive; the settings' defaults until a deck reports |
 | `on_air`, `plays` | each channel on air as the mixer last said, and how long each deck's load has been heard | [The play meter](#the-play-meter) |
 
 The rest of `State` is the touch's press, the interface's model, whether the network thread
@@ -410,7 +415,7 @@ pads' and the mode keys' lights are [links.md](links.md)'s.
 | CUE/LOOP CALL, next and previous | byte 8, bits 4 and 5 | a press sends `loop_call`, next or previous |
 | CUE/LOOP MEMORY | byte 8, bit 6 | a press sends `loop_store` |
 | CUE/LOOP DELETE | byte 8, bit 7 | a press sends `loop_delete` |
-| QUANTIZE | the mixer's reply, byte 17 bit 7 (validated) | a press sends both decks `quantize`, the other of what the left deck last reported. A hand's change, as the lock's is. The deck owns its QUANTIZE: the thread reads the left deck's from its report at its tick (`Controls.seeLevels`, `Report.view.quantize`) for the next press and for what is kept in `deck.conf` by the row `quantize` of core's settings table, on until the key says otherwise. A deck begins with the settings' default; each is sent `quantize` when a drive's settings are applied, and with its levels after events were dropped, as the left deck's report then says it |
+| QUANTIZE | the mixer's reply, byte 17 bit 7 (validated) | a press sends both decks `quantize`, the other of what the left deck last reported. A hand's change, as the lock's is. The deck owns its QUANTIZE: the thread reads the left deck's from its report at its tick (`Controls.seeDecks`, `Report.view.quantize`) for the next press and for what is kept in `deck.conf` by the row `quantize` of core's settings table, on until the key says otherwise. A deck begins with the settings' default; each is sent `quantize` when a drive's settings are applied, and with its levels after events were dropped, as the left deck's report then says it |
 
 | The deck's pad mode | A pad down | Its let-go |
 |---|---|---|
@@ -632,7 +637,7 @@ Never measured on the unit:
 - First guesses, all under `deck.jog`: `look_back_ms` (2), `release_ms` (25), `hand_speed_ppm` (250,000), `grab_drop_ppm` and `grab_window_ms` (25% in 20 ms), `rest_after_ms` (10), `cadence_most_ms` (10).
 - `deck.jog.hold_band` (24) is untuned. Under a resting touch the first 24 counts of a slow move are silent, then caught up at the correction's floor: on real data about 330 ms of hand movement.
 - `control.knob_dead_band` (8) and the lift's default (100, core's settings table) are unmeasured. Which stop of the knob reads 0 is not recorded.
-- TEMPO RANGE (byte 8 bit 3, the right deck's byte 20) sends its deck `tempo_range` at a press: a hand's change. The controls hold no range: the thread reads each deck's from its report at its tick (`Controls.seeLevels`, `Report.view.range`) for what is kept in `deck.conf` by the row `tempo.range` of core's settings table, each deck's own, and a drive's kept range is sent its deck as `tempo_range_kept`.
+- TEMPO RANGE (byte 8 bit 3, the right deck's byte 20) sends its deck `tempo_range` at a press: a hand's change. The controls hold each deck's range only as the deck last reported it (`State.kept`, read at the thread's tick by `Controls.seeDecks` from `Report.view.range`), for what is kept in `deck.conf` by the row `tempo.range` of core's settings table, each deck's own, and a drive's kept range is sent its deck as `tempo_range_kept`.
 - Which way a TEMPO slider is faster on the stock unit is unconfirmed; the top is taken as slower. The sliders' readings (`control.sliders`) are one unit's.
 - The presets' values (core's `vinyl.presets`) are untuned.
 

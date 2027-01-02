@@ -9,7 +9,7 @@
 //! it tells to the step. An event the step names goes onto that deck's ring, of which this
 //! thread is the one producer: a key, SHIFT, the slider and each vinyl time alike, in the
 //! order they happened. A deck's SLIP and the decks' QUANTIZE are the decks' own, shown and
-//! kept from their reports (`seeLevels`). A load the step names is asked of the disk
+//! kept from their reports (`seeDecks`). A load the step names is asked of the disk
 //! thread, on that thread's ring, of which this thread is the one sender too. On the tick it
 //! reads the decks' reports, and of each deck's lane whether it is loading, for its jog's
 //! lights, and opens again a link whose node went.
@@ -261,11 +261,6 @@ const JogDisplay = struct {
     deck: engine.deck.View = .{},
 };
 
-/// The ticks the settings wait for a deck's report after QUANTIZE's key or TEMPO RANGE's: a
-/// deck turns several times a tick, so one is enough for a deck that runs, and a second
-/// allows a report read while it was written.
-const kept_ticks = 2;
-
 shared: *Shared,
 decks: [board.decks]Deck,
 disk: Disk,
@@ -291,9 +286,6 @@ screen_seen: struct { shown: bool = false, dark: bool = false } = .{},
 decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
 /// The same reports, for the step: the load each deck holds, and whether it is being played.
 playing: [board.decks]step.Playing = @splat(.{}),
-/// Ticks left before the settings are kept after QUANTIZE's key or TEMPO RANGE's, the deck
-/// not yet having said what it made of it; 0 when none is waited for.
-kept_due: u8 = 0,
 /// The lights: each deck's as its view was last seen, on the controls' clock in
 /// milliseconds, the levels, and dark, as the owner last said at the stop: the screen and the
 /// jogs' displays with them.
@@ -542,21 +534,18 @@ pub fn feed(self: *Controls, input: step.Input) void {
         .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .play_asked => os.sys.monotonicNs(),
     };
     const effects = step.step(&self.state, input);
-    // QUANTIZE or TEMPO RANGE pressed: what is kept waits for the deck's word on it. What a
-    // drive's file sets is no press
-    if (input != .preferences) for (effects.slice()) |effect| {
-        if (effect == .deck and (effect.deck.command == .quantize or effect.deck.command == .tempo_range)) self.kept_due = kept_ticks;
-    };
     self.apply(effects, ns);
-    if (self.state.changed != self.published_changed and self.kept_due == 0) self.publishPreferences();
+    if (self.state.changed != self.published_changed) self.publishPreferences();
 }
 
 /// Each deck as its last report says, kept for the owner, and given the step with the time,
 /// `now_ms` of the monotonic clock. A deck is being played while its thread writes, its motor
 /// is asked to turn and its track moves: one held still under a hand is not, nor is a paused
-/// one a hand turns.
+/// one a hand turns. With them what the decks hold that a drive keeps, the decks' own:
+/// QUANTIZE as the left deck has it, its key one for both, and each deck's tempo range.
 pub fn seeDecks(self: *Controls, now_ms: u64) void {
-    for (self.decks, &self.decks_seen, &self.playing) |deck, *seen, *playing| {
+    var kept = self.state.kept;
+    for (self.decks, &self.decks_seen, &self.playing, &kept.tempo_range, std.enums.values(board.Deck)) |deck, *seen, *playing, *range, which| {
         var report: engine.Report = undefined;
         if (deck.report.read(&report) == null) continue;
         seen.* = .{
@@ -566,37 +555,10 @@ pub fn seeDecks(self: *Controls, now_ms: u64) void {
             .playing = report.view.transport == .playing,
         };
         playing.* = .{ .of = report.view.of, .playing = report.phase == .running and seen.playing and !seen.silent };
+        range.* = report.view.range;
+        if (which == .left) kept.quantize = report.view.quantize;
     }
-    self.feed(.{ .decks = .{ .since_start_ms = now_ms, .playing = self.playing } });
-}
-
-/// What the decks hold that a drive keeps, as their reports say: the decks' own, kept from
-/// here. QUANTIZE is the left deck's, its key one for both; a tempo range is each deck's.
-/// The screen and the jogs read each deck's levels in its report. After either key the
-/// settings are kept once the deck says what it made of it, or `kept_ticks` ticks on if it
-/// has said nothing new (TEMPO RANGE gone all the way round, or a press lost).
-fn seeLevels(self: *Controls) void {
-    var moved = false;
-    var report: engine.Report = undefined;
-    for (&self.decks, &self.state.kept.tempo_range, std.enums.values(board.Deck)) |*of, *range, deck| {
-        if (of.report.read(&report) == null) continue;
-        if (deck == .left and self.state.kept.quantize != report.view.quantize) {
-            self.state.kept.quantize = report.view.quantize;
-            moved = true;
-        }
-        if (range.* != report.view.range) {
-            range.* = report.view.range;
-            moved = true;
-        }
-    }
-    if (moved) {
-        // what a hand has changed is kept as the deck now says it, whenever it says it
-        self.kept_due = 0;
-        if (self.state.changed != 0) self.publishPreferences();
-    } else if (self.kept_due != 0) {
-        self.kept_due -= 1;
-        if (self.kept_due == 0 and self.state.changed != self.published_changed) self.publishPreferences();
-    }
+    self.feed(.{ .decks = .{ .since_start_ms = now_ms, .playing = self.playing, .kept = kept } });
 }
 
 /// The settings kept on a drive, as the step holds them and the decks report, published
@@ -684,7 +646,6 @@ pub fn look(self: *Controls) void {
     // its node gone, until the driver of one added again says that it answers
     if (!self.links[@backingInt(board.links.Id.mixer)].isOpen()) self.feed(.{ .mixer_answers = false });
     self.seeDecks(now_ms);
-    self.seeLevels();
     const erp = &self.links[@backingInt(board.links.Id.erp)];
     // what the driver holds of the state last given: carried, and the mute open
     const held = if (erp.isOpen()) erp.outputsState() else null;
