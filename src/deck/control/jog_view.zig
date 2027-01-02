@@ -235,7 +235,7 @@ test "a deck's tempo is its track's grid's where it is heard, in hundredths of a
     var grid: Grid = .{ .tempo = core.units.beatFramesFromMicroBpm(config.arena.rate, 128_000_000) };
     try testing.expectEqual(@as(?u16, 12_800), of(r, &grid, 0).track.loaded.bpm);
     // four beats at 120, then 150: the deck, ten seconds in, is in the second stretch
-    grid = .{ .grid = try .of(&.{ 0, 88_200 }, &.{ 0, 4 }, core.units.beatFramesFromMicroBpm(config.arena.rate, 150_000_000), 0) };
+    grid = .{ .grid = try .of(&.{ 0, 88_200 }, &.{ 0, 4 }, core.units.beatFramesFromMicroBpm(config.arena.rate, 150_000_000)) };
     try testing.expectEqual(@as(?u16, 15_000), of(r, &grid, 0).track.loaded.bpm);
     try testing.expectEqual(@as(?u16, 12_000), of(reportOf(load, 44_100, 44_100 * 60, 0, .stopped), &grid, 0).track.loaded.bpm);
     // the deck's own tempo is not in it: the jog is told that apart

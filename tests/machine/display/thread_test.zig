@@ -231,7 +231,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // and the track's grid, its file's: beats half a second apart, the first a tenth of a
     // second in and a bar's first: its line whole in the beats' ink ten rows above the
     // playhead's, the lane's bars above and below
-    marks[left].publish(&.{ .of = first, .marks = .{ .grid = .{ .grid = try .of(&.{4_410}, &.{0}, deck.core.units.beatFramesFromMicroBpm(44_100, 120_000_000), 0) } } });
+    marks[left].publish(&.{ .of = first, .marks = .{ .grid = .{ .grid = try .of(&.{4_410}, &.{0}, deck.core.units.beatFramesFromMicroBpm(44_100, 120_000_000)) } } });
     const beat_ink = 0xB0BEC5;
     // the picture is taken before anything more is published: it is asked for, not waited for
     try pictured(3, &.{

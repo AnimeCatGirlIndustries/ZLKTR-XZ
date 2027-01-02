@@ -203,7 +203,7 @@ test "a deck held away from its place underneath: its SLIP goes by that place in
     };
     // beats half a second apart from the track's start; the right's lane holds the marks of
     // the load before
-    const grid: deck.core.model.grid.Grid = .{ .grid = try .of(&.{0}, &.{0}, deck.core.units.beatFramesFromMicroBpm(deck.config.arena.rate, 120_000_000), 0) };
+    const grid: deck.core.model.grid.Grid = .{ .grid = try .of(&.{0}, &.{0}, deck.core.units.beatFramesFromMicroBpm(deck.config.arena.rate, 120_000_000)) };
     const beat = deck.config.arena.rate / 2;
     var reports: [board.decks]engine.Report = undefined;
     for (&reports, std.enums.values(board.Deck)) |*report, which| {

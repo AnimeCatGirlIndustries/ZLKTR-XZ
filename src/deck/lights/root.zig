@@ -303,7 +303,7 @@ test "each jog is sent its own deck's lights, with the levels" {
 
 test "a deck held away: SLIP goes by the beat of the place underneath and not of the deck's own, in the track's grid, and by its own time with none" {
     // 120 beats a minute, a beat at frame 4,410 and every 22,050 after it
-    const grid: Grid = .{ .grid = try .of(&.{4_410}, &.{0}, core.units.beatFramesFromMicroBpm(44_100, 120_000_000), 0) };
+    const grid: Grid = .{ .grid = try .of(&.{4_410}, &.{0}, core.units.beatFramesFromMicroBpm(44_100, 120_000_000)) };
     var lights: Lights = .{ .blinks = odd };
     var view: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1_000_000, .transport = .playing, .slip_on = true };
     // the deck's own place is in the other half of a beat each time
