@@ -25,17 +25,18 @@ A pointing device and a keyboard are plugged into a USB socket.
 | spec:library/finding-a-track#page | The browser | a touch on `PREV` or `NEXT` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
 | spec:library/finding-a-track#read-again | The browser | a touch on `REFRESH` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
 | spec:library/finding-a-track#close | The browser | a touch on `CLOSE` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
-| spec:library/finding-a-track#back | BACK | a press | Proposed | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#back | BACK | a press | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:library/finding-a-track#back | A keyboard | ESCAPE | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
-| spec:library/finding-a-track#to-devices | BACK | kept up for 1 s, with the browser up | Proposed | [the mixer's reply][mixer] | |
-| spec:library/finding-a-track#to-the-decks | SHIFT + BACK | a press with SHIFT down | Proposed | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-devices | BACK | kept up for 1 s, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step]; [browser.zig][navigator]; its time, Core's `src/ui/model.zig` |
+| spec:library/finding-a-track#to-devices | A keyboard | ESCAPE kept up for 1 s, with the browser up | Built | [its keys][keyboard] | [controls_test.zig][system]; its time, Core's `src/ui/model.zig` |
+| spec:library/finding-a-track#to-the-decks | SHIFT + BACK | a press with SHIFT down | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:library/finding-a-track#by-text | BROWSE | kept up for 1 s | Proposed | [the mixer's reply][mixer] | |
-| spec:library/finding-a-track#to-a-device | USB1 | a press | Proposed | [the mixer's reply][mixer] | |
-| spec:library/finding-a-track#to-a-device | USB2 | a press | Proposed | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-a-device | USB1 | a press | Built | [the mixer's reply][mixer] | [step.zig][step]; [browser.zig][navigator] |
+| spec:library/finding-a-track#to-a-device | USB2 | a press | Built | [the mixer's reply][mixer] | [step.zig][step]; [browser.zig][navigator] |
 | spec:library/finding-a-track#to-a-device | LINK | a press | Proposed | [the mixer's reply][mixer] | |
 | Categories, jumps and a track's details: the details | INFO | a press, on a track | Proposed | [the mixer's reply][mixer] | |
 | Categories, jumps and a track's details: the details of a deck's track | INFO | a press, with the decks in sight | Proposed | [the mixer's reply][mixer] | |
-| Categories, jumps and a track's details: a screenful of rows at a time | SHIFT + The selector | turned with SHIFT down, with the browser up | Proposed | [the mixer's reply][mixer] | |
+| Categories, jumps and a track's details: a screenful of rows at a time | SHIFT + The selector | turned with SHIFT down, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | Categories, jumps and a track's details: to the cells that narrow the list, and back | TRACK FILTER | a press, with the browser up | Proposed | [the mixer's reply][mixer] | |
 | Categories, jumps and a track's details: what narrows the list, cleared | TRACK FILTER | kept up for 1 s | Proposed | [the mixer's reply][mixer] | |
 | Profiles: a drive's page put up | INFO | a press, on a drive's row | Proposed | [the mixer's reply][mixer] | |
@@ -64,7 +65,9 @@ A pointing device and a keyboard are plugged into a USB socket.
 | spec:library/views-and-selection#press | A keyboard | ENTER or SPACE | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
 | spec:library/views-and-selection#section-next | A keyboard | CTRL and PAGE DOWN, or PAGE UP | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
 | spec:library/views-and-selection#view-next | A keyboard | CTRL and TAB; with SHIFT the one before | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#home | SHIFT + BACK | a press with SHIFT down | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:library/views-and-selection#home | A keyboard | HOME, or SHIFT and ESCAPE | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#back | BACK | a press | Built | [the mixer's reply][mixer] | [step.zig][step]; Core's `src/ui/model.zig` |
 | spec:library/views-and-selection#back | A keyboard | ESCAPE | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
 
 ## Indications
@@ -131,6 +134,7 @@ A pointing device and a keyboard are plugged into a USB socket.
 |---|---|---|
 | A page of a folder | 32 | names |
 | The rows in sight | 8 | rows |
+| How long BACK is kept up for the devices (Core's `constants.ui.back_hold_ms`) | 1,000 | ms |
 
 [mixer]: ../components/deck/spec/links.md#read-56-bytes
 [lines]: ../components/deck/spec/links.md#who-drives-which-light
@@ -141,5 +145,7 @@ A pointing device and a keyboard are plugged into a USB socket.
 [pointing]: ../components/deck/spec/controls.md#a-pointing-devices-reports
 [keyboard]: ../components/deck/spec/links.md#a-keyboard
 [step]: ../../src/deck/control/step.zig
+[navigator]: ../../src/deck/disk/browser.zig
 [lights]: ../../src/deck/lights/root.zig
 [far]: ../../tests/machine/far/controls_test.zig
+[system]: ../../tests/system/deck/controls_test.zig

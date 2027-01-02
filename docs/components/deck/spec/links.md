@@ -101,7 +101,8 @@ its link stays `answering`:
 | `erp` | its replies fail their check, are counted by the driver (`bad-check` in the node's `stats`) and are not given |
 | `mixer`, the jogs | no ready line, so no transfer: the same as at rest. A line that stays asserted gives a transfer every 500 ms, which the driver counts as stalled |
 
-When it is back, its next good reply is given only where it differs from the last one given.
+When such a controller is back, its next good reply is given only where it differs from the
+last one given.
 
 ### Reading and owning a node
 
@@ -272,8 +273,10 @@ SEARCH, TRACK SEARCH or SHIFT in any frame.
 | 16, `0x01` | `browse_open` | the key printed BROWSE, 1 while down | seen |
 | 16, `0x02`, `0x04` | known, bound to nothing | TAG LIST, INFO, 1 while down | read |
 | 16, `0x08` | `menu` | MENU, 1 while down | seen |
-| 16, `0x10`, `0x20`, `0x40`, `0x80` | known, bound to nothing | the source keys rekordbox, LINK, USB1, USB2, 1 while down | read |
-| 17, `0x01`, `0x02`, `0x04`, `0x08` | known, bound to nothing | BACK, TAG TRACK, TRACK FILTER, SHORTCUT, 1 while down | read |
+| 16, `0x10`, `0x20` | known, bound to nothing | the source keys rekordbox, LINK, 1 while down | read |
+| 16, `0x40`, `0x80` | `usb_source` USB 1, USB 2 | the source keys USB1, USB2, 1 while down | read |
+| 17, `0x01` | `back` | BACK, 1 while down | read |
+| 17, `0x02`, `0x04`, `0x08` | known, bound to nothing | TAG TRACK, TRACK FILTER, SHORTCUT, 1 while down | read |
 | 17, `0x10` | `load` left | LOAD 1, 1 while down | validated |
 | 17, `0x20` | `load` right | LOAD 2, 1 while down | validated |
 | 17, `0x40` | known, bound to nothing | TIME MODE/AUTO CUE, 1 while down | read |
@@ -482,7 +485,7 @@ Gone under "A pointing device" is the reader's, and holds here. What a key does 
 | A key held at the open | not told: nor are its repeats and its release, until it goes down again, which a press after its release was lost says too. A modifier held then is held |
 | A loss | nothing is told until the levels are read, since a modifier can have changed in the loss and a key told with the wrong one asks for something else. Then each key that differs from what was last told is a report, those that came up first, with the modifiers as they stand. A key down and up again in between is not told. All of them are told by one reading of the levels (`Decoder.levels_most`) |
 | A key the kernel lets go | told, as any release: it ends no more than its press began |
-| Gone | nothing is told of the keys still down, and no key's press leaves anything held in the step |
+| Gone | nothing is told of the keys still down; the step is told that the keyboard has gone ([controls.md](controls.md), "Input devices found") |
 
 The emulator's keyboard is QEMU's `usb-kbd` in one of the hub's two sockets, which the test
 runner plugs, presses and pulls as a case asks (`tools/emu_test.zig`, `Keyboard`;
@@ -844,7 +847,7 @@ What the analysis leaves, and why:
 | `tests/system/os/uring_test.zig` (`os-system`) | an open asked aside: made by the ring's worker, which the kernel's name of the thread that opened the file says, its descriptor closed on exec; of a path that is not there, the kernel's error and no descriptor. A close asked aside: the descriptor closed when its completion comes; of a number that is no descriptor, the kernel's error |
 | `tests/system/os/input_test.zig` (`os-system`), `tests/system/deck/pointer_device_test.zig` (`deck-system`) | with no pointer there: a node that is not there has no axes, is no pointer and is not opened; a descriptor that is no input node takes neither call, is not taken by the reader and is left open for its owner. The reader on a socket written events: the events of a read as its reports in order, a report ending in the read its `SYN_REPORT` is in, nothing waiting; more events than a read takes, read in as many reads as they need, each of no more reports than a read gives; the far end closed as the device gone, what was written read first, the descriptor given up, open, and a button held no report; after a loss, a descriptor that refuses the levels' call as the device gone, with the read's reports, those after the loss among them, and no release; the levels asked for only by a read that leaves nothing queued: after a loss in a read that took all it has room for, a press and its release queued behind it both told before they are, and with nothing queued behind it, asked for by the read that finds nothing waiting |
 | `tests/system/deck/controls_test.zig` (`deck-system`), `tests/machine/far/controls_test.zig` (`far`), `tests/machine/display/thread_test.zig` (`display`) | the controls thread with a pointing device: its reports as motions, buttons and notches given the step and the selection's mark published ([controls.md](controls.md), "How it is checked"); the runner's device found, opened, read, pulled and plugged again; the mark on the picture round the target the controls thread's word says, published by the case ([screen.md](screen.md), "Tests") |
-| `tests/system/deck/controls_test.zig` (`deck-system`), `tests/machine/far/controls_test.zig` (`far`) | the controls thread with a keyboard: a key acting after the motion summed before it, and a keyboard gone letting nothing go; the runner's keyboard plugged, its keys and one with a modifier doing what core's table says, pulled, and plugged again |
+| `tests/system/deck/controls_test.zig` (`deck-system`), `tests/machine/far/controls_test.zig` (`far`) | the controls thread with a keyboard: a key acting after the motion summed before it, and a keyboard gone leaving the menu as it is, and the time of an ESCAPE kept down given up; the runner's keyboard plugged, its keys and one with a modifier doing what core's table says, pulled, and plugged again |
 | `tests/machine/far/pointer_test.zig` (`far`) | with the runner's pointing device and no controls thread: no event node a pointer before a plug, one after it, found by its axes, which opens with nothing held; a motion as one report, a longer one as reports of at most 127 a way whose sums are the motion, either way on each axis; each button down and up as that button changed, held and then not; a notch each way as `wheel` -1 and 1; a motion and a press asked as one change as one report; each with the events the kernel writes for it, read beside the reader, and its report's time between the monotonic clock read before and after; a button down before the reader takes the node not told, and its release told; pulled, the node's read refused and the reader gone with no report; pulled with a button held, that button not told up and the device closed; plugged again, a pointer found, opened and read again |
 | `tools/emu_test.zig` (the build's own, with the pure tests) | what a case asks of the pointing device and of the keyboard as the runner reads it and as it tells the machine's monitor: each line's form and what is no line; a plug's own name, a motion's two axes in one change, each button, a motion and a button's press in one change, a notch pressed and released; a device not in refused before the machine is asked |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the state call's release asked and taken back, one reader, a write-only open beside a reader, the mixer's first frame taken and answered, a node unbound and bound again |

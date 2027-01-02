@@ -930,7 +930,7 @@ test "an open that gives no device frees its slot and notes its node, and a desc
     slot.* = .{};
 }
 
-test "a key acts after the motion summed before it, at the kernel's time, and a keyboard that goes lets nothing go" {
+test "a key acts after the motion summed before it, at the kernel's time, and a keyboard that goes leaves the menu as it is" {
     const ms: u64 = std.time.ns_per_ms;
     var made: Made = .{};
     try made.begin();
@@ -945,6 +945,28 @@ test "a key acts after the motion summed before it, at the kernel's time, and a 
     try testing.expectEqual(rowAt(2), (try saidBy(&made)).focused);
     controls.went(.keyboard, 0);
     try testing.expectEqual(deck.control.menu.Menu{ .tab = .info }, (try saidBy(&made)).menu.?);
+}
+
+test "a keyboard that goes with ESCAPE down in a folder asks for no first page; one that stays does, a second on" {
+    const ms: u64 = std.time.ns_per_ms;
+    for ([_]bool{ true, false }) |goes| {
+        var made: Made = .{};
+        try made.begin();
+        defer made.end();
+        const controls = &made.controls;
+        var page: deck.disk.browser.View = .{ .generation = 3, .state = .ready, .place = .{ .drive = .usb_1 }, .up = true };
+        controls.feed(.{ .listing = &page });
+        controls.keyed(&.{ .{ .at_ns = 1_000 * ms, .key = .f2 }, .{ .at_ns = 1_010 * ms, .key = .escape } });
+        var request: deck.disk.Request = undefined;
+        try testing.expect(made.requests.pop(&request));
+        try testing.expectEqual(deck.disk.Request{ .browse = .{ .up = 3 } }, request);
+        page.generation = 4;
+        controls.feed(.{ .listing = &page });
+        if (goes) controls.went(.keyboard, 0);
+        controls.seeDecks(1_010 + deck.core.constants.ui.back_hold_ms);
+        try testing.expectEqual(!goes, made.requests.pop(&request));
+        if (!goes) try testing.expectEqual(deck.disk.Request{ .browse = .{ .sources = 4 } }, request);
+    }
 }
 
 test "a control and a touch act after the motion summed before them" {
