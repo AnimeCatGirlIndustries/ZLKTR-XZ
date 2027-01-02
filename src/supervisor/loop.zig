@@ -234,8 +234,8 @@ pub const Loop = struct {
     /// The gate on the watchdog while running. A program whose beat has stalled is hung: it is
     /// sent SIGKILL (into `kill`) and the kicks go on, since the supervisor is well and the
     /// program is started again; one still running `kill_wait_ns` after its SIGKILL has not
-    /// ended, and the kicks stop, said once, so the hardware watchdog resets the machine. While a
-    /// tool is changing the unit they go on, since that reset would cut its write.
+    /// ended, and the kicks stop, so the hardware watchdog resets the machine. While a tool is
+    /// changing the unit they go on, since that reset would cut its write. Each change is said.
     fn gate(l: *Loop, now: u64, changing: bool, kill: *?u32, report: *Report) bool {
         const since = l.programRunningSince() orelse {
             l.hung_ended = null;
@@ -413,7 +413,7 @@ test "a running program whose heartbeat stalls is ended, the kicks going on; one
     try testing.expect(m.turn(t0 + 24 * s + 100 * ms, t0 + 12 * s, &.{}, false).begin.kick);
 }
 
-test "a hung program that does not end while a tool is changing the unit: the kicks go on, said once, and stop at the first turn with no tool at work" {
+test "a hung program that does not end while a tool is changing the unit: the kicks go on, and stop at the first turn with no tool at work, each change said" {
     const goes_on = "the hung program did not end: watchdog kicked while a tool is changing the unit";
     const stops = "the hung program did not end: watchdog not kicked";
     for ([_]plans.Kind{ .release, .utility }) |kind| {

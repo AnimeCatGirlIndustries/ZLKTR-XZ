@@ -17,7 +17,7 @@ much of that is planned as well:
 | One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | there, in the kernel that `kernel.lock` names. Not run on the unit |
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
 | The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s, a restart with a mode, and what a plan does when its program is given up. Planned: a program in the recovery plan |
-| The menu, the selection, a box for a yes, `back`, a painter that needs no graphics core | ZLKTR-Core `docs/spec/ui.md`, and `docs/spec/draw.md` for the painter | the menu, the selection, `back` and the painter, which this program is to be a caller of. The box is there as "a question", and built in Core; the Core this repository names does not have it yet |
+| The menu, the selection, a box for a yes, `back`, a painter that needs no graphics core | ZLKTR-Core `docs/spec/ui.md`, and `docs/spec/draw.md` for the painter | the menu, the selection, `back` and the painter, which this program is to be a caller of. The box is there as "a question", with what is shown while a tool works as "a progress" |
 | The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its tools' contracts are in ZLKTR-Tools |
 
 ## What is decided

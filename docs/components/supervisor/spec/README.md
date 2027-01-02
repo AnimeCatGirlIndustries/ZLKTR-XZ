@@ -21,7 +21,7 @@ C library. Linux only.
 | `irq.zig` | the audio interrupt's number and its thread's name. Pure |
 | `wakes.zig` | what wakes the loop: one io_uring over the signal descriptor, the power switch's input device and a timer |
 | `loop.zig` | a turn as two decisions, `begin` and `end`. Pure |
-| `turn.zig` | what the decisions need found out and what they say done: the reaping, the beat, the spawn, the signals, the end |
+| `turn.zig` | what the decisions need found out and what they say done: the reaping, the beat, the spawn, the signals, the end; `Turns` carries out a turn's two halves with them |
 | `services.zig` | one supervised process as a machine: when it is started, what its exit means, the report of a turn. Pure |
 | `backoff.zig` | the restart policy. Pure |
 | `units.zig` | the unit of time, nanoseconds of the monotonic clock: `ms`, `s` |
@@ -158,7 +158,7 @@ read.
 
 ## A turn
 
-| | `main` does | Decided by |
+| | Is done | Decided by |
 |---|---|---|
 | 1 | reaps up to 16 ended children (`turn.max_reaped`); reads the time of the program's last beat: the turn at which the heartbeat file's modification time was last seen to change, by the monotonic clock, so a wall clock set back or forward changes nothing | `turn.reap`, `turn.Beats` |
 | 2 | with a hung program still there a second after its SIGKILL, looks whether a tool holds the tools' lock; kicks the watchdog, or not; says whether a hung program is ended; takes each exit; finds what is due | `Loop.begin` |
