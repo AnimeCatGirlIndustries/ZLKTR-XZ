@@ -3,6 +3,7 @@ test {
     _ = @import("sys_test.zig");
     _ = @import("signals_test.zig");
     _ = @import("uevent_test.zig");
+    _ = @import("input_test.zig");
     _ = @import("sched_test.zig");
     _ = @import("futex_test.zig");
     _ = @import("process_test.zig");

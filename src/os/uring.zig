@@ -77,11 +77,52 @@ pub fn beneath(flags: linux.O, mode: linux.mode_t) How {
 /// closed on exec. `path` is read by the kernel when the request is handed over, so it stays
 /// as it is until then. Its completion is the new descriptor, or the kernel's error.
 pub fn open(io: *linux.IoUring, user_data: u64, path: [*:0]const u8, flags: linux.O) !void {
+    _ = try openRequest(io, user_data, path, flags);
+}
+
+/// The same open, carried out on the ring's worker and never in the thread that hands it
+/// over: for a file whose open can sleep. The kernel first tries a ring's open in the
+/// submitting thread, where it only adds LOOKUP_CACHED and O_NONBLOCK and then calls the
+/// file's own open (io_uring/openclose.c, `io_openat2`, under IO_URING_F_NONBLOCK): an open
+/// that sleeps whatever its flags, as a USB input device's does for 50 ms
+/// (drivers/hid/usbhid/hid-core.c, `usbhid_open`), sleeps there, in the thread. A request
+/// that carries IOSQE_ASYNC is never tried there: it is queued for a worker at once
+/// (io_uring/io_uring.c, `io_submit_sqe` to `io_queue_sqe_fallback` to `io_queue_iowq`, by
+/// REQ_F_FORCE_ASYNC), which makes the open with the flags as given. The completion is the
+/// same: the new descriptor, or the kernel's error.
+pub fn openAside(io: *linux.IoUring, user_data: u64, path: [*:0]const u8, flags: linux.O) !void {
+    const sqe = try openRequest(io, user_data, path, flags);
+    sqe.flags |= linux.IOSQE_ASYNC;
+}
+
+/// Queue the close of `fd`, carried out on the ring's worker and never in the thread that
+/// hands it over: for a descriptor whose close can wait. What a file does when its last
+/// holder lets it go runs in the thread that let go, before that thread is back in the
+/// program (fs/file_table.c, `fput`, as the thread's task work), and an input event node
+/// then waits for every reader of its device's list of openers to be done
+/// (drivers/input/evdev.c, `evdev_release` to `evdev_detach_client`, `synchronize_rcu`).
+/// A request that carries IOSQE_ASYNC is made by a worker (`openAside`), and the wait is
+/// the worker's.
+///
+/// That holds while the close is the file's last holder. A poll of the descriptor that the
+/// ring has not answered holds the file too, and its answer would then be the last to let
+/// go, in the thread that takes it: the close is asked once the poll has answered. The
+/// completion is 0, or the kernel's error.
+pub fn closeAside(io: *linux.IoUring, user_data: u64, fd: i32) !void {
+    const sqe = try io.get_sqe();
+    sqe.prep_close(fd);
+    sqe.user_data = user_data;
+    sqe.flags |= linux.IOSQE_ASYNC;
+}
+
+/// An open of `path` queued (`open`), and its request, for what a caller adds to it.
+fn openRequest(io: *linux.IoUring, user_data: u64, path: [*:0]const u8, flags: linux.O) !*linux.io_uring_sqe {
     var with = flags;
     with.CLOEXEC = true;
     const sqe = try io.get_sqe();
     sqe.prep_openat(linux.AT.FDCWD, path, with, 0);
     sqe.user_data = user_data;
+    return sqe;
 }
 
 /// Queue an open of `path` under the directory `dir` as `how` says (the ring's OPENAT2).

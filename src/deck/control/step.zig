@@ -9,10 +9,10 @@
 //! its cool-down, the brake, start and lift settings with the knob, the TEMPO
 //! slider's reading and TEMPO RESET's press, the loop keys, the pads with their mode and
 //! QUANTIZE (spec/controls.md, "The pads and the rest of the cue and loop keys"), LOAD and a
-//! drive's settings. The menu, the browser, each deck's panel and the pairing box are Core's
-//! `ui.Model`, which Core's `ui.step` alone writes, called from here: this function makes a
-//! control or a touch its input and carries out what it leaves. The outputs are the machine's
-//! (`machine/`). The
+//! drive's settings. The menu, the browser, each deck's panel, the pairing box and a pointing
+//! device's cursor are Core's `ui.Model`, which Core's `ui.step` alone writes, called from
+//! here: this function makes a control, a touch or what a pointing device did its input and
+//! carries out what it leaves. The outputs are the machine's (`machine/`). The
 //! jog, PLAY and the platter's state are the deck's, read from its own link; the
 //! tempo and its lock are the deck's too, and its SLIP and QUANTIZE. What the deck is given
 //! goes one way: events on its ring, in the order they happened (a key's or a pad's press, SHIFT down and up, the slider moved, a vinyl time changed).
@@ -163,6 +163,23 @@ pub const Input = union(enum) {
     pairing: ?net.pairing.Pairing,
     /// A navigation request found the disk ring full; keep the last page usable.
     browse_refused,
+    /// A pointing device: what it did, or the time alone, and when (the monotonic clock). A
+    /// report's is the kernel's stamp of it.
+    pointer: struct { what: Pointer, t_ns: u64 },
+};
+
+/// What a pointing device's input is, each one of the interface's own (`ui.Input`).
+pub const Pointer = union(enum) {
+    /// Its motion in the device's counts, summed since the last: right and down positive.
+    motion: struct { dx: i32, dy: i32 },
+    /// A button gone down or come up.
+    button: struct { button: ui.Input.Button, down: bool },
+    /// The wheel's notches, positive towards a list's end.
+    wheel: i32,
+    /// A pointing device is there, or the last one has gone.
+    device: bool,
+    /// The time alone, given when it has reached `pointerDue`.
+    tick,
 };
 
 pub const Effect = union(enum) {
@@ -402,6 +419,20 @@ pub fn step(state: *State, input: Input) Effects {
             ui.paired(&state.model, box);
         },
         .browse_refused => ui.refused(&state.model),
+        // A pointing device's input is the interface's as it is: where the cursor goes, what
+        // a click lands on and what a notch scrolls are Core's step, and what a click leaves
+        // is carried out as a touch's press is.
+        .pointer => |p| {
+            const now: MonoNs = .from(p.t_ns);
+            const happened: ui.Input = switch (p.what) {
+                .motion => |by| .happened(now, .motion, .{ .dx = by.dx, .dy = by.dy }),
+                .button => |b| .happened(now, .button, .{ .button = b.button, .down = b.down }),
+                .wheel => |notches| .happened(now, .wheel, .{ .notches = notches }),
+                .device => |present| .happened(now, .device, .{ .kind = .pointer, .present = present }),
+                .tick => .happened(now, .tick, .{}),
+            };
+            given(state, &happened, &effects);
+        },
         // A drive's settings, applied only if no hand has changed anything since the start
         // (else what is held stands, and the disk thread writes it over the file): each
         // deck's times and lock, the knob catching up to them; the jogs' display, the mixer's
@@ -446,6 +477,18 @@ pub fn browserShown(state: *const State) ?targets.Browser {
 /// When a deck's panel last began to show and was last adjusted: the screen's.
 pub fn panelTimes(state: *const State, deck: board.Deck) overlay_times.Times {
     return state.model.panels[@backingInt(deck)].times(scene);
+}
+
+/// When the interface next needs the time, in nanoseconds of the monotonic clock: the
+/// cursor's hiding. The thread gives a pointer's `tick` once its clock has reached it. Null
+/// while nothing is due.
+pub fn pointerDue(state: *const State) ?u64 {
+    return if (ui.due(&state.model)) |at| at.value() else null;
+}
+
+/// The pixel of the panel the cursor's tip is on while it is shown: the screen's.
+pub fn cursor(state: *const State) ?ui.Input.Place {
+    return ui.cursor(&state.model);
 }
 
 /// An action a control asks of the interface, at a time.
@@ -1292,6 +1335,9 @@ test "no input leaves more to be done than an input may" {
         changed(.{ .pad = .{ .deck = .left, .n = 0 } }, 1),                 changed(.{ .pad = .{ .deck = .left, .n = 7 } }, 1),
         changed(.{ .pad_mode = .{ .deck = .left, .key = .beat_loop } }, 1), changed(.{ .pad_mode = .{ .deck = .left, .key = .hot_cue } }, 1),
         changed(.{ .pad_mode = .{ .deck = .left, .key = .slip_loop } }, 1), changed(.{ .slip = .left }, 1),
+        movedBy(400, 240, 1 << 40),                                         buttonAt(.primary, true, 1 << 40),
+        pointerAt(.{ .wheel = 1 }, 1 << 40),                                pointerAt(.{ .device = false }, 1 << 40),
+        pointerAt(.tick, 1 << 41),                                          changed(.menu, 1),
     };
     for (inputs) |first| {
         var state: State = .{};
@@ -1357,6 +1403,134 @@ test "a finger held still gives one report: its press is made on the tick once t
     _ = step(&state, tickAt(1_000 + 10 * config.control.touch_settle_ms));
     _ = step(&state, lifted(t0 + 20 * config.control.touch_settle_ms * std.time.ns_per_ms));
     try testing.expectEqual(scrolled, menuShown(&state).?);
+}
+
+/// A pointing device's input at `ns`.
+fn pointerAt(what: Pointer, ns: u64) Input {
+    return .{ .pointer = .{ .what = what, .t_ns = ns } };
+}
+
+/// The cursor moved by a device's counts at `ns`.
+fn movedBy(dx: i32, dy: i32, ns: u64) Input {
+    return pointerAt(.{ .motion = .{ .dx = dx, .dy = dy } }, ns);
+}
+
+/// A button of the pointing device going down, or coming up, at `ns`.
+fn buttonAt(button: ui.Input.Button, down: bool, ns: u64) Input {
+    return pointerAt(.{ .button = .{ .button = button, .down = down } }, ns);
+}
+
+test "a pointing device's motion shows the cursor a pixel a count from the panel's top left, held at its edges, and leaves nothing to do; none is shown before a motion, a device there or not" {
+    var state: State = .{};
+    try testing.expectEqual(@as(?ui.Input.Place, null), cursor(&state));
+    try testing.expectEqual(@as(?u64, null), pointerDue(&state));
+    try expectNothing(step(&state, pointerAt(.{ .device = true }, 1)));
+    try testing.expectEqual(@as(?ui.Input.Place, null), cursor(&state));
+    // 40 counts across and 25 down, 5 fifths of a pixel a count: 200 and 125 fifths, the
+    // pixel 40 across and 25 down
+    try expectNothing(step(&state, movedBy(40, 25, 2)));
+    try testing.expectEqual(ui.Input.Place{ .x = 40, .y = 25 }, cursor(&state).?);
+    // on from there: 10 back and 5 down
+    try expectNothing(step(&state, movedBy(-10, 5, 3)));
+    try testing.expectEqual(ui.Input.Place{ .x = 30, .y = 30 }, cursor(&state).?);
+    // past the panel's far corner, 800 by 480: its last pixel
+    try expectNothing(step(&state, movedBy(5_000, 5_000, 4)));
+    try testing.expectEqual(ui.Input.Place{ .x = 799, .y = 479 }, cursor(&state).?);
+    // no panel and no menu came of it
+    try testing.expect(menuShown(&state) == null and browserShown(&state) == null);
+}
+
+test "a primary click on a row of the menu does what a touch's press there does, the same effect: SYSTEM's PAIR asked of the network thread; another button, and a button let go, do nothing" {
+    var by_touch: State = .{};
+    var by_click: State = .{};
+    for ([_]*State{ &by_touch, &by_click }) |state| {
+        _ = step(state, .{ .pairing = .{} });
+        menuOn(state, .system);
+    }
+    const pair = targets.rowBox(@backingInt(menus.SystemRow.pair));
+    const touched_pair = tap(&by_touch, touchAt(pair.x + 5, pair.y + 5, 10));
+    try testing.expectEqual(@as(usize, 1), touched_pair.slice().len);
+    try testing.expectEqual(net.Request.pair, touched_pair.list[0].net);
+
+    // the cursor to the same pixel: the row's is 128 across and 112 down, so 133 and 117
+    try testing.expectEqual(targets.Box{ .x = 128, .y = 112, .w = pair.w, .h = pair.h }, pair);
+    try expectNothing(step(&by_click, movedBy(133, 117, 10)));
+    try testing.expectEqual(ui.Input.Place{ .x = 133, .y = 117 }, cursor(&by_click).?);
+    try expectNothing(step(&by_click, buttonAt(.secondary, true, 11)));
+    try expectNothing(step(&by_click, buttonAt(.secondary, false, 12)));
+    try expectNothing(step(&by_click, buttonAt(.middle, true, 13)));
+    const clicked_pair = step(&by_click, buttonAt(.primary, true, 14));
+    try testing.expectEqualSlices(Effect, touched_pair.slice(), clicked_pair.slice());
+    try expectNothing(step(&by_click, buttonAt(.primary, false, 15)));
+}
+
+test "a primary click on MIXER's row steps its setting as a touch there does, a hand's change; on a tab it shows the tab" {
+    var by_touch: State = .{};
+    var by_click: State = .{};
+    _ = step(&by_touch, changed(.menu, 1));
+    _ = step(&by_click, changed(.menu, 1));
+    const tab = targets.tabBox(@backingInt(menus.Tab.mixer));
+    _ = tap(&by_touch, touchAt(tab.x + 5, tab.y + 5, 1));
+    _ = step(&by_touch, lifted(1));
+    _ = step(&by_click, movedBy(tab.x + 5, tab.y + 5, 1));
+    try expectNothing(step(&by_click, buttonAt(.primary, true, 1)));
+    try testing.expectEqual(menus.Menu{ .tab = .mixer }, menuShown(&by_click).?);
+    try testing.expectEqual(menuShown(&by_touch).?, menuShown(&by_click).?);
+
+    const row = targets.rowBox(@backingInt(menus.MixerRow.master_attenuator));
+    try expectNothing(tap(&by_touch, touchAt(row.x + 2, row.y + 2, 2)));
+    // from the tab to the row: the cursor moves by what is between them
+    _ = step(&by_click, movedBy(row.x + 2 - (tab.x + 5), row.y + 2 - (tab.y + 5), 2));
+    try expectNothing(step(&by_click, buttonAt(.primary, true, 2)));
+    try testing.expect(by_click.mixer.master_attenuator != (mixer_frame.Settings{}).master_attenuator);
+    try testing.expectEqual(by_touch.mixer, by_click.mixer);
+    try testing.expectEqual(by_touch.changed, by_click.changed);
+    try testing.expectEqual(@as(u32, 1), by_click.changed);
+}
+
+test "a wheel's notch scrolls the menu's rows three a notch, towards the end when positive, held at each end; with no menu it does nothing" {
+    var state: State = .{};
+    try expectNothing(step(&state, pointerAt(.{ .wheel = 1 }, 1)));
+    _ = step(&state, changed(.menu, 1));
+    // INFO has 19 rows and 15 fit: it scrolls 4 at the most
+    try testing.expectEqual(menus.Menu{ .tab = .info, .scroll = 0 }, menuShown(&state).?);
+    try expectNothing(step(&state, pointerAt(.{ .wheel = 1 }, 2)));
+    try testing.expectEqual(@as(u16, 3), menuShown(&state).?.scroll);
+    try expectNothing(step(&state, pointerAt(.{ .wheel = 1 }, 3)));
+    try testing.expectEqual(@as(u16, 4), menuShown(&state).?.scroll);
+    try expectNothing(step(&state, pointerAt(.{ .wheel = -1 }, 4)));
+    try testing.expectEqual(@as(u16, 1), menuShown(&state).?.scroll);
+    try expectNothing(step(&state, pointerAt(.{ .wheel = -2 }, 5)));
+    try testing.expectEqual(@as(u16, 0), menuShown(&state).?.scroll);
+    // the wheel alone shows no cursor
+    try testing.expectEqual(@as(?ui.Input.Place, null), cursor(&state));
+}
+
+test "the cursor is hidden when the last pointing device goes, and by the tick at the time the step says one is due, 3 s after its last motion; the next motion shows it where it was" {
+    var state: State = .{};
+    const s = std.time.ns_per_s;
+    _ = step(&state, movedBy(12, 7, 1 * s));
+    try testing.expectEqual(ui.Input.Place{ .x = 12, .y = 7 }, cursor(&state).?);
+    try testing.expectEqual(@as(?u64, 4 * s), pointerDue(&state));
+    try expectNothing(step(&state, pointerAt(.{ .device = false }, 2 * s)));
+    try testing.expectEqual(@as(?ui.Input.Place, null), cursor(&state));
+    try testing.expectEqual(@as(?u64, null), pointerDue(&state));
+
+    // a device again, and a motion: on from where it was, due 3 s after
+    _ = step(&state, pointerAt(.{ .device = true }, 5 * s));
+    _ = step(&state, movedBy(1, 1, 6 * s));
+    try testing.expectEqual(ui.Input.Place{ .x = 13, .y = 8 }, cursor(&state).?);
+    try testing.expectEqual(@as(?u64, 9 * s), pointerDue(&state));
+    // a tick before the time leaves it; the tick at the time hides it, and nothing is due
+    try expectNothing(step(&state, pointerAt(.tick, 9 * s - 1)));
+    try testing.expectEqual(ui.Input.Place{ .x = 13, .y = 8 }, cursor(&state).?);
+    try expectNothing(step(&state, pointerAt(.tick, 9 * s)));
+    try testing.expectEqual(@as(?ui.Input.Place, null), cursor(&state));
+    try testing.expectEqual(@as(?u64, null), pointerDue(&state));
+    // the deck's half is as it was: nothing of a pointing device is a deck's
+    var untouched: State = .{};
+    untouched.model = state.model;
+    try testing.expectEqual(untouched, state);
 }
 
 /// A key of one deck that is the deck's own to read: what its press sends, and its let-go

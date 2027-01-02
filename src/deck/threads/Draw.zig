@@ -186,7 +186,8 @@ marks: [board.decks]Copy(loader.lane.Marks) = @splat(.{}),
 overviews: [board.decks]Copy(waveform.Overview) = @splat(.{}),
 details: [board.decks]Copy(detail.Detail) = @splat(.{}),
 /// What the controls thread last said: each deck's overlay, the settings menu and the
-/// browser, null while closed, the jogs' display's mode and the mixer's settings.
+/// browser, null while closed, a pointing device's cursor, null while hidden, the jogs'
+/// display's mode and the mixer's settings.
 said: Copy(Controls.Said) = .{},
 /// INFO's status and the peer, read while the menu is open; the browser's page, while it is;
 /// and the pairing, when the deck serves: none until it is published, since startup may still
@@ -395,7 +396,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
     // nothing is drawn behind the dark panel: the ground alone
-    if (self.dark) scene.screen.ground(list) else scene.screen.build(list, &decks, open, browsing, pairing, &says.overlays, at);
+    if (self.dark) scene.screen.ground(list) else scene.screen.build(list, &decks, open, browsing, pairing, &says.overlays, says.cursor, at);
     self.dropped +%= list.dropped;
 }
 

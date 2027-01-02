@@ -28,18 +28,21 @@ const std = @import("std");
 const draw = core.draw;
 const core = @import("zlktr_core");
 const Stream = @import("vivante/Stream.zig");
+const scene = @import("../../screen.zig").scene;
 
 const Colour = core.units.Colour;
 
-/// The most commands and glyphs of a frame's list, and the largest page (the display's
-/// limits are made from these). The commands: the decks' bands with eight hot cues, eight
-/// stored loops and 53 beats a deck in sight on the strip and the lane, under the settings
-/// menu, the pairing code's box and both overlays, come to 431 at the most. The glyphs: the menu's rows of text over the bands, the
-/// box and both overlays with their lift rows, and the hot cues' numbers, come to 1,553 at
-/// the most in the screen's face, 8 pixels a character; a glyph costs a quad's vertices. The
-/// page: the face's, 25 cells of 10 by 18 across and eight rows of them.
-pub const max_commands = 448;
-pub const max_glyphs = 1600;
+/// The most commands and glyphs of a frame's list: the scene's own list's, which core makes
+/// from each part's largest (`scene.screen.List`), so a part the scene gains is room the
+/// painter has (the display's limits are made from these). At this layout 462 commands: the
+/// decks' bands with eight hot cues, eight stored loops and 53 beats a deck in sight on the
+/// strip and the lane, under the settings menu, the pairing code's box, both overlays and the
+/// cursor's arrow. And 1,553 glyphs: the menu's rows of text over the bands, the box and both
+/// overlays with their lift rows, and the hot cues' numbers, in the screen's face, 8 pixels a
+/// character; a glyph costs a quad's vertices.
+pub const max_commands: comptime_int = scene.screen.List.commands;
+pub const max_glyphs: comptime_int = scene.screen.List.glyphs;
+/// The largest page: the face's, 25 cells of 10 by 18 across and eight rows of them.
 const page_w = 256;
 const page_h = 144;
 /// A waveform's slot: the widest strip, the tallest, and how many sources a frame has: a
@@ -413,14 +416,16 @@ test "a list that draws nothing makes no draw" {
     try testing.expectEqual(@as(usize, 0), got.items().len);
 }
 
-test "the frame at the list's largest fits the vertices and the stream" {
-    const Full = draw.List(.{ .commands = max_commands, .glyphs = max_glyphs });
-    var list: Full = .empty;
+test "the frame at the scene's list's largest fits the vertices and the stream" {
+    var list: scene.screen.List = .empty;
     // every command a run of its own: no two neighbours in one ink at one cover; the
-    // glyphs in runs of eight
+    // glyphs in runs of eight, and one run of what is left of them
     const r: draw.Rect = .{ .x = 0, .y = 0, .w = 4, .h = 4 };
-    for (0..max_glyphs / 8) |i| list.text(&sample, 0, 0, "AAAAAAAA", 800, @intCast(i % 2), 255);
-    for (0..max_commands - max_glyphs / 8) |i| list.fill(r, @intCast(i % 2), 255);
+    const eight = "AAAAAAAA";
+    for (0..max_glyphs / eight.len) |_| list.text(&sample, 0, 0, eight, 800, @intCast(list.items().len % 2), 255);
+    if (max_glyphs % eight.len != 0) list.text(&sample, 0, 0, eight[0 .. max_glyphs % eight.len], 800, @intCast(list.items().len % 2), 255);
+    try testing.expect(list.items().len < max_commands);
+    while (list.items().len < max_commands) list.fill(r, @intCast(list.items().len % 2), 255);
     try testing.expectEqual(@as(u32, 0), list.dropped);
     try testing.expectEqual(@as(usize, max_commands), list.items().len);
     try testing.expectEqual(@as(usize, max_glyphs), list.placed().len);

@@ -53,10 +53,15 @@
 //! its monitor, the run directory's `qmp` socket).
 //!
 //! What else the far ends do is what a test asks for, by a line on the console beginning
-//! `zlktr-far: ` (`Mark`, below): a microcontroller's reply, a touch on the panel, that a
-//! link must have been sent a frame by the run's end, or a step to wait at until this program
-//! has done what was asked before it. This program holds no script of its
-//! own. A marked line it cannot read whole fails the run.
+//! `zlktr-far: ` (`Mark`, below): a microcontroller's reply, a touch on the panel, a pointing
+//! device plugged, moved, pressed and pulled, that a link must have been sent a frame by the
+//! run's end, or a step to wait at until this program has done what was asked before it. This
+//! program holds no script of its own. A marked line it cannot read whole fails the run.
+//!
+//! The pointing device is QEMU's own `usb-mouse`, plugged and pulled over the machine's
+//! monitor as the emulator project's interface gives it (`Pointer`): a device on `usb-bus.1`
+//! in whichever of the two USB-A sockets is free, and its motion, buttons and wheel by the
+//! monitor's `input-send-event`. Any start may be asked for it.
 //!
 //! With `--stick`, a test may also ask for a USB stick in one of the machine's two USB-A
 //! sockets: plugged, pulled, slowed, and checked at the run's end. The stick is IMAGE (an
@@ -853,6 +858,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         };
         sound = &sound_end;
     }
+    // the pointing device a test may ask for
+    var pointer: Pointer = .{};
     // the machine's picture, as a test asked for it
     var picture: Picture = .{};
     var on_again = false;
@@ -867,7 +874,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     const before_off = in_order[0 .. args.says.len + args.restarted_says.len];
     // the machine's starts seen so far
     var starts_seen: usize = 1;
-    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick, no_sound, no_picture } = watch: while (true) {
+    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick, no_pointer, no_sound, no_picture } = watch: while (true) {
         try console_log.more(arena, io);
         console = console_log.mended.text.items;
         // a reading counted after this point was asked after what the console holds was said
@@ -919,6 +926,16 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                     if (did) |why| {
                         try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
                         break :watch .no_monitor;
+                    }
+                },
+                .pointer => |act| {
+                    const did = pointer.do(arena, io, monitor, act) catch |e| {
+                        try say.print("test-deck: the machine's monitor did not take what a test asked of the pointing device ({t})\n", .{e});
+                        break :watch .no_monitor;
+                    };
+                    if (did) |why| {
+                        try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
+                        break :watch .no_pointer;
                     }
                 },
                 .step => |asked_of| step = .{
@@ -1111,7 +1128,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .limit => try say.print("test-deck: not done after {d} s{s}\n", .{ args.limit, out_by.words() }),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
         .bad_mark => try say.print("test-deck: a test asked the far ends for something that cannot be read: {s}{s}\n", .{ far_mark, bad_mark }),
-        .no_stick, .no_sound, .no_picture => {},
+        .no_stick, .no_pointer, .no_sound, .no_picture => {},
     }
     // a machine that was not there to test: its monitor did not answer, or it ended, or stood
     // still, before the kernel had started its first program
@@ -1440,6 +1457,23 @@ fn erpReply(says: struct { on: bool = true, shift: bool = false, second: bool = 
 ///   zlktr-far: touch X Y OHMS        a touch on the panel at the controller's raw X and Y
 ///                                    (0 to 4095) with this resistance
 ///   zlktr-far: touch up              and its release
+///   zlktr-far: pointer plug          a USB pointing device is plugged into a free one of
+///                                    the two USB-A sockets
+///   zlktr-far: pointer pull          and pulled, with no word to the machine first
+///   zlktr-far: pointer move DX DY    it is moved DX counts across and DY down, each from
+///                                    -32767 to 32767
+///   zlktr-far: pointer button WHICH down
+///                                    its button WHICH (`primary`, `secondary`, `middle`)
+///                                    goes down
+///   zlktr-far: pointer button WHICH up
+///                                    and comes up
+///   zlktr-far: pointer press WHICH DX DY
+///                                    it is moved DX counts across and DY down and its
+///                                    button WHICH goes down, as one report of the device:
+///                                    each from -127 to 127, what a report carries, and
+///                                    not both 0
+///   zlktr-far: pointer wheel away    its wheel is turned one notch away from the hand
+///   zlktr-far: pointer wheel towards and one towards it
 ///   zlktr-far: step N                everything asked before this has been done: the
 ///                                    machine's `done` is set to N, which the test waits for
 ///                                    (`Step`; tests/emulator/ack.zig)
@@ -1494,6 +1528,7 @@ const Mark = union(enum) {
     reply: Frame,
     sent: Frame,
     touch: Touch,
+    pointer: Pointer.Act,
     step: struct { number: u32, link: ?links.Id },
     stick: struct { port: u8, act: Stick.Act },
     sound: struct { link: u1, act: Sound.Act },
@@ -1529,6 +1564,34 @@ const Mark = union(enum) {
             const ohms = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
             if (words.next() != null) return error.Malformed;
             return .{ .touch = .{ .at = .{ .x = x, .y = y, .ohms = ohms } } };
+        }
+        if (std.mem.eql(u8, verb, "pointer")) {
+            const what = words.next() orelse return error.Malformed;
+            const act: Pointer.Act = if (std.mem.eql(u8, what, "plug"))
+                .plug
+            else if (std.mem.eql(u8, what, "pull"))
+                .pull
+            else if (std.mem.eql(u8, what, "move")) move: {
+                const dx = try signed(words.next() orelse return error.Malformed, Pointer.move_most);
+                const dy = try signed(words.next() orelse return error.Malformed, Pointer.move_most);
+                break :move .{ .move = .{ .dx = dx, .dy = dy } };
+            } else if (std.mem.eql(u8, what, "button")) button: {
+                const which = std.meta.stringToEnum(Pointer.Button, words.next() orelse return error.Malformed) orelse return error.Malformed;
+                const to = words.next() orelse return error.Malformed;
+                const down = if (std.mem.eql(u8, to, "down")) true else if (std.mem.eql(u8, to, "up")) false else return error.Malformed;
+                break :button .{ .button = .{ .which = which, .down = down } };
+            } else if (std.mem.eql(u8, what, "press")) press: {
+                const which = std.meta.stringToEnum(Pointer.Button, words.next() orelse return error.Malformed) orelse return error.Malformed;
+                const dx = try signed(words.next() orelse return error.Malformed, Pointer.report_most);
+                const dy = try signed(words.next() orelse return error.Malformed, Pointer.report_most);
+                if (dx == 0 and dy == 0) return error.Malformed;
+                break :press .{ .press = .{ .which = which, .dx = dx, .dy = dy } };
+            } else if (std.mem.eql(u8, what, "wheel"))
+                .{ .wheel = std.meta.stringToEnum(Pointer.Turn, words.next() orelse return error.Malformed) orelse return error.Malformed }
+            else
+                return error.Malformed;
+            if (words.next() != null) return error.Malformed;
+            return .{ .pointer = act };
         }
         if (std.mem.eql(u8, verb, "step")) {
             const n = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32));
@@ -1609,6 +1672,13 @@ const Mark = union(enum) {
         for (word) |c| if (!std.ascii.isDigit(c)) return error.Malformed;
         const n = std.fmt.parseInt(T, word, 10) catch return error.Malformed;
         return if (n > most) error.Malformed else n;
+    }
+
+    /// Digits alone, or a `-` and digits, and no further from 0 than `most`.
+    fn signed(word: []const u8, most: u31) error{Malformed}!i32 {
+        const negative = std.mem.startsWith(u8, word, "-");
+        const size: i32 = try number(u31, word[@intFromBool(negative)..], most);
+        return if (negative) -size else size;
     }
 };
 
@@ -2231,6 +2301,122 @@ const Sound = struct {
             });
         }
         return lines.items;
+    }
+};
+
+/// The pointing device a test may ask for: QEMU's own `usb-mouse`, in whichever of the
+/// machine's two USB-A sockets is free, plugged, pulled and moved over the monitor as the
+/// emulator project's interface gives it (its docs/interface.md, "a USB keyboard and a USB
+/// relative pointer"). One at a time: the monitor's `input-send-event` names no input device,
+/// and with two pointers in, which of them it reaches is not stated.
+///
+/// What the device does with what it is sent (QEMU 10.2.1, hw/input/hid.c and
+/// hw/usb/dev-hid.c): the events of one `input-send-event` are one change, which the device
+/// reports as soon as the machine's kernel asks; a report carries three buttons and two
+/// more, and X, Y and the wheel each as a byte from -127 to 127, so a longer motion is
+/// several reports, 127 at a time, of which the first carries a button that changed with
+/// it; `wheel-up` pressed counts the wheel's usage up by one and `wheel-down` down by one,
+/// and their release is nothing.
+const Pointer = struct {
+    plugged: bool = false,
+    /// How many times it has been plugged: the number in each plug's own name in the machine.
+    plugs: u32 = 0,
+
+    const Button = enum {
+        primary,
+        secondary,
+        middle,
+
+        /// The monitor's name for it (QEMU's `InputButton`).
+        fn name(button: Button) []const u8 {
+            return switch (button) {
+                .primary => "left",
+                .secondary => "right",
+                .middle => "middle",
+            };
+        }
+    };
+
+    /// Which way the wheel is turned, by the hand on it.
+    const Turn = enum {
+        away,
+        towards,
+
+        /// The monitor's name for a notch that way: QEMU's `wheel-up` is the wheel turned
+        /// away from the hand, as its own windows send it (ui/sdl2.c: a wheel event whose y
+        /// is above 0, which SDL gives for a turn away from the user).
+        fn name(turn: Turn) []const u8 {
+            return switch (turn) {
+                .away => "wheel-up",
+                .towards => "wheel-down",
+            };
+        }
+    };
+
+    const Act = union(enum) {
+        plug,
+        pull,
+        /// Counts across and down.
+        move: struct { dx: i32, dy: i32 },
+        button: struct { which: Button, down: bool },
+        /// Counts across and down and a button going down, in one report of the device.
+        press: struct { which: Button, dx: i32, dy: i32 },
+        /// One notch.
+        wheel: Turn,
+    };
+
+    /// The furthest a test may ask it moved at once, each way.
+    const move_most = 32767;
+
+    /// The furthest one report of the device carries, each way: a motion no longer than
+    /// this is one report, with the button that went down with it.
+    const report_most = 127;
+
+    /// What the monitor is told for what a test asked, or why it is not asked at all: the
+    /// test's own fault, never tried again.
+    const Told = union(enum) { command: []const u8, refused: []const u8 };
+
+    fn told(pointer: *const Pointer, arena: std.mem.Allocator, act: Act) !Told {
+        switch (act) {
+            .plug => if (pointer.plugged) return .{ .refused = "a pointing device is plugged in already" },
+            .pull, .move, .button, .press, .wheel => if (!pointer.plugged) return .{ .refused = "no pointing device is plugged in" },
+        }
+        const print = std.fmt.allocPrint;
+        // one change of the device: the events of one command (`qmp_input_send_event`)
+        const events = "{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{s}]}}}}";
+        const axis = "{{\"type\":\"rel\",\"data\":{{\"axis\":\"{s}\",\"value\":{d}}}}}";
+        const button = "{{\"type\":\"btn\",\"data\":{{\"down\":{},\"button\":\"{s}\"}}}}";
+        return .{
+            .command = switch (act) {
+                // a name of its own each plug, as a stick's has (`Stick.plugId`)
+                .plug => try print(arena, "{{\"execute\":\"device_add\",\"arguments\":{{\"driver\":\"usb-mouse\",\"bus\":\"usb-bus.1\",\"id\":\"pointer{d}\"}}}}", .{pointer.plugs + 1}),
+                .pull => try print(arena, "{{\"execute\":\"device_del\",\"arguments\":{{\"id\":\"pointer{d}\"}}}}", .{pointer.plugs}),
+                .move => |by| try print(arena, events, .{try print(arena, axis ++ "," ++ axis, .{ "x", by.dx, "y", by.dy })}),
+                .button => |is| try print(arena, events, .{try print(arena, button, .{ is.down, is.which.name() })}),
+                .press => |by| try print(arena, events, .{try print(arena, axis ++ "," ++ axis ++ "," ++ button, .{ "x", by.dx, "y", by.dy, true, by.which.name() })}),
+                // pressed is the notch; released, so that the next press is one
+                .wheel => |turn| try print(arena, events, .{try print(arena, button ++ "," ++ button, .{ true, turn.name(), false, turn.name() })}),
+            },
+        };
+    }
+
+    /// Do what a test asked. Null when it was done; otherwise why it could not be, in words
+    /// for the report: the test's fault, or the machine's own words for its refusal.
+    fn do(pointer: *Pointer, arena: std.mem.Allocator, io: Io, monitor: []const u8, act: Act) !?[]const u8 {
+        const command = switch (try pointer.told(arena, act)) {
+            .command => |command| command,
+            .refused => |why| return why,
+        };
+        if (try Qmp.tell(arena, io, monitor, command)) |why| return why;
+        switch (act) {
+            .plug => {
+                pointer.plugs += 1;
+                pointer.plugged = true;
+            },
+            .pull => pointer.plugged = false,
+            .move, .button, .press, .wheel => {},
+        }
+        return null;
     }
 };
 
@@ -3323,6 +3509,116 @@ test "what a test asks of the far ends: a reply, a frame to have been sent, a to
     try testing.expectEqual(@as(usize, 148), sent.bytes.len);
     try testing.expectEqual(Mark.Touch{ .at = .{ .x = 4095, .y = 0, .ohms = 300 } }, (try Mark.parse(arena, "touch 4095 0 300")).touch);
     try testing.expectEqual(Mark.Touch.up, (try Mark.parse(arena, "touch up")).touch);
+}
+
+test "what a test asks of a pointing device: plugged, pulled, moved either way on each axis, a button down and up, a motion with a button down of no more than a report carries, a notch each way" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try testing.expectEqual(Pointer.Act.plug, (try Mark.parse(arena, "pointer plug")).pointer);
+    try testing.expectEqual(Pointer.Act.pull, (try Mark.parse(arena, "pointer pull")).pointer);
+    try testing.expectEqual(Pointer.Act{ .move = .{ .dx = 7, .dy = -3 } }, (try Mark.parse(arena, "pointer move 7 -3")).pointer);
+    try testing.expectEqual(Pointer.Act{ .move = .{ .dx = -32767, .dy = 32767 } }, (try Mark.parse(arena, "pointer move -32767 32767")).pointer);
+    try testing.expectEqual(Pointer.Act{ .move = .{ .dx = 0, .dy = 0 } }, (try Mark.parse(arena, "pointer move 0 -0")).pointer);
+    try testing.expectEqual(Pointer.Act{ .button = .{ .which = .primary, .down = true } }, (try Mark.parse(arena, "pointer button primary down")).pointer);
+    try testing.expectEqual(Pointer.Act{ .button = .{ .which = .secondary, .down = false } }, (try Mark.parse(arena, "pointer button secondary up")).pointer);
+    try testing.expectEqual(Pointer.Act{ .button = .{ .which = .middle, .down = true } }, (try Mark.parse(arena, "pointer button middle down")).pointer);
+    try testing.expectEqual(Pointer.Act{ .press = .{ .which = .primary, .dx = 7, .dy = -3 } }, (try Mark.parse(arena, "pointer press primary 7 -3")).pointer);
+    try testing.expectEqual(Pointer.Act{ .press = .{ .which = .secondary, .dx = -127, .dy = 127 } }, (try Mark.parse(arena, "pointer press secondary -127 127")).pointer);
+    try testing.expectEqual(Pointer.Act{ .press = .{ .which = .middle, .dx = 0, .dy = 1 } }, (try Mark.parse(arena, "pointer press middle 0 1")).pointer);
+    try testing.expectEqual(Pointer.Act{ .wheel = .away }, (try Mark.parse(arena, "pointer wheel away")).pointer);
+    try testing.expectEqual(Pointer.Act{ .wheel = .towards }, (try Mark.parse(arena, "pointer wheel towards")).pointer);
+    for ([_][]const u8{
+        "pointer",
+        "pointer push",
+        "pointer plug 1",
+        "pointer pull now",
+        "pointer move",
+        "pointer move 7",
+        "pointer move 7 -3 1",
+        "pointer move +7 3",
+        "pointer move 7 --3",
+        "pointer move 7 -",
+        "pointer move 7 3.5",
+        "pointer move 32768 0",
+        "pointer move 0 -32768",
+        "pointer button",
+        "pointer button primary",
+        "pointer button left down",
+        "pointer button primary pressed",
+        "pointer button primary down up",
+        "pointer press",
+        "pointer press primary",
+        "pointer press primary 7",
+        "pointer press left 7 -3",
+        "pointer press primary 7 -3 down",
+        "pointer press primary 0 0",
+        "pointer press primary 128 0",
+        "pointer press primary 0 -128",
+        "pointer wheel",
+        "pointer wheel up",
+        "pointer wheel away 2",
+    }) |text| try testing.expectError(error.Malformed, Mark.parse(arena, text));
+}
+
+test "a pointing device is told the monitor as the emulator's interface gives it: a name of its own each plug, a motion's two axes in one change, a motion and a button's press in one change, a notch pressed and released" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var pointer: Pointer = .{};
+    try testing.expectEqualStrings(
+        "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-mouse\",\"bus\":\"usb-bus.1\",\"id\":\"pointer1\"}}",
+        (try pointer.told(arena, .plug)).command,
+    );
+    // as `do` leaves it once the machine took the plug
+    pointer = .{ .plugged = true, .plugs = 1 };
+    try testing.expectEqualStrings(
+        "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"rel\",\"data\":{\"axis\":\"x\",\"value\":300}},{\"type\":\"rel\",\"data\":{\"axis\":\"y\",\"value\":-200}}]}}",
+        (try pointer.told(arena, .{ .move = .{ .dx = 300, .dy = -200 } })).command,
+    );
+    try testing.expectEqualStrings(
+        "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"left\"}}]}}",
+        (try pointer.told(arena, .{ .button = .{ .which = .primary, .down = true } })).command,
+    );
+    try testing.expectEqualStrings(
+        "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"right\"}}]}}",
+        (try pointer.told(arena, .{ .button = .{ .which = .secondary, .down = false } })).command,
+    );
+    try testing.expectEqualStrings(
+        "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"middle\"}}]}}",
+        (try pointer.told(arena, .{ .button = .{ .which = .middle, .down = true } })).command,
+    );
+    // a motion and a press as one change: the two axes and the button in one command
+    try testing.expectEqualStrings(
+        "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"rel\",\"data\":{\"axis\":\"x\",\"value\":1}},{\"type\":\"rel\",\"data\":{\"axis\":\"y\",\"value\":-2}},{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"left\"}}]}}",
+        (try pointer.told(arena, .{ .press = .{ .which = .primary, .dx = 1, .dy = -2 } })).command,
+    );
+    try testing.expectEqualStrings(
+        "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"wheel-up\"}},{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"wheel-up\"}}]}}",
+        (try pointer.told(arena, .{ .wheel = .away })).command,
+    );
+    try testing.expectEqualStrings(
+        "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"wheel-down\"}},{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"wheel-down\"}}]}}",
+        (try pointer.told(arena, .{ .wheel = .towards })).command,
+    );
+    try testing.expectEqualStrings("{\"execute\":\"device_del\",\"arguments\":{\"id\":\"pointer1\"}}", (try pointer.told(arena, .pull)).command);
+    // the second plug's name is its own
+    pointer.plugged = false;
+    try testing.expectEqualStrings(
+        "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-mouse\",\"bus\":\"usb-bus.1\",\"id\":\"pointer2\"}}",
+        (try pointer.told(arena, .plug)).command,
+    );
+}
+
+test "a pointing device that is not in is not pulled, moved, pressed or turned, and one that is in is not plugged again: refused before the machine is asked" {
+    // there is no monitor here
+    var pointer: Pointer = .{};
+    for ([_]Pointer.Act{ .pull, .{ .move = .{ .dx = 1, .dy = 1 } }, .{ .button = .{ .which = .primary, .down = true } }, .{ .press = .{ .which = .primary, .dx = 1, .dy = 0 } }, .{ .wheel = .away } }) |act| {
+        try testing.expectEqualStrings("no pointing device is plugged in", (try pointer.do(testing.allocator, testing.io, "", act)).?);
+    }
+    pointer.plugged = true;
+    try testing.expectEqualStrings("a pointing device is plugged in already", (try pointer.do(testing.allocator, testing.io, "", .plug)).?);
+    try testing.expectEqual(@as(u32, 0), pointer.plugs);
 }
 
 test "what a test asks of a stick: plugged, pulled, slowed, made to fail reads and to be clean, in port 1 or 2" {

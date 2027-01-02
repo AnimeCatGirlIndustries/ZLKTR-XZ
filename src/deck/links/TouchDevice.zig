@@ -47,13 +47,13 @@ pub const Read = union(enum) {
 /// One read of the device: its events through the decoder, the reports written to `out`.
 pub fn read(self: *TouchDevice, out: *[events_a_read]touch.Report) Read {
     const fd = self.fd orelse return .gone;
-    var events: [events_a_read]touch.Event = undefined;
+    var events: [events_a_read]os.input.Event = undefined;
     switch (os.sys.read(fd, std.mem.sliceAsBytes(&events))) {
         .bytes => |got| {
             if (got.len == 0) return .nothing;
             var n: usize = 0;
             // the kernel gives whole events; a part of one is no event
-            for (events[0 .. got.len / @sizeOf(touch.Event)]) |e| {
+            for (events[0 .. got.len / @sizeOf(os.input.Event)]) |e| {
                 if (self.decoder.feed(e)) |report| {
                     out[n] = report;
                     n += 1;

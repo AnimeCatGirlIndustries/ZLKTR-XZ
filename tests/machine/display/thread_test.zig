@@ -379,10 +379,57 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     try pictured(3, &.{.{ 129, 214, 0x3C3C3C }});
     said.browser = null;
 
-    // closed: the decks' view again
+    // closed: the decks' view again; and no cursor said, so where its arrow will be, in the
+    // left column below the left deck's flank block, is the column's ink
+    const tip: deck.core.ui.Input.Place = .{ .x = 30, .y = 400 };
+    const block = deck.scene.targets.opener(.left);
+    try testing.expect(@as(i32, block.y) + block.h <= tip.y);
     said.menu = null;
     controls.publish(&said);
-    try pictured(3, &.{.{ 122, 300, 0x101010 }});
+    try pictured(3, &.{
+        .{ 122, 300, 0x101010 },
+        .{ 30, 400, column },
+        .{ 31, 402, column },
+        .{ 34, 408, column },
+        .{ 38, 408, column },
+        .{ 30, 416, column },
+    });
+
+    // a pointing device's cursor, as the controls thread says it while it is shown: the
+    // arrow over everything, 12 wide and 17 tall, its tip at the place said, in the text's
+    // ink with an edge a pixel wide in the ground's. The place stands for as long as it is
+    // published, so the picture is of it whenever the runner takes it
+    const ground = 0x101010;
+    said.cursor = tip;
+    controls.publish(&said);
+    try pictured(3, &.{
+        // the tip, in the ground's ink, and nothing left of it or above it
+        .{ 30, 400, ground },
+        .{ 29, 400, column },
+        .{ 30, 399, column },
+        .{ 31, 400, column },
+        // its third row: the edge, the one pixel inside it in the text's ink, the edge
+        .{ 30, 402, ground },
+        .{ 31, 402, label },
+        .{ 32, 402, ground },
+        .{ 33, 402, column },
+        // its ninth row, 9 wide: seven inside the edge
+        .{ 30, 408, ground },
+        .{ 31, 408, label },
+        .{ 34, 408, label },
+        .{ 37, 408, label },
+        .{ 38, 408, ground },
+        .{ 39, 408, column },
+        // its last row, 2 wide, all edge; nothing under it
+        .{ 30, 416, ground },
+        .{ 31, 416, ground },
+        .{ 32, 416, column },
+        .{ 30, 417, column },
+    });
+    // hidden: no arrow
+    said.cursor = null;
+    controls.publish(&said);
+    try pictured(3, &.{ .{ 30, 400, column }, .{ 31, 402, column }, .{ 34, 408, column } });
 
     // a pairing code standing, as the deck-net thread says it: its box across both decks
     // under the bands, the first figure an eight, its top stroke lit; the second a one, its

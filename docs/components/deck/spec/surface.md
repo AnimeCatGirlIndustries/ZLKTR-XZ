@@ -6,9 +6,11 @@ inputs, the thread that runs its step, the display that shows its model and the 
 levels it writes. The findings it answers are in Core's `docs/ui-audit.md` and the order
 of work in Core's `docs/ui-plan.md`.
 
-Built of it: the controls thread's step gives the controls' actions and the touch screen's
-reports to Core's `ui.step` on one `ui.Model`, which holds the menu, the browser, each deck's
-panel and the pairing box ([controls.md](controls.md), "The controls thread's state").
+Built of it: the controls thread's step gives the controls' actions, the touch screen's
+reports and a pointing device's motion, buttons and wheel to Core's `ui.step` on one
+`ui.Model`, which holds the menu, the browser, each deck's panel, the pairing box and the
+cursor ([controls.md](controls.md), "The controls thread's state"). The screen draws the
+cursor's arrow ([screen.md](screen.md)).
 
 Open for the owner, by their numbers in that plan's "Decisions for the owner", where each
 has its recommendation and the other choice:
@@ -19,8 +21,8 @@ has its recommendation and the other choice:
 | 11 | The hotkeys | what a keyboard's key does: "Keyboards and pointers" |
 | 16 | How far brightness reaches | the levels each setting has, under "Lights and levels" |
 
-By that plan's steps: the keyboard and the pointer (step 4) wait on decision 11; the
-levels' settings are rows of step 2, which waits on decisions 2 to 7, 14 and 15, its
+By that plan's steps: the keyboard (step 4) waits on decision 11, and that step's pointer
+is built; the levels' settings are rows of step 2, which waits on decisions 2 to 7, 14 and 15, its
 brightness rows on 16 as well; the levels (step 6) wait on 16. The controls thread's values
 (steps 1 and 3) and the lights' carriers (step 6) wait on none.
 
@@ -38,17 +40,19 @@ lands.
 | Rule | |
 |---|---|
 | One thread runs the interface | the controls thread is the only caller of `ui.step` (built: `control/step.zig`) and the only writer of what it publishes |
-| Every source is an event | a device is read when its node is readable, a frame written when its node is writable, a device found by its uevent. No timer asks whether something changed, but for the mute's opening, which the driver gives no event (Gaps) |
-| A timer is for a deadline | one timer on the controls thread, armed to the nearest thing due (a hold, an overlay's end, the cursor's hiding, a pointer's summed motion), and not armed when nothing is. A save is timed by the settings' keeper, on the disk thread |
+| Every source is an event | a device is read when its node is readable, a frame written when its node is writable, a device found by its uevent. What a deck says is not an event: its published values are read on the thread's tick (`config.control.tick_ms`, 10 ms), and the mute's opening with them, which the driver gives no event (Gaps) |
+| A timer is for a deadline | the tick stays for as long as the thread runs, for the decks' reports (Core's `docs/ui-plan.md`, gap 12); a hold, an overlay's end and the cursor's hiding are judged at it. One timer more is armed only while something is due between two ticks: a pointer's summed motion. A save is timed by the settings' keeper, on the disk thread |
 | A frame is written when its content changed | to a controller, an LED or the backlight. The driver repeats the standing frame at every transfer by itself |
 | Bounded | fixed storage placed before the threads start; a stated most of records a wake; a full ring counted and answered by the levels sent afresh |
 
 ## Sources
 
-Built: the erp controller's, the mixer's and a jog's replies, read as the table says, and
-the touch panel found by its name. Proposed: the keyboard, the pointing device, the uevent
-socket, and each `ui.Input` a row ends in: the step takes the decoder's changes and the
-touch's reports themselves until step 3 of the plan.
+Built: the erp controller's, the mixer's and a jog's replies, read as the table says; the
+touch panel found by its name; the pointing device, whose reports reach `ui.step` as
+`ui.Input`s; and the uevent socket for input nodes ([controls.md](controls.md), "Input
+devices found" and "A pointing device's reports"). Proposed: the keyboard, a link's node
+by uevent, and the `ui.Input` the other rows end in: the step takes the decoder's changes
+and the touch's reports themselves until step 3 of the plan.
 
 | Source | Node | Read by | Becomes |
 |---|---|---|---|
@@ -70,16 +74,15 @@ right and middle buttons, X, Y and a wheel).
 
 | Rule | |
 |---|---|
-| Found | by capability, never by name or number: at start one scan of the input class, then by uevent. A node is opened as a keyboard if it has `EV_KEY` with at least one code the key table maps, as a pointer if it has `EV_REL` with X and Y; a node may be both. The touch panel is the one node found by name, and the power switch's node, whose one key the table does not map, is left to the supervisor |
-| How many | at most `config.control.input_devices` (proposed 8) nodes open; one more is counted and left |
+| Found | by capability, never by name or number: at start one scan of the input class, then by uevent. A node is opened as a keyboard if it has `EV_KEY` with at least one code the key table maps, as a pointer by its relative axes; a node may be both. The touch panel is the one node found by name, and the power switch's node, whose one key the table does not map, is left to the supervisor. Built for the pointer and the touch panel: [controls.md](controls.md), "Input devices found" |
+| How many | at most `config.control.input_devices` nodes. Built for pointers ([controls.md](controls.md), "Input devices found"); a keyboard's nodes are proposed to count among them |
 | The clock | each node set to the monotonic clock, so an event's time is on the clock a link's reply is stamped by |
 | A wake | at most `config.control.input_events_a_wake` (proposed 16) events a keyboard's node |
-| A pointer | its node is read whenever it has events, so the kernel's queue does not fill. Its motion is summed and sent as Core's spec says (`docs/spec/ui.md`, "Work and storage"): at most 63 motion steps and publications a second |
-| A wheel | the kernel reports a notch twice in one report: `REL_WHEEL` 1 and `REL_WHEEL_HI_RES` 120 (read on the emulator, xz-emu e999a34). The notch count is taken and the finer count passed over, so a notch is one `wheel` |
+| A pointer | built: its reader is [links.md](links.md), "A pointing device", and what the step is given of it, how often, and what is published is [controls.md](controls.md), "A pointing device's reports" |
 | Key codes | Linux key codes to `ui.Key` by one table in `os/`; a character by a US layout until a setting names another |
 | Repeats | the kernel's repeat is passed with its flag; the step drops it for a key bound to a deck's control |
-| A loss | `SYN_DROPPED`: the node's key and button levels are read again and sent as levels; a pointer's motion lost with it is gone and is not made up. A lost uevent: the class is scanned again |
-| Gone | the node closed, its held keys released, `ui.Input.device` sent when the last keyboard or pointer goes |
+| A loss | `SYN_DROPPED`: the node's key and button levels are read again and sent as levels. A lost uevent: the class is scanned again. Built for a pointer's buttons ([links.md](links.md), "A pointing device") and for the scan ([controls.md](controls.md), "Input devices found") |
+| Gone | the node closed, its held keys released, `ui.Input.device` sent when the last keyboard or pointer goes. Built for pointers |
 | Not opened | a node with no mapped key and no relative X and Y. A system or consumer control node is opened only if the key table maps one of its keys; the proposed table maps none |
 
 ## The controls thread
@@ -88,24 +91,23 @@ One thread, one wait, four values each with one turn.
 
 | Value | Owns | Wakes on |
 |---|---|---|
-| The surface | the links' readers, the touch and input nodes, the decoder and `ui.Model`; `ui.step`, and the calls that drive the deck's controls' step, whose state is the deck's | a node readable; the timer |
-| The machine | start, the mute's release, stop, standby | what it waits for, while it waits ([machine.md](machine.md)): the erp controller's or the mixer's node writable, in the thread's wait; a deck's message and the draw thread's word, each of which signals the thread's wake; the mute's opening, read at a timer's beat (Gaps) |
+| The surface | the links' readers, the touch and input nodes, the decoder and `ui.Model`; `ui.step`, and the calls that drive the deck's controls' step, whose state is the deck's | a node readable; the tick; the summed motion's time |
+| The machine | start, the mute's release, stop, standby | what it waits for, while it waits ([machine.md](machine.md)): the erp controller's or the mixer's node writable, in the thread's wait; the decks' reports, the draw thread's word and the mute's opening (Gaps), each read at the tick |
 | The jogs' output | each jog's frame: its face from the deck's view and the model's settings | a view changed or a fragment owed, then the node writable |
-| The lights | every light and level, but for the backlight's write, which is the draw thread's: see below | a deck's light message; a setting; a blink's next edge |
+| The lights | every light and level, but for the backlight's write, which is the draw thread's: see below | the tick: the decks' reports, a setting and a blink's edge as it finds them |
 
 What it publishes: the model, when it changed; the status (link counts, losses, the
 machine's state) at its own beat. What it is sent: the listing's summary, the pairing, the
-store's state, and each deck's messages.
+store's state. What it reads of each deck: its report at the tick, and its track's points
+when they change.
 
-What a deck sends up is Core's (`docs/spec/deck-transport.md`, "What a deck says, and whose
-files"): a ring a deck of what changed with its time, and the report, where every level
-stands whole. What this thread does with it:
+A deck has no ring up to the controls (Core's `docs/spec/deck-transport.md`, "What a deck
+says, and whose files"). What this thread does with what it reads:
 
-| A deck's messages | |
+| Of a deck's report | |
 |---|---|
-| A light | to the lights' value, with the time it changes |
-| A refusal | a press the deck's state refuses (a loop key with no beat grid, a pad with no point, an empty deck) comes with Core's reason. The controls thread counts it by reason, a count a reason a deck in the status, and sends the step `ui.Input.refused` with the deck and the reason; the model marks that deck's panel with the reason for `constants.ui.refusal_ms` (proposed 1,000). No line is logged a press. Built: one count a deck, which says how many and not why |
-| A loss | the ring full: the deck's report is read, once a wake, and the levels taken from it |
+| The lights | to the lights' value at the tick: shown a tick late, or two when the read meets the deck's write |
+| A refusal | a press the deck's state refuses (a loop key with no beat grid, a pad with no point, an empty deck) is counted by the deck. Built: one count a deck, which says how many and not why. Proposed: a count a reason, by Core's reasons, in the deck's report; and, if the owner's decision 18 of Core's plan is answered so, the controls thread sends the step `deck_refused` with the deck and the reason when a count moves, and the model marks that deck's panel with the reason for `constants.ui.refusal_ms` (proposed 1,000). No line is logged a press |
 
 ## The display
 
@@ -132,7 +134,7 @@ and its backlight is held and written by the draw thread, which orders the light
 frames it gives: 0 at the stop and when the display is lost, and one level at a start that
 finds 0. A light no spec gives a meaning is dark ([links.md](links.md), "The lights
 module"). Proposed: its inputs
-each deck's light messages, the model and the settings; the backlight's level from
+each deck's report, the model and the settings; the backlight's level from
 `display.brightness`, still the draw thread's write, after the frame is given; the key
 lights' level; the levels' settings; a jog's frame written on change; and each file opened
 once, where a write opens it today. Every field named here is stated in
@@ -197,7 +199,7 @@ first and queues the next good reply.
 |---|---|
 | An input's time, the timer's deadlines, `motion_ms`, a hold | the program's monotonic clock: the unit's on the unit, the guest's on the emulator. An event node's record carries the kernel's own stamp on that clock, so a key sent over the emulator's monitor needs no stamp of the sender's |
 | A frame | the display's frame events, counted: "no frame with nothing changed" is none painted over a count of frame events, and the rate with a deck playing is frames painted for frame events seen |
-| At most 63 motion steps a second | publications counted against the program's monotonic clock, whatever the rate motion was sent at; with it, the motion summed equals the motion sent |
+| A motion given the step no more often than once in `motion_ms` | the kernel's stamp of each report and the time the sum is due at, both on the program's monotonic clock, whatever the rate motion was sent at; with it, the motion summed equals the motion sent |
 | Liveness, `config.display.lost_ms` | the program's monotonic clock |
 | A control's change within one audio turn | the kernel's stamp of the transfer and the program's monotonic clock at the step: one clock |
 
@@ -208,11 +210,11 @@ an event (a reader's node open, a node gone) and means hung when it runs out, ne
 
 | Check | Where |
 |---|---|
-| a key, a motion and a click through the controls thread to a picture | the display area, with the emulator's keyboard and pointer |
+| a key, a motion and a click through the controls thread to a picture | the display area, with the emulator's keyboard and pointer. Built for the pointer in two parts that meet at `Controls.Said.cursor`: the device's motion and click to what the controls thread says, in the far area; and the cursor that word says to the picture, in the display area, where the case publishes the place. No case carries a motion from the device to the picture: the cursor is hidden a while after its last use, in the machine's time, and the runner takes the picture in the host's |
 | a keyboard plugged, pulled and plugged; a lost uevent | a machine case |
 | which nodes are opened, as what: a keyboard, a pointer, both, neither, from made capability bits | a host test |
 | `SYN_DROPPED`: the key and button levels read again and sent as levels | a host test, from a made stream of events |
-| motion sent to the emulator's pointer more often than 63 times a second: at most 63 publications a second by the program's clock, and the motion summed equal to the motion sent | a machine case |
+| motion sent to the emulator's pointer more often than once in `motion_ms`: a motion given the step no more often than that, and the motion summed equal to the motion sent | a machine case. Built: the motions given the step counted from made reports in `tests/system/deck/controls_test.zig`, the sum and fewer motions than reports in the far area. Publications are counted by no test ([controls.md](controls.md), "A pointing device's reports") |
 | no frame painted with nothing changed; the rate held with a deck playing | the display area |
 | each light as the runner reads it from the emulator | the far area. Built for the erp controller's state, read at its far end, and the LED devices, read back |
 | wakes a second of each thread, idle and playing, before and after | INFO, the unit |

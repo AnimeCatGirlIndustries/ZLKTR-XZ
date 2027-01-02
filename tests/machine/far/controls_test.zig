@@ -5,7 +5,8 @@
 //! stop takes them down; LOAD is a load asked of the disk thread; each jog is written its
 //! display; the knob shows its overlay and a touch locks it; a pad and TEMPO RANGE
 //! pressed are a deck's events, and its range and SLIP are shown, and the range kept, as the
-//! deck's report says them. The jog's reading is the
+//! deck's report says them; a USB pointing device plugged, moved, clicked and pulled at the
+//! runner is the cursor the thread says and what its click lands on. The jog's reading is the
 //! deck's, and its case is the deck's (tests/machine/far/jog_test.zig). It runs after the
 //! links' own cases and the charting probe's, on links they have closed.
 const std = @import("std");
@@ -971,4 +972,203 @@ test "at the erp controller's far end: TEMPO RANGE is its deck's event alone; on
     var lights = (deck.lights.Lights{}).jogAt(.right, 0);
     lights.slip = true;
     for (0..frames) |k| jogSent(.right, mode, lights, .{ .number = @intCast(from + k), .body = .{ .status = .{ .range = .sixteen } } });
+}
+
+const Place = deck.core.ui.Input.Place;
+
+/// What the thread says once it says `count` pointing devices open, waited for.
+fn awaitPointers(running: *Running, count: u8) !Controls.Said {
+    const wait: far.Wait = .within(15_000);
+    while (true) {
+        const said = try running.said();
+        if (said.pointers == count) return said;
+        wait.again(2) catch |e| {
+            std.debug.print("the thread says {d} pointing devices open, not {d}\n", .{ said.pointers, count });
+            return e;
+        };
+    }
+}
+
+/// What the thread says once it has read `count` reports of pointing devices, waited for.
+fn awaitReports(running: *Running, count: u32) !Controls.Said {
+    const wait: far.Wait = .within(15_000);
+    while (true) {
+        const said = try running.said();
+        if (said.pointer_reports == count) return said;
+        wait.again(2) catch |e| {
+            std.debug.print("the thread has read {d} reports of a pointing device, not {d}\n", .{ said.pointer_reports, count });
+            return e;
+        };
+    }
+}
+
+/// The cursor's place as the thread says it, waited for; null is no cursor shown.
+fn awaitCursor(running: *Running, want: ?Place) !void {
+    const wait: far.Wait = .within(15_000);
+    while (true) {
+        const now = (try running.said()).cursor;
+        if (std.meta.eql(now, want)) return;
+        wait.again(2) catch |e| {
+            std.debug.print("the cursor is at {any}, not at {any}\n", .{ now, want });
+            return e;
+        };
+    }
+}
+
+/// The hand at the runner's pointing device: where the cursor is, shown or not, by the
+/// motions asked so far.
+const Hand = struct {
+    at: Place,
+
+    /// The primary button pressed on the middle of `box`, and let go once `seen` says what
+    /// the press did. The device is moved to one count left of the middle, and then its last
+    /// count and the press are asked as one report of it (`far.pointer.press`). The thread
+    /// gives the step that report's motion, which shows the cursor, and then its press, which
+    /// so lands where the cursor is, however long before the cursor was last shown: a click
+    /// with the cursor hidden only shows it (core's rule), and the cursor is hidden a while
+    /// after its last use, in the machine's time, while the runner acts in the host's.
+    fn click(self: *Hand, running: *Running, box: deck.scene.targets.Box, seen: *const fn (*Running) bool) !void {
+        const want: Place = .{ .x = box.x + @as(i16, @intCast(box.w / 2)), .y = box.y + @as(i16, @intCast(box.h / 2)) };
+        far.pointer.move(@as(i32, want.x) - 1 - self.at.x, @as(i32, want.y) - self.at.y);
+        far.pointer.press(.primary, 1, 0);
+        self.at = want;
+        const wait: far.Wait = .within(15_000);
+        while (!seen(running)) wait.again(2) catch |e| {
+            std.debug.print("the pointing device's primary button was pressed at {any} and the thread did not do what was waited for\n", .{want});
+            return e;
+        };
+        // what the press did is said once its report was read, the last asked: the release
+        // is the one report more
+        const reports = (try running.said()).pointer_reports;
+        far.pointer.button(.primary, false);
+        _ = try awaitReports(running, reports + 1);
+    }
+};
+
+fn deckTabShown(running: *Running) bool {
+    const said = running.said() catch return false;
+    return if (said.menu) |menu| menu.tab == .deck else false;
+}
+
+fn jogDisplayStepped(running: *Running) bool {
+    const said = running.said() catch return false;
+    return said.jog_display != (deck.control.step.State{}).jog_display;
+}
+
+test "a pointing device plugged while the controls thread runs is opened at the kernel's word of it, with no cursor before its first motion; a motion is the cursor, a pixel a count; a long motion's reports are fewer motions given the step, and a button's press shows the cursor; a click on the menu's tab and on its row does what a touch there does; pulled, the cursor is gone; plugged again, it goes on from where it was" {
+    const targets = deck.scene.targets;
+    const menus = deck.control.menu;
+    _ = try far.pointer.awaitFound(0);
+    var running: Running = .{};
+    try running.begin();
+    var plugged = false;
+    defer {
+        if (plugged) far.pointer.pull();
+        far.touchUp();
+        running.end();
+    }
+    // none is in: none open and no cursor; the touch screen's device was found at the start
+    var said = try running.said();
+    try testing.expectEqual(@as(u8, 0), said.pointers);
+    try testing.expectEqual(@as(?Place, null), said.cursor);
+    try testing.expect(said.touch);
+
+    // plugged: opened at the kernel's event, and still no cursor
+    far.pointer.plug();
+    plugged = true;
+    said = try awaitPointers(&running, 1);
+    try testing.expectEqual(@as(?Place, null), said.cursor);
+    try testing.expectEqual(@as(u32, 0), said.pointer_reports);
+
+    // 40 counts across and 25 down, one report: the pixel 40 across and 25 down
+    var hand: Hand = .{ .at = .{ .x = 40, .y = 25 } };
+    far.pointer.move(40, 25);
+    try awaitCursor(&running, hand.at);
+    said = try running.said();
+    try testing.expectEqual(@as(u32, 1), said.pointer_reports);
+    try testing.expectEqual(@as(u32, 1), said.pointer_motions);
+
+    // 3,000 counts more across, which the device reports 127 at a time: 24 reports, 10 ms
+    // of the machine's clock apart by the device's own interval. Then a button's press, which
+    // goes after the motion summed before it: once it is read, all of the motion has been
+    // given, and the press itself shows the cursor, whenever the runner asked it. The motions
+    // given are fewer than the reports, one in 16 ms (13 of these 24 as the emulator's device
+    // spaces them), and the cursor is held at the panel's right edge
+    far.pointer.move(3000, 0);
+    _ = try awaitReports(&running, 1 + 24);
+    far.pointer.button(.secondary, true);
+    said = try awaitReports(&running, 1 + 24 + 1);
+    hand.at = .{ .x = 799, .y = 25 };
+    try testing.expectEqual(@as(?Place, hand.at), said.cursor);
+    const motions = said.pointer_motions - 1;
+    if (motions == 0 or motions >= 24) {
+        std.debug.print("24 reports of one motion were {d} motions given the step\n", .{motions});
+        return error.TestUnexpectedResult;
+    }
+    far.pointer.button(.secondary, false);
+    _ = try awaitReports(&running, 1 + 24 + 2);
+
+    // back 300 and down 200, three reports: on from the edge
+    far.pointer.move(-300, 200);
+    hand.at = .{ .x = 499, .y = 225 };
+    try awaitCursor(&running, hand.at);
+
+    // the menu by its key, on INFO; a click on the DECK tab shows that tab, and one on its
+    // JOG DISPLAY row steps the jogs' display from SIMPLE to ARTWORK
+    try press(&running, try rowOf(.menu), &menuOpened, .left);
+    try testing.expectEqual(menus.Menu{ .tab = .info }, (try running.said()).menu.?);
+    try hand.click(&running, targets.tabBox(@backingInt(menus.Tab.deck)), &deckTabShown);
+    try testing.expectEqual(deck.links.jog_display.Mode.simple, (try running.said()).jog_display);
+    try hand.click(&running, targets.rowBox(@backingInt(menus.DeckRow.jog_display)), &jogDisplayStepped);
+    try testing.expectEqual(deck.links.jog_display.Mode.artwork, (try running.said()).jog_display);
+
+    // a finger on the same row does the same, the next step round to INFO
+    const raw = far.controls.touchRaw(hand.at.x, hand.at.y);
+    far.touch(raw[0], raw[1], 300);
+    const stepping: far.Wait = .within(15_000);
+    while ((try running.said()).jog_display != .info) try stepping.again(2);
+    far.touchUp();
+
+    // a count across and down shows the cursor, on from where it was; pulled, none is open
+    // and the cursor is gone
+    far.pointer.move(1, 1);
+    hand.at = .{ .x = hand.at.x + 1, .y = hand.at.y + 1 };
+    try awaitCursor(&running, hand.at);
+    far.pointer.pull();
+    plugged = false;
+    said = try awaitPointers(&running, 0);
+    try testing.expectEqual(@as(?Place, null), said.cursor);
+
+    // plugged again: open again, no cursor until it moves, and then on from where it was
+    far.pointer.plug();
+    plugged = true;
+    said = try awaitPointers(&running, 1);
+    try testing.expectEqual(@as(?Place, null), said.cursor);
+    far.pointer.move(-4, 9);
+    hand.at = .{ .x = hand.at.x - 4, .y = hand.at.y + 9 };
+    try awaitCursor(&running, hand.at);
+}
+
+test "a pointing device in before the controls thread starts is found by the thread's look at its start, and read" {
+    _ = try far.pointer.awaitFound(0);
+    far.pointer.plug();
+    defer far.pointer.pull();
+    // its node in the kernel's list, and made in /dev a moment after (drivers/base/core.c,
+    // `device_add`): opened here once, so that the thread's look finds it whole
+    const node = try far.pointer.awaitFound(1);
+    const made: far.Wait = .within(5_000);
+    while (true) {
+        if (os.input.open(node)) |fd| {
+            os.sys.close(fd);
+            break;
+        }
+        try made.again(1);
+    }
+    var running: Running = .{};
+    try running.begin();
+    defer running.end();
+    const said = try awaitPointers(&running, 1);
+    try testing.expectEqual(@as(?Place, null), said.cursor);
+    far.pointer.move(7, 3);
+    try awaitCursor(&running, .{ .x = 7, .y = 3 });
 }

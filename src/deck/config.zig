@@ -381,10 +381,14 @@ pub const control = struct {
     /// when SHIFT's cool-down ends: a control's change wakes the thread.
     pub const tick_ms = 10;
 
-    /// A choice: how often the controls thread looks for the touch screen's input device
-    /// while it is not open, in milliseconds: finding it reads the names of the kernel's
-    /// input devices, too much to do at every tick.
-    pub const touch_seek_ms = 1_000;
+    /// A choice: the pointing devices the controls thread has open, being opened or being
+    /// closed at once,
+    /// each a node of the kernel's with relative X and Y: it bounds the thread's slots for
+    /// them and its ring's polls. One more is refused, and that is said. One USB device can
+    /// make several nodes, of which one is its pointer
+    /// (docs/components/deck/spec/surface.md, "Keyboards and pointers"), and the unit has two
+    /// sockets.
+    pub const input_devices = 4;
 
     /// A choice: the held reports a touch's press takes its place from, their median: three,
     /// so that one report of a half-read place is outvoted. The tsc2007 driver reports a held
@@ -399,13 +403,17 @@ pub const control = struct {
 
     /// A choice: records taken from one link at one wake, so that a link that will not
     /// stop talking does not keep the others from being read. A polled link gives one a
-    /// change at most every 2 ms.
+    /// change at most every 2 ms. And the reads of the touch screen's device, of a pointing
+    /// device's node and of the kernel's device events at one wake, each.
     pub const records_a_wake = 16;
 
     /// A choice: how long a thread waits at its end for its ring to give back the polls it
-    /// holds, in milliseconds: the controls thread's on the links' nodes and the touch
-    /// screen's device, the draw thread's on the display's card. Each
+    /// holds, in milliseconds: the controls thread's on the links' nodes, the touch
+    /// screen's device, the kernel's device events and the pointing devices' nodes, the draw
+    /// thread's on the display's card. Each
     /// is given back at once when nothing holds it; a poll not given back is said and left.
+    /// And how long the controls thread waits, before that, for the open of a pointing
+    /// device's node that is still out: the kernel's open of a USB input device sleeps 50 ms.
     pub const let_go_within_ms = 200;
 
     /// How long the brake and start overlay stays up after its last adjustment, a knob's
@@ -427,8 +435,10 @@ pub const control = struct {
     pub const stack_bytes = 64 * 1024;
 
     /// A choice: the entries of the controls thread's io_uring, a power of two: room for every
-    /// poll and its taking back at once, with the wake, the tick and the stop's limit (checked
-    /// where the thread counts its polls).
+    /// poll and its taking back at once, with the open of a pointing device's node, the close
+    /// of one's descriptor, the wake, the tick, the motion's time and the stop's two limits
+    /// (checked where the thread counts its polls: 12 polls,
+    /// 2 * 12 + 1 + 1 + 1 + 1 + 1 + 2 = 31 entries).
     pub const ring_entries = 32;
 };
 

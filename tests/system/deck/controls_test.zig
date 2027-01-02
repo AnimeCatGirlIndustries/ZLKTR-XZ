@@ -1,7 +1,8 @@
 //! What the controls thread carries out of what its step says, with no thread running and
 //! no link read: an input fed, and what lands on a deck's ring and on the
-//! disk thread's ring; and what it publishes of the trouble at the links it reads, with the
-//! lines said of it.
+//! disk thread's ring; what it publishes of the trouble at the links it reads, with the
+//! lines said of it; and a pointing device's reports given it with their own times, as the
+//! motions, clicks and notches the step is given of them and the cursor it publishes.
 //! The thread's wait and its links are its machine case's (tests/machine/far/); the step's
 //! own rules are beside it (src/deck/control/step.zig).
 const std = @import("std");
@@ -578,4 +579,168 @@ test "what went wrong at the links the controls read is published, a link each, 
     const most = std.math.maxInt(u32);
     more.trouble = @splat(.{ .lost = most, .malformed = most, .unknown = most });
     try testing.expectEqualStrings("controls: mixer: replies lost 4294967295, reads that were no record 4294967295, records of a kind not known 4294967295", more.troubleLine(&line, 1));
+}
+
+const pointer = deck.links.pointer;
+
+/// What the thread last published.
+fn saidBy(made: *Made) !Controls.Said {
+    var said: Controls.Said = undefined;
+    made.controls.publish();
+    try testing.expect(made.shared.said.read(&said) != null);
+    return said;
+}
+
+test "a pointing device's reports a millisecond apart for 100 ms of their own time are 7 motions given the step, one every 16 ms, and what is summed after the last goes when its time has come: the cursor is where the whole motion puts it" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    const ms: u64 = std.time.ns_per_ms;
+    // no cursor before a motion
+    try testing.expectEqual(@as(?deck.core.ui.Input.Place, null), (try saidBy(&made)).cursor);
+
+    // 100 reports from 5 s of the device's clock, each a count across and, every other, one
+    // down: 100 across and 50 down
+    const from = 5_000 * ms;
+    var reports: [100]pointer.Report = undefined;
+    for (&reports, 0..) |*report, i| report.* = .{ .at_ns = from + i * ms, .dx = 1, .dy = @intCast(i % 2) };
+    // as a device's reads give them: 32 at the most at once
+    var given: usize = 0;
+    while (given < reports.len) : (given += 32) controls.pointed(reports[given..@min(given + 32, reports.len)]);
+    // the first at once, then one at each report 16 ms after the last sent: those of 0, 16,
+    // 32, 48, 64, 80 and 96 ms. They carry the 97 reports up to that of 96 ms: 97 across, and
+    // 48 down for the odd ones among them
+    var said = try saidBy(&made);
+    try testing.expectEqual(@as(u32, 100), said.pointer_reports);
+    try testing.expectEqual(@as(u32, 7), said.pointer_motions);
+    try testing.expectEqual(deck.core.ui.Input.Place{ .x = 97, .y = 48 }, said.cursor.?);
+
+    // the three reports after are summed, due 16 ms after the last motion: at 112 ms. Before
+    // that time nothing goes; at it the sum does, once
+    controls.motionAt(from + 111 * ms);
+    try testing.expectEqual(@as(u32, 7), (try saidBy(&made)).pointer_motions);
+    controls.motionAt(from + 112 * ms);
+    said = try saidBy(&made);
+    try testing.expectEqual(@as(u32, 8), said.pointer_motions);
+    try testing.expectEqual(deck.core.ui.Input.Place{ .x = 100, .y = 50 }, said.cursor.?);
+    // nothing is summed: the time come again sends no motion
+    controls.motionAt(from + 500 * ms);
+    try testing.expectEqual(@as(u32, 8), (try saidBy(&made)).pointer_motions);
+    // no deck was sent anything of it
+    for (std.enums.values(board.Deck)) |of| try testing.expectEqual(@as(?engine.Command, null), sent(&made, of));
+}
+
+test "a pointing device's button goes at once, after the motion summed before it, and a notch after the button; a report of no motion sends none; the click lands where the cursor then is" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    const ms: u64 = std.time.ns_per_ms;
+    const targets = deck.scene.targets;
+    controls.feed(changed(.menu, 1));
+    try testing.expectEqual(deck.control.menu.Menu{ .tab = .info }, (try saidBy(&made)).menu.?);
+
+    // a notch alone: the menu's rows scrolled three, no motion sent and no cursor shown
+    const from = 9_000 * ms;
+    controls.pointed(&.{.{ .at_ns = from, .wheel = 1 }});
+    var said = try saidBy(&made);
+    try testing.expectEqual(@as(u16, 3), said.menu.?.scroll);
+    try testing.expectEqual(@as(u32, 0), said.pointer_motions);
+    try testing.expectEqual(@as(?deck.core.ui.Input.Place, null), said.cursor);
+
+    // to 3 pixels left of the MIXER tab's pixel; then, a millisecond on and long before a
+    // motion is due again, one report of the last 3 counts with the primary button down: the
+    // motion goes first, and the click lands on the tab
+    const tab = targets.tabBox(@backingInt(deck.control.menu.Tab.mixer));
+    controls.pointed(&.{.{ .at_ns = from + 10 * ms, .dx = tab.x + 2, .dy = tab.y + 5 }});
+    try testing.expectEqual(deck.core.ui.Input.Place{ .x = tab.x + 2, .y = tab.y + 5 }, (try saidBy(&made)).cursor.?);
+    controls.pointed(&.{.{ .at_ns = from + 11 * ms, .dx = 3, .changed = .{ .primary = true }, .held = .{ .primary = true } }});
+    said = try saidBy(&made);
+    try testing.expectEqual(@as(u32, 2), said.pointer_motions);
+    try testing.expectEqual(deck.core.ui.Input.Place{ .x = tab.x + 5, .y = tab.y + 5 }, said.cursor.?);
+    try testing.expectEqual(deck.control.menu.Menu{ .tab = .mixer }, said.menu.?);
+
+    // let go, and a click on MIXER's first row: a hand's change, published for the drive
+    const before = controls.published_changed;
+    const row = targets.rowBox(0);
+    controls.pointed(&.{
+        .{ .at_ns = from + 12 * ms, .changed = .{ .primary = true }, .held = .{} },
+        .{ .at_ns = from + 40 * ms, .dx = row.x + 2 - (tab.x + 5), .dy = row.y + 2 - (tab.y + 5) },
+        .{ .at_ns = from + 41 * ms, .changed = .{ .primary = true }, .held = .{ .primary = true } },
+    });
+    said = try saidBy(&made);
+    try testing.expectEqual(@as(u32, 6), said.pointer_reports);
+    try testing.expectEqual(@as(u32, 3), said.pointer_motions);
+    try testing.expect(!std.meta.eql(said.mixer, deck.links.mixer_frame.Settings{}));
+    try testing.expect(controls.published_changed != before);
+
+    // let go; then one report that carries all three: the motion to the INFO tab, the primary
+    // button down and a notch. The motion first, so the click lands on the tab; the button
+    // before the notch, so the tab is INFO, at its top, when the notch scrolls its rows three.
+    // The notch before the button would have scrolled MIXER's rows, and left INFO at its top
+    const info = targets.tabBox(@backingInt(deck.control.menu.Tab.info));
+    controls.pointed(&.{
+        .{ .at_ns = from + 42 * ms, .changed = .{ .primary = true }, .held = .{} },
+        .{ .at_ns = from + 43 * ms, .dx = info.x + 5 - (row.x + 2), .dy = info.y + 5 - (row.y + 2), .changed = .{ .primary = true }, .held = .{ .primary = true }, .wheel = 1 },
+    });
+    said = try saidBy(&made);
+    try testing.expectEqual(@as(u32, 8), said.pointer_reports);
+    try testing.expectEqual(@as(u32, 4), said.pointer_motions);
+    try testing.expectEqual(deck.core.ui.Input.Place{ .x = info.x + 5, .y = info.y + 5 }, said.cursor.?);
+    try testing.expectEqual(deck.control.menu.Menu{ .tab = .info, .scroll = 3 }, said.menu.?);
+}
+
+test "a pointing device whose buttons' levels are owed is read at the tick's call with no word of its node from the ring; one that owes none is left" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    const linux = std.os.linux;
+    // a socket stands for the node: nothing waits on it, and it refuses the levels' call,
+    // which is the device gone
+    var fds: [2]i32 = undefined;
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, 0, &fds)));
+    defer for (fds) |fd| os.sys.close(fd);
+    const slot = &controls.pointers[0];
+    slot.device = .{ .fd = fds[0] };
+    controls.readOwed();
+    try testing.expectEqual(@as(?i32, fds[0]), slot.device.fd);
+
+    slot.device.levels_owed = true;
+    controls.readOwed();
+    // it was read: nothing waited, so the levels were asked for, and the socket's refusal is
+    // the device gone, its descriptor the slot's to have closed
+    try testing.expectEqual(@as(?i32, null), slot.device.fd);
+    try testing.expect(!slot.device.levels_owed);
+    switch (slot.closing) {
+        .wanted => |fd| try testing.expectEqual(fds[0], fd),
+        .none, .asked => return error.TestUnexpectedResult,
+    }
+    // closed by this case, with the socket's other end
+    slot.closing = .none;
+}
+
+test "the cursor is published while it is shown: gone at the step's tick once the time it is due at has come, and not before; a motion shows it again where it was, and a touch hides it at once" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const controls = &made.controls;
+    const s: u64 = std.time.ns_per_s;
+    controls.pointed(&.{.{ .at_ns = 20 * s, .dx = 300, .dy = 200 }});
+    try testing.expectEqual(deck.core.ui.Input.Place{ .x = 300, .y = 200 }, (try saidBy(&made)).cursor.?);
+    // hidden 3 s after its last motion: the time short of that is nothing
+    controls.tickAt(23 * s - 1);
+    try testing.expectEqual(deck.core.ui.Input.Place{ .x = 300, .y = 200 }, (try saidBy(&made)).cursor.?);
+    controls.tickAt(23 * s);
+    try testing.expectEqual(@as(?deck.core.ui.Input.Place, null), (try saidBy(&made)).cursor);
+    // with nothing due the time alone is nothing
+    controls.tickAt(40 * s);
+    try testing.expectEqual(@as(?deck.core.ui.Input.Place, null), (try saidBy(&made)).cursor);
+    // a count more shows it a pixel on from where it was; the touch screen touched, it is gone
+    // with no tick
+    controls.pointed(&.{.{ .at_ns = 41 * s, .dx = 1 }});
+    try testing.expectEqual(deck.core.ui.Input.Place{ .x = 301, .y = 200 }, (try saidBy(&made)).cursor.?);
+    for (0..deck.config.control.touch_settle) |_| controls.feed(.{ .touch = .{ .at = .{ .x = 300, .y = 200 }, .t_ns = 41 * s + 1 } });
+    try testing.expectEqual(@as(?deck.core.ui.Input.Place, null), (try saidBy(&made)).cursor);
 }

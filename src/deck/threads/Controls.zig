@@ -1,8 +1,10 @@
 //! The controls thread (`deck-controls`): the thread that reads the control surface's
 //! links but the jogs, and sends each deck its events and levels. It waits in its own ring
 //! and nowhere else. On that ring: each link's node it reads, readable when a record waits;
-//! each jog's, writable for its display; the touch screen's input device; a tick; and its
-//! own wake.
+//! each jog's, writable for its display; the touch screen's input device; the kernel's
+//! device events, by which an input device that comes is found; each pointing device's
+//! node, and the open of one; a tick; the time the pointing devices' summed motion is due
+//! at; and its own wake.
 //!
 //! What decides is `control/step.zig`, one pure function; this file feeds it each input and
 //! carries out each effect. A link's reply goes to the control map's decoder, each change
@@ -13,6 +15,17 @@
 //! thread, on that thread's ring, of which this thread is the one sender too. On the tick it
 //! reads the decks' reports, and of each deck's lane whether it is loading, for its jog's
 //! lights, and opens again a link whose node went.
+//!
+//! The touch screen's device and the pointing devices are found by one look at the kernel's
+//! input nodes at the start, and after it by the kernel's word of each node it adds: no
+//! timer looks for one. A pointing device is a node with relative X and Y, and as many as
+//! `config.control.input_devices` are open at once. Its node is opened by the ring's worker
+//! and never in this thread's turn: the kernel's open of a USB input device sleeps 50 ms,
+//! and the pads, the keys, the sliders, the jogs' displays and the lights wait on this
+//! thread (`wantPointer`, `pointerOpened`). Their reports move one cursor, so their
+//! motion is summed together and given the step as one motion no more often than core's
+//! `constants.ui.motion_ms`; a button or a notch goes at once, after the motion before it
+//! (`pointed`).
 //!
 //! It opens the four links (board/links.zig), each once: the erp controller's and the
 //! mixer's to read and write, and each jog's write-only.
@@ -49,6 +62,8 @@ const deck_phase = @import("deck_phase.zig");
 const Draw = @import("Draw.zig");
 const touch_input = control_links.touch;
 const TouchDevice = control_links.TouchDevice;
+const pointer_input = control_links.pointer;
+const PointerDevice = control_links.PointerDevice;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.controls);
@@ -114,6 +129,14 @@ pub const Said = struct {
     mixer: control_links.mixer_frame.Settings = .{},
     /// Whether the touch screen's input device is open.
     touch: bool = false,
+    /// The pixel of the panel a pointing device's cursor is on, its tip: null while none is
+    /// shown. What the screen draws its arrow at.
+    cursor: ?core.ui.Input.Place = null,
+    /// Pointing devices open. And their reports read, and the motions of them given the step,
+    /// the fewer for the summing: running totals from the program's start, which wrap.
+    pointers: u8 = 0,
+    pointer_reports: u32 = 0,
+    pointer_motions: u32 = 0,
     /// The analogue outputs as last confirmed.
     outputs: Outputs = .down,
     /// The machine's state, as the owner holds it.
@@ -201,22 +224,102 @@ pub const Shared = struct {
 
 /// The ring's words: a link's reading by its place in the board's table, then the touch
 /// screen's device, then each deck's jog display waiting for its node to take a frame, by
-/// the deck's index (together the polls taken back at the stop), then these.
+/// the deck's index, then the kernel's device events, then each pointing device's node, by
+/// its slot: the polls, `open_tag` of them, taken back at the stop. Then the open of a
+/// pointing device's node and the close of one's descriptor, one of each at a time, which
+/// are out or not as a poll is armed or not: they are no polls, so the stop waits for them
+/// (`endAsides`) and takes nothing back. Then these.
 const touch_tag = board.links.count;
-const jog_write_tag = board.links.count + 1;
-const polls = jog_write_tag + board.decks;
+const jog_write_tag = touch_tag + 1;
+const devices_tag = jog_write_tag + board.decks;
+const pointer_tag = devices_tag + 1;
+const open_tag = pointer_tag + config.control.input_devices;
+const close_tag = open_tag + 1;
+/// The words that are armed or not: the polls, the open and the close.
+const polls = close_tag + 1;
 const wake_tag = polls;
 const tick_tag = polls + 1;
+/// The time the pointing devices' summed motion is due at.
+const motion_tag = polls + 2;
 /// The taking back of a poll, at the stop.
-const let_go_tag = polls + 2;
+const let_go_tag = polls + 3;
 /// The limit of the taking back, at the stop.
-const let_go_limit_tag = polls + 3;
+const let_go_limit_tag = polls + 4;
+/// The limit of the wait for an open or a close still out, at the stop. A word of its own:
+/// it can complete while the polls are taken back, whose own limit's word ends that.
+const asides_limit_tag = polls + 5;
 const ring_entries = config.control.ring_entries;
 
 comptime {
-    // every poll and its taking back at once, with the wake, the tick and the limit
-    std.debug.assert(ring_entries >= 2 * polls + 3);
+    // the most requests out at once: every poll and its taking back, the open, the close,
+    // the wake, the tick, the motion's time and the stop's two limits. With 12 polls,
+    // 2 * 12 + 1 + 1 + 1 + 1 + 1 + 2 = 31
+    std.debug.assert(ring_entries >= 2 * open_tag + 1 + 1 + 1 + 1 + 1 + 2);
 }
+
+/// A pointing device's slot: the device while one is open in it, the number of its node
+/// (`eventN`), by which the kernel's word of a node is known to be of it, where the node's
+/// open stands while the device is not open, and a descriptor of the slot's still to be
+/// closed.
+///
+/// A slot is free when its device is not open, no open of its node is wanted or asked and
+/// nothing of it is being closed. One that is not free is given to no other node. So the
+/// completion of the open that is out finds the one slot that is `asked` as the asking
+/// left it: the node's number is the one the open was asked with, and a descriptor is never
+/// taken into a slot that was freed or given to another device meanwhile. The close's
+/// completion finds its slot the same way.
+const Pointer = struct {
+    device: PointerDevice = .{},
+    node: u32 = 0,
+    opening: Opening = .none,
+    closing: Closing = .none,
+    /// The kernel named the node again while the slot held it and had no open device: its
+    /// open was out (`asked`), or the descriptor of the device that went was still to be
+    /// closed. The kernel gives a node's number to the next device as soon as the one that
+    /// had it has gone, whoever still holds its node open (drivers/input/evdev.c,
+    /// `evdev_disconnect`, `input_free_minor`), so that word is the next device's, and no
+    /// other word of it comes: the node is wanted again, once, when the open has given no
+    /// device or the close is done.
+    said_again: bool = false,
+    /// The node's path as its open is asked with it, which the kernel reads when the request
+    /// is handed over: written at the asking, and as it is until then.
+    path: [os.input.node_path_max]u8 = undefined,
+
+    const Opening = enum {
+        /// No open is wanted: the device is open, or the slot is free.
+        none,
+        /// The node is to be opened: its open is asked of the ring when no other is out.
+        wanted,
+        /// Its open is on the ring: the completion is this slot's.
+        asked,
+    };
+
+    const Closing = union(enum) {
+        /// Nothing of the slot's is to be closed.
+        none,
+        /// A descriptor that a device that went gave up, or that would not be taken as a
+        /// device: its close is asked of the ring once the slot's poll has answered and no
+        /// other close is out.
+        wanted: i32,
+        /// Its close is on the ring: the completion is this slot's.
+        asked,
+    };
+
+    fn free(slot: *const Pointer) bool {
+        return slot.device.fd == null and slot.opening == .none and slot.closing == .none;
+    }
+
+    /// At the thread's end, its polls taken back: the device closed, and a descriptor whose
+    /// close was never asked. Here the close may wait.
+    fn end(slot: *Pointer) void {
+        slot.device.close();
+        switch (slot.closing) {
+            .wanted => |fd| os.sys.close(fd),
+            .none, .asked => {},
+        }
+        slot.closing = .none;
+    }
+};
 
 /// What the thread holds of a deck's jog display.
 const JogDisplay = struct {
@@ -268,8 +371,15 @@ net: ?Net = null,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.control.stack_bytes }),
 links: [board.links.count]Link = undefined,
 touch: TouchDevice = .{},
-/// When the touch screen's device was last looked for while it was not open.
-touch_sought_ns: u64 = 0,
+/// The pointing devices open, being opened or being closed, a slot each: as many at once as
+/// there are slots.
+pointers: [config.control.input_devices]Pointer = @splat(.{}),
+/// A pointing device was refused for want of a slot, and it was said (`said`): said once
+/// until a device that was open goes. Then, and when one is refused while a slot's
+/// descriptor is still being closed, the nodes are to be looked at again (`look_owed`),
+/// since the kernel says nothing more of the one refused: the loop looks once no descriptor
+/// is still to be closed.
+pointers_refused: enum { none, said, look_owed } = .none,
 decoder: control_map.Decoder = .{},
 state: step.State = .{},
 /// The owner of the machine's state, which this thread runs.
@@ -322,6 +432,15 @@ published_changed: u32 = 0,
 /// The generation of the disk thread's settings last given to the step.
 read_seen: u32 = 0,
 browser_seen: u32 = 0,
+/// The pointing devices' motion summed since the last motion given the step: all of them
+/// together, since they move one cursor.
+motion: pointer_input.Summed = .{},
+/// A pointing device's reports read, and the motions of them given the step: published.
+pointer_reports: u32 = 0,
+pointer_motions: u32 = 0,
+/// The inputs of pointing devices given the step, a running total that wraps: a read
+/// publishes when it moved.
+pointer_given: u32 = 0,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
 /// `screen` is the draw thread's published state, read for the machine's screen step.
@@ -360,17 +479,25 @@ fn run(self: *Controls, thread: *Thread) !void {
     defer for (&self.links) |*link| link.close();
     // however the thread ends, no light of the lines is left lit by it
     defer self.lines.show(.{});
-    if (!self.touch.open()) log.warn("no input device \"{s}\" opens: touches are not read until it does", .{config.touch.name});
-    self.touch_sought_ns = os.sys.monotonicNs();
+    // the kernel's device events first, so that no input device that comes from here on is
+    // missed; then one look at those that are there
+    const devices = try os.uevent.open(null);
+    defer os.sys.close(devices);
     defer self.touch.close();
+    defer for (&self.pointers) |*slot| slot.end();
+    self.seekDevices();
+    if (self.touch.fd == null) log.warn("no input device \"{s}\" opens: touches are not read until the kernel says it has come", .{config.touch.name});
     self.viewJogs();
     self.publish();
     self.publishPreferences();
     thread.inPlace();
     log.info("started", .{});
 
-    var armed: struct { poll: [polls]bool = @splat(false), wake: bool = false, tick: bool = false } = .{};
+    var armed: struct { poll: [polls]bool = @splat(false), wake: bool = false, tick: bool = false, motion: bool = false } = .{};
     const tick: linux.kernel_timespec = .{ .sec = 0, .nsec = config.control.tick_ms * std.time.ns_per_ms };
+    // when the summed motion is due, on the monotonic clock: read by the kernel when the
+    // request is handed over
+    var motion_due: linux.kernel_timespec = undefined;
     while (true) {
         // the stop is the owner's: the decks told to fade, the lights once they are done; the
         // links are let go once it says the machine is off
@@ -399,6 +526,50 @@ fn run(self: *Controls, thread: *Thread) !void {
             _ = try io.poll_add(tag, node, linux.POLL.OUT);
             armed.poll[tag] = true;
         }
+        if (!armed.poll[devices_tag]) {
+            _ = try io.poll_add(devices_tag, devices, linux.POLL.IN);
+            armed.poll[devices_tag] = true;
+        }
+        // a device refused for want of a slot is looked for once the slot of one that went
+        // is free, which is when its descriptor has been closed
+        if (self.pointers_refused == .look_owed and !self.pointerClosing()) {
+            self.pointers_refused = .none;
+            self.seekDevices();
+        }
+        // a pointing device's node is opened by the ring's worker and never in this thread's
+        // turn (`os.uring.openAside`): read-only, never to wait at a read, closed on exec.
+        // One open is out at a time, so its completion is of the one slot asked
+        if (!armed.poll[open_tag]) if (self.wantedPointer()) |slot| {
+            try os.uring.openAside(&io, open_tag, os.input.nodePath(&slot.path, slot.node), os.input.open_flags);
+            slot.opening = .asked;
+            armed.poll[open_tag] = true;
+        };
+        // and a descriptor is closed by it, since the close of a node's last descriptor waits
+        // in the kernel (`os.uring.closeAside`): once the slot's poll has answered, so that
+        // the close and not the poll's answer is the last to let the node go. One at a time
+        if (!armed.poll[close_tag]) for (&self.pointers, pointer_tag..) |*slot, tag| {
+            if (armed.poll[tag]) continue;
+            const fd = switch (slot.closing) {
+                .wanted => |fd| fd,
+                .none, .asked => continue,
+            };
+            try os.uring.closeAside(&io, close_tag, fd);
+            slot.closing = .asked;
+            armed.poll[close_tag] = true;
+            break;
+        };
+        for (&self.pointers, pointer_tag..) |*slot, tag| {
+            if (armed.poll[tag]) continue;
+            const fd = slot.device.fd orelse continue;
+            _ = try io.poll_add(tag, fd, linux.POLL.IN);
+            armed.poll[tag] = true;
+        }
+        // one time for the motion summed and not yet due, and none while nothing is summed
+        if (!armed.motion) if (self.motion.dueAt(motion_every_ns)) |due_ns| {
+            motion_due = .{ .sec = @intCast(due_ns / std.time.ns_per_s), .nsec = @intCast(due_ns % std.time.ns_per_s) };
+            _ = try io.timeout(motion_tag, &motion_due, 0, linux.IORING_TIMEOUT_ABS);
+            armed.motion = true;
+        };
         if (!armed.wake) {
             _ = try io.poll_add(wake_tag, self.shared.wake, linux.POLL.IN);
             armed.wake = true;
@@ -417,10 +588,26 @@ fn run(self: *Controls, thread: *Thread) !void {
             } else if (cqe.user_data == tick_tag) {
                 armed.tick = false;
                 self.onTick();
+            } else if (cqe.user_data == motion_tag) {
+                armed.motion = false;
+                self.motionAt(os.sys.monotonicNs());
+                self.publish();
             } else if (cqe.user_data == touch_tag) {
                 armed.poll[touch_tag] = false;
                 self.readTouch();
-            } else if (cqe.user_data >= jog_write_tag and cqe.user_data < polls) {
+            } else if (cqe.user_data == devices_tag) {
+                armed.poll[devices_tag] = false;
+                self.readDevices(devices);
+            } else if (cqe.user_data == open_tag) {
+                armed.poll[open_tag] = false;
+                self.pointerOpened(cqe);
+            } else if (cqe.user_data == close_tag) {
+                armed.poll[close_tag] = false;
+                self.pointerClosed(cqe);
+            } else if (cqe.user_data >= pointer_tag and cqe.user_data < open_tag) {
+                armed.poll[@intCast(cqe.user_data)] = false;
+                self.readPointer(&self.pointers[@intCast(cqe.user_data - pointer_tag)]);
+            } else if (cqe.user_data >= jog_write_tag and cqe.user_data < devices_tag) {
                 armed.poll[@intCast(cqe.user_data)] = false;
                 self.writeJog(@fromBackingInt(@intCast(cqe.user_data - jog_write_tag)));
             } else {
@@ -429,17 +616,62 @@ fn run(self: *Controls, thread: *Thread) !void {
             }
         }
     }
-    try letGo(&io, &armed.poll);
+    // the owner's stop has run, and the loop ended on its word that the machine is off: the
+    // decks faded, the lights dark, the release taken back. Only now, and never in place of
+    // any of it, is an open or a close still out waited for
+    if (armed.poll[open_tag] or armed.poll[close_tag]) try self.endAsides(&io, &armed.poll);
+    try letGo(&io, armed.poll[0..open_tag]);
     self.publish();
     log.info("stopped", .{});
 }
 
-/// The ring lets go of every link, its reading and its writing, and the touch screen's
-/// device, before they are closed (`os.uring.takeBack`): the driver gives a node to one
-/// opener, so a node closed with its poll still waiting cannot be opened again at once, by a
-/// thread it is lent to or by whoever opens it after this thread has stopped.
-fn letGo(io: *linux.IoUring, armed: *const [polls]bool) !void {
-    var words: [polls]u64 = undefined;
+/// A pointing device's open or close still out when the thread stops: the completions are
+/// waited for, `config.control.let_go_within_ms` at the most, and a descriptor the open
+/// gives is closed, so that none is left that nobody closes. One that has not come in that
+/// time is said, once; a descriptor such an open gives after, or such a close has not
+/// closed, stays open until the process ends, which is after the program's threads have
+/// stopped (`app/lifecycle.zig`). A poll that answers meanwhile is armed no longer, and has
+/// nothing to be taken back.
+fn endAsides(self: *Controls, io: *linux.IoUring, armed: *[polls]bool) !void {
+    const within_ns = config.control.let_go_within_ms * std.time.ns_per_ms;
+    const limit: linux.kernel_timespec = .{ .sec = @intCast(within_ns / std.time.ns_per_s), .nsec = @intCast(within_ns % std.time.ns_per_s) };
+    _ = try io.timeout(asides_limit_tag, &limit, 0, 0);
+    var over = false;
+    while ((armed[open_tag] or armed[close_tag]) and !over) {
+        var cqes: [ring_entries]linux.io_uring_cqe = undefined;
+        for (cqes[0..try os.uring.wait(io, &cqes)]) |cqe| {
+            if (cqe.user_data == open_tag) {
+                armed[open_tag] = false;
+                if (cqe.res >= 0) os.sys.close(cqe.res);
+            } else if (cqe.user_data == close_tag) {
+                armed[close_tag] = false;
+            } else if (cqe.user_data == asides_limit_tag) {
+                over = true;
+            } else if (cqe.user_data < open_tag) {
+                armed[@intCast(cqe.user_data)] = false;
+            }
+        }
+    }
+    for (&self.pointers) |*slot| {
+        if (slot.opening == .asked) {
+            slot.opening = .none;
+            if (armed[open_tag]) log.warn("the open of a pointing device (event{d}) did not end within {d} ms of the stop: a descriptor it gives is left open", .{ slot.node, config.control.let_go_within_ms });
+        }
+        if (slot.closing == .asked) {
+            slot.closing = .none;
+            if (armed[close_tag]) log.warn("the close of a pointing device (event{d}) did not end within {d} ms of the stop: its descriptor may be left open", .{ slot.node, config.control.let_go_within_ms });
+        }
+    }
+}
+
+/// The ring lets go of every link, its reading and its writing, the touch screen's device,
+/// the kernel's device events and each pointing device's node, before they are closed
+/// (`os.uring.takeBack`): the driver gives a link's node to one opener, so a node closed with
+/// its poll still waiting cannot be opened again at once, by a thread it is lent to or by
+/// whoever opens it after this thread has stopped. `armed` is the polls alone: an open and a
+/// close are none, and are not among them.
+fn letGo(io: *linux.IoUring, armed: *const [open_tag]bool) !void {
+    var words: [open_tag]u64 = undefined;
     var n: usize = 0;
     for (armed, 0..) |is, i| if (is) {
         words[n] = i;
@@ -450,10 +682,13 @@ fn letGo(io: *linux.IoUring, armed: *const [polls]bool) !void {
 }
 
 /// What a poll of the ring waits on, by its place: a link's node, the touch screen's device,
-/// or a jog's node for its display's frame.
+/// a jog's node for its display's frame, the kernel's device events, or a pointing device's
+/// node.
 fn pollName(i: usize) []const u8 {
     if (i < board.links.count) return board.links.table[i].node;
     if (i == touch_tag) return "the touch screen's device";
+    if (i == devices_tag) return "the kernel's device events";
+    if (i >= pointer_tag) return "a pointing device's node";
     return "a jog's node, for its display's frame";
 }
 
@@ -502,12 +737,264 @@ fn readTouch(self: *Controls) void {
             },
             .nothing => break,
             .gone => {
-                log.warn("the touch screen's device has gone: it is looked for again", .{});
+                log.warn("the touch screen's device has gone: it is opened again when the kernel says it has come", .{});
                 break;
             },
         }
     }
     self.publish();
+}
+
+/// One look at the kernel's input nodes: the touch screen's device, by its name, when it
+/// is not open; and every node that is a pointing device, whose open is wanted. At the
+/// thread's start, after the kernel has said it lost a device's event, and after a pointing
+/// device went while one was refused for want of its slot. A read of each node's axes, 32
+/// at the most.
+fn seekDevices(self: *Controls) void {
+    self.seekTouch();
+    for (0..os.input.looked_through) |n| {
+        if (os.input.isPointer(os.input.relativeAxes(@intCast(n)))) self.wantPointer(@intCast(n));
+    }
+}
+
+/// The touch screen's device opened when it is not open and there is one of its name.
+fn seekTouch(self: *Controls) void {
+    if (self.touch.fd == null and self.touch.open()) log.info("the touch screen's device is open", .{});
+}
+
+/// The kernel's device events, to a count a wake: an input node added may be the touch
+/// screen's, looked for by its name while it is not open, and its open is wanted when it is
+/// a pointing device. An event of anything else is passed over. Events the kernel dropped
+/// may have been an input node's: every node is looked at.
+fn readDevices(self: *Controls, fd: i32) void {
+    var buf: [os.uevent.max_message]u8 = undefined;
+    var taken: u32 = 0;
+    while (taken < config.control.records_a_wake) : (taken += 1) {
+        switch (os.uevent.next(fd, &buf)) {
+            .event => |event| {
+                if (event.action != .add or !std.mem.eql(u8, event.subsystem, "input")) continue;
+                const n = os.input.nodeNumber(event.devname) orelse continue;
+                self.seekTouch();
+                if (os.input.isPointer(os.input.relativeAxes(n))) self.wantPointer(n);
+            },
+            .none => break,
+            .lost => self.seekDevices(),
+        }
+    }
+    self.publish();
+}
+
+/// How many pointing devices are open.
+fn pointersOpen(self: *const Controls) u8 {
+    var open: u8 = 0;
+    for (&self.pointers) |*slot| open += @intFromBool(slot.device.fd != null);
+    return open;
+}
+
+/// The kernel has said that node `n` (`eventN`) is a pointing device that is there: a free
+/// slot is given it and its open wanted. Nothing is opened here: the thread's loop asks the
+/// open of its ring, one at a time (`run`), and its completion is `pointerOpened`. A node
+/// that is open, or whose open is wanted, is this node found twice and is left. A slot that
+/// holds the number with its open out or a descriptor to be closed keeps the word
+/// (`Pointer.said_again`). With every slot taken the node is refused, which is said once
+/// until a device that was open goes.
+fn wantPointer(self: *Controls, n: u32) void {
+    var free: ?*Pointer = null;
+    for (&self.pointers) |*slot| {
+        if (slot.node == n and !slot.free()) {
+            // the kernel gives a number again once the device that had it has gone: what is
+            // left of an open one is read, which finds it gone. One that stays open is this
+            // node, found twice
+            if (slot.device.fd != null) self.readPointer(slot);
+            if (slot.device.fd == null and slot.opening != .wanted) slot.said_again = true;
+            return;
+        }
+        if (free == null and slot.free()) free = slot;
+    }
+    const slot = free orelse {
+        if (self.pointers_refused == .none) log.warn("a pointing device (event{d}) is not opened: {d} are open, being opened or being closed, the most at once", .{ n, self.pointers.len });
+        // refused with a slot's descriptor still being closed, a slot is about to be free:
+        // the look for the one refused is owed already, and is not taken back
+        self.pointers_refused = if (self.pointers_refused == .look_owed or self.pointerClosing()) .look_owed else .said;
+        return;
+    };
+    slot.node = n;
+    slot.opening = .wanted;
+}
+
+/// A slot whose node's open is wanted, the first; null when none is.
+fn wantedPointer(self: *Controls) ?*Pointer {
+    for (&self.pointers) |*slot| {
+        if (slot.opening == .wanted) return slot;
+    }
+    return null;
+}
+
+/// The slot whose node's open is out. One open is out at a time, and the slot asked stays
+/// asked, with its node's number, until the open's completion has been handled here: it is
+/// given to no other node meanwhile (`Pointer`).
+fn askedPointer(self: *Controls) *Pointer {
+    for (&self.pointers) |*slot| {
+        if (slot.opening == .asked) return slot;
+    }
+    unreachable;
+}
+
+/// The completion of the open that was out, for the slot it was asked for. A descriptor is
+/// taken by the slot's device (`PointerDevice.adopt`): the node is open, which is said, the
+/// step is told that a device is there when it is the first open, and the loop arms its
+/// poll. A button held at the open is not told.
+///
+/// An open the kernel refuses is said with its error, and the slot is free. A descriptor
+/// that will not be taken is said, and is closed as a device's that went is
+/// (`Pointer.Closing`): the slot is free when that is done. Nothing tries the node again by
+/// a timer: it is wanted again only at the kernel's word that a device has come, which is
+/// an event of the node added, or a look at the nodes (`seekDevices`). A word that came
+/// while the open was out is that word already, and the node is wanted again, once, as
+/// soon as the slot has nothing left of the open (`leftFree`).
+fn pointerOpened(self: *Controls, cqe: linux.io_uring_cqe) void {
+    const slot = self.askedPointer();
+    slot.opening = .none;
+    if (cqe.res < 0) {
+        log.warn("a pointing device (event{d}) does not open ({t}): it is opened when the kernel says the device has come", .{ slot.node, cqe.err() });
+        leftFree(slot);
+        return;
+    }
+    const first = self.pointersOpen() == 0;
+    if (slot.device.adopt(cqe.res)) {
+        slot.said_again = false;
+        log.info("a pointing device is open (event{d})", .{slot.node});
+        if (first) self.point(.{ .device = true }, os.sys.monotonicNs());
+        self.publish();
+        return;
+    }
+    log.warn("a pointing device (event{d}) opens and will not take the clock or say its buttons' levels: it is opened when the kernel says the device has come", .{slot.node});
+    slot.closing = .{ .wanted = cqe.res };
+}
+
+/// The completion of the close that was out, for the slot it was asked for: the slot has
+/// nothing left in it (`leftFree`). A close the kernel refuses is said; its descriptor is
+/// the kernel's to have closed or not, and is not tried again.
+fn pointerClosed(self: *Controls, cqe: linux.io_uring_cqe) void {
+    const slot = for (&self.pointers) |*slot| {
+        if (slot.closing == .asked) break slot;
+    } else unreachable;
+    slot.closing = .none;
+    if (cqe.res < 0) log.warn("a pointing device's descriptor (event{d}) does not close ({t})", .{ slot.node, cqe.err() });
+    leftFree(slot);
+}
+
+/// A slot has no device, no open and nothing to close: it is free, unless the kernel named
+/// its node again meanwhile, whose open is then wanted (`Pointer.said_again`).
+fn leftFree(slot: *Pointer) void {
+    if (!slot.said_again) return;
+    slot.said_again = false;
+    slot.opening = .wanted;
+}
+
+/// Whether a slot has a descriptor still to be closed.
+fn pointerClosing(self: *const Controls) bool {
+    for (&self.pointers) |*slot| {
+        if (slot.closing != .none) return true;
+    }
+    return false;
+}
+
+/// A pointing device's reports, to a count of reads a wake, each read's through the sum to
+/// the step (`pointed`). One that has gone has what it held released, and when it was the
+/// last one open the step is told that none is there, after the motion still summed: the
+/// step is told so only of a device it was told of, since only an open device is read. Its
+/// descriptor is the slot's to have closed (`Pointer.Closing`), and the slot is free when
+/// that is done: when a device was refused for want of a slot the nodes are looked at again
+/// then.
+fn readPointer(self: *Controls, slot: *Pointer) void {
+    if (slot.device.fd == null) return;
+    const given = self.pointer_given;
+    var taken: u32 = 0;
+    while (taken < config.control.records_a_wake) : (taken += 1) {
+        var reports: [PointerDevice.reports_a_read]pointer_input.Report = undefined;
+        switch (slot.device.read(&reports)) {
+            .reports => |got| self.pointed(got),
+            .nothing => break,
+            .gone => |gone| {
+                self.pointed(gone.released);
+                slot.closing = .{ .wanted = gone.fd };
+                log.info("a pointing device has gone (event{d})", .{slot.node});
+                if (self.pointers_refused == .said) self.pointers_refused = .look_owed;
+                if (self.pointersOpen() == 0) {
+                    const now = os.sys.monotonicNs();
+                    self.sendMotion(now);
+                    self.point(.{ .device = false }, now);
+                }
+                break;
+            },
+        }
+    }
+    // a wake whose reports were only summed changed nothing that is said but the count of
+    // them, which the tick says
+    if (self.pointer_given != given) self.publish();
+}
+
+/// Each pointing device whose buttons' levels are owed is read, with no word from the ring
+/// that its node is readable. The levels are asked for by a read that leaves nothing queued
+/// (`PointerDevice.read`), and a wake that spent its reads with the last of them emptying
+/// the queue has no such read to come before the device's next event: a button let go in
+/// the loss would stay held until then. At the tick.
+pub fn readOwed(self: *Controls) void {
+    for (&self.pointers) |*slot| {
+        if (slot.device.levels_owed) self.readPointer(slot);
+    }
+}
+
+/// An input of a pointing device given the step, and counted.
+fn point(self: *Controls, what: step.Pointer, t_ns: u64) void {
+    self.pointer_given +%= 1;
+    self.feed(.{ .pointer = .{ .what = what, .t_ns = t_ns } });
+}
+
+/// The least time between two motions given the step for motion alone, in nanoseconds:
+/// core's, a panel's refresh (`constants.ui.motion_ms`).
+const motion_every_ns = core.constants.ui.motion_ms * std.time.ns_per_ms;
+
+/// A pointing device's reports, in the order they were read, each with the kernel's time of
+/// it: its motion is summed, and the sum given the step as one motion when a report comes
+/// `motion_every_ns` or more after the last was (the first at once). A button's change or a
+/// notch goes at once, after the motion summed before it: the motion, each button that
+/// changed, then the wheel, all at the report's time. What is left summed goes when its time
+/// has come (`motionAt`). At most five inputs a report.
+pub fn pointed(self: *Controls, reports: []const pointer_input.Report) void {
+    for (reports) |report| {
+        self.pointer_reports +%= 1;
+        self.motion.add(report.dx, report.dy);
+        const at_once = report.changed != pointer_input.Buttons{} or report.wheel != 0;
+        if (at_once or self.motion.due(report.at_ns, motion_every_ns)) self.sendMotion(report.at_ns);
+        inline for (.{ "primary", "secondary", "middle" }) |button| {
+            if (@field(report.changed, button)) self.point(.{ .button = .{ .button = @field(core.ui.Input.Button, button), .down = @field(report.held, button) } }, report.at_ns);
+        }
+        if (report.wheel != 0) self.point(.{ .wheel = report.wheel }, report.at_ns);
+    }
+}
+
+/// The time the motion summed is due at has come, `now_ns` of the monotonic clock: it is
+/// given the step, at that time. Nothing when none is due: the sum went with a button, or is
+/// nothing.
+pub fn motionAt(self: *Controls, now_ns: u64) void {
+    if (self.motion.due(now_ns, motion_every_ns)) self.sendMotion(now_ns);
+}
+
+/// The motion summed given the step as one motion at `now_ns`, from when the next is timed:
+/// none when the sum is nothing.
+fn sendMotion(self: *Controls, now_ns: u64) void {
+    const by = self.motion.take(now_ns) orelse return;
+    self.pointer_motions +%= 1;
+    self.point(.{ .motion = .{ .dx = by.dx, .dy = by.dy } }, now_ns);
+}
+
+/// The step given the time alone, `now_ns` of the monotonic clock, once it has reached the
+/// time the step says it needs it at: the cursor's hiding.
+pub fn tickAt(self: *Controls, now_ns: u64) void {
+    const due_ns = step.pointerDue(&self.state) orelse return;
+    if (now_ns >= due_ns) self.point(.tick, now_ns);
 }
 
 /// Whether a change is the machine's owner's and not the step's: the standby key. Pressed
@@ -527,10 +1014,11 @@ fn takenByMachine(self: *Controls, change: control_map.Change) bool {
 /// reads becomes something done.
 pub fn feed(self: *Controls, input: step.Input) void {
     // what an input makes a deck's event of happened when the input did: a control's change
-    // and a touch at the time they were read at, the rest now
+    // and a touch at the time they were read at, a pointing device's at its own, the rest now
     const ns = switch (input) {
         .control => |change| change.t_ns,
         .touch => |t| t.t_ns,
+        .pointer => |p| p.t_ns,
         .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .play_asked => os.sys.monotonicNs(),
     };
     const effects = step.step(&self.state, input);
@@ -571,7 +1059,8 @@ fn publishPreferences(self: *Controls) void {
 }
 
 /// What is looked at on a period: a link to open again; each deck's lane and the decks'
-/// reports, for the step; what is owed.
+/// reports, for the step; what is owed; a pointing device's levels still owed; and the time,
+/// which the step is given when it has said it needs it.
 fn onTick(self: *Controls) void {
     for (&self.links) |*link| {
         if (!link.isOpen() and link.open()) switch (link.reader.link) {
@@ -597,13 +1086,9 @@ fn onTick(self: *Controls) void {
         _ = self.writeMixer();
     };
     self.viewJogs();
-    // the device is found by reading the kernel's input devices' names: not at every tick
-    const now = os.sys.monotonicNs();
-    if (self.touch.fd == null and now -% self.touch_sought_ns >= config.control.touch_seek_ms * std.time.ns_per_ms) {
-        self.touch_sought_ns = now;
-        if (self.touch.open()) log.info("the touch screen's device is open", .{});
-    }
     self.look();
+    self.readOwed();
+    self.tickAt(os.sys.monotonicNs());
     self.showLights();
     self.publish();
 }
@@ -915,6 +1400,10 @@ pub fn publish(self: *Controls) void {
     var said: Said = .{
         .overlays = undefined,
         .touch = self.touch.fd != null,
+        .cursor = step.cursor(&self.state),
+        .pointers = self.pointersOpen(),
+        .pointer_reports = self.pointer_reports,
+        .pointer_motions = self.pointer_motions,
         .menu = step.menuShown(&self.state),
         .browser = step.browserShown(&self.state),
         .jog_display = self.state.jog_display,

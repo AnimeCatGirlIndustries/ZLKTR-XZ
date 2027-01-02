@@ -26,11 +26,15 @@ is [controls.md](controls.md), "The jog's reply".
 | `src/deck/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
 | `src/deck/lights/` | the lights' value and what each carrier of a light is sent ("The lights module") |
 | `src/board/lights.zig` | the twelve lights on the SoC's own lines: each one's LED device and its file |
-| `src/deck/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel |
+| `src/deck/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel. The events' layout and codes are `os.input`'s |
 | `src/deck/links/TouchDevice.zig` | the touch controller's input device, found by its name, read, closed |
-| `src/deck/threads/Controls.zig` | the thread that opens the erp controller's and the mixer's links to read and write, each jog's to write, and the touch device |
+| `src/deck/links/pointer.zig` | a pointing device's input events as reports (`Decoder`, `Report`), and the motion summed between the motions sent on (`Summed`) |
+| `src/deck/links/PointerDevice.zig` | a pointing device's event node: its descriptor taken once the node is open, read, closed |
+| `src/os/input.zig` | the kernel's input interface: a device found by its name; an event's layout and codes; the relative axes a node has and the rule that makes it a pointer; a node's number from a device event's name; a node's path and how it is opened, its clock, its keys' and buttons' levels |
+| `src/os/uring.zig` | a thread's ring: its wait, polls taken back, and an open and a close made by the ring's worker (`openAside`, `closeAside`) |
+| `src/deck/threads/Controls.zig` | the thread that opens the erp controller's and the mixer's links to read and write, each jog's to write, and the touch device; that hears the kernel's device events, by which it finds the touch device and the pointing devices; and that has each pointing device's node opened and reads it |
 | `src/deck/threads/deck.zig` | each deck's thread, which opens its own jog's node to read ([controls.md](controls.md)) |
-| `src/deck/config.zig` | `touch` (the device's name, the line to the panel's pixels, the greatest pressure), `control.records_a_wake` |
+| `src/deck/config.zig` | `touch` (the device's name, the line to the panel's pixels, the greatest pressure), `control.records_a_wake`, `control.input_devices` (the pointing devices open, being opened or being closed at once) |
 | `src/probes/links-chart/` | a probe, not part of the program: every link opened and each changed byte said as a line, for charting at the unit |
 
 ## Standing
@@ -373,6 +377,8 @@ The panel's resistive touch controller, through the kernel's tsc2007 driver as a
 device named `TSC2007 Touchscreen` (`config.touch.name`). `TouchDevice` finds it by that name
 through `os.input.findByName` (the first 32 input devices, as the supervisor finds its keys),
 opened read-only and non-blocking, and reads up to 16 events a read. An input device takes any number of readers.
+The controls thread opens it at its start and, while it is not open, at the kernel's event
+of each input node added ([controls.md](controls.md), "Input devices found").
 
 `touch.Decoder` keeps the last X, Y and pressure, since the input layer leaves out a value
 equal to the last sent, and makes a report at each `SYN_REPORT`: held at raw X and Y, or
@@ -381,6 +387,55 @@ the device tree's `ti,max-rt`) is no report: the driver gives it with the plates
 touch made only of such reports is no touch, and its lift is not told. `calibrate` puts a
 raw reading on the panel's pixels by the measured line in `config.touch`, held to the
 panel's edges.
+
+## A pointing device
+
+A USB pointing device is an event node of the kernel's HID and event drivers, with no
+driver of this program's. These are the rules of its reader (`PointerDevice`, `pointer`).
+The controls thread's are [controls.md](controls.md)'s: how a device is found, opened and
+how many at once ("Input devices found"), and what the step is given of its reports, how
+often, and what is published ("A pointing device's reports").
+
+It has read the emulator's pointer through the kernel's drivers ("The emulator's pointer",
+below). One USB device with several interfaces has been read on the unit only for which
+nodes it makes ([surface.md](surface.md), "Keyboards and pointers"), not through this
+reader.
+
+| Rule | |
+|---|---|
+| Which node | by what it reports, never by name: `os.input.relativeAxes` reads `/sys/class/input/eventN/device/capabilities/rel`, the kernel's bitmap as hexadecimal words, the most significant first, each an `unsigned long` of the program's, 32 bits on the deck. `os.input.isPointer`: a node with relative X and relative Y is a pointer. A node that is not there, or whose text is not that form, has no axes |
+| The open | `/dev/input/eventN` (`os.input.nodePath`), read-only and never to wait at a read (`os.input.open_flags`). The open itself sleeps: the first open of a USB device's node wakes the device if it is suspended and then sleeps 50 ms in the kernel's HID driver, whatever its flags (`usbhid_open`, reached through `evdev_open`, `input_open_device` and `hidinput_open`). So the reader does not open the node. Its owner has the open made where the sleep holds nothing up, and gives the reader the descriptor (`PointerDevice.adopt`): two calls on it, neither of which waits. They set its clock to the monotonic clock (`EVIOCSCLOCKID`) and read its buttons' levels once (`EVIOCGKEY`). A descriptor that refuses either is not taken, and stays its owner's to close |
+| A button held at the open | taken as the decoder's start (`pointer.Decoder.start`) and not told: what acts on a press acts where the cursor is, and a device that comes with a button held has pointed at nothing. Its release is a change, and is told |
+| The clock | a report's time is the kernel's stamp of its `SYN_REPORT` on the monotonic clock, in nanoseconds: the clock the program reads. A report made of levels read carries the program's time when they were read: after a loss and at the device's end |
+| A read | one read of the node, never waiting: at most 64 events and at most 33 reports: 32 of the events, since no two in a row each end one (`pointer.mostReports`), and the levels' after a loss. The kernel queues more than a read takes before it drops: eight reports of the most events the device says a report has, no fewer than 64, rounded up to a power of two (`evdev_compute_buffer_size`), so 128 or more for a node with relative X and Y. A read can leave events queued, and the node stays readable |
+| A report | `pointer.Decoder` makes at most one `Report` at each `SYN_REPORT`, of everything the kernel's report held: the motion (`dx`, `dy`, each summed over the report and held at an `i32`'s ends), the buttons that changed with every button's level after, and the wheel's notches. Its reader takes them in that order. A report that held none of them is no report |
+| The buttons | `BTN_LEFT`, `BTN_RIGHT` and `BTN_MIDDLE` are primary, secondary and middle. A button's change is its level at the report's end against the level last told |
+| The wheel | a notch comes twice in one report, `REL_WHEEL` 1 and `REL_WHEEL_HI_RES` 120: the notches are taken and the 120ths passed over, so a notch is one. `REL_WHEEL` counts up for the wheel turned away from the hand and `wheel` is positive towards a list's end, so the sign is turned. The emulator's pointer counts so; no real device has been read |
+| A loss | at `SYN_DROPPED` the events up to and including the next `SYN_REPORT` are passed over, with what the report being read held. The events after it are taken as they come (`pointer.Decoder.take`), in that read and the reads after it, until a read has left the node with no event queued: one that gave fewer events than it has room for, or found nothing waiting. Then the device reads the buttons' levels, and the buttons that differ from what was last told are a report, that read's last. With the queue empty and not where the loss ended, because the kernel's call for the levels takes the button events still queued with it (`evdev_handle_get_val`). Read where the loss ended, the levels would be followed by events already read that are older than they are, which can leave a button held that is up; read after one read of a queue that held more, they would take a press and its release from the queue and say nothing of either. A loss fills the queue, so the first read after one leaves events queued. While the levels are owed the controls thread reads the node at each tick, readable or not: a read that took all it has room for and left nothing is followed by no word that the node is readable. The motion lost is not made up |
+| Gone | an error of the read other than nothing waiting or an interrupt, a read that gives no bytes, or a node that does not say its levels after a loss: whatever was held is a report of it released, at the program's time, and the descriptor is the reader's no longer and its owner's to close (`PointerDevice.Gone`). The close of a node's last descriptor waits in the kernel, in the thread that closes, for every reader of the device's list of openers to be done (`evdev_release`, `evdev_detach_client`, `synchronize_rcu`), so the owner has it made where that holds nothing up, as the open is. The kernel answers a read of a node whose device has gone with `ENODEV`, whatever its queue still holds (`evdev_read`), and a read with nothing waiting with `EAGAIN`, never with no bytes: no bytes is a descriptor at its end, which stays readable |
+| Motion sent on | `pointer.Summed` holds the motion a caller adds from the reports, says whether a motion is due (something is summed and the last was taken an interval before; the first at once), gives the sum and clears it, and says from when the next is due, or nothing while nothing is summed. A caller takes the sum early to send it before a button or a notch. The interval and the times are the caller's ([controls.md](controls.md), "A pointing device's reports") |
+
+### The emulator's pointer
+
+The emulator's pointing device is QEMU's `usb-mouse` in one of the hub's two sockets (the
+emulator's spec, "A keyboard and a pointer"), which the test runner plugs, moves and pulls
+as a case asks (`tools/emu_test.zig`, `Pointer`; `tests/emulator/pointer.zig`). What the
+kernel writes of it, and the reader makes of that, is held by
+`tests/machine/far/pointer_test.zig`:
+
+| | The kernel writes | The reader's report |
+|---|---|---|
+| A motion | `REL_X` and `REL_Y` with the signs the motion was sent with: X counts up to the right and Y counts up downwards, as QEMU's windows send a motion. A report carries at most 127 a way (the device's report is a byte an axis, -127 to 127), so a motion of 300 across and 200 up is three reports: (127, -127), (127, -73), (46, 0) | `dx` and `dy` as written, a report each; their sums are the motion |
+| A button | `MSC_SCAN` with the button's HID usage, then `BTN_LEFT`, `BTN_RIGHT` or `BTN_MIDDLE` at 1, and at its release at 0 | that button changed, held and then not, with every other button's level |
+| A notch away from the hand (QEMU's `wheel-up`) | `REL_WHEEL` 1, then `REL_WHEEL_HI_RES` 120 | `wheel` -1 |
+| A notch towards the hand (`wheel-down`) | `REL_WHEEL` -1, then `REL_WHEEL_HI_RES` -120 | `wheel` 1 |
+| The time | each report stamped on the monotonic clock once the open has set it | `at_ns` between the program's reading of that clock before the event was asked for and its reading after the report was read |
+| A motion and a button's press asked as one change (`pointer press`), no longer than 127 a way | one report: `MSC_SCAN`, the button's code at 1, then `REL_X` and `REL_Y` | one report with the motion and that button changed and held |
+| A button down before the reader takes the node, the node open beside it | the button's code at 1, read by the other open | not told: the decoder starts with it held; a motion after says it held and not changed, and its release is that button changed |
+| A pull | the node leaves the kernel's list and a read of it is refused with `ENODEV` | gone and closed; a button held is one report of it released, whether the kernel's own release was read first or the reader made it |
+| A plug after a pull | a new node, its number the kernel's to give | it opens with nothing held and reads as the first did |
+
+The device has a wheel of whole notches only: the 120ths are the kernel's, 120 a notch.
 
 ## Counted
 
@@ -721,6 +776,12 @@ What the analysis leaves, and why:
 |---|---|
 | `record.zig`, `control_map.zig`, `mixer_frame.zig`, `touch.zig`, `Link.zig` (pure) | a read's layout and states; every control at its byte and bit, held to a table written out apart from the map, told alone when it moves, no two rows on one bit, a reply off the unit witnessing the sliders; the mixer's frame made from its fields and the defaults' held to the recording, its counter and check left zero for the driver; the touch decoder and the line |
 | `src/deck/lights/root.zig`, `deck_block.zig`, `Erp.zig`, `Lines.zig`, `Backlight.zig`, `src/board/lights.zig` (pure) | a deck walked through its states with its jog's byte 6 written out at each: each pattern of the rule, a cue marked beside a loop, a load on a deck that holds a track, and each blink counted from when its state began; each jog its own deck's lights; dark, whatever the deck does, with the levels sent as they are; a jog's value carrying its deck's SLIP as the view last said it, lit and dark, steady where instant start turns SLIP's key over; the levels the configuration's; the erp frame's deck block: the twelve colour lights at their bytes, a light's four bytes, the eight key lights' bits, the USB STOP light, the dark block; the block a deck's lights make, each key light its own bit; a colour's counts for one colour alone, white, a grey and each order of a mixed colour, none past its full; a dim pad mode key's counts a fifth and a dim pad's blue a twentieth, never to 0; each deck's block its own deck's, RELOOP blinking with a loop played round, both blocks dark and no line lit at the stop's dark; the lines lit for QUANTIZE, BROWSE and MENU and the selector's at rest; the erp controller's state given once while it stands, again when a light changes and after its node is opened anew, the release with it until taken back, and a refused ask leaving the release as it stood; a line written once at the first showing and then when it changes, one that refuses not tried again until it is to show something else; the twelve lines' devices; the backlight's default share |
+| `src/os/input.zig`, `pointer.zig`, `PointerDevice.zig` (pure) | an input event's size and its time; the two calls' numbers written out; an event node's number from a device event's name, and the names that are none; a bitmap's text read by a word's size, 32 bits and 64, of one word and of several, and text that is no bitmap; which axes make a pointer; a report's motion summed, a button down and up, a notch as one with its sign, all three in one report, a report of nothing; a loss: what is passed over, the levels asked for once, the buttons that changed by the levels read, no motion made up; the events after a loss's end all taken before the levels are read, a button down in them and up by the levels told as both, a button held before a loss, released in it and pressed again in the read told as held throughout, the levels owed once for two losses and in the read a loss ends in; a button held at the open not told, and its release a change; the buttons among a node's keys; a device's end releasing what is held; the sums held at their ends; the motion summed, due or not, taken and cleared, when the next is due, a sum taken before it is due and the next timed from then; the most reports the events of one read make; a node's path |
+| `tests/system/os/uring_test.zig` (`os-system`) | an open asked aside: made by the ring's worker, which the kernel's name of the thread that opened the file says, its descriptor closed on exec; of a path that is not there, the kernel's error and no descriptor. A close asked aside: the descriptor closed when its completion comes; of a number that is no descriptor, the kernel's error |
+| `tests/system/os/input_test.zig` (`os-system`), `tests/system/deck/pointer_device_test.zig` (`deck-system`) | with no pointer there: a node that is not there has no axes, is no pointer and is not opened; a descriptor that is no input node takes neither call, is not taken by the reader and is left open for its owner. The reader on a socket written events: the events of a read as its reports in order, a report ending in the read its `SYN_REPORT` is in, nothing waiting; more events than a read takes, read in as many reads as they need, each of no more reports than a read gives; the far end closed as the device gone, what was written read first, what was held released at the program's time and the descriptor given up, open, and nothing released when nothing was held; after a loss, a descriptor that refuses the levels' call as the device gone, with the read's reports, those after the loss among them, and then the release; the levels asked for only by a read that leaves nothing queued: after a loss in a read that took all it has room for, a press and its release queued behind it both told before they are, and with nothing queued behind it, asked for by the read that finds nothing waiting |
+| `tests/system/deck/controls_test.zig` (`deck-system`), `tests/machine/far/controls_test.zig` (`far`), `tests/machine/display/thread_test.zig` (`display`) | the controls thread with a pointing device: its reports as motions, clicks and notches given the step and the cursor published ([controls.md](controls.md), "How it is checked"); the runner's device found, opened, read, pulled and plugged again; the arrow on the picture at the place the controls thread's word says, published by the case ([screen.md](screen.md), "Tests") |
+| `tests/machine/far/pointer_test.zig` (`far`) | with the runner's pointing device and no controls thread: no event node a pointer before a plug, one after it, found by its axes, which opens with nothing held; a motion as one report, a longer one as reports of at most 127 a way whose sums are the motion, either way on each axis; each button down and up as that button changed, held and then not; a notch each way as `wheel` -1 and 1; a motion and a press asked as one change as one report; each with the events the kernel writes for it, read beside the reader, and its report's time between the monotonic clock read before and after; a button down before the reader takes the node not told, and its release told; pulled, the node's read refused and the reader gone with nothing to release; pulled with a button held, that button released once and the device closed; plugged again, a pointer found, opened and read again |
+| `tools/emu_test.zig` (the build's own, with the pure tests) | what a case asks of the pointing device as the runner reads it and as it tells the machine's monitor: each line's form and what is no line; a plug's own name, a motion's two axes in one change, each button, a motion and a button's press in one change, a notch pressed and released; a device not in refused before the machine is asked |
 | `tests/machine/links/link_test.zig` (`links`) | the driver as the program meets it, with no far end: an open's state and reply, the state call's release asked and taken back, one reader, a write-only open beside a reader, the mixer's first frame taken and answered, a node unbound and bound again |
 | `tests/machine/far/links_test.zig` (`far`) | with the runner at the far end: a mixer reply told once, a slider moved as a tempo change, a jog's replies read in order with a display frame written beside |
 | `tests/machine/far/touch_test.zig` (`far`) | a touch at the far end as held, moved and lifted reports |
@@ -742,6 +803,50 @@ What the analysis leaves, and why:
   the mixer does not write have none.
 - The touch decoder's reading of a release at the greatest pressure has not been seen on the
   unit.
+- No more pointing devices than one have been open at once: the emulator has one. So no
+  case holds the refusal of one past `config.control.input_devices`, the look at the input
+  nodes when a device goes after a refusal, two opens wanted at once, two devices' motion
+  in one sum, or a node's number given again to another device. A device event the kernel
+  dropped has not been made either.
+- No case holds a pointing device's open that gives no device: the kernel's refusal of the
+  open, a descriptor the controls thread's slot will not take, a node named again while
+  its open is out, a device pulled while its open is out, and the thread stopped with an
+  open still out. The thread wants a node only at the kernel's word of one, and the
+  emulator's device opens whenever it is named, so none is made without a change to the
+  program. The reader's refusal of a descriptor that is no input node is held on a socket,
+  and the open by the ring's worker for `os.uring.openAside` alone: that the controls
+  thread's turn does not sleep in a pointing device's open is not measured.
+- The close of a pointing device's descriptor by the ring's worker is held for
+  `os.uring.closeAside` alone, and on the machine by the device pulled and plugged again,
+  which opens only once the slot is free. No case holds which thread the kernel's wait at
+  the close falls to: that the controls thread's turn does not wait there is not measured.
+  No case holds a close the kernel refuses, a node named again while its slot's descriptor
+  is being closed, or the thread stopped with a close still out.
+- After a loss the levels wait for a read that leaves no event queued: held on a socket,
+  which is gone when the levels are asked of it, so by when the reader goes. No case makes
+  a loss on a node, so none holds a press and its release queued behind the first read.
+- No test counts the publications of `Controls.Said`: the motions given the step are
+  counted (`pointer_motions`).
+- No case carries a pointing device's motion to the picture through both threads, and no
+  machine case holds that a touch hides the cursor. The far area holds the device to the
+  cursor the controls thread says; the display area holds the cursor said to the picture,
+  with the place published by the case; a touch hiding the cursor is held with the touch
+  given the thread's step (`tests/system/deck/controls_test.zig`). The cursor is hidden a
+  while after its last use, in the machine's time, and the runner acts in the host's: a
+  case that needs the cursor still shown when the runner acts depends on the runner's pace.
+- A device plugged with a button held: on the emulator the level read at the open is held,
+  with the node open beside the reader so that the kernel has the level. On a USB device
+  the kernel reads no report before a node's first open (`usbhid_open` starts the reading),
+  so the level read at that open is up, and a button held comes with the device's next
+  report, as the kernel's event of it going down, which is told as a press. A device
+  plugged into the unit with a button held, and the step's inputs read, says whether it
+  does.
+- The pointer's reader has read no device on the unit, and none but the emulator's: one
+  device with one interface, whole notches, three of its five buttons pressed. The wheel's
+  sign on a real device is the HID usage's as the kernel's driver passes it on, and which
+  way X and Y count is the device's: both are as the emulator's pointer has them ("The
+  emulator's pointer") and neither has been seen on a device at the unit. A loss
+  (`SYN_DROPPED`) has not been made on a real node.
 - The jog's PLAY and CUE patterns are the stock program's as captured, never looked at on
   the unit's lights.
 - The standby light is a field of the state call the program always writes 0.

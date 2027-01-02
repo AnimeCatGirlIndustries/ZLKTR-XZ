@@ -11,15 +11,19 @@ const board = @import("board");
 const linux = std.os.linux;
 
 const ack = @import("ack.zig");
-/// A hand at a deck's jog, the tones the cases listen for, the seat at a deck's thread, the
-/// network as a case changes it, and the controls thread's value with what it is handed.
+/// A hand at a deck's jog and at a USB pointing device, the tones the cases listen for, the
+/// seat at a deck's thread, the network as a case changes it, and the controls thread's value
+/// with what it is handed.
 pub const jog = @import("jog.zig");
+pub const pointer = @import("pointer.zig");
 pub const tone = @import("tone.zig");
 pub const seat = @import("seat.zig");
 pub const network = @import("network.zig");
 pub const controls = @import("controls.zig");
 
-fn say(comptime format: []const u8, args: anytype) void {
+/// One line to the runner. The module's own files word their lines with it; a case asks by
+/// the functions that do.
+pub fn say(comptime format: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;
     const line = std.fmt.bufPrint(&buf, "\nzlktr-far: " ++ format ++ "\n", args) catch unreachable;
     _ = os.sys.write(2, line);

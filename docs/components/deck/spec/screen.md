@@ -65,11 +65,11 @@ among `/dev/dri/card0` to `card7` (`config.display.max_cards` 8).
 
 | `Display.limits` | Value | Source |
 |---|---:|---|
-| `commands` | 448 | `Painter.max_commands` |
-| `glyphs` | 1600 | `Painter.max_glyphs` |
+| `commands` | 462 | `Painter.max_commands`, the scene's list's own (`scene.screen.List.commands`) |
+| `glyphs` | 1553 | `Painter.max_glyphs`, the same list's (`scene.screen.List.glyphs`) |
 | `wave_sources` | 4 | `Painter.wave_sources` |
 
-A list larger than `commands` or `glyphs` fails the build (`Display.submit`). A palette is held to 16 inks (`Display.inks_most`), a face's page to 256 by 144 (`Painter.page_w`, `page_h`), a waveform's slot to 256 by 512 (`Painter.wave_w`, `wave_h`): the painter's own sizes, not stated to the program.
+The painter's two limits are the scene's list's, so a part the scene gains is room the painter has. A list larger than `commands` or `glyphs` fails the build (`Display.submit`). A palette is held to 16 inks (`Display.inks_most`), a face's page to 256 by 144 (`Painter.page_w`, `page_h`), a waveform's slot to 256 by 512 (`Painter.wave_w`, `wave_h`): the painter's own sizes, not stated to the program.
 
 A frame's path:
 
@@ -118,7 +118,7 @@ the one in use. A read that meets a write leaves the copy in use as it is and co
 | each lane's `waveform.Detail` | the disk thread | every frame |
 | each deck's `engine.report.Points`: its hot cues, its stored loops, the beats of the loop it plays | the deck's thread, when they change | every frame |
 | each lane's `lane.Marks`: its file's grid (about 3 KiB) | the disk thread, once a load | every frame |
-| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `jog_display`, `mixer`, `dark` | the controls thread | every frame, before the decks are made |
+| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `cursor`, `jog_display`, `mixer`, `dark` | the controls thread | every frame, before the decks are made |
 | `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open |
 | the peer's `Outgoing` | the disk thread | every frame while the menu is open |
 | the listing, `disk.browser.View` | the disk thread | every frame while the browser is open (a page may be published again under one of its own generations, so the publication's is the one that counts) |
@@ -164,9 +164,10 @@ of the program's `draw:` line.
 | 2 | the settings menu (`menu.build`) | the menu is open and the browser is not |
 | 3 | the pairing box (`pairing.build`) | a code stands, or one ended less than `config.screen.pairing_said_ms` (3000) ago. An end later than the frame's time counts as just come: the two times are two threads' |
 | 4 | each deck's flank block, and its panel while it is out (`overlay.build`) | the block always |
+| 5 | a pointing device's cursor (`cursor.build`): an arrow 12 wide and 17 tall, its tip at the pixel the controls thread says (`Controls.Said.cursor`, core's `ui.cursor`), in the text's ink with an edge a pixel wide in the ground's | the cursor is shown: after a motion or a button of a pointing device, until it is hidden ([controls.md](controls.md), "The controls thread's state") |
 
 The list's size is worked when the program is built from each part's `worst` (the decks,
-the larger of the menu and the browser, the pairing box, both overlays).
+the larger of the menu and the browser, the pairing box, both overlays, the cursor).
 
 | Ink | Number | Colour | For |
 |---|---:|---|---|
@@ -314,7 +315,8 @@ place):
 | The band's third line | the deck's tempo in beats a minute, as "The ground, the side columns and the bands" says; this a tempo alone gives too |
 
 The frame's worst list, with eight hot cues, eight stored loops and 53 beats a deck in
-sight, is 431 commands and 1,553 glyphs at this layout, inside the painter's 448 and 1,600.
+sight and the cursor's arrow over all, is 462 commands and 1,553 glyphs at this layout:
+the list's size, and the painter's.
 The covers, the 8 rows and the two inks (`hot` `#AB47BC`, `beat` `#B0BEC5`) are core's
 `scene` defaults. User-selectable point colours require more palette entries. One ink
 for every hot cue until the palette grows, the number saying which.
@@ -594,12 +596,13 @@ against these in turn; the first that takes it ends it.
 | Touches and keys to the menu, browser, overlay | core's `src/ui/model.zig`; `src/deck/control/step.zig` | pure |
 | The listing: paging, sorting, stale choices | `src/deck/disk/browser.zig` | pure |
 | The painter's quads, runs and ring; the stream; the card's commit and turn of buffers | beside each file of `src/deck/display/xdj_xz/` | pure |
+| The frame at the scene's list's largest fits the painter's vertices and stream | `src/deck/display/xdj_xz/Painter.zig` | pure |
 | A card's events: none yet, and a card that cannot be read | `tests/system/deck/card_test.zig` | system |
 | The card found, its mode set | `tests/machine/display/card_test.zig` | machine |
 | A stream submitted, flipped, shown once it is drawn; a flip asked for with the drawing done shown at the next refresh | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame; asked what was shown with nothing to say, it does not wait | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box); the dark word given, the ground, then no frame and nothing that wakes it; a stop at any place in a refresh, with no frame left on its way and nothing of the display held; the dark word given before the start, at any place in it, or just before the stop, the light left out; the display lost while it is shown, the light put out and the panel said to be dark; each frame begun before the refresh after the last was shown | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box, a pointing device's cursor at the place said and none when none is said); the dark word given, the ground, then no frame and nothing that wakes it; a stop at any place in a refresh, with no frame left on its way and nothing of the display held; the dark word given before the start, at any place in it, or just before the stop, the light left out; the display lost while it is shown, the light put out and the panel said to be dark; each frame begun before the refresh after the last was shown | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | INFO's address as the interface's addresses change: none, link-local, then a lease, the lease lost, and a lease that came before the link-local address; the kernel's word of every change heard by a watch, each route's by itself. The interface is set by rtnetlink to the states the image's scripts leave; the scripts themselves are asked of the root image's start | `tests/machine/deck/address_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |
