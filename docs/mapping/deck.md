@@ -214,6 +214,7 @@ chooses: what each mode shows is not stated, and is learned by looking.
 | Fine placing | the same turn of the rim holds the record here |
 | spec:deck/load#lock-loads | not built |
 | spec:deck/samples#play-sample | proposed: by a pad; how the pads are put to samples is open |
+| spec:deck/samples#stop-samples | proposed: on no control yet |
 | spec:deck/samples#take-sample | proposed: SHIFT and its pad is recommended, and open |
 | spec:deck/samples#sample-cue | proposed: by a pad, while a sample is on the record |
 | spec:deck/samples#choose-sampler | proposed: on no control yet |
