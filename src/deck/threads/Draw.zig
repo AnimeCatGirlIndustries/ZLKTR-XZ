@@ -216,8 +216,8 @@ pub fn start(self: *Draw) std.Thread.SpawnError!void {
 
 /// Ask the thread to stop and wait for it: it looks once a turn, and a turn is a frame
 /// shown or the watch's time at the longest. A frame on its way to the panel is waited for,
-/// until it is late. The display is given back, and the panel keeps nothing of the program's:
-/// its light stays as it is.
+/// until it is late. The display is given back; the kernel keeps the last frame on the panel, and
+/// its light as it is.
 pub fn stop(self: *Draw) void {
     self.thread.askToStop();
     self.thread.join();

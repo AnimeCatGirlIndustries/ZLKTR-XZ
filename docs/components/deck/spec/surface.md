@@ -132,7 +132,8 @@ fields and the mixer's buttons' level, which go out in those frames; it is the w
 erp controller's state and of the twelve LED-class lights, each written when it changes;
 and its backlight is held and written by the draw thread, which orders the light with the
 frames it gives: 0 when the display is lost, and at a start that finds it off 0 before the
-display's mode, then raised to one level once the controls say the panel may come up. A
+display's mode; then one below the default raised to it from where it stands, once the controls say
+the panel may come up. A
 stop writes no light. A light no spec gives a meaning is dark ([links.md](links.md), "The lights
 module"). Proposed: its inputs
 each deck's report, the model and the settings; the backlight's level from

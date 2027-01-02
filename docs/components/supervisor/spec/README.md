@@ -192,7 +192,7 @@ count said.
 
 | Where | Then |
 |---|---|
-| The release, where a restart into the maintenance program can be made (`mode.mayFail`) | that restart, by the one stop ("How a run ends"), with the word `failed`: `the program is given up: what else runs is told to stop, then the machine restarts for maintenance`. The panel keeps its picture until the loader shows its own |
+| The release, where a restart into the maintenance program can be made (`mode.mayFail`) | that restart, by the one stop ("How a run ends"), with the word `failed`: `the program is given up: what else runs is told to stop, then the machine restarts for maintenance`. The panel keeps its picture until the kernel's shutdown puts the display out, and is dark until the loader shows its own |
 | Everywhere else | the machine stays up, the watchdog kicked and the services running, and the panel's light is put out (`board.panel.light`): `the panel's light is put out: its program is not started again`. The kernel keeps the last picture of a program that is gone, and that one would look alive and answer nothing |
 
 The restart can be made when the command line has `zlktr.copy=`, which a loader that reads the
@@ -444,7 +444,7 @@ what the supervisor and the program open:
 | USB host, mass storage, the uevent netlink socket | the sticks |
 | `fec`, IPv4 with multicast, TCP and UDP, `/sys/class/net/*`; IPv6, built into the release and utility kernels, which no program here uses | the network and discovery |
 | `/sys/class/thermal/thermal_zone0` | INFO's temperature |
-| the backlight class | the screen's light raised at a start that finds it off |
+| the backlight class | the screen's light raised at a start that finds it below its default |
 
 Nothing beyond what runs: the kernel project finds all of it in the release kernel's built configuration. The init path is `/sbin/supervisor`; the RAM roots keep
 `/init` as a link to it.

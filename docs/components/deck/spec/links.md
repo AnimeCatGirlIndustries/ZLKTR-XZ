@@ -518,10 +518,10 @@ mixer's level in every frame the mixer is written.
 The lights come up from when the machine's owner says they may, in the table's order without the
 mixer's, whose level is in its first frame: the erp controller's, the lines, the jogs, the
 backlight (`lights.Carrier`). Until its turn a carrier is given nothing. With the mute closed all
-are up at once, but a backlight found off, which rises. With it open each takes `config.lights.rise_ms`: the erp controller's colours move
+are up at once, but a backlight found below its default, which rises. With it open each takes `config.lights.rise_ms`: the erp controller's colours move
 evenly from what its driver was found to hold to what they are to show, and its key lights turn
 one after another (`deck_block.between`); the lines are written one after another; a jog's frames
-begin whole, since a jog keeps its lights over a restart; the backlight rises from 0
+begin whole, since a jog keeps its lights over a restart; the backlight rises from where it stands, if below its default
 ([machine.md](machine.md), "With the mute open").
 
 What each light shows. A deck's are Core's rule (`core.deck.lights`; Core's

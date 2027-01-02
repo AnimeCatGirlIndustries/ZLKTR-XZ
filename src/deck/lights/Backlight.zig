@@ -2,7 +2,7 @@
 //! kernel puts it on with the display's mode, at the level its file has, and leaves it on with the
 //! picture when a program ends; at level 0 the kernel's driver stops the PWM and lowers the enable
 //! line, which is dark. So a start that finds it off sets the level to 0 before the mode (`begin`).
-//! One that finds it below its default, dark or left on its way up by a program that was killed,
+//! One that finds it below its default, dark or left on its way up by a program that ended,
 //! raises it from where it stands when it may come up (`rise`), and any other leaves it. The
 //! level's sense (0 to the table's greatest, rising with the light) is the kernel's tree's. The
 //! draw thread holds it and writes it, so that the light's changes are ordered with the frames

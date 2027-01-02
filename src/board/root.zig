@@ -59,7 +59,7 @@ pub const panel = struct {
         /// Whether the kernel has it on, whatever its level: 0 on. The panel's driver puts it on
         /// with the display's mode and off with it.
         pub const power_path = "/sys/class/backlight/backlight/bl_power";
-        /// The light a program gives a backlight it finds out, as a share of the greatest
+        /// The light a program raises a backlight it finds below it to, as a share of the greatest
         /// level: the share the kernel's tree gives it at power-on.
         pub const default = .{ .level = 89, .of = 248 };
     };

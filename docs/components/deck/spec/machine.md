@@ -62,7 +62,7 @@ with the display's mode, at the level its file has, and keeps it on with the pic
 program ends. A start that finds it off (`bl_power`) writes level 0 before it sets the mode, so the
 mode lights nothing. Once its turn comes, a light below the default, 89/248 of the greatest level
 the kernel says it has (`max_brightness`; `board.panel.light.default`), is raised to it from where it
-stands: from 0, or from as far as a program that was killed had brought it. One at the default or
+stands: from 0, or from as far as a program that ended had brought it. One at the default or
 above, as the loader leaves it at a cold start, is left as it is. With no greatest level to be
 read it writes nothing, and the mode lights the panel at the level the file has; a read or a write
 that fails later is said, and tried again at the next frame. Nothing else in the program sets a level but the loss of the
