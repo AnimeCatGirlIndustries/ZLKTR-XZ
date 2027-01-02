@@ -184,6 +184,7 @@ display is touched as well as seen, so a screen is under Control too.
 | The browser | the display | [drive](drive.md), [library](library.md), [link](link.md) |
 | The pairing box | the display | [library](library.md), [link](link.md) |
 | The question box | the display; proposed | [library](library.md), [link](link.md) |
+| The loader's picture | the display, before the program has it | [system](system.md) |
 | The progress of a write | the display; proposed, the maintenance program's | [system](system.md) |
 | A jog's display | each jog | [deck](deck.md) |
 
