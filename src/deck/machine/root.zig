@@ -1,7 +1,8 @@
 //! The owner of the machine's state (docs/components/deck/spec/machine.md): one pure state
 //! machine, events in and effects out, no call of the kernel in it. Every decision of the
-//! start and the stop is made here: when the outputs are asked open, when the decks fade,
-//! when the lights go dark, when the machine is off. The controls thread runs it on its tick
+//! start and the stop is made here: when the mixer has the decks' channels off the links,
+//! when the lights come up, when the outputs are asked open, when the decks fade, when the
+//! machine is off. The controls thread runs it on its tick
 //! and carries out what it says, since that thread holds the links, which carry the outputs
 //! and the mixer, and the decks' command rings; it hands in what it reads of each part (the
 //! erp controller's state, the mixer's node, each deck's report, the draw thread's frames)
@@ -9,39 +10,30 @@
 //!
 //! Nothing here waits for a time. Each decision follows a state a part says: the outputs are
 //! asked once every deck runs silent with its clock taking frames and the mixer's frame has
-//! gone out; `running` follows the driver's word that the mute is open; the lights go dark
-//! once every deck says its fade is done; `off` follows the release taken back. A part
-//! still not ready after `config.machine.say_waiting_after_ms` is said once, and waited for.
+//! gone out; `running` follows the driver's word that the mute is open; `off` follows the
+//! decks' fades and their channels off the links. A part still not ready after
+//! `config.machine.say_waiting_after_ms` is said once, and waited for. Of a mixer that takes no
+//! frame its module says so (`links/Mixer.zig`, `unanswered`): the lights and the stop then go on
+//! without it.
 //!
 //! What asking the outputs does, by the erp controller's firmware (the kernel's project). The
-//! controls thread asks by the driver's state call, which carries the lights too: "open"
-//! asks the controller to release its mute, and the driver says when the mute is open
-//! (`MUTE_STATE` bit 2); when it opens is the controller's and the driver's. "muted" takes
-//! the request back, the lights dark by then, and closes nothing: once released the mute
-//! closes only at the controller's power-down. So on a warm path (a restart of the program
-//! or the machine, a kexec) the mute is open, and silence is the audio path's: the decks'
-//! streams silent from their first block, and the mixer written the frame it holds.
+//! controls thread asks by the driver's state call, which carries the lights too: the
+//! controller releases its mute, and the driver says when it is open (`MUTE_STATE` bit 2).
+//! Once released the mute closes only at the controller's power-down. So on a warm path (a
+//! restart of the program or the machine, a kexec) the mute is open, and whatever moves is
+//! heard. What the program does about it there (spec/machine.md, "With the mute open"): the
+//! mixer has both decks' channels off the SoC's links from the stop's fade until, in the next
+//! program, each deck's stream runs; the lights come up after that, apart from it; the master
+//! attenuator stays where it was; and the stop leaves every light as it is.
 const std = @import("std");
 const board = @import("board");
 const config = @import("config");
 const Phase = @import("../engine/report.zig").Phase;
+const Channel = @import("../links/Mixer.zig").Channel;
 
 /// The machine's state. The values are published (the controls thread's `Said`); 2 is no
 /// state's.
 pub const State = enum(u8) { starting = 0, running = 1, stopping = 3, off = 4 };
-
-/// The steps of the stop, in their order.
-const StopStep = enum(u8) {
-    /// every deck told to fade, and waited for until each says it is done
-    fade,
-    /// every light the program sets dark, and the screen and the jogs' displays, which
-    /// are waited for until each says it is: what the program last gave them is what they
-    /// show after it, the driver repeating a jog's last frame and the backlight staying out
-    dark,
-    /// the outputs asked "muted": the wound-down state, the mute's release taken back with
-    /// the lights dark
-    lights,
-};
 
 /// What a deck's last report said: null until it has published one.
 pub const DeckSeen = struct {
@@ -53,8 +45,18 @@ pub const DeckSeen = struct {
     /// Its transport is playing.
     playing: bool = false,
 
+    /// Its stream runs: what it writes is taken.
+    fn runs(self: DeckSeen) bool {
+        return self.phase == .running and self.clocked;
+    }
+
     fn ready(self: DeckSeen) bool {
-        return self.phase == .running and self.silent and self.clocked;
+        return self.runs() and self.silent;
+    }
+
+    /// Its link has no clock: when its stream will run is not known.
+    fn stalled(self: DeckSeen) bool {
+        return self.phase == .suspended or self.phase == .trying;
     }
 
     /// Its device open and its stream not begun: to be told to start.
@@ -84,14 +86,13 @@ pub const Seen = struct {
     /// The mixer's frame written last gone out on the wire (its node writable again: the
     /// driver's `EPOLLOUT`).
     mixer_gone: bool = false,
+    /// The mixer's node is open: what it is asked goes out to it.
+    mixer_here: bool = false,
+    /// Where the mixer has each deck's channel.
+    channels: [board.decks]Channel = @splat(.moving),
     decks: [board.decks]DeckSeen = @splat(.{}),
     /// The draw thread has shown a frame.
     screen_shown: bool = false,
-    /// The draw thread has put the backlight out, as the owner's `dark` asked or because it
-    /// lost the display.
-    screen_dark: bool = false,
-    /// Every jog whose node is open has been written a dark frame since the owner's `dark`.
-    jogs_dark: bool = false,
 };
 
 pub const Event = union(enum) {
@@ -99,12 +100,10 @@ pub const Event = union(enum) {
     seen: Seen,
     /// The mixer's frame, which the owner asked written, was taken by the driver.
     mixer_taken,
-    /// The driver took the state: the outputs are as asked.
-    outputs_done: struct { open: bool, now_ms: u64 },
+    /// The driver took the state: the outputs are asked open.
+    outputs_done,
     /// The state could not be given: the node not open, or the driver refused.
     outputs_refused,
-    /// The mixer's link, which the owner writes to, was opened again mid-run.
-    mixer_reopened,
     /// The program is to stop.
     stop_asked: u64,
     /// Standby asked: the standby key (REC) pressed with a deck's SHIFT held.
@@ -131,9 +130,11 @@ pub const Line = struct {
         running,
         stopping,
         decks_faded,
+        left_back,
+        right_back,
+        channels_away,
+        channels_unanswered,
         decks_waiting,
-        dark,
-        dark_waiting,
         off,
         standby_asked,
         standby_refused,
@@ -155,11 +156,13 @@ pub const Line = struct {
             .release_refused => "outputs: the call could not be made; asked again at each tick",
             .running => "running: the mute open, by the driver's word",
             .stopping => "stopping: every deck told to fade",
+            .decks_waiting => "stopping: a deck's fade not yet done; waiting",
             .decks_faded => "stopping: every deck's fade done",
-            .dark => "stopping: the lights, the screen and the jogs' displays dark",
-            .dark_waiting => "stopping: the screen or a jog's display not yet dark; waiting",
-            .decks_waiting => "stopping: a deck has not said its fade is done; waiting",
-            .off => "off: no release of the mute is asked; the mute is not closed by that",
+            .left_back => "mixer: the left deck's channel to go back on its link: its stream runs",
+            .right_back => "mixer: the right deck's channel to go back on its link: its stream runs",
+            .channels_away => "stopping: the decks' channels off the links",
+            .channels_unanswered => "stopping: the mixer does not take the frame that has the decks' channels off the links: left as they are",
+            .off => "off: the decks faded, the lights as they stand; the mute is not closed by it",
             .standby_asked => "standby: the supervisor asked for the power-off, which ends in the erp controller's standby",
             .standby_refused => "standby refused: a deck is playing",
         };
@@ -172,15 +175,14 @@ pub const Effect = union(enum) {
     /// own clock, and touches neither the DSP nor the converters (the mixer's firmware, as
     /// read).
     write_mixer,
-    /// Ask the outputs open or muted.
-    outputs: bool,
+    /// Started with the mute open: what the mixer holds is a program's before this one.
+    warm,
+    /// Ask the outputs open.
+    outputs,
     /// Tell every deck to fade: its last blocks, each quieter, then silence, then done.
     fade,
     /// Tell every deck to begin its stream: its thread, opened, writes from then.
     start,
-    /// Every light the program sets, the screen and the jogs' displays dark: the stop's,
-    /// never undone.
-    dark,
     /// Ask the supervisor for the machine's power-off. Its stop tells this program to stop
     /// as at any end, and the kernel's power-off leaves the erp controller in its standby:
     /// the main supply off, until its key is pressed or the switch cycled.
@@ -222,9 +224,18 @@ pub const Machine = struct {
     open: bool = false,
     release_said: bool = false,
     refused_said: bool = false,
-    stop_step: StopStep = .fade,
+    /// The mute was open when the program started, or nothing says it was not: whatever moves
+    /// from here on is heard.
+    warm: bool = false,
+    /// Each deck's channel is to be off the SoC's link, as the mixer's frame says. At a warm
+    /// start until its stream runs, and from the stop's fade on.
+    away: [board.decks]bool = @splat(false),
+    /// The lights may come up: at once while the mute is closed; at a warm start once each
+    /// channel is back, apart from it, or nothing says when it will be.
+    lit: bool = false,
+    /// The stop's fades are done, and the decks' channels are waited for.
+    faded: bool = false,
     fade_waiting_said: bool = false,
-    dark_waiting_said: bool = false,
     /// A deck was playing at the last tick: standby is refused while one is.
     playing: bool = false,
     /// The supervisor was asked for the power-off: not asked twice.
@@ -254,22 +265,17 @@ pub const Machine = struct {
                 .stopping, .off => {},
             },
             .mixer_taken => self.mixer_settled = true,
-            .outputs_done => |d| {
-                self.open = d.open;
+            .outputs_done => {
+                self.open = true;
                 self.refused_said = false;
-                if (self.state == .stopping and !d.open) self.off(d.now_ms, &effects);
             },
             .outputs_refused => if (!self.refused_said) {
                 self.refused_said = true;
                 effects.add(.{ .say = .{ .what = .release_refused, .ms = 0 } });
             },
-            // a node that went and came back is given its part's setting for the state the
-            // machine is in, not the start's frame
-            .mixer_reopened => if (self.mixer_settled) effects.add(.write_mixer),
             .stop_asked => |now_ms| if (self.state == .starting or self.state == .running) {
                 self.state = .stopping;
                 self.stop_ms = now_ms;
-                self.stop_step = .fade;
                 effects.add(.{ .say = .{ .what = .stopping, .ms = 0 } });
                 effects.add(.fade);
             },
@@ -289,6 +295,11 @@ pub const Machine = struct {
         self.standby_asked = true;
         effects.add(.power_off);
         effects.add(.{ .say = .{ .what = .standby_asked, .ms = self.since(now_ms) } });
+    }
+
+    /// Whether what moves is heard: the mute open, or nothing to say it is not.
+    fn heard(seen: Seen) bool {
+        return seen.mute_open or !seen.erp_open;
     }
 
     fn since(self: *const Machine, now_ms: u64) u64 {
@@ -314,9 +325,14 @@ pub const Machine = struct {
         if (self.began_ms == null) {
             self.began_ms = now;
             effects.add(.{ .say = .{ .what = .starting, .ms = 0 } });
+            self.warm = heard(seen);
+            self.away = @splat(self.warm);
+            if (self.warm) effects.add(.warm);
         }
-        // the mixer's frame, written until the driver takes it; ready once it has gone out
-        const mixer_ready = self.mixer_settled and seen.mixer_gone;
+        // the mixer's frame, written until the driver takes it; ready once it has gone out,
+        // and, where it takes a deck off its link, once that is off
+        var mixer_ready = self.mixer_settled and seen.mixer_gone;
+        for (self.away, seen.channels) |away, at| mixer_ready = mixer_ready and (!away or at == .away);
         if (!self.mixer_settled) effects.add(.write_mixer);
         var streams_ready = true;
         for (seen.decks) |deck| streams_ready = streams_ready and deck.ready();
@@ -332,6 +348,24 @@ pub const Machine = struct {
         self.part(.streams, streams_ready, .streams, .streams_waiting, now, effects);
         self.part(.screen, seen.screen_shown, .screen, .screen_waiting, now, effects);
 
+        // at a warm start each deck's channel back on its link once its stream runs. The lights
+        // after the channels: with no mixer, or one that takes no frame, there is nothing to keep
+        // them from, and a deck whose link has no clock holds no light. Its channel can then go back
+        // while they rise, and the mixer fades it in
+        var back = true;
+        var settled = true;
+        if (self.warm) for (&self.away, seen.channels, seen.decks, [board.decks]Line.What{ .left_back, .right_back }) |*away, at, deck, what| {
+            const was = away.*;
+            if (was and at == .away and deck.runs()) {
+                away.* = false;
+                effects.add(.{ .say = .{ .what = what, .ms = self.since(now) } });
+            }
+            const there = !was and at == .link;
+            back = back and there;
+            settled = settled and (there or at == .unanswered or deck.stalled());
+        };
+        if (settled or !seen.mixer_here) self.lit = true;
+
         if (self.open) {
             // running once the driver says the mute is open, waited for with no limit
             if (seen.mute_open) {
@@ -342,64 +376,46 @@ pub const Machine = struct {
         }
         // the outputs asked at the first tick on which the audio is running and silent and
         // the mixer holds its frame, and asked again at each tick until the call is made
-        if (!streams_ready or !mixer_ready) return;
+        if (!streams_ready or !mixer_ready or !back) return;
         if (!self.release_said) {
             self.release_said = true;
             effects.add(.{ .say = .{ .what = .release_asked, .ms = self.since(now) } });
         }
-        effects.add(.{ .outputs = true });
+        effects.add(.outputs);
     }
 
     fn stop(self: *Machine, seen: Seen, effects: *Effects) void {
         const now = seen.now_ms;
-        switch (self.stop_step) {
-            .fade => {
-                // told once, at the stop's asking: what a deck's thread is told stays told
-                var faded = true;
-                for (seen.decks) |deck| faded = faded and deck.done();
-                if (!faded) {
-                    if (!self.fade_waiting_said and now -| self.stop_ms >= config.machine.say_waiting_after_ms) {
-                        self.fade_waiting_said = true;
-                        effects.add(.{ .say = .{ .what = .decks_waiting, .ms = now -| self.stop_ms } });
-                    }
-                    return;
+        if (!self.faded) {
+            // told once, at the stop's asking: what a deck's thread is told stays told
+            for (seen.decks) |deck| if (!deck.done()) {
+                if (!self.fade_waiting_said and now -| self.stop_ms >= config.machine.say_waiting_after_ms) {
+                    self.fade_waiting_said = true;
+                    effects.add(.{ .say = .{ .what = .decks_waiting, .ms = now -| self.stop_ms } });
                 }
-                effects.add(.{ .say = .{ .what = .decks_faded, .ms = now -| self.stop_ms } });
-                self.stop_step = .dark;
-                effects.add(.dark);
-                self.darkened(seen, effects);
-            },
-            .dark => self.darkened(seen, effects),
-            .lights => self.lights(seen, effects),
+                return;
+            };
+            self.faded = true;
+            effects.add(.{ .say = .{ .what = .decks_faded, .ms = now -| self.stop_ms } });
         }
+        self.takeAway(seen, effects);
     }
 
-    /// The stop's dark step done when the screen is dark, or never showed a frame (no draw
-    /// thread to darken it), and every open jog has had its dark frame; then the lights.
-    fn darkened(self: *Machine, seen: Seen, effects: *Effects) void {
-        if ((seen.screen_dark or !seen.screen_shown) and seen.jogs_dark) {
-            effects.add(.{ .say = .{ .what = .dark, .ms = seen.now_ms -| self.stop_ms } });
-            self.stop_step = .lights;
-            return self.lights(seen, effects);
+    /// The decks' channels off the links, then off. Passed over with the mute closed, and with no
+    /// mixer that could do it; given up on a mixer that does not take the frame.
+    fn takeAway(self: *Machine, seen: Seen, effects: *Effects) void {
+        if (heard(seen) and seen.mixer_here and self.mixer_settled) {
+            self.away = @splat(true);
+            var what: Line.What = .channels_away;
+            for (seen.channels) |at| switch (at) {
+                .away => {},
+                .unanswered => what = .channels_unanswered,
+                .link, .moving => return,
+            };
+            effects.add(.{ .say = .{ .what = what, .ms = seen.now_ms -| self.stop_ms } });
         }
-        if (!self.dark_waiting_said and seen.now_ms -| self.stop_ms >= config.machine.say_waiting_after_ms) {
-            self.dark_waiting_said = true;
-            effects.add(.{ .say = .{ .what = .dark_waiting, .ms = seen.now_ms -| self.stop_ms } });
-        }
-    }
-
-    /// The release taken back, asked at each tick until the state without it is taken; with
-    /// the outputs never opened, or no erp controller's node to call, there is nothing to
-    /// take back.
-    fn lights(self: *Machine, seen: Seen, effects: *Effects) void {
-        if (!self.open or !seen.erp_open) return self.off(seen.now_ms, effects);
-        effects.add(.{ .outputs = false });
-    }
-
-    fn off(self: *Machine, now_ms: u64, effects: *Effects) void {
-        if (self.state == .off) return;
         self.state = .off;
-        effects.add(.{ .say = .{ .what = .off, .ms = now_ms -| self.stop_ms } });
+        effects.add(.{ .say = .{ .what = .off, .ms = seen.now_ms -| self.stop_ms } });
     }
 };
 
@@ -408,6 +424,8 @@ const testing = std.testing;
 const running_silent: DeckSeen = .{ .phase = .running, .silent = true, .clocked = true };
 const all_ready: [board.decks]DeckSeen = @splat(running_silent);
 const all_done: [board.decks]DeckSeen = @splat(.{ .phase = .done });
+const none_away: [board.decks]bool = @splat(false);
+const both_away: [board.decks]bool = @splat(true);
 
 fn has(effects: Effects, effect: Effect) bool {
     for (effects.slice()) |e| if (std.meta.eql(e, effect)) return true;
@@ -431,7 +449,7 @@ fn runTo(m: *Machine, s: *Seen, from: u64, to: u64) bool {
         s.now_ms = t;
         for (m.next(.{ .seen = s.* }).slice()) |e| switch (e) {
             .write_mixer => _ = m.next(.mixer_taken),
-            .outputs => |open| asked = asked or open,
+            .outputs => asked = true,
             else => {},
         };
     }
@@ -457,14 +475,14 @@ test "the start: the mixer's frame written until taken, the outputs asked at the
     s.decks = all_ready;
     s.now_ms = 20_000;
     const asked = m.next(.{ .seen = s });
-    try testing.expect(has(asked, .{ .outputs = true }) and said(asked, .streams) and said(asked, .release_asked));
+    try testing.expect(has(asked, .outputs) and said(asked, .streams) and said(asked, .release_asked));
     s.now_ms = 20_010;
-    try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = true }));
-    _ = m.next(.{ .outputs_done = .{ .open = true, .now_ms = 20_010 } });
+    try testing.expect(has(m.next(.{ .seen = s }), .outputs));
+    _ = m.next(.outputs_done);
     // the mute not yet open: starting, nothing asked
     s.now_ms = 20_020;
     const waiting = m.next(.{ .seen = s });
-    try testing.expect(!has(waiting, .{ .outputs = true }));
+    try testing.expect(!has(waiting, .outputs));
     try testing.expectEqual(State.starting, m.state);
     s.mute_open = true;
     s.now_ms = 20_030;
@@ -482,13 +500,11 @@ test "the screen does not hold the outputs: they are asked with no frame ever sh
         s.now_ms = t;
         for (m.next(.{ .seen = s }).slice()) |e| switch (e) {
             .write_mixer => _ = m.next(.mixer_taken),
-            .outputs => |o| if (o) {
-                asked = true;
-            },
+            .outputs => asked = true,
             .say => |l| if (l.what == .screen_waiting) {
                 screen_waits += 1;
             },
-            .fade, .start, .dark, .power_off => {},
+            .fade, .start, .warm, .power_off => {},
         };
     }
     try testing.expect(asked);
@@ -521,60 +537,181 @@ test "a deck no longer ready before the call is made stops the asking until it i
     try testing.expect(runTo(&m, &s, 0, 30));
     s.decks[1] = .{ .phase = .trying };
     s.now_ms = 40;
-    try testing.expect(!has(m.next(.{ .seen = s }), .{ .outputs = true }));
+    try testing.expect(!has(m.next(.{ .seen = s }), .outputs));
     s.decks = all_ready;
     s.now_ms = 50;
-    try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = true }));
+    try testing.expect(has(m.next(.{ .seen = s }), .outputs));
 }
 
 test "a refused call is said once and asked again at each tick" {
     var m: Machine = .{};
-    var s: Seen = .{ .now_ms = 0, .erp_carried = true, .mixer_gone = true, .decks = all_ready };
+    var s: Seen = .{ .now_ms = 0, .erp_open = true, .erp_carried = true, .mixer_gone = true, .decks = all_ready };
     _ = runTo(&m, &s, 0, 30);
     try testing.expect(said(m.next(.outputs_refused), .release_refused));
     try testing.expect(!said(m.next(.outputs_refused), .release_refused));
     s.now_ms = 40;
-    try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = true }));
+    try testing.expect(has(m.next(.{ .seen = s }), .outputs));
 }
 
-test "the stop: every deck told to fade; once each says it is done, the screen and the jogs dark, waited for; then the lights, asked again until taken; then off" {
-    var m: Machine = .{ .state = .running, .open = true };
+test "the stop with the mute open: every deck told to fade; once each says it is done, both channels off the links, waited for, and then off; no light and no output is asked anything" {
+    var m: Machine = .{ .state = .running, .open = true, .mixer_settled = true, .lit = true };
     const asked = m.next(.{ .stop_asked = 10_000 });
     try testing.expect(has(asked, .fade) and said(asked, .stopping));
     try testing.expectEqual(State.stopping, m.state);
     // a second ask changes nothing
     try testing.expectEqual(@as(usize, 0), m.next(.{ .stop_asked = 10_005 }).slice().len);
-    var s: Seen = .{ .now_ms = 10_010, .erp_open = true, .decks = .{ .{ .phase = .fading }, .{ .phase = .done } } };
-    try testing.expect(!has(m.next(.{ .seen = s }), .{ .outputs = false }));
+    var s: Seen = .{ .now_ms = 10_010, .erp_open = true, .mute_open = true, .mixer_here = true, .mixer_gone = true, .channels = @splat(.link), .decks = .{ .{ .phase = .fading }, .{ .phase = .done } } };
+    _ = m.next(.{ .seen = s });
+    try testing.expectEqual(none_away, m.away);
     s.decks = all_done;
     s.now_ms = 10_120;
-    s.screen_shown = true;
-    const faded = m.next(.{ .seen = s });
-    try testing.expect(said(faded, .decks_faded) and has(faded, .dark) and !has(faded, .{ .outputs = false }));
-    // the screen dark, a jog not yet: still waiting
-    s.screen_dark = true;
-    s.now_ms = 10_125;
-    try testing.expect(!has(m.next(.{ .seen = s }), .{ .outputs = false }));
-    // every jog dark too: said, and the lights
-    s.jogs_dark = true;
-    s.now_ms = 10_127;
-    const dark = m.next(.{ .seen = s });
-    try testing.expect(said(dark, .dark) and has(dark, .{ .outputs = false }));
-    s.now_ms = 10_130;
-    try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = false }));
-    try testing.expect(said(m.next(.{ .outputs_done = .{ .open = false, .now_ms = 10_140 } }), .off));
+    try testing.expect(said(m.next(.{ .seen = s }), .decks_faded));
+    try testing.expectEqual(both_away, m.away);
+    try testing.expectEqual(State.stopping, m.state);
+    // the change asked and not done: waited for, the one channel and the other
+    for ([_][board.decks]Channel{ .{ .moving, .moving }, .{ .away, .moving }, .{ .moving, .away } }) |channels| {
+        s.channels = channels;
+        s.now_ms += config.control.tick_ms;
+        try testing.expectEqual(@as(usize, 0), m.next(.{ .seen = s }).slice().len);
+    }
+    s.channels = @splat(.away);
+    const last = m.next(.{ .seen = s });
+    try testing.expect(said(last, .channels_away) and said(last, .off));
     try testing.expectEqual(State.off, m.state);
+    try testing.expectEqual(both_away, m.away);
 }
 
-test "a stop with the outputs never opened, or no erp controller's node, is off once the decks are done; a deck that never ran is not waited for" {
-    var never: Machine = .{};
-    _ = never.next(.{ .stop_asked = 0 });
-    const off = never.next(.{ .seen = .{ .now_ms = 10, .erp_open = true, .jogs_dark = true } });
-    try testing.expect(said(off, .off) and !has(off, .{ .outputs = false }));
+test "a stop with a mixer that takes no frame: said, and off all the same" {
+    var m: Machine = .{ .state = .running, .open = true, .mixer_settled = true };
+    _ = m.next(.{ .stop_asked = 0 });
+    var s: Seen = .{ .now_ms = 10, .erp_open = true, .mute_open = true, .mixer_here = true, .channels = @splat(.link), .decks = all_done };
+    _ = m.next(.{ .seen = s });
+    try testing.expectEqual(State.stopping, m.state);
+    s.channels = @splat(.unanswered);
+    const last = m.next(.{ .seen = s });
+    try testing.expect(said(last, .channels_unanswered) and said(last, .off));
+}
 
-    var no_node: Machine = .{ .state = .running, .open = true };
-    _ = no_node.next(.{ .stop_asked = 0 });
-    try testing.expect(said(no_node.next(.{ .seen = .{ .now_ms = 10, .erp_open = false, .decks = all_done, .jogs_dark = true } }), .off));
+test "a stop with the mute closed, with no mixer, or before the mixer took a frame, is off once the decks are done; a deck that never ran is not waited for" {
+    const seen: Seen = .{ .now_ms = 10, .erp_open = true, .mute_open = true, .mixer_here = true, .channels = @splat(.link), .decks = all_done };
+    for ([_]enum { closed, no_mixer, never_taken, never_ran }{ .closed, .no_mixer, .never_taken, .never_ran }) |case| {
+        var m: Machine = .{ .state = .running, .open = true, .mixer_settled = case != .never_taken };
+        _ = m.next(.{ .stop_asked = 0 });
+        var s = seen;
+        switch (case) {
+            .closed => s.mute_open = false,
+            .no_mixer => s.mixer_here = false,
+            .never_taken => {},
+            .never_ran => {
+                s.mute_open = false;
+                s.decks = @splat(.{});
+            },
+        }
+        try testing.expect(said(m.next(.{ .seen = s }), .off));
+        try testing.expectEqual(none_away, m.away);
+    }
+}
+
+test "a stop with no erp controller's node to say the mute is closed takes the channels off, as with it open" {
+    var m: Machine = .{ .state = .running, .open = true, .mixer_settled = true };
+    _ = m.next(.{ .stop_asked = 0 });
+    _ = m.next(.{ .seen = .{ .now_ms = 10, .mixer_here = true, .channels = @splat(.link), .decks = all_done } });
+    try testing.expectEqual(State.stopping, m.state);
+    try testing.expectEqual(both_away, m.away);
+}
+
+test "started with the mute open: the mixer's first frame has the channels off the links; no stream begins until they are; they go back once the streams run; only then the lights, and the outputs asked" {
+    var m: Machine = .{};
+    var s: Seen = .{ .now_ms = 0, .erp_open = true, .erp_carried = true, .mute_open = true, .mixer_here = true, .decks = @splat(.{ .phase = .opened }) };
+    const first = m.next(.{ .seen = s });
+    try testing.expect(has(first, .warm) and has(first, .write_mixer));
+    try testing.expectEqual(both_away, m.away);
+    _ = m.next(.mixer_taken);
+    // gone out, the change not done: no stream begun
+    s.mixer_gone = true;
+    s.now_ms = 10;
+    try testing.expect(!has(m.next(.{ .seen = s }), .start));
+    s.channels = @splat(.away);
+    s.now_ms = 100;
+    try testing.expect(has(m.next(.{ .seen = s }), .start));
+    try testing.expectEqual(both_away, m.away);
+    try testing.expect(!m.lit);
+    // every deck runs silent: the channels to go back, and nothing with it
+    s.decks = all_ready;
+    s.now_ms = 120;
+    const back = m.next(.{ .seen = s });
+    try testing.expect(said(back, .left_back) and said(back, .right_back) and !has(back, .outputs) and !m.lit);
+    try testing.expectEqual(none_away, m.away);
+    s.channels = @splat(.moving);
+    for (0..50) |tick| {
+        s.now_ms = 130 + tick * config.control.tick_ms;
+        try testing.expect(!has(m.next(.{ .seen = s }), .outputs) and !m.lit);
+    }
+    s.channels = @splat(.link);
+    s.now_ms = 700;
+    try testing.expect(has(m.next(.{ .seen = s }), .outputs) and m.lit);
+    _ = m.next(.outputs_done);
+    try testing.expect(said(m.next(.{ .seen = s }), .running));
+}
+
+/// A machine started with the mute open and told its mixer's frame was taken, its channels off.
+fn startedWarm(m: *Machine, s: *Seen) void {
+    s.* = .{ .now_ms = 0, .erp_open = true, .erp_carried = true, .mute_open = true, .mixer_here = true, .decks = @splat(.{ .phase = .opened }) };
+    _ = m.next(.{ .seen = s.* });
+    _ = m.next(.mixer_taken);
+    s.mixer_gone = true;
+    s.channels = @splat(.away);
+}
+
+test "started with the mute open and one deck's link with no clock: the other's channel goes back alone and the lights come up; the one goes back whenever its stream runs, the other playing" {
+    var m: Machine = .{};
+    var s: Seen = undefined;
+    startedWarm(&m, &s);
+    s.decks = .{ running_silent, .{ .phase = .suspended } };
+    s.now_ms = 20;
+    const left = m.next(.{ .seen = s });
+    try testing.expect(said(left, .left_back) and !said(left, .right_back));
+    try testing.expectEqual([_]bool{ false, true }, m.away);
+    try testing.expect(!m.lit);
+    s.channels = .{ .moving, .away };
+    _ = m.next(.{ .seen = s });
+    try testing.expect(!m.lit);
+    s.channels = .{ .link, .away };
+    s.decks[1].phase = .trying;
+    try testing.expect(!has(m.next(.{ .seen = s }), .outputs) and m.lit);
+    // the left plays before the right's clock is back
+    s.decks = .{ .{ .phase = .running, .clocked = true, .playing = true }, running_silent };
+    try testing.expect(said(m.next(.{ .seen = s }), .right_back));
+    try testing.expectEqual(none_away, m.away);
+}
+
+test "started with the mute open and a mixer that takes no frame: the lights come up, and no stream begins until it does" {
+    for ([_]bool{ false, true }) |taken| {
+        var m: Machine = .{};
+        var s: Seen = undefined;
+        startedWarm(&m, &s);
+        m.mixer_settled = taken;
+        s.mixer_gone = false;
+        s.channels = @splat(.moving);
+        try testing.expect(!has(m.next(.{ .seen = s }), .start) and !m.lit);
+        s.channels = @splat(.unanswered);
+        try testing.expect(!has(m.next(.{ .seen = s }), .start) and m.lit);
+    }
+}
+
+test "started with the mute closed: the channels stay on the links, the lights come up at once" {
+    var m: Machine = .{};
+    const first = m.next(.{ .seen = .{ .now_ms = 0, .erp_open = true, .mixer_here = true } });
+    try testing.expect(!has(first, .warm) and m.lit);
+    try testing.expectEqual(none_away, m.away);
+}
+
+test "started with no word of the mute, it is taken as open; with no mixer the lights are not kept waiting" {
+    var m: Machine = .{};
+    try testing.expect(has(m.next(.{ .seen = .{ .now_ms = 0, .mixer_here = true } }), .warm) and !m.lit);
+    try testing.expectEqual(both_away, m.away);
+    _ = m.next(.{ .seen = .{ .now_ms = 10, .mixer_here = false } });
+    try testing.expect(m.lit);
 }
 
 test "a deck whose fade never says done is said once and waited for: the stop is not passed on a time" {
@@ -595,13 +732,6 @@ test "a deck whose fade never says done is said once and waited for: the stop is
     }
     try testing.expectEqual(@as(u32, 1), waits);
     try testing.expectEqual(State.stopping, m.state);
-}
-
-test "the mixer's node coming back mid-run is given its setting, not the start's frame" {
-    var m: Machine = .{ .state = .running, .mixer_settled = true };
-    try testing.expect(has(m.next(.mixer_reopened), .write_mixer));
-    var early: Machine = .{};
-    try testing.expectEqual(@as(usize, 0), early.next(.mixer_reopened).slice().len);
 }
 
 test "standby: refused while a deck plays; else the supervisor asked for the power-off, once; the state is the stop's to change" {
@@ -631,31 +761,10 @@ test "standby asked while starting, the mute not yet open, is taken as when runn
     try testing.expect(has(m.next(.{ .standby_key = 10 }), .power_off));
 }
 
-test "at the stop a jog's display not yet dark is said once and waited for: the lights wait on it, not on a time" {
-    var m: Machine = .{ .state = .running, .open = true };
-    _ = m.next(.{ .stop_asked = 0 });
-    var s: Seen = .{ .now_ms = 0, .erp_open = true, .decks = all_done, .screen_shown = true, .screen_dark = true };
-    var waits: u32 = 0;
-    var t: u64 = 0;
-    while (t < 20_000) : (t += config.control.tick_ms) {
-        s.now_ms = t;
-        for (m.next(.{ .seen = s }).slice()) |e| switch (e) {
-            .outputs => return error.TestUnexpectedResult,
-            .say => |l| if (l.what == .dark_waiting) {
-                waits += 1;
-            },
-            else => {},
-        };
-    }
-    try testing.expectEqual(@as(u32, 1), waits);
-    s.jogs_dark = true;
-    try testing.expect(has(m.next(.{ .seen = s }), .{ .outputs = false }));
-}
-
 test "the streams begun by the owner: no deck told to start before the mixer's frame has gone out; told at each tick while one is opened; not once each has begun" {
     var m: Machine = .{};
     const opened: [board.decks]DeckSeen = @splat(.{ .phase = .opened });
-    var s: Seen = .{ .now_ms = 0, .erp_carried = true, .decks = opened };
+    var s: Seen = .{ .now_ms = 0, .erp_open = true, .erp_carried = true, .decks = opened };
     // the mixer's frame written, not yet gone out: no start
     try testing.expect(!has(m.next(.{ .seen = s }), .start));
     _ = m.next(.mixer_taken);

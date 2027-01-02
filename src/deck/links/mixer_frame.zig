@@ -73,8 +73,14 @@ const flags_at = 0;
 /// clearing it later does nothing.
 const startup: u8 = 0x20;
 
-// Bytes 1 and 2 are sent zero. Byte 1: bits 0 to 2 the test pattern, 3 and 4 the
-// host's port state, 6 and 7 a computer's controller on channel 1 and on channel 2. Byte 2:
+/// Byte 1 bits 6 and 7: channel 1 and channel 2 take the computer as their source, set, or
+/// the SoC's link, clear: the left deck's is channel 1, the right's channel 2. On a change the mixer gives its sound processor no source for the
+/// channel, waits for the answer and 50 ms more, and gives it the new one.
+const sources_at = 1;
+const source_away: [board.decks]u8 = .{ 0x40, 0x80 };
+
+// The rest of byte 1 and byte 2 are sent zero. Byte 1: bits 0 to 2 the test pattern, 3 and 4
+// the host's port state. Byte 2:
 // bit 6 SHIFT held on deck 1, bit 7 on deck 2, which with byte 1's bit for the channel
 // locks the channel CUE keys under a computer's control.
 
@@ -88,6 +94,8 @@ const midi_at = 5;
 /// Byte 6, two bits each: the channel faders' curve, the crossfader's, the master's and the
 /// booth's attenuation (all four `Settings`).
 const curves_at = 6;
+/// The master's two bits of byte 6 at 3: the mixer leaves the attenuator's pins as they are.
+const attenuator_as_left: u8 = 3;
 /// Byte 7, two bits each: the talkover's level, the USB output's level, the buttons'
 /// brightness less one (`of`'s `buttons`), the FX quantize mode.
 const levels_at = 7;
@@ -135,11 +143,24 @@ const as_recorded = struct {
     const player = [player_len]u8{ 0, 0, 0, 0, 0x7f, 0xff, 0xff, 0xff, 0, 0, 0, 0 };
 };
 
-/// The frame with `settings` and the buttons' brightness less one, `buttons` (the lights'
-/// value's to say); every other field as `as_recorded`.
-pub fn of(settings: Settings, buttons: u2) [frame_len]u8 {
+/// What a frame says that is the program's to set: every other field is as `as_recorded`.
+pub const Sent = struct {
+    settings: Settings = .{},
+    /// The master attenuator's pins left where they are, whatever `settings` has: where a
+    /// program before left them is not known.
+    attenuator_left: bool = false,
+    /// Each deck's channel off the SoC's links.
+    decks_away: [board.decks]bool = @splat(false),
+    /// The buttons' brightness less one (the lights' value's to say).
+    buttons: u2,
+};
+
+/// The frame that says `sent`.
+pub fn of(sent: Sent) [frame_len]u8 {
+    const settings = sent.settings;
     var f: [frame_len]u8 = @splat(0);
     f[flags_at] = startup;
+    for (sent.decks_away, source_away) |away, bit| f[sources_at] |= if (away) bit else 0;
     f[settings_at] = @as(u8, @backingInt(settings.eq_curve)) |
         @as(u8, @backingInt(settings.master_eq)) << 1 |
         @as(u8, @intFromBool(settings.peak_limiter)) << 2 |
@@ -151,11 +172,11 @@ pub fn of(settings: Settings, buttons: u2) [frame_len]u8 {
     f[midi_at] = as_recorded.midi;
     f[curves_at] = @as(u8, @backingInt(settings.channel_fader_curve)) |
         @as(u8, @backingInt(settings.crossfader_curve)) << 2 |
-        @as(u8, @backingInt(settings.master_attenuator)) << 4 |
+        (if (sent.attenuator_left) attenuator_as_left else @as(u8, @backingInt(settings.master_attenuator))) << 4 |
         @as(u8, @backingInt(settings.booth_attenuator)) << 6;
     f[levels_at] = @as(u8, as_recorded.talkover_level) |
         @as(u8, as_recorded.usb_level) << 2 |
-        @as(u8, buttons) << 4 |
+        @as(u8, sent.buttons) << 4 |
         @as(u8, as_recorded.fx_quantize) << 6;
     f[linked_at] = as_recorded.linked;
     f[carried_at] = as_recorded.carried;
@@ -180,7 +201,7 @@ const recorded: [frame_len]u8 = made: {
 };
 
 test "the defaults make the frame as recorded: its flags the startup alone; no computer's controller; the settings and levels as the unit had them; its counter and check left zero" {
-    const f = of(.{}, recorded_buttons);
+    const f = of(.{ .buttons = recorded_buttons });
     try testing.expectEqualSlices(u8, &recorded, &f);
     try testing.expectEqual(startup, f[flags_at]);
     // EQ curve, master EQ on the master out alone, the peak limiter on, the microphones to
@@ -202,7 +223,7 @@ test "the defaults make the frame as recorded: its flags the startup alone; no c
 }
 
 test "each setting moves its own bits alone, as each moved under the stock utility menu" {
-    const base = of(.{}, recorded_buttons);
+    const base = of(.{ .buttons = recorded_buttons });
     const Case = struct { settings: Settings, byte: usize, value: u8 };
     const cases = [_]Case{
         .{ .settings = .{ .eq_curve = .isolator }, .byte = settings_at, .value = 0x2d },
@@ -214,17 +235,31 @@ test "each setting moves its own bits alone, as each moved under the stock utili
         .{ .settings = .{ .booth_attenuator = .minus6db }, .byte = curves_at, .value = 0x45 },
     };
     for (cases) |c| {
-        const f = of(c.settings, recorded_buttons);
+        const f = of(.{ .settings = c.settings, .buttons = recorded_buttons });
         try testing.expectEqual(c.value, f[c.byte]);
         for (f, base, 0..) |got, was, i| if (i != c.byte) try testing.expectEqual(was, got);
     }
 }
 
 test "the buttons' level moves bits 4 and 5 of byte 7 alone" {
-    const base = of(.{}, recorded_buttons);
+    const base = of(.{ .buttons = recorded_buttons });
     for ([_]u8{ 0x81, 0x91, 0xa1, 0xb1 }, 0..) |byte, level| {
-        const f = of(.{}, @intCast(level));
+        const f = of(.{ .buttons = @intCast(level) });
         try testing.expectEqual(byte, f[levels_at]);
         for (f, base, 0..) |got, was, i| if (i != levels_at) try testing.expectEqual(was, got);
+    }
+}
+
+test "the attenuator left as it is moves its two bits alone, whatever the settings have; the decks off the links move byte 1 alone" {
+    const base = of(.{ .buttons = recorded_buttons });
+    for (std.enums.values(Attenuation)) |attenuation| {
+        const f = of(.{ .settings = .{ .master_attenuator = attenuation }, .attenuator_left = true, .buttons = recorded_buttons });
+        try testing.expectEqual(@as(u8, 0x35), f[curves_at]);
+        for (f, base, 0..) |got, was, i| if (i != curves_at) try testing.expectEqual(was, got);
+    }
+    for ([_][board.decks]bool{ .{ true, true }, .{ true, false }, .{ false, true } }, [_]u8{ 0xc0, 0x40, 0x80 }) |away, byte| {
+        const f = of(.{ .decks_away = away, .buttons = recorded_buttons });
+        try testing.expectEqual(byte, f[1]);
+        for (f, base, 0..) |got, was, i| if (i != 1) try testing.expectEqual(was, got);
     }
 }

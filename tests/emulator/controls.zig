@@ -30,8 +30,8 @@ pub const Made = struct {
     browser: rt.Published(deck.disk.browser.View) = .{},
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
-    /// The draw thread's state as the machine reads it: no draw thread runs, so there is no
-    /// screen for the stop to darken but in a case that publishes one.
+    /// The draw thread's state as the machine reads it: no draw thread runs, so no frame is
+    /// ever shown but in a case that publishes one.
     screen: rt.Published(deck.threads.Draw.Said) = .{},
     /// A deck whose thread the case runs: that thread's own ring, word, report and points,
     /// handed the controls in place of this value's for the deck.
@@ -67,7 +67,7 @@ pub const Made = struct {
 /// The mixer's frame as the machine's owner first has it written: no setting changed, its
 /// buttons at the configuration's level.
 pub fn mixerAtRest() [board.links.of(.mixer).write]u8 {
-    return deck.links.mixer_frame.of(.{}, deck.config.lights.levels.mixer_buttons_less_one);
+    return deck.links.mixer_frame.of(.{ .buttons = deck.config.lights.levels.mixer_buttons_less_one });
 }
 
 /// The touch controller's raw X and Y for a pixel of the panel: the measured line run

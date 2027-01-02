@@ -208,6 +208,53 @@ pub fn of(lit: core.deck.lights.Lights) [len]u8 {
     return block;
 }
 
+/// The block `along` of `whole` of the way from `from` to `to`: each colour's counts between the
+/// two; its flag, which takes the full current away at once, set only at the end and gone as soon
+/// as it moves; the key lights, which only are on or off, turned one
+/// after another, a bit an eighth of the way.
+pub fn between(from: *const [len]u8, to: *const [len]u8, along: u16, whole: u16) [len]u8 {
+    if (along == 0) return from.*;
+    var block = to.*;
+    for (block[0 .. Light.count * Light.bytes], 0..) |*byte, i| if (i % Light.bytes == Light.bytes - 1) {
+        if (along < whole) byte.* = from[i] & to[i];
+    } else {
+        const moved = @divTrunc((@as(i32, to[i]) - from[i]) * along, whole);
+        byte.* = @intCast(from[i] + moved);
+    };
+    const turned: u8 = @intCast((@as(u16, 1) << @intCast(@as(u32, 8) * along / whole)) - 1);
+    block[keys_at] = (from[keys_at] & ~turned) | (to[keys_at] & turned);
+    return block;
+}
+
+test "a block on its way: as found at the start, the counts half way at half the way, the key lights one at a time, and as wanted at the end" {
+    var from = dark;
+    set(&from, .pad_1, .{ .red = 20, .green = 0, .blue = 10 });
+    setKey(&from, .tempo_reset, true);
+    var to = dark;
+    set(&to, .pad_1, .{ .red = 10, .green = 30, .blue = 10 });
+    set(&to, .pad_2, .{ .blue = 90 });
+    for ([_]Key{ .reloop, .slip }) |key| setKey(&to, key, true);
+    try testing.expectEqual(from, between(&from, &to, 0, 50));
+    const half = between(&from, &to, 25, 50);
+    try testing.expectEqualSlices(u8, &.{ 15, 15, 10, 0, 0, 0, 45, 0 }, half[Light.pad_1.at()..][0..8]);
+    // four of the eight turned: the two to light are lit, the one to go out is not reached
+    try testing.expectEqual(@as(u8, 0x83), half[keys_at]);
+    try testing.expectEqual(@as(u8, 0x80), between(&from, &to, 6, 50)[keys_at]);
+    try testing.expectEqual(@as(u8, 0x81), between(&from, &to, 7, 50)[keys_at]);
+    try testing.expectEqual(to, between(&from, &to, 50, 50));
+}
+
+test "the flag that takes a light's full current: set only at the end of the way, and gone at its start" {
+    const flag = Light.pad_1.at() + Light.bytes - 1;
+    var full = dark;
+    set(&full, .pad_1, white);
+    // a pad lit in full, put out: its counts fall with the full current still there
+    for (0..50) |along| try testing.expectEqual(@as(u8, 0), between(&full, &dark, @intCast(along), 50)[flag]);
+    try testing.expectEqual(dark, between(&full, &dark, 50, 50));
+    // a dark pad lit: its counts rise with it
+    for (1..51) |along| try testing.expectEqual(@as(u8, 0), between(&dark, &full, @intCast(along), 50)[flag]);
+}
+
 /// Every light dark, and the mute's release not asked: a light needs no sound, and a mute
 /// that is open already is closed by nothing sent.
 pub const rest: State = .{ .lights = @splat(dark), .mute_off = 0, .standby_light = 0 };

@@ -285,7 +285,7 @@ pub fn Of(comptime A: type) type {
                         const rendered = engine.deck.make(A, self.arena, &made, deck, engine.deck.step(deck, &jog.tracker, limits, woke));
                         var as_words: [words.block_frames]words.Frame = undefined;
                         const clipped = words.make(&as_words, &made, level.from, level.to);
-                        const wrote = write(out, &as_words, &counts);
+                        const wrote = write(out, clock, &as_words, &counts);
                         // the deck moves only by a block the device took, and its clips are
                         // counted then: a block refused is made again, and counted once
                         if (wrote == .done) {
@@ -300,7 +300,7 @@ pub fn Of(comptime A: type) type {
                         }
                         break :block wrote;
                     },
-                    .silence => write(out, &silence, &counts),
+                    .silence => write(out, clock, &silence, &counts),
                     .prepare => out.prepare(),
                     // nothing written: the stream not begun
                     .learn => .done,
@@ -613,11 +613,13 @@ const Jog = struct {
 
 /// One block written, and what the device said to it, counted. An underrun is prepared
 /// over and the block written once more: one prepare and one write at the most, so the
-/// turn's bound holds.
-fn write(out: *Output, block: *const [words.block_frames]words.Frame, counts: *engine.report.Counts) Output.Said {
+/// turn's bound holds. One the device took after all before it was played is an underrun too:
+/// the kernel does not say so until a period later.
+fn write(out: *Output, clock: Clock, block: *const [words.block_frames]words.Frame, counts: *engine.report.Counts) Output.Said {
+    const dry = clock.ranDry(out.stream, out.written, os.sys.monotonicNs());
     var said = out.write(block);
+    counts.underruns +%= @intFromBool(said == .underrun or (said == .done and dry));
     if (said == .underrun) {
-        counts.underruns +%= 1;
         said = out.prepare();
         if (said == .done) said = out.write(block);
     }

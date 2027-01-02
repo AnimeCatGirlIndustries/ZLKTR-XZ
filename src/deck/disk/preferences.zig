@@ -62,6 +62,10 @@ pub const Preferences = struct {
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, written in its frame.
     mixer: mixer_frame.Settings = .{},
+    /// Where the master attenuator stands is not known, and what `mixer` has of it says nothing:
+    /// a drive's own line of it stands. Never so of a drive's file: one with no line of it says the
+    /// default.
+    attenuator_left: bool = false,
     /// QUANTIZE, as its key last left it: on until the key says otherwise.
     quantize: bool = true,
     /// Each deck's tempo range, as TEMPO RANGE last left it: its place in core's
@@ -259,10 +263,21 @@ pub const Keeper = struct {
         self.failed_on = null;
     }
 
+    /// What the drive kept on is to hold: what the controller holds, and of what it does not know
+    /// what the drive does.
+    fn wanted(self: *const Keeper) ?Preferences {
+        var out = self.held orelse return null;
+        if (out.attenuator_left) {
+            out.attenuator_left = false;
+            out.mixer.master_attenuator = (self.on_drive orelse Preferences{}).mixer.master_attenuator;
+        }
+        return out;
+    }
+
     /// Whether what is held is to be written: a hand changed something and the drive does not
     /// hold it.
     fn owed(self: *const Keeper) bool {
-        return self.changed and !std.meta.eql(self.on_drive, self.held);
+        return self.changed and !std.meta.eql(self.on_drive, self.wanted());
     }
 
     /// Whether a drive is not to be written now: it takes no writes, or one on it failed.
@@ -334,8 +349,8 @@ pub const Keeper = struct {
         const defaults: Table.Values = .defaults();
         // the table's own lines always have room, and a person's text what they leave
         comptime std.debug.assert(Codec.rows_bytes_most <= core.config_file.max_bytes);
-        const text = if (owes) Codec.write(&self.held.?.values(), &defaults, self.had[0..self.had_len], self.buffer[0..core.config_file.max_bytes]).? else self.buffer[0..self.cut.?];
-        self.job = .{ .socket = d, .work = .{ .writing = .{ .machine = .init(io.volumeOf(d), file_name, text), .of = if (owes) self.held else self.on_drive } } };
+        const text = if (owes) Codec.write(&self.wanted().?.values(), &defaults, self.had[0..self.had_len], self.buffer[0..core.config_file.max_bytes]).? else self.buffer[0..self.cut.?];
+        self.job = .{ .socket = d, .work = .{ .writing = .{ .machine = .init(io.volumeOf(d), file_name, text), .of = if (owes) self.wanted() else self.on_drive } } };
         self.cut = null;
         return self.job.?.next();
     }
@@ -541,8 +556,11 @@ test "every setting, each away from its default, is its own line of deck.conf an
         .quantize = false,
         .tempo_range = .{ 3, 0 },
     };
-    // a setting added is given here too: at its default it could be forgotten in `values` or `of`
-    try expectEachChanged(given, .{});
+    // a setting added is given here too: at its default it could be forgotten in `values` or `of`.
+    // `attenuator_left` is no setting, and a drive's file never says it
+    var each = given;
+    each.attenuator_left = true;
+    try expectEachChanged(each, .{});
     const values = given.values();
     const defaults: Table.Values = .defaults();
     var out: [core.config_file.max_bytes]u8 = undefined;
@@ -913,6 +931,18 @@ test "the first drive with a file is the one kept on: USB 1 without one, USB 2 w
     const write = k.next(10 * sec, both, none).?;
     try testing.expectEqual(io.volumeOf(.usb_2), write.open.volume);
     try testing.expectEqualStrings("deck2.vinyl.brake_ms = 1200\n", k.job.?.work.writing.machine.bytes);
+}
+
+test "where the master attenuator stands is not known: a change written over the drive's file keeps the file's own line of it" {
+    var k: Keeper = .{};
+    k.heard(&.{}, 0);
+    var changed = brake(1200);
+    changed.attenuator_left = true;
+    k.heard(&changed, 1 * sec);
+    says = "mixer.master_attenuator = -12db\n";
+    _ = try through(&k, k.next(10 * sec, both, none).?, 10 * sec, both, &hasFile);
+    _ = k.next(10 * sec, both, none).?;
+    try testing.expectEqualStrings("mixer.master_attenuator = -12db\ndeck2.vinyl.brake_ms = 1200\n", k.job.?.work.writing.machine.bytes);
 }
 
 test "a wrong line costs only itself: it is said, the rest is applied, and nothing is written until a change, which keeps the person's text and makes the wrong line a comment" {

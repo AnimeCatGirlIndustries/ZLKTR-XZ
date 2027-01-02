@@ -41,7 +41,7 @@ const Keys = deck.lights.jog.Keys;
 /// header carries them.
 const Jog = deck.lights.jog.Jog;
 /// A jog at rest: lit, at the program's own levels, with no key light and its deck's SLIP off.
-pub const jog_rest: Jog = .lit(.{}, false, .{});
+pub const jog_rest: Jog = .{};
 
 /// A jog's frame with its lights as `jog` has them, on a deck with no track.
 pub fn jogFrame(jog: Jog, side: board.Deck) [jog_display.frame_len]u8 {
@@ -52,7 +52,7 @@ pub fn jogFrame(jog: Jog, side: board.Deck) [jog_display.frame_len]u8 {
 
 /// The mixer's frame as the program writes it, with the buttons' level (byte 7, bits 4 and 5).
 pub fn mixerFrame(buttons: u2) [mixer_frame.frame_len]u8 {
-    return mixer_frame.of(.{}, buttons);
+    return mixer_frame.of(.{ .buttons = buttons });
 }
 /// The level the program sends.
 pub const mixer_rest: u2 = (deck.lights.Levels{}).mixer_buttons;
@@ -366,7 +366,7 @@ test "the mixer's step is byte 7's bits 4 and 5 of its frame, and nothing else o
     var held: Held = .{};
     _ = held.apply(":confirm");
     _ = held.apply(":step 26");
-    var want = mixer_frame.of(.{}, mixer_rest);
+    var want = mixer_frame.of(.{ .buttons = mixer_rest });
     try testing.expect(want[7] & 0x30 != 0);
     want[7] &= ~@as(u8, 0x30);
     try testing.expectEqual(want, mixerFrame(held.mixer));

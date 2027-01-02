@@ -318,8 +318,11 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     const d = try running_deck.begin(0, 500);
     defer d.end();
     // the controls thread with the deck's own ring and report; the other deck's, the disk's
-    // and the draw thread's as stubs, none ever published
+    // and the draw thread's as stubs, and of them only the other deck's stream said, running: the
+    // displays are written once both decks' are
     var made: far.controls.Made = .{};
+    var right: deck.engine.Report = .{ .view = .{ .at = .{ .frame = 0 }, .of = null, .frames = 0, .tempo = 0, .transport = .stopped }, .clock = .{ .stream = 1, .edge_frames = 4096, .edge_ns = 1 }, .written = 0, .step = 0, .phase = .running };
+    made.reports[@backingInt(board.Deck.right)].publish(&right);
     made.decks[@backingInt(board.Deck.left)] = .{ .commands = &running_deck.shared.commands, .told = &running_deck.shared.told, .report = &running_deck.shared.report, .points = &running_deck.shared.points };
     try made.begin();
     defer made.end();
@@ -327,7 +330,12 @@ test "the deck reads its jog while the controls thread writes the jog's display 
     // it: a key an earlier binary left down (SHIFT makes a touch a scrub) is not this case's
     try erpAtRest();
     try made.start();
-    defer made.controls.stop();
+    defer {
+        // the stop waits for every deck's fade: the other deck's stub says its own done
+        right.phase = .done;
+        made.reports[@backingInt(board.Deck.right)].publish(&right);
+        made.controls.stop();
+    }
 
     // the deck's replies read, and the display written, while both hold the node
     d.look();

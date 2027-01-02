@@ -25,25 +25,9 @@ pub const Levels = struct {
 };
 
 pub const Jog = struct {
-    keys: Keys,
-    /// Header byte 7 as a lit jog has it: the JogRing light (bit 0), the Vinyl light (bit 1),
-    /// the deck's SLIP said (bit 2) and the flag the jog takes for its backlight's gate (bit
-    /// 7). False sends the byte clear, which forces the backlight off, whatever the deck's
-    /// SLIP is.
-    on: bool,
-    /// The deck's SLIP on, as its view last said it: header byte 7 bit 2 of a lit jog, and in
-    /// the frame's body (status byte 17 bit 3, byte 82 bit 0) lit or dark.
-    slip: bool,
-    levels: Levels,
-
-    /// A jog lit, its key lights as `keys`, its deck's SLIP as `slip`.
-    pub fn lit(keys: Keys, slip: bool, levels: Levels) Jog {
-        return .{ .keys = keys, .on = true, .slip = slip, .levels = levels };
-    }
-
-    /// A jog dark, for the stop: header byte 7 clear and the four key lights off. The deck's
-    /// SLIP and the levels are sent as they are.
-    pub fn dark(slip: bool, levels: Levels) Jog {
-        return .{ .keys = .{}, .on = false, .slip = slip, .levels = levels };
-    }
+    keys: Keys = .{},
+    /// The deck's SLIP on, as its view last said it: header byte 7 bit 2, and in the frame's
+    /// body (status byte 17 bit 3, byte 82 bit 0).
+    slip: bool = false,
+    levels: Levels = .{},
 };

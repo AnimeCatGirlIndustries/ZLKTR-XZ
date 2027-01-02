@@ -165,11 +165,12 @@ pub const specs = [_]Spec{
     // 6.1 s at the host's load 6 to 8, its jog cases in far-jog-machine.
     // far-machine's budget: 13.5 s on one of origin's runners with the emulator's erp
     // controller as its firmware is read, each controls case's start waiting on a part or
-    // two; and the pointer's five cases, about 5 s at the host's load 11 to 15 (seven plugs
-    // of a USB device, each found and let go by the kernel, and forty-five things asked of
-    // the runner, each waited for on the machine's clock while the runner acts on the
-    // host's: 21.4 s the binary then). A little over twice that
-    .{ .name = "far-machine", .kind = .machine, .on_deck = .{ .area = .far, .budget_s = 50 }, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
+    // two; 29.7 to 29.9 s here at the host's load 9 to 13 since a start with the mute open waits
+    // for its channels and its lights' rise, 16 s before that; and the pointer's five cases,
+    // about 5 s at the host's load 11 to 15 (seven plugs of a USB device, each found and let go
+    // by the kernel, and forty-five things asked of the runner, each waited for on the machine's
+    // clock while the runner acts on the host's). Twice the two together
+    .{ .name = "far-machine", .kind = .machine, .on_deck = .{ .area = .far, .budget_s = 70 }, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
     // a deck's thread reading its jog, the runner sending the platter's replies: each case
     // waits for what the deck says of them, and two for its jog opened again, tried each
     // second. 7.6 to 11.3 s at the host's load 6 to 8 with two cases more than it has now

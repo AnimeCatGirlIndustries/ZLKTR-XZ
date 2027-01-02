@@ -115,7 +115,7 @@ says, and whose files"). What this thread does with what it reads:
 |---|---|
 | A frame | is built and painted when the card's frame event comes and what is drawn would differ from the last frame, by Core's list (`docs/spec/ui.md`, "Work and storage"). On this target a deck's view is compared with the one last drawn, and a deck that plays or is scrubbed is moving, so its lane is placed anew. A deck's report alone is no cause: a deck publishes every turn |
 | Nothing changed | a vertical-blank event is asked in place of a frame, so the thread stays on the display's clock and paints nothing |
-| Stop and dark | the thread's wake counter, which a stop adds to, lit or dark. Built for the dark panel, which waits on it alone with no timer; while lit the stop is a flag looked at once a turn |
+| Stop | a flag the thread looks at once a turn; it draws nothing more, and leaves once the frame given is shown or late. Built |
 | Liveness | judged at the program's one-second beat from the count of frames and blanks: none in `config.display.lost_ms` (proposed 2,000; today's limit is 2,079) ends the program with the display's status |
 | The card | opened non-blocking; an error on it is the display lost. Built |
 | Cost | the paint's and the commit's largest a beat, reset each beat, with the frames painted and skipped |
@@ -127,12 +127,13 @@ refresh; a frame not ready is shown one refresh late and counted.
 ## Lights and levels
 
 One module, `src/deck/lights/`, says every light and level. Built: it holds each deck's
-rule, the levels and the stop's dark; it says a jog's header fields and the mixer's
-buttons' level, which go out in those frames; it is the writer of each deck's block of the
+rule, the levels and how far each carrier has come up at a start; it says a jog's header
+fields and the mixer's buttons' level, which go out in those frames; it is the writer of each deck's block of the
 erp controller's state and of the twelve LED-class lights, each written when it changes;
 and its backlight is held and written by the draw thread, which orders the light with the
-frames it gives: 0 at the stop and when the display is lost, and one level at a start that
-finds 0. A light no spec gives a meaning is dark ([links.md](links.md), "The lights
+frames it gives: 0 when the display is lost, and at a start that finds it off 0 before the
+display's mode, then raised to one level once the controls say the panel may come up. A
+stop writes no light. A light no spec gives a meaning is dark ([links.md](links.md), "The lights
 module"). Proposed: its inputs
 each deck's report, the model and the settings; the backlight's level from
 `display.brightness`, still the draw thread's write, after the frame is given; the key
@@ -153,7 +154,7 @@ once, where a write opens it today. Every field named here is stated in
 | `display.brightness`, 1 to 1,000 | the backlight: mapped in `board/` onto the driver's `max_brightness`, read at the start, by a curve and from a lowest value that the backlight trial on the unit gives. The kernel's tree gives the driver 3,300 levels that rise with the light |
 | `jog.brightness`, 1 to 5 | each jog's header 5, high four bits: the level less one |
 | `lights.brightness`, `dim` or `bright` | the erp controller's level, which reaches its sixteen key lights: 2 at `bright`, which lights them in every scan, and 0 at `dim`, about half. Each jog's header 4 low four bits, its key lights: 2 and 0, full and half. Its ring, header 5 low four bits: 2 and 1, bright and dim. The mixer's frame's two bits, its buttons' level less one: 2 and 0. Each colour light: at `dim` its own dim flag, with its counts sent lower ([links.md](links.md), "The colours' counts"). The values at `bright` are those sent today (`config.lights.levels`, and the driver's 2); those at `dim` are proposed. Not the USB STOP lights or REC, which the level does not reach, nor the twelve LED-class lights: each is a plain output pin, on or off |
-| At a start | the program sets every level from the settings in force. Of what the last run left, the erp controller's state is back at unheld, its level with it, from the last writer's close; a jog's and the mixer's last frame is repeated by the driver, and the backlight stays as written, until the start sets them |
+| At a start | the program sets every level from the settings in force. Of what the last run left, the erp controller's lights and their level are kept by its driver, which takes back the outputs' release alone at the last writer's close; a jog's and the mixer's last frame is repeated by the driver; and the kernel puts the panel's light off when the display is let go. Each stands until the start comes to it ([machine.md](machine.md)) |
 
 Based on the firmware's analysis ([links.md](links.md)) no controller blinks a light for
 the host, so a blink is the module's, two writes a period. The erp controller takes no

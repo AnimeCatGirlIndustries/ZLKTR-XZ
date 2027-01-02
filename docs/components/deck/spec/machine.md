@@ -16,13 +16,14 @@ and joins them.
 Nothing in the owner waits for a time. Each decision follows a state a part says. A part
 not yet ready `config.machine.say_waiting_after_ms` (1 s) after the start or the stop
 began is said once in the log, as a warning, and still waited for: that time is a report,
-never a gate.
+never a gate. The one limit is on a mixer that does not take its frame, of which the driver says
+nothing: after `config.mixer.unanswered_ms` (1 s) the lights and the stop go on without it.
 
 | State | Is |
 |---|---|
 | `starting` | from the program's first tick until the mute is open |
 | `running` | the mute open and the decks heard |
-| `stopping` | told to stop: the decks fading, then the lights |
+| `stopping` | told to stop: the decks fading, then their channels taken off the links |
 | `off` | the stop done: the controls thread lets its links go and ends |
 
 Standby is not a state of the program: it is the erp controller's, with the main supply
@@ -36,13 +37,14 @@ The parts are looked at together on every tick; each is said once when it is rea
 
 | Part | Ready when | Line, after `machine: ` |
 |---|---|---|
-| The erp controller | a frame carried to it (`MUTE_STATE` bit 1): the driver's own, sent from binding with no release asked, or the state the program gave, its lights from the first tick the node is open | `erp controller: a frame carried to it: …` |
-| The mixer | its frame (`links/mixer_frame.zig`: its settings, the startup flag set, no standby asked) written until the driver takes it, and gone out on the wire (its node writable again, `EPOLLOUT`). No reply is waited for: the mixer's reply follows its inputs, not our frame | `mixer: its frame gone out` |
+| The erp controller | a frame carried to it (`MUTE_STATE` bit 1): the driver's own, sent from binding with no release asked, or the state the program gave | `erp controller: a frame carried to it: …` |
+| The mixer | its frame (`links/mixer_frame.zig`: its settings, the startup flag set, no standby asked) written until the driver takes it, and gone out on the wire (its node writable again, `EPOLLOUT`); started with the mute open, both decks' channels off the links too (below). No reply is waited for: the mixer's reply follows its inputs, not our frame | `mixer: its frame gone out` |
 | The streams | every deck's report says `running`, its last block silent, and the sound processor's clock taking its frames (the bit and frame clocks are the processor's, the SoC's port answers them, so frames taken are the stream running in fact) | `streams: every deck running silent, …` |
 | The screen | the draw thread has shown a frame (`Draw.Said.frames`). It holds nothing: the screen is not part of the sound | `screen: its first frame shown` |
 
 **When the outputs are released.** Audio must run silent. The release is
-asked at the first tick on which the streams are ready and the mixer holds its frame, and
+asked at the first tick on which the streams are ready and the mixer holds its frame (and,
+started with the mute open, the channels are back on the links), and
 asked again at each tick until the call is made (a refused call is said once,
 `outputs: the call could not be made; …`). A deck no longer ready before the call is made
 stops the asking until it is ready again. Two moments are said: the release asked
@@ -55,7 +57,18 @@ left the mute open the driver says so from its binding (bit 3 warm, bit 2 open),
 `MUTE_WAIT` 2: the thread that reads it holds the jogs and the mixer, which must not stop
 for it.
 
-The backlight: at the draw thread's first frame a level of 0, which a stop of the program before left, is given the default light, 89/248 of the greatest level the kernel says the backlight has (`max_brightness`; `config.lights.panel.default`): 1,184 of the 3,300 levels the kernel's tree has. A level that lights is left as it is, and so is a dark one once the stop's dark word has been given ([screen.md](screen.md), "Dark"). With no greatest level to be read it is left dark, and said. Nothing else in the program sets a level but the stop and the loss of the display, which write 0: no key, slider or saved setting does. The share is checked on the host, for that tree's levels and others (`lights/Backlight.zig`). The emulator's display area checks that a start lights a dark backlight to that share (`tests/machine/display/thread_test.zig`).
+The backlight is the last of the lights to come up. The panel's driver in the kernel puts it on
+with the display's mode, at the level its file has, and off when the program's display is let
+go. A start that finds it off (`bl_power`) writes level 0 before it sets the mode, so the mode
+lights nothing, and raises it once its turn comes to the default light, 89/248 of the greatest
+level the kernel says it has (`max_brightness`; `config.lights.panel.default`). One that finds
+it on, as the loader leaves it at a cold start, leaves it as it is. With no greatest level to be
+read it writes nothing, and the mode lights the panel at the level the file has; a read or a write
+that fails later is said, and tried again at the next frame. Nothing else in the program sets a level but the loss of the
+display, which writes 0: no key, slider or saved setting does. The share is checked on the host
+(`lights/Backlight.zig`); the emulator's display area checks that a light found off stays off
+with frames shown until the controls say it may come up, and then reaches that share
+(`tests/machine/display/thread_test.zig`).
 
 The streams are begun by the owner. A deck's thread opens its device and its jog and is
 `opened`: it writes nothing, so its stream has not begun, and it reads its jog
@@ -64,16 +77,64 @@ gone out the owner tells every deck's thread to begin its stream
 (`deck_phase.Told`, outside the deck's ring: [deck.md](deck.md), "What a deck's thread is
 told outside its ring"), again at each tick while a deck is still `opened`: it keeps no
 word of having told, and what a thread is told stays told. Each then writes silence, and the streams part above waits for them to run silent. A
-stop while a deck is `opened` tells it to fade, which ends it unheard. The jogs' displays
-are written from the start: they carry no sound.
+stop while a deck is `opened` tells it to fade, which ends it unheard.
+
+## With the mute open
+
+The erp controller's mute, once released, closes only at its power-down. So a program started
+again, after its stop, a crash, a restart of the machine or a kexec, starts with the mute open,
+and everything that moves between the decks' streams and the amplifiers is heard. The owner
+takes a start as one of these when the driver says the mute is open at the first tick, or when
+there is no erp controller's node to say it is not.
+
+What the program does about it, in order:
+
+| | Step | Held until |
+|---|---|---|
+| 1 | The mixer's first frame has both decks' channels off the SoC's links (byte 1 bits 6 and 7; [links.md](links.md), "The mixer's settings") and the master attenuator as its pins are (byte 6 bits 4 and 5 at 3) | the frame has gone out, and `config.mixer.source_silent_ms` (20 ms) later the channels are silent |
+| 2 | The streams begin | each deck's stream runs, its clock taking frames |
+| 3 | Each deck's channel goes back on its link once its own stream runs: both in one frame, where both run by then | that frame has gone out, and the whole change is done, `config.mixer.source_change_ms` (120 ms) later |
+| 4 | The release is asked, and the lights come up one carrier after another, each over `config.lights.rise_ms` (500 ms): the erp controller's, the twelve lines, the jogs, the backlight ([links.md](links.md), "The lights module"): about 2 s for the four | |
+
+The two times of a change are the longest it takes by the mixer's firmware and its sound
+processor's program, as read and not measured. The mixer's reply does not show the change, so
+they are counted (`links/Mixer.zig`). The two channels change side by side; a change asked of a
+channel while one of its own runs begins when that one ends.
+What does not come keeps nothing else waiting for ever:
+
+- a deck whose link has no clock (`suspended`, `trying`) stays off its link until its stream runs,
+  and the other deck is heard and the lights come up meanwhile, so its channel can go back while
+  they rise;
+- a mixer that takes no frame for `config.mixer.unanswered_ms` (1 s) keeps no light waiting, nor does
+  one with no node. The streams do wait for its frame.
+
+The master attenuator stays where it was until a drive's settings or a touch on its row says
+where it is to stand. The settings screen says `AS LEFT` until then. A drive's file with no line
+of it says 0 dB, as of any setting, so reading one moves pins that were left at −6 or −12 dB.
+
+The lights rise and do not step because what they draw comes from the same source as the
+amplifiers' supply. They move from where they were found: after a program's own restart the
+driver still holds the last program's lights, and nothing goes dark first. The time of the rise
+is a choice; no reading at the unit says how slow is slow enough.
+
+With the mute closed, as at a cold start, none of this is needed: the channels stay on the
+links, the attenuator takes its value, and every light is up at the first tick, but a backlight
+found off, which rises all the same.
 
 ## The stop
 
 | | Step | Done when | Line |
 |---|---|---|---|
 | 1 | every deck's thread told to fade (`deck_phase.Told`, outside the deck's ring, so a full ring does not lose it), once: its last blocks, each quieter, then the device's buffer of silence (`threads/deck_phase.zig`) | every deck's report says `done` or `failed`; a deck that never published is not waited for | `stopping: every deck told to fade`, then `stopping: every deck's fade done` |
-| 2 | the screen and the jogs' displays dark: the owner says `dark`. The draw thread puts the backlight out (level 0, `lights/Backlight.zig`), draws the ground alone, and says the panel dark once that frame is shown and nothing is drawn after it (`Draw.Said.dark`); the controls thread writes each jog its display's frame with its lights dark (`lights/jog.zig`, `Jog.dark`), gives the driver the erp controller's state with both decks' lights dark, and puts out the twelve lights on the SoC's lines. What the program gave them last is what they show after it: the driver repeats a jog's last frame, and the backlight stays at 0 | the draw thread says the panel dark, or lost its display and says so too, or never showed a frame (none runs), as its word last read whole has it, and every jog whose node is open has had a dark frame taken by the driver. Not ready 1 s after the stop began: said once, and waited for | `stopping: the lights, the screen and the jogs' displays dark` |
-| 3 | the outputs asked "muted": the erp controller's state with the request for the mute's release taken back, its lights dark since step 2 (with the twelve lines, `lights/Lines.zig`). It closes nothing. Asked again at each tick until the driver takes it. With the outputs never opened, or no erp controller's node, there is nothing to take back | the state taken, or nothing to take back | `off: no release of the mute is asked; …` |
+| 2 | both decks' channels taken off the SoC's links, in the mixer's frame. The driver repeats that frame after the program has gone, so they stay off until the next program's streams run. Passed over with the mute closed (with no erp controller's node to say so it is taken as open), with no mixer's node, and where the mixer never took a frame | the frame has gone out and the channels are silent, 20 ms later; or the mixer has not taken it for `config.mixer.unanswered_ms` (1 s), and the channels are left as they are | `stopping: the decks' channels off the links`, or the warning that the mixer does not take the frame; then `off: …` |
+
+The stop puts out no light, leaves one still coming up where it has come to, and asks nothing of the outputs. What it leaves, which is no fault:
+
+- The deck lights and the twelve lines stay as they stand. The kernel puts the lines out at a
+  restart of the machine.
+- Each jog keeps its last picture and its lights: it goes on showing the last frame it was sent.
+- The panel goes black and its backlight off when the display is let go, which is the kernel's.
+  This is the one light that still changes in a step at a restart, and it does so at a crash too.
 
 The stop is the owner's from the first step: `lifecycle.zig` stops the controls thread
 first, then asks the decks' threads, done by then, to end, and joins them; then the draw,
@@ -87,33 +148,31 @@ it looks at its signals' descriptor, so a TERM or INT ends the start at once, sa
 `told to stop (TERM) while starting: ending with status 0`; the threads already started are
 stopped as above.
 
-The mixer's node opened again mid-run is written its settled frame, once it was taken.
+The mixer's node opened again mid-run is written its frame as it is to stand then.
 
 ## The outputs, by the firmware
 
 What asking the outputs does, by the erp controller's firmware as the kernel's project reads
 it. The controls thread asks by the driver's state call, the lights in the same state
-([links.md](links.md), "The lights module"): "open" asks the controller to release its mute,
-and the driver says when the mute is open; "muted" takes the request back, which closes
-nothing. Once
+([links.md](links.md), "The lights module"): it asks the controller to release its mute,
+and the driver says when the mute is open. It is not taken back: that would close nothing, and
+the driver drops the request when the program's node is closed. Once
 released the mute is closed only by the controller's power-down. So on a restart of the
-program, a restart of the machine or a kexec the mute is open, and the silence at those
-starts and stops is the audio path's: the streams silent and continuous from their first
-block, and the mixer written the frame it already holds, never settings that move the
-processor (`xz/docs/mculink/spec/mixer.md`). The mixer's standby is the kernel's, at a
+program, a restart of the machine or a kexec the mute is open, and whatever moves is heard:
+"With the mute open", above. The mixer's standby is the kernel's, at a
 power-off alone: the program never asks it.
 
 The kernel's driver holds what must be true with no program: muted from its binding (a
 frame the erp controller accepts, made by named field), its unheld frame when nobody
-holds the node (lights dark, the release not asked), and the mixer's and jogs' standby at a
+holds the node (the release not asked), and the mixer's and jogs' standby at a
 power-off.
 
 ## Tests
 
 | Kind | Where | Checks |
 |---|---|---|
-| Pure | `src/deck/machine/root.zig` | the start: the mixer's frame written until taken, the outputs asked at the first tick the decks run silent and the mixer's frame has gone out, asked again until made, `running` on the driver's word; the screen holding nothing; a mixer whose frame never goes out holding the outputs, said once, never passed on a time; a deck no longer ready; a refused call; the stop's fade, lights and off; standby refused while a deck plays, else asked of the supervisor once; a stop with nothing to darken; a deck that never says done, said once and waited for; the mixer's node coming back |
-| Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner: the outputs down while a deck is not running silent or its clock has taken no frames, up once both are; at the stop each deck told to fade once, then the outputs down; the standby key alone doing nothing, and with SHIFT held asking standby |
+| Pure | `src/deck/machine/root.zig` | the start: the mixer's frame written until taken, the outputs asked at the first tick the decks run silent and the mixer's frame has gone out, asked again until made, `running` on the driver's word; the screen holding nothing; a mixer whose frame never goes out holding the outputs, said once, never passed on a time; a deck no longer ready; a refused call; started with the mute open, the channels off the links before a stream begins, back once the streams run, and the lights only after that change; one deck's link with no clock, the other heard and the lights up; a mixer that takes no frame holding the streams and no light, and no stop; with the mute closed, the lights at once; no word of the mute taken as open, at the start and the stop; no mixer's node keeping no light waiting; the stop's fade, the channels off, and off; standby refused while a deck plays, else asked of the supervisor once; a stop with the mute closed, with no mixer, or before the mixer took a frame; a deck that never says done, said once and waited for |
+| Machine (`far`) | `tests/machine/far/controls_test.zig` | the controls thread with the owner: the outputs down while a deck is not running silent or its clock has taken no frames, up once both are; at the stop each deck told to fade once, the outputs left up; started again with the mute open, the master attenuator's bits as the pins are, the decks' channels off the links before a stream is told to begin and back after, no light moved before that; the stop's mixer frame with the channels off, and the erp controller's lights held by the driver as they were last given; the standby key alone doing nothing, and with SHIFT held asking standby |
 | The emulator, `restart`, `root` | `zbuild/emulator.zig` | the program started, stopped at the switch, told to stop and killed, each time started again by the supervisor and beating |
 
 ## Open
@@ -122,5 +181,6 @@ power-off.
 |---|---|
 | No mute on a warm path | by the erp controller's firmware its mute, once released, closes only at its power-down; by the mixer's firmware no field mutes its converters and its standby request holds the DSP in reset. So a restart of the program, a reboot, a kexec or a program that died have no mute to close. Read in the firmware; untested at the unit |
 | A flick of the power switch | the erp controller powers the machine down and starts it again by itself; nothing of the program's stop runs past that ([supervisor](../../supervisor/spec/README.md), "A flick of the switch") |
-| The lights in each state | each is sent its rule from the controls thread's first tick to the stop's dark step, whatever the machine's state ([links.md](links.md), "The lights module"); the erp controller takes no light in its first 7 s. None of the erp controller's lights has been looked at on the unit |
+| The lights in each state | once up, each is sent its rule whatever the machine's state ([links.md](links.md), "The lights module"); the erp controller takes no light in its first 7 s. None of the erp controller's lights has been looked at on the unit |
+| The restart with the mute open | read in the firmware and checked in the emulator, which has no supply and no amplifier: not heard at the unit |
 | The off frame of the mixer and the jogs | not known: what the microcontrollers do with no traffic |

@@ -89,6 +89,8 @@ const Sources = struct {
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, as the controller publishes them: MIXER's rows.
     mixer: mixer_frame.Settings = .{},
+    /// Where the master attenuator stands is not known: as a program before left it.
+    attenuator_left: bool = false,
     connection: ?*const Outgoing = null,
 };
 
@@ -117,7 +119,7 @@ fn rowOf(tab: menus.Tab, i: usize, from: Sources, buf: []u8) Row {
         // the mixer's settings, each a row to touch: its value as the controller holds it
         .mixer => mixer: {
             const row: menus.MixerRow = @fromBackingInt(@intCast(i));
-            break :mixer .{ .label = mixerLabel(row), .value = mixerValue(row, from.mixer), .touch = true };
+            break :mixer .{ .label = mixerLabel(row), .value = if (row == .master_attenuator and from.attenuator_left) "AS LEFT" else mixerValue(row, from.mixer), .touch = true };
         },
         .system => switch (@as(menus.SystemRow, @fromBackingInt(@intCast(i)))) {
             // PAIR, a row to touch: what it does, or that the deck does not serve
@@ -591,6 +593,9 @@ test "MIXER: the mixer's seven settings, each a row to touch, saying the value t
     for ([_][]const u8{ "CURVE 3", "CURVE 1", "-12DB", "-6DB", "ISOLATOR", "MASTER+BOOTH", "OFF" }, other) |v, row| {
         try testing.expectEqualStrings(v, row.value.?);
     }
+    // where the master attenuator stands not known: its row says so, and no other row moves
+    const left = menuRows(.mixer, .{ .versions = &versions, .status = &.{}, .attenuator_left = true }, &rows);
+    for (want, left, 0..) |w, row, i| try testing.expectEqualStrings(if (i == 2) "AS LEFT" else w[1], row.value.?);
 }
 
 test "SYSTEM's PAIR and DECK's JOG DISPLAY: rows to touch, saying what they do or hold" {

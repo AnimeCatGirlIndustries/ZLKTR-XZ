@@ -1,7 +1,7 @@
 //! The lights: one value that holds what each light the program sets is to show, and says
 //! what each carrier of such a light is sent. The controls thread owns the value and is its one
-//! writer: it hands in each deck's view as it sees it and the stop's dark, and writes what
-//! the value says into the frames it sends.
+//! writer: it hands in each deck's view as it sees it, and writes what the value says into
+//! the frames it sends.
 //!
 //!   the rule        Core's (`core.deck.lights`): a deck's lights from its view, its hot cues
 //!                   and a clock; the blinks' times are the configuration's
@@ -16,7 +16,12 @@
 //!                   class: the keys beside the display and the rotary selector's light,
 //!                   from what the interface shows (`Surface`)
 //!   Backlight       the panel's backlight, through the kernel: written by the draw thread,
-//!                   which orders it with the frames it gives; dark by the same word as here
+//!                   which orders it with the frames it gives
+//!
+//! At a start the lights come up from when the machine's owner says they may, each from where it
+//! was found: none is given anything before its turn. With the mute closed they are all up at
+//! once; with it open one carrier after another, in `Carrier`'s order, each over its time
+//! (`config.lights.rise_ms`), so that what they draw never steps together.
 //!
 //! A light with no stated meaning is dark: docs/components/deck/spec/links.md, "The lights
 //! module", lists them.
@@ -61,6 +66,21 @@ const Surface = struct {
     menu: bool = false,
 };
 
+/// The carriers of the lights, in the order a start with the mute open brings them up.
+pub const Carrier = enum(u8) {
+    /// Its colours rise and its key lights turn one after another.
+    erp,
+    /// One after another.
+    lines,
+    /// Each jog's frame whole: the jogs keep their lights over a restart.
+    jogs,
+    /// The panel's backlight, which the draw thread raises.
+    panel,
+};
+
+/// The controls thread's ticks a carrier takes to come up.
+pub const rise_ticks = config.lights.rise_ms / config.control.tick_ms;
+
 /// A deck's hot cues set, a pad each.
 pub const Hot = [core.deck.sent.pads]bool;
 
@@ -70,11 +90,21 @@ pub const Lights = struct {
     rules: [board.decks]Rule.State = @splat(.{}),
     levels: Levels = .{},
     surface: Surface = .{},
-    /// Every light the program sets dark, as the stop's dark step asks, and the panel's by
-    /// the same word. Not undone.
-    dark: bool = false,
+    /// The ticks the lights have been coming up for.
+    risen: u16 = 0,
     /// The blinks' times each light is read at: the configuration's.
     blinks: core.deck.lights.Times = times,
+
+    /// A tick more of the lights' coming up; `at_once` all of it.
+    pub fn rise(self: *Lights, at_once: bool) void {
+        const all = rise_ticks * std.enums.values(Carrier).len;
+        self.risen = if (at_once) all else @min(self.risen + 1, all);
+    }
+
+    /// How far a carrier has come up, in `rise_ticks`: 0 until its turn.
+    pub fn risenOf(self: *const Lights, carrier: Carrier) u16 {
+        return @min(self.risen -| @as(u16, @backingInt(carrier)) * rise_ticks, rise_ticks);
+    }
 
     /// The deck's view as it is seen at `now_ms`, with the hot cues set in the track it
     /// holds; `loading` while its lane loads.
@@ -87,9 +117,8 @@ pub const Lights = struct {
     /// the view last seen: the frame carries it as it is, not as the rule lights SLIP's key.
     pub fn jogAt(self: *const Lights, deck: board.Deck, now_ms: u64) jog.Jog {
         const rule = &self.rules[@backingInt(deck)];
-        if (self.dark) return .dark(rule.slip_on, self.levels.jog);
         const lit = rule.at(self.blinks, now_ms);
-        return .lit(.{ .play = lit.play, .cue = lit.cue, .loop_in = lit.loop_in, .loop_out = lit.loop_out }, rule.slip_on, self.levels.jog);
+        return .{ .keys = .{ .play = lit.play, .cue = lit.cue, .loop_in = lit.loop_in, .loop_out = lit.loop_out }, .slip = rule.slip_on, .levels = self.levels.jog };
     }
 
     /// The mixer's buttons' level, as its frame carries it.
@@ -100,19 +129,16 @@ pub const Lights = struct {
     /// Each deck's light block of the erp controller's state at `now_ms`: the deck's lights
     /// by its rule, and its USB STOP light dark.
     pub fn erpAt(self: *const Lights, now_ms: u64) [board.decks][deck_block.len]u8 {
-        var blocks: [board.decks][deck_block.len]u8 = @splat(deck_block.dark);
-        if (self.dark) return blocks;
+        var blocks: [board.decks][deck_block.len]u8 = undefined;
         for (&blocks, &self.rules) |*block, *rule| block.* = deck_block.of(rule.at(self.blinks, now_ms));
         return blocks;
     }
 
     /// The lights on the SoC's lines that are lit: QUANTIZE while it is on, BROWSE while the
-    /// browser is open, MENU while the menu is, and the rotary selector's whenever the
-    /// lights are not dark. The other eight are dark: nothing says yet what they show.
+    /// browser is open, MENU while the menu is, and the rotary selector's always. The
+    /// other eight are dark: nothing says yet what they show.
     pub fn linesAt(self: *const Lights) Lines.Set {
-        var lit: Lines.Set = .{};
-        if (self.dark) return lit;
-        lit.insert(.selector);
+        var lit: Lines.Set = .initOne(.selector);
         if (self.surface.quantize) lit.insert(.quantize);
         if (self.surface.browser) lit.insert(.browse);
         if (self.surface.menu) lit.insert(.menu);
@@ -231,31 +257,31 @@ test "each jog is sent its own deck's lights, with the levels" {
     var lights: Lights = .{ .levels = .{ .jog = .{ .buttons = 3, .display = 4, .ring = 1 } }, .blinks = odd };
     const playing: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1000, .transport = .playing };
     lights.seen(.left, &playing, no_hot, false, 1_000);
-    try testing.expectEqual(jog.Jog.lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, false, lights.levels.jog), lights.jogAt(.left, 1_500));
-    try testing.expectEqual(jog.Jog.lit(.{ .loop_in = true, .loop_out = true }, false, lights.levels.jog), lights.jogAt(.right, 1_500));
+    try testing.expectEqual(jog.Jog{ .keys = .{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.left, 1_500));
+    try testing.expectEqual(jog.Jog{ .keys = .{ .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.right, 1_500));
     // a load on the right deck's lane is the right jog's alone
     lights.seen(.right, &.{}, no_hot, true, 3_000);
-    try testing.expectEqual(jog.Jog.lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, false, lights.levels.jog), lights.jogAt(.left, 3_000));
-    try testing.expectEqual(jog.Jog.lit(.{ .play = true, .loop_in = true, .loop_out = true }, false, lights.levels.jog), lights.jogAt(.right, 3_000));
+    try testing.expectEqual(jog.Jog{ .keys = .{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.left, 3_000));
+    try testing.expectEqual(jog.Jog{ .keys = .{ .play = true, .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.right, 3_000));
 }
 
-test "dark: every jog's key lights off and its header's byte 7 clear, whatever its deck does; the levels sent as they are" {
-    const levels: jog.Levels = .{ .buttons = 3, .display = 4, .ring = 1 };
-    var lights: Lights = .{ .levels = .{ .jog = levels } };
-    const playing: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1000, .transport = .playing, .slip_on = true };
-    lights.seen(.left, &playing, no_hot, false, 0);
-    lights.dark = true;
-    for (std.enums.values(board.Deck)) |deck| {
-        const sent = lights.jogAt(deck, 5);
-        try testing.expectEqual(@as(u8, 0), @as(u8, @bitCast(sent.keys)));
-        try testing.expect(!sent.on);
-        try testing.expectEqual(levels, sent.levels);
+test "the carriers come up one after another in their order, each over its ticks, and stay; or all at once" {
+    var lights: Lights = .{};
+    for (std.enums.values(Carrier), 0..) |carrier, at| {
+        for (0..rise_ticks) |tick| {
+            try testing.expectEqual(tick, lights.risenOf(carrier));
+            for (std.enums.values(Carrier)[at + 1 ..]) |later| try testing.expectEqual(0, lights.risenOf(later));
+            lights.rise(false);
+        }
+        try testing.expectEqual(rise_ticks, lights.risenOf(carrier));
     }
-    lights.seen(.left, &playing, no_hot, false, 10);
-    try testing.expectEqual(jog.Jog.dark(true, levels), lights.jogAt(.left, 20));
+    lights.rise(false);
+    var cold: Lights = .{};
+    cold.rise(true);
+    for (std.enums.values(Carrier)) |carrier| for ([_]*const Lights{ &lights, &cold }) |l| try testing.expectEqual(rise_ticks, l.risenOf(carrier));
 }
 
-test "a jog's value carries its deck's SLIP as the view last seen said it, lit and dark: its own deck's, and steady where the rule turns SLIP's key over for instant start" {
+test "a jog's value carries its deck's SLIP as the view last seen said it: its own deck's, and steady where the rule turns SLIP's key over for instant start" {
     var lights: Lights = .{ .blinks = odd };
     try testing.expect(!lights.jogAt(.left, 0).slip);
     const slipped: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1000, .transport = .playing, .slip_on = true, .instant = true };
@@ -266,14 +292,6 @@ test "a jog's value carries its deck's SLIP as the view last seen said it, lit a
     try testing.expect(lights.jogAt(.left, 1_000).slip);
     try testing.expect(lights.jogAt(.left, 1_000 + odd.instant_for_ms).slip);
     try testing.expect(!lights.jogAt(.right, 1_000).slip);
-    lights.dark = true;
-    try testing.expectEqual(jog.Jog.dark(true, lights.levels.jog), lights.jogAt(.left, 2_000));
-    try testing.expectEqual(jog.Jog.dark(false, lights.levels.jog), lights.jogAt(.right, 2_000));
-    // SLIP turned off while the lights are dark: the value follows the view
-    var off = slipped;
-    off.slip_on = false;
-    lights.seen(.left, &off, no_hot, false, 3_000);
-    try testing.expectEqual(jog.Jog.dark(false, lights.levels.jog), lights.jogAt(.left, 3_000));
 }
 
 test "the levels sent are the configuration's" {
@@ -322,16 +340,6 @@ test "a loop played round blinks RELOOP in the deck's block at the loop's own ti
     try testing.expectEqual(@as(u8, reloop), lights.erpAt(2_000)[0][deck_block.keys_at]);
     try testing.expectEqual(@as(u8, 0), lights.erpAt(2_000 + odd.looping_ms)[0][deck_block.keys_at]);
     try testing.expectEqual(@as(u8, reloop), lights.erpAt(2_000 + 2 * odd.looping_ms)[0][deck_block.keys_at]);
-}
-
-test "dark: both decks' blocks are the dark block and no line is lit, whatever a deck and the interface show" {
-    var lights: Lights = .{ .surface = .{ .quantize = true, .browser = true, .menu = true } };
-    const playing: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1000, .transport = .playing, .slip_on = true };
-    lights.seen(.left, &playing, no_hot, false, 0);
-    try testing.expect(!std.meta.eql(deck_block.dark, lights.erpAt(5)[0]));
-    lights.dark = true;
-    for (lights.erpAt(5)) |block| try testing.expectEqual(deck_block.dark, block);
-    try testing.expectEqual(@as(usize, 0), lights.linesAt().count());
 }
 
 test "the lines: the selector's light lit at rest; QUANTIZE, BROWSE and MENU each with what it says, and no other light" {

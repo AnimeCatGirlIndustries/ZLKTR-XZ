@@ -388,7 +388,7 @@ what the supervisor and the program open:
 | USB host, mass storage, the uevent netlink socket | the sticks |
 | `fec`, IPv4 with multicast, TCP and UDP, `/sys/class/net/*`; IPv6, built into the release and utility kernels, which no program here uses | the network and discovery |
 | `/sys/class/thermal/thermal_zone0` | INFO's temperature |
-| the backlight class | the screen lit at the start when it was left dark, and put out at the stop |
+| the backlight class | the screen's light raised at a start that finds it off |
 
 Nothing beyond what runs: the kernel project finds all of it in the release kernel's built configuration. The init path is `/sbin/supervisor`; the RAM roots keep
 `/init` as a link to it.

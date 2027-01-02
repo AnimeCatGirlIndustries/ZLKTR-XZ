@@ -113,7 +113,7 @@ has changed since the line was last said (`Counts.movedSince`).
 | `at_greatest` | a block whose step was held to the greatest | said; brings the line |
 | `starved`, `missing` | blocks with frames not resident; those frames | said; brings the line |
 | `clipped` | samples held to full scale in `words.make`, counted when the device takes the block, so a block refused and made again counts once | said; brings the line |
-| `underruns`, `suspensions`, `no_room` | what the device said to a write | said; brings the line |
+| `underruns`, `suspensions`, `no_room` | what the device said to a write; a block taken late is an underrun too ([audio.md](audio.md), "What the device says") | said; brings the line |
 | `over_budget`, `turn_us_most` | turns over the budget; the longest turn | said; brings the line |
 | `turns`, `turn_us_total` | every turn, and its time | said as their mean |
 | `jog_replies`, `jog_gaps`, `jog_opens` | replies read, gaps in their numbers, opens of the node | not said; the screen's INFO shows replies a second, gaps and opens |

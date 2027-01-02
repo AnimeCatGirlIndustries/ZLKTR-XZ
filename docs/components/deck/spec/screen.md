@@ -103,7 +103,7 @@ never on that stack. It is the only thread that has the display.
 | Each turn | draws a frame if the last was shown; waits on its ring for the card to be readable or the watch to end; then looks whether it was asked to stop. Asked, it draws nothing more, and ends once the frame it gave is shown or late: none is on its way to the panel then, but for one that is late. Its wait on the card is taken back before the card is closed, so the display can be opened again at once |
 | The watch | the panel's period times `config.display.watch_frames` (2); one that ends with no frame shown is a late period |
 | Lost | `config.display.late_limit` (64) late periods in a row end the thread with `NothingShown`. A wait on the card that ends with nothing to read, or a read of its events that fails, ends it at once with `EventsLost`: the card is read without waiting, so no error of its can hold the thread from the stop |
-| Its end | a display that cannot be opened, or is lost, ends the thread. One lost after its first frame was shown has its light put out and is said to be dark (`Said.dark`), so the machine's stop does not wait for a ground that will not come; the main thread then ends the program with its display status |
+| Its end | a display that cannot be opened, or is lost, ends the thread. One lost after its first frame was shown has its light put out; the main thread then ends the program with its display status |
 
 What a frame is made from. Each value has two copies (`Draw.Copy`): once a frame, if its
 generation has moved, it is read with one attempt into the copy not in use, which is then
@@ -118,7 +118,7 @@ the one in use. A read that meets a write leaves the copy in use as it is and co
 | each lane's `waveform.Detail` | the disk thread | every frame |
 | each deck's `engine.report.Points`: its hot cues, its stored loops, the beats of the loop it plays | the deck's thread, when they change | every frame |
 | each lane's `lane.Marks`: its file's grid (about 3 KiB) | the disk thread, once a load | every frame |
-| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `cursor`, `jog_display`, `mixer`, `dark` | the controls thread | every frame, before the decks are made |
+| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `cursor`, `jog_display`, `mixer`, `panel_lit`, `attenuator_left` | the controls thread | every frame, before the decks are made |
 | `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open |
 | the peer's `Outgoing` | the disk thread | every frame while the menu is open |
 | the listing, `disk.browser.View` | the disk thread | every frame while the browser is open (a page may be published again under one of its own generations, so the publication's is the one that counts) |
@@ -131,7 +131,7 @@ before any frame was shown, the clock now. Each deck is drawn where it is heard 
 time (`engine.Report.heardFrame`, which the jog's display shows too), not at its next block.
 
 The thread publishes `Draw.Said`: `frames`, `repeated`, `late`, `dropped`,
-`missed`, the longest `times` of a frame's parts, `refresh_us` and `dark`. The program logs it
+`missed`, the longest `times` of a frame's parts and `refresh_us`. The program logs it
 as one `draw:` line when `repeated`, `late` or `dropped` moved or a longest time grew, and
 for `missed` alone only once 64 more are counted since the last line
 (`config.heartbeat.draw_missed_said`): a read that meets a write is expected, one every
@@ -427,7 +427,7 @@ A key found already down at a link's first reply is not a press.
 | DECK | 0 | `JOG DISPLAY` (a cell) | `INFO`, `SIMPLE` or `ARTWORK` | steps to the next of the three, kept on a drive ([jog-display.md](jog-display.md)) |
 | MIXER | 0 | `CH FADER` (a cell) | `CURVE 1`, `CURVE 2` or `CURVE 3`; `CURVE 2` by default | steps to the next of its values, round to the first, kept on a drive and written in the mixer's frame ([links.md](links.md), "The mixer's settings"); each of MIXER's rows alike |
 | MIXER | 1 | `CROSSFADER` (a cell) | `CURVE 1`, `CURVE 2` or `CURVE 3`; `CURVE 2` by default | as row 0 |
-| MIXER | 2 | `MASTER ATT` (a cell) | `0DB`, `-6DB` or `-12DB`; `0DB` by default | as row 0 |
+| MIXER | 2 | `MASTER ATT` (a cell) | `0DB`, `-6DB` or `-12DB`; `0DB` by default; `AS LEFT` while where it stands is a program's before this one and not known ([machine.md](machine.md), "With the mute open") | as row 0; from `AS LEFT` to `0DB` |
 | MIXER | 3 | `BOOTH ATT` (a cell) | `0DB`, `-6DB` or `-12DB`; `0DB` by default | as row 0 |
 | MIXER | 4 | `EQ CURVE` (a cell) | `EQUALIZER` or `ISOLATOR`; `EQUALIZER` by default | as row 0 |
 | MIXER | 5 | `MASTER EQ` (a cell) | `MASTER` or `MASTER+BOOTH`; `MASTER` by default | as row 0 |
@@ -550,18 +550,12 @@ frame's lit time, to the nearest (`screen.refreshOf`). Two things blink: a deck'
 `LOADING` line on its band while its next track loads (`decks.build`), and the knob's place
 on the overlay while the knob has not caught the value it sets (`overlay.build`).
 
-### Dark
+### The backlight
 
-At the stop's dark step ([machine.md](machine.md), "The stop") the controls thread says the
-panel is dark (`Controls.Said.dark`), and the draw thread puts the backlight out
-(`lights/Backlight.zig`). Dark is not undone: the next light is the next start's.
-A word given while the thread starts, or before its stop, leaves the light out too, though
-the panel may then hold the first frame or the last behind it.
-
-| When | Shows |
-|---|---|
-| The word is dark | the ground alone, the whole panel in `background` (`screen.ground`), drawn once behind the dark panel |
-| The ground shown | no frame: the draw thread gives the display nothing and waits for nothing, so no period is late. Once the watch set before the ground was shown has ended, nothing wakes it but the stop, which adds to a counter it waits on (`threads/Draw.zig`, `Shared.wake`). From the ground's flip it says the panel is dark (`Draw.Said.dark`), which the machine's owner waits for |
+The draw thread holds the panel's light (`lights/Backlight.zig`) and raises it when the controls
+thread says it may come up (`Controls.Said.panel_lit`), a write a frame at the most, in step with
+the frames it gives. When that is, and what a start that finds the light on or off does, is
+[machine.md](machine.md)'s ("The start", "With the mute open"). The stop leaves it.
 
 ## A touch, in order
 
@@ -602,7 +596,7 @@ against these in turn; the first that takes it ends it.
 | A stream submitted, flipped, shown once it is drawn; a flip asked for with the drawing done shown at the next refresh | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame; asked what was shown with nothing to say, it does not wait | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box, a pointing device's cursor at the place said and none when none is said); the dark word given, the ground, then no frame and nothing that wakes it; a stop at any place in a refresh, with no frame left on its way and nothing of the display held; the dark word given before the start, at any place in it, or just before the stop, the light left out; the display lost while it is shown, the light put out and the panel said to be dark; each frame begun before the refresh after the last was shown | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box, a pointing device's cursor at the place said and none when none is said); a stop at any place in a refresh, with no frame left on its way, nothing of the display held and the light as it was; a light found off staying off until the controls say it may come up; the display lost while it is shown, the light put out; each frame begun before the refresh after the last was shown | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | INFO's address as the interface's addresses change: none, link-local, then a lease, the lease lost, and a lease that came before the link-local address; the kernel's word of every change heard by a watch, each route's by itself. The interface is set by rtnetlink to the states the image's scripts leave; the scripts themselves are asked of the root image's start | `tests/machine/deck/address_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |

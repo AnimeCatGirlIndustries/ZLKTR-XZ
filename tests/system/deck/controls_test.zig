@@ -496,28 +496,18 @@ test "QUANTIZE's change is kept as the left deck reports it, and is what an over
     try testing.expectEqual(@as(?bool, !began), said);
 }
 
-test "the stop goes on waiting for the panel to be dark over a look that meets the draw thread's write" {
+test "a drive's settings already read at the first tick of a start with the mute open say where the master attenuator stands" {
     var made: Made = .{};
     try made.begin();
     defer made.end();
-    made.controls.owner.state = .stopping;
-    made.controls.owner.stop_step = .dark;
-    // the thread's first word, met while it is written: a frame has been shown by then
-    made.screen.gen.close();
+    var kept: deck.disk.preferences.Preferences = .{};
+    kept.mixer.master_attenuator = .minus12db;
+    made.read.publish(&kept);
+    // no erp controller's node here to say the mute is closed: it is taken as open
     made.controls.look();
-    try testing.expectEqual(.dark, made.controls.owner.stop_step);
-    made.screen.gen.open();
-    made.screen.publish(&.{ .frames = 3 });
-    made.controls.look();
-    try testing.expectEqual(.dark, made.controls.owner.stop_step);
-    // a write begun and not ended: nothing can be read, which is not a panel that showed nothing
-    made.screen.gen.close();
-    made.controls.look();
-    try testing.expectEqual(.dark, made.controls.owner.stop_step);
-    made.screen.gen.open();
-    made.screen.publish(&.{ .frames = 4, .dark = true });
-    made.controls.look();
-    try testing.expectEqual(.off, made.controls.owner.state);
+    try testing.expect(made.controls.owner.warm);
+    try testing.expect(!made.controls.state.attenuator_left);
+    try testing.expectEqual(.minus12db, made.controls.state.mixer.master_attenuator);
 }
 
 test "what went wrong at the links the controls read is published, a link each, and is a reason to speak when it moves" {

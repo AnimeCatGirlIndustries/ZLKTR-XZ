@@ -91,8 +91,8 @@ published a report since the last beat. The network thread is not watched: a dec
 cannot serve still plays.
 
 Told to stop, it stops the controls thread first. The machine's owner, on that thread, tells
-both decks to fade, so they fade together, and waits for them; has the lights, the screen
-and the jogs' displays go dark; and takes back what it asked of the mute's release
+both decks to fade, so they fade together, waits for them, and has the mixer take both decks'
+channels off the links; the lights stay as they are
 ([machine.md](components/deck/spec/machine.md), "The stop"). Then the decks' threads are asked
 to end and joined, and the draw, network and disk threads stop, in that order. The exit
 status is 0 for a stop that was asked, 1 for an internal fault, 3 for the display, 4 for audio and 7

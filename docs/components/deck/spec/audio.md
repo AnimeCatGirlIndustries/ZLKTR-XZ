@@ -38,7 +38,7 @@ and the requests' numbers are asserted at compile time for the machine being bui
 |---|---|
 | `HwParams`, `hwParams(want)` | the record that asks a device for exactly a rate, a count of channels, a period and a count of periods, in the card's one format. Every other parameter is left open for the kernel to settle |
 | `settled(params)` | the period and the buffer in the record the kernel handed back; null when either is still a range |
-| `SwParams`, `swParams(settled)` | how a deck's stream is run: a wait for the device ends when there is room for a block; a prepared stream starts when its buffer has been written full; a running one is stopped as underrun when its buffer has run empty; the kernel fills in no silence; every period's end is stamped on `CLOCK_MONOTONIC`, set in this record (the interface's version 2.0.12 on) |
+| `SwParams`, `swParams(settled)` | how a deck's stream is run: a wait for the device ends when there is room for a block; a prepared stream starts when its buffer has been written full; a running one is stopped as underrun a period after its buffer has run empty (`stop_threshold`); the kernel fills what has been played with silence (`silence_size` past the stream's boundary), so that a program that has gone leaves silence after its last block, and a kernel that ramps down to it has that period to play the ramp in; every period's end is stamped on `CLOCK_MONOTONIC`, set in this record (the interface's version 2.0.12 on) |
 | `Status`, `State` | where a stream is: its state, the frames written and taken, its room, the last period's stamp. The record with 64-bit times |
 | `edge(status)` | the last period's end, as the frames the device had taken and when; null on a stream that is not running or has ended no period |
 | `request` | the numbers of the four requests: `hw_params`, `sw_params`, `status`, `prepare` |
@@ -80,7 +80,8 @@ held to full scale.
 
 | Said | When | Then |
 |---|---|---|
-| `underrun` (`EPIPE`) | a write to a stream whose buffer ran empty and which the kernel stopped; every write until it is prepared | `prepare`: a new stream |
+| `underrun` (`EPIPE`) | a write to a stream whose buffer ran empty a period ago and which the kernel stopped; every write until it is prepared | `prepare`: a new stream |
+| `done`, late | a write within that period, after all that was written had been played: the block begins behind the device, which the kernel does not say. By the stream's clock (`Clock.ranDry`) | counted as an underrun; the stream goes on |
 | `suspended` (`ESTRPIPE`) | a write to a stream the card's driver suspended: no period ended for 8 to 12 periods. On the unit that is a link whose clock is away; on the emulator's machine it is also a machine that stood still that long | `prepare`: a new stream, suspended again while the clock is away |
 | `no_room` (`EAGAIN`, or fewer bytes taken than the block) | a write the buffer had no room for whole. Nothing waits | a deck's thread writes only when the device said it was ready, so it is a fault, and counted |
 | `failed` | any other error of the kernel's | the thread ends as failed |
@@ -89,7 +90,8 @@ held to full scale.
 
 Seen at the far end of the emulator's card: when a stream is written no more, or the
 machine stands still, the device plays its buffer round again, whole frames in order,
-until the kernel sees the underrun at a period's end and stops it. So the last frames a
+until the kernel's next look at a period's end, which makes what was played silence and, a
+period after the buffer ran empty, stops the stream. So the last frames a
 link is sent before a stop are not the last that were written. It is why a deck's stop
 ends with `config.audio.periods` blocks of silence, and why the test runner judges a tone
 at the far end only as far as its first broken cycle.

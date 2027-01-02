@@ -171,6 +171,16 @@ pub const ErpState = extern struct {
 };
 
 const ioc_erp_set = os.ioctl.number(.write, 0xd8, 3, @sizeOf(ErpState));
+const ioc_erp_get = os.ioctl.number(.read, 0xd8, 4, @sizeOf(ErpState));
+
+/// The fields of the erp controller's frame as the driver holds them: what a program before set,
+/// or the driver's own. Null when the node is not open or the driver does not say.
+pub fn erpHeld(self: *const Link) ?ErpState {
+    std.debug.assert(self.reader.link == .erp);
+    const fd = self.node orelse return null;
+    var state: ErpState = undefined;
+    return if (os.sys.ioctl(fd, ioc_erp_get, @intFromPtr(&state)) == .SUCCESS) state else null;
+}
 
 /// Every field of the erp controller's frame at once. The kernel's error: SUCCESS when
 /// the state is what the link is sent from its next transfer, and it is counted as a frame
@@ -186,4 +196,5 @@ pub fn erpSet(self: *Link, state: *const ErpState) std.os.linux.E {
 test "the erp controller's calls are the link driver's request numbers" {
     try std.testing.expectEqual(@as(u32, 0x8004d802), ioc_mute_state);
     try std.testing.expectEqual(@as(u32, 0x406cd803), ioc_erp_set);
+    try std.testing.expectEqual(@as(u32, 0x806cd804), ioc_erp_get);
 }

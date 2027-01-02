@@ -470,6 +470,11 @@ pub const lights = struct {
         pub const instant_for_ms = 100;
     };
 
+    /// A choice: how long each group of lights takes to come up at a start with the mute open, in
+    /// milliseconds: slow enough that what they draw from the supply does not step. Read by the
+    /// controls thread in its ticks, and by the draw thread for the panel's.
+    pub const rise_ms = 500;
+
     /// The levels sent, each in its controller's own form and at the value the recorded
     /// frames carry. What each does is the kernel's spec's (xz-linux,
     /// xz/docs/mculink/spec/jog.md, "The header", and mixer.md for the mixer's).
@@ -496,10 +501,28 @@ pub const lights = struct {
         /// The greatest level the kernel's tree gives it. The light is the same share of
         /// full at the same share of this, however many levels there are.
         pub const max_path = "/sys/class/backlight/backlight/max_brightness";
+        /// Whether the kernel has it on, whatever its level: 0 on. The panel's driver puts it on
+        /// with the display's mode and off with it.
+        pub const power_path = "/sys/class/backlight/backlight/bl_power";
         /// The light a start gives a backlight it finds out, as a share of the greatest
         /// level: the share the kernel's tree gives it at power-on.
         pub const default = .{ .level = 89, .of = 248 };
     };
+};
+
+/// The mixer: what its firmware and its sound processor's program take, by those programs as
+/// read, not measured. Each is counted from the frame's going out.
+pub const mixer = struct {
+    /// The longest until a channel whose source was changed is silent and off the source it
+    /// had, in milliseconds: the sound processor's fade of 440 samples and the hand-over.
+    pub const source_silent_ms = 20;
+    /// The longest until the new source is at its full level, in milliseconds: the mixer's own
+    /// 50 ms between the two halves, and two more fades with 16 ms held between them.
+    pub const source_change_ms = 120;
+    /// A choice: how long a frame waits to go out before the mixer is taken as not taking it, in
+    /// milliseconds: far over the time between two transfers. The driver says nothing of such a
+    /// mixer, and neither a stop nor the lights may wait for one for ever.
+    pub const unanswered_ms = 1_000;
 };
 
 /// The deck's audio out.

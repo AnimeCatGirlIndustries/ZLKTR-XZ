@@ -125,8 +125,10 @@ pub const Said = struct {
     browser: ?targets.Browser = null,
     /// What the jogs' displays show.
     jog_display: control_links.jog_display.Mode = .simple,
-    /// The mixer's settings, as the step holds them: MIXER's rows.
+    /// The mixer's settings, as the step holds them: MIXER's rows. Where the master attenuator
+    /// stands is not known while `attenuator_left`.
     mixer: control_links.mixer_frame.Settings = .{},
+    attenuator_left: bool = false,
     /// Whether the touch screen's input device is open.
     touch: bool = false,
     /// The pixel of the panel a pointing device's cursor is on, its tip: null while none is
@@ -141,9 +143,8 @@ pub const Said = struct {
     outputs: Outputs = .down,
     /// The machine's state, as the owner holds it.
     machine: machine.State = .starting,
-    /// The screen and the jogs' displays dark, as the owner says (the stop's last steps):
-    /// the draw thread puts the backlight out while it is.
-    dark: bool = false,
+    /// The panel's light may come up, the last of the lights to: the draw thread raises it.
+    panel_lit: bool = false,
     /// Standby was asked (SHIFT and the standby key) and the supervisor told, or there was
     /// none to tell.
     standby_asked: bool = false,
@@ -333,8 +334,6 @@ const JogDisplay = struct {
     /// A write failed for another reason than the frame before still waiting, and it was
     /// said: said once until a frame is taken again.
     fault_said: bool = false,
-    /// A dark frame was taken by the driver since the owner last asked dark.
-    dark_written: bool = false,
     /// The strip of the deck's load, made in place once its overview was whole
     /// (`strip_made`); and the overview's generation last read, so it is read again only
     /// when it has moved.
@@ -386,9 +385,8 @@ state: step.State = .{},
 owner: machine.Machine = .{},
 /// The draw thread's published state, for the screen's step.
 screen: *core.rt.Published(Draw.Said),
-/// What it last said whole: whether it has shown a frame, and whether the panel is dark. One
-/// that cannot be read whole this time leaves it as it was, but that a frame was shown.
-screen_seen: struct { shown: bool = false, dark: bool = false } = .{},
+/// It has shown a frame, as it last said whole.
+screen_shown: bool = false,
 /// Each deck as its last report said, for the owner: its phase, whether its block was
 /// silent, and whether the sound processor's clock has taken frames of its stream, which is
 /// the stream running in fact (the bit and frame clocks are the processor's; the SoC's port
@@ -397,8 +395,7 @@ decks_seen: [board.decks]machine.DeckSeen = @splat(.{}),
 /// The same reports, for the step: the load each deck holds, and whether it is being played.
 playing: [board.decks]step.Playing = @splat(.{}),
 /// The lights: each deck's as its view was last seen, on the controls' clock in
-/// milliseconds, the levels, and dark, as the owner last said at the stop: the screen and the
-/// jogs' displays with them.
+/// milliseconds, the levels, and how far they have come up.
 lights: Lights = .{},
 /// The erp controller's state as the driver last took it from this thread: both decks'
 /// light blocks, and the mute's release as the machine's owner last had it taken.
@@ -407,9 +404,9 @@ erp: deck_lights.Erp = .{},
 lines: deck_lights.Lines = .{},
 /// Standby was asked: published.
 standby_asked: bool = false,
-/// The mixer's settings its frame last carried, taken by the driver: null until the
-/// machine's start has written it. A setting changed since is written again at the tick.
-mixer_sent: ?control_links.mixer_frame.Settings = null,
+/// The mixer's frame as the driver last took it from this thread. What it says changed since
+/// is written again at the tick.
+mixer: control_links.Mixer = .{},
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -453,8 +450,8 @@ pub fn start(self: *Controls) std.Thread.SpawnError!void {
     try self.thread.start(Controls, self, body);
 }
 
-/// Ask the thread to stop and wait for it: the outputs are taken down first, once every
-/// deck has said its fade is done.
+/// Ask the thread to stop and wait for it: until the machine's owner says it is off, once
+/// every deck has said its fade is done. The lights stay as they are.
 pub fn stop(self: *Controls) void {
     self.thread.askToStop();
     os.sys.signal(self.shared.wake);
@@ -477,8 +474,6 @@ fn run(self: *Controls, thread: *Thread) !void {
         if (!link.open()) log.warn("{s} does not open: its controls are not read until it does", .{of.node});
     }
     defer for (&self.links) |*link| link.close();
-    // however the thread ends, no light of the lines is left lit by it
-    defer self.lines.show(.{});
     // the kernel's device events first, so that no input device that comes from here on is
     // missed; then one look at those that are there
     const devices = try os.uevent.open(null);
@@ -499,8 +494,8 @@ fn run(self: *Controls, thread: *Thread) !void {
     // request is handed over
     var motion_due: linux.kernel_timespec = undefined;
     while (true) {
-        // the stop is the owner's: the decks told to fade, the lights once they are done; the
-        // links are let go once it says the machine is off
+        // the stop is the owner's: the decks told to fade, their channels off the links once they
+        // are done; the links are let go once it says the machine is off
         if (thread.stopAsked()) {
             if (self.owner.state == .starting or self.owner.state == .running) self.runMachine(.{ .stop_asked = os.sys.monotonicNs() / std.time.ns_per_ms });
             if (self.owner.state == .off) {
@@ -617,8 +612,8 @@ fn run(self: *Controls, thread: *Thread) !void {
         }
     }
     // the owner's stop has run, and the loop ended on its word that the machine is off: the
-    // decks faded, the lights dark, the release taken back. Only now, and never in place of
-    // any of it, is an open or a close still out waited for
+    // decks faded and their channels off the links, the lights and the outputs as they were.
+    // Only now, and never in place of any of it, is an open or a close still out waited for
     if (armed.poll[open_tag] or armed.poll[close_tag]) try self.endAsides(&io, &armed.poll);
     try letGo(&io, armed.poll[0..open_tag]);
     self.publish();
@@ -1019,7 +1014,7 @@ pub fn feed(self: *Controls, input: step.Input) void {
         .control => |change| change.t_ns,
         .touch => |t| t.t_ns,
         .pointer => |p| p.t_ns,
-        .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .play_asked => os.sys.monotonicNs(),
+        .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .warm_start, .play_asked => os.sys.monotonicNs(),
     };
     const effects = step.step(&self.state, input);
     self.apply(effects, ns);
@@ -1075,37 +1070,42 @@ fn onTick(self: *Controls) void {
                 jog_of.budget = 0;
                 jog_of.fault_said = false;
             },
-            .mixer => self.runMachine(.mixer_reopened),
-            // the driver holds no state of a program's for a node opened anew: sent again
+            // the driver holds nothing of a program's for a node opened anew: sent again
+            .mixer => self.mixer.forget(),
             .erp => self.erp.forget(),
         };
     }
-    // a mixer setting changed since its frame was taken: written again, one write that the
-    // driver then repeats; one not taken yet is tried again at the next tick
-    if (self.mixer_sent) |sent| if (!std.meta.eql(sent, self.state.mixer)) {
-        _ = self.writeMixer();
-    };
     self.viewJogs();
     self.look();
     self.readOwed();
     self.tickAt(os.sys.monotonicNs());
+    // what the mixer's frame says changed since it was taken: written again, once the owner
+    // has had the first one taken
+    if (self.owner.mixer_settled) _ = self.writeMixer();
+    // a stop leaves the lights where they have come to
+    if (self.owner.lit and (self.owner.state == .starting or self.owner.state == .running)) self.lights.rise(!self.owner.warm);
     self.showLights();
     self.publish();
 }
 
-/// The lights that are not the jogs' or the mixer's, each carrier written when what it is to
-/// show differs from what it last took: the erp controller's state, and the twelve lines.
+/// The lights that are not the jogs', the mixer's or the panel's, each carrier that has come up
+/// written when what it is to show differs from what it last took: the erp controller's state,
+/// and the twelve lines.
 fn showLights(self: *Controls) void {
     self.lights.surface = .{ .quantize = self.state.kept.quantize, .browser = step.browserShown(&self.state) != null, .menu = step.menuShown(&self.state) != null };
     const erp = &self.links[@backingInt(board.links.Id.erp)];
     // a node not open is given nothing; once it opens, the state as it then stands
-    if (erp.isOpen()) _ = self.erp.show(erp, self.erpLights());
-    self.lines.show(self.lights.linesAt());
+    if (self.lights.risenOf(.erp) != 0 and erp.isOpen()) _ = self.erp.show(erp, self.erpLights());
+    self.lines.show(self.lights.linesAt(), board.lights.Line.count * @as(usize, self.lights.risenOf(.lines)) / deck_lights.rise_ticks);
 }
 
-/// Each deck's block of the erp controller's state as it is to stand now.
-fn erpLights(self: *const Controls) deck_lights.Erp.Blocks {
-    return self.lights.erpAt(os.sys.monotonicNs() / std.time.ns_per_ms);
+/// Each deck's block of the erp controller's state as it is to stand now: on its way, while the
+/// lights come up, from what the driver was found to hold. Its node is open.
+fn erpLights(self: *Controls) deck_lights.Erp.Blocks {
+    var blocks = self.lights.erpAt(os.sys.monotonicNs() / std.time.ns_per_ms);
+    const found = self.erp.foundBlocks(&self.links[@backingInt(board.links.Id.erp)]);
+    for (&blocks, found) |*to, *from| to.* = deck_lights.deck_block.between(from, to, self.lights.risenOf(.erp), deck_lights.rise_ticks);
+    return blocks;
 }
 
 /// A deck that lost events told so once it has room; whether each deck's lane is
@@ -1124,9 +1124,6 @@ pub fn look(self: *Controls) void {
         // a state that cannot be read whole this time is no news until the next
         if (self.disk.lanes[loader.lane.of(deck)].read(&said) != null) self.jogs[@backingInt(deck)].loading = said.asked == .loading;
     }
-    // the settings a drive held, once each time the disk thread reads a drive's
-    var kept: loader.preferences.Preferences = undefined;
-    if (self.disk.read.news(&self.read_seen, &kept) == .read) self.feed(.{ .preferences = kept });
     const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
     // its node gone, until the driver of one added again says that it answers
     if (!self.links[@backingInt(board.links.Id.mixer)].isOpen()) self.feed(.{ .mixer_answers = false });
@@ -1135,28 +1132,28 @@ pub fn look(self: *Controls) void {
     // what the driver holds of the state last given: carried, and the mute open
     const held = if (erp.isOpen()) erp.outputsState() else null;
     var drawn: Draw.Said = undefined;
+    // its first word comes once a frame was shown, whole yet or not
     if (self.screen.read(&drawn) != null) {
-        self.screen_seen = .{ .shown = drawn.frames > 0, .dark = drawn.dark };
-    } else if (self.screen.generation() != 0) {
-        // its first word comes once a frame was shown, whole yet or not
-        self.screen_seen.shown = true;
-    }
-    // every jog whose node is open written a dark frame, as the stop's dark step asks
-    var jogs_dark = true;
-    for (self.jogs, std.enums.values(board.Deck)) |j, deck| {
-        if (self.links[@backingInt(board.links.jogOf(deck))].isOpen() and !j.dark_written) jogs_dark = false;
-    }
+        self.screen_shown = drawn.frames > 0;
+    } else if (self.screen.generation() != 0) self.screen_shown = true;
+    const mixer = &self.links[@backingInt(board.links.Id.mixer)];
+    // a node opened anew has no frame of this program's yet, and takes one
+    const mixer_gone = self.mixer.taken != null and mixer.goneOut();
     self.runMachine(.{ .seen = .{
         .now_ms = now_ms,
         .erp_open = erp.isOpen(),
         .erp_carried = if (held) |o| o.carried else false,
         .mute_open = if (held) |o| o.mute_open else false,
-        .mixer_gone = self.links[@backingInt(board.links.Id.mixer)].goneOut(),
+        .mixer_gone = mixer_gone,
+        .mixer_here = mixer.isOpen(),
+        .channels = self.mixer.channels(mixer_gone, now_ms),
         .decks = self.decks_seen,
-        .screen_shown = self.screen_seen.shown,
-        .screen_dark = self.screen_seen.dark,
-        .jogs_dark = jogs_dark,
+        .screen_shown = self.screen_shown,
     } });
+    // the settings a drive held, once each time the disk thread reads a drive's: after the owner,
+    // whose first look says whether the mixer holds a program's before this one, which they settle
+    var kept: loader.preferences.Preferences = undefined;
+    if (self.disk.read.news(&self.read_seen, &kept) == .read) self.feed(.{ .preferences = kept });
 }
 
 /// Each deck's jog view made from its report, and each jog given this tick's frames. A
@@ -1190,7 +1187,7 @@ fn viewJogs(self: *Controls) void {
             for (&hot, jog_of.hot) |*set, at| set.* = at != null;
         }
         self.lights.seen(which, &jog_of.deck, hot, jog_of.loading, now_ms);
-        jog_of.budget = config.control.jog_frames_a_tick;
+        jog_of.budget = if (self.lights.risenOf(.jogs) != 0) config.control.jog_frames_a_tick else 0;
         // the strip, made again only when the overview has moved and is whole
         if (self.disk.overviews[loader.lane.of(which)].news(&jog_of.overview_seen, &self.overview_read) == .read) {
             jog_of.strip_made = jog_view.stripOf(&self.overview_read, &jog_of.strip);
@@ -1251,7 +1248,6 @@ fn writeJog(self: *Controls, deck: board.Deck) void {
         .wrote => {
             jog_of.pending = null;
             jog_of.fault_said = false;
-            if (self.lights.dark) jog_of.dark_written = true;
         },
         .busy => jog_of.pending = record,
         .failed => |e| {
@@ -1283,40 +1279,30 @@ fn runMachine(self: *Controls, event: machine.Event) void {
     for (effects.slice()) |effect| switch (effect) {
         // one the driver did not take yet is asked again at the next tick
         .write_mixer => if (self.writeMixer()) self.runMachine(.mixer_taken),
-        .outputs => |open| self.outputs(open),
+        .warm => self.feed(.warm_start),
+        .outputs => self.outputs(),
         .fade => for (self.decks) |deck| deck.told.fade(),
         .start => for (self.decks) |deck| deck.told.start(),
-        .dark => {
-            self.lights.dark = true;
-            for (&self.jogs) |*j| j.dark_written = false;
-        },
         .power_off => self.askPowerOff(),
         .say => |line| switch (line.what) {
             .starting, .stopping => machine_log.info("{s}", .{machine.Line.words(line.what)}),
-            .erp_waiting, .mixer_waiting, .streams_waiting, .screen_waiting, .release_refused, .decks_waiting => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
+            .erp_waiting, .mixer_waiting, .streams_waiting, .screen_waiting, .release_refused, .decks_waiting, .channels_unanswered => machine_log.warn("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
             else => machine_log.info("{s} ({d} ms)", .{ machine.Line.words(line.what), line.ms }),
         },
     };
 }
 
-/// The mixer written its frame with the step's settings and the lights' level for its
-/// buttons, never waiting: true when the driver took it, and those settings are then the ones
-/// it carries. A refusal other than the frame before still waiting is said.
+/// The mixer told what stands now, never waiting: the step's settings, the lights' level for
+/// its buttons, and the decks' channels where the owner wants them. True when the driver has it.
 fn writeMixer(self: *Controls) bool {
     const link = &self.links[@backingInt(board.links.Id.mixer)];
     if (!link.isOpen()) return false;
-    const now = self.state.mixer;
-    switch (link.write(&control_links.mixer_frame.of(now, self.lights.mixerButtons()))) {
-        .wrote => {
-            self.mixer_sent = now;
-            return true;
-        },
-        .busy => return false,
-        .failed => |e| {
-            log.err("{s}: the mixer's frame was not written: {t}", .{ board.links.of(.mixer).node, e });
-            return false;
-        },
-    }
+    return self.mixer.show(link, .{
+        .settings = self.state.mixer,
+        .attenuator_left = self.state.attenuator_left,
+        .decks_away = self.owner.away,
+        .buttons = self.lights.mixerButtons(),
+    }, os.sys.monotonicNs() / std.time.ns_per_ms);
 }
 
 /// An event onto its deck's ring. A ring with no room is a deck whose thread has not turned
@@ -1365,24 +1351,17 @@ fn ask(self: *Controls, request: loader.Request) void {
     }
 }
 
-/// The outputs asked open or muted of the erp controller, and said, with how long the
-/// call took; the owner told whether it was made. Asking again is the owner's. It is the
-/// state call, with the lights as they stand: open asks the mute's release; muted takes
-/// the request back with the lights dark, which the stop's dark step has made them.
-fn outputs(self: *Controls, open: bool) void {
+/// The outputs asked open of the erp controller, and said, with how long the call took; the
+/// owner told whether it was made. Asking again is the owner's. It is the state call, with the
+/// lights as they stand.
+fn outputs(self: *Controls) void {
     const began = os.sys.monotonicNs();
     const erp = &self.links[@backingInt(board.links.Id.erp)];
     // a call not made, for a node not open or a driver that refuses, leaves the release as
     // it stood: the lights shown later carry none the owner has not had taken
-    if (erp.isOpen() and self.erp.ask(erp, self.erpLights(), open)) {
-        const now = os.sys.monotonicNs();
-        // what the state does, by the erp controller's firmware: the release asked opens
-        // the mute; the request taken back closes nothing
-        log.info("{s} ({d} ms)", .{ if (open) "the running state taken: the mute's release asked" else "the wound-down state taken: the lights dark; the mute is not closed by it", (now - began) / std.time.ns_per_ms });
-        self.runMachine(.{ .outputs_done = .{ .open = open, .now_ms = now / std.time.ns_per_ms } });
-        return;
-    }
-    self.runMachine(.outputs_refused);
+    if (!erp.isOpen() or !self.erp.ask(erp, self.erpLights())) return self.runMachine(.outputs_refused);
+    log.info("the running state taken: the mute's release asked ({d} ms)", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
+    self.runMachine(.outputs_done);
 }
 
 /// Standby asked: the supervisor is sent the signal of a power-off (`os.power.askPowerOff`).
@@ -1408,9 +1387,10 @@ pub fn publish(self: *Controls) void {
         .browser = step.browserShown(&self.state),
         .jog_display = self.state.jog_display,
         .mixer = self.state.mixer,
+        .attenuator_left = self.state.attenuator_left,
         .outputs = if (self.owner.outputsOpen()) .up else .down,
         .machine = self.owner.state,
-        .dark = self.lights.dark,
+        .panel_lit = self.lights.risenOf(.panel) != 0,
         .standby_asked = self.standby_asked,
         .events_dropped = self.events_dropped,
         .requests_dropped = self.requests_dropped,

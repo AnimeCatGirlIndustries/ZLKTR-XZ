@@ -81,42 +81,19 @@ fn level(path: [*:0]const u8) !u32 {
     };
 }
 
-/// The backlight put out, as a stop of the program before leaves it.
-fn putOut() !void {
-    var light: deck.lights.Backlight = .{};
-    light.off();
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
-}
-
-/// The draw thread's word that the panel is dark, waited for: given once the frame of the
-/// ground alone is shown, and no frame is given after it.
-fn awaitDark() !void {
+/// The panel's light at the default's share of the greatest level this kernel's tree gives, to
+/// the nearest, waited for.
+fn awaitLit() !void {
+    const share = deck.config.lights.panel.default;
+    const max: u64 = try level(deck.config.lights.panel.max_path);
     const wait: far.Wait = .within(5_000);
-    while (true) {
-        var said: Draw.Said = undefined;
-        if (shared.said.read(&said) != null and said.dark) return;
-        wait.again(5) catch return error.NotDark;
-    }
+    while (try level(deck.config.lights.panel.path) != (max * share.level + share.of / 2) / share.of) wait.again(5) catch return error.NotLit;
 }
 
 fn frames() !u32 {
     var said: Draw.Said = undefined;
     try far.readWhole(&shared.said, &said);
     return said.frames;
-}
-
-/// How many times the draw thread has gone to sleep and been woken, by the kernel's count.
-fn wakes() !u64 {
-    var path: [48]u8 = undefined;
-    const at = try std.fmt.bufPrintSentinel(&path, "/proc/self/task/{d}/status", .{thread.thread.handle.getHandle()}, 0);
-    var buf: [4096]u8 = undefined;
-    const text = switch (os.sys.readFile(at, &buf)) {
-        .whole => |whole| whole,
-        .too_long, .err => return error.NoStatus,
-    };
-    const label = "\nvoluntary_ctxt_switches:";
-    const line = text[(std.mem.indexOf(u8, text, label) orelse return error.NoCount) + label.len ..];
-    return std.fmt.parseInt(u64, std.mem.trim(u8, line[0 .. std.mem.indexOfScalar(u8, line, '\n') orelse line.len], " \t"), 10);
 }
 
 test "the draw thread: in place with its first frame shown, each frame begun before the refresh after the last was shown, from what the decks say, stopped when asked" {
@@ -138,14 +115,8 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     for (0..300) |r| rows.made.set(r);
     details[left].publish(&rows);
 
-    try putOut();
     try begin();
     defer end();
-    // the light found out is lit: the default's share of the greatest level this kernel's
-    // tree gives, to the nearest
-    const share = deck.config.lights.panel.default;
-    const max: u64 = try level(deck.config.lights.panel.max_path);
-    try testing.expectEqual((max * share.level + share.of / 2) / share.of, try level(deck.config.lights.panel.path));
 
     const label = 0xE0E0E0;
     const column = 0x202020;
@@ -448,26 +419,6 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     pairing.publish(&.{});
     try pictured(3, &.{.{ 162, 158, 0x101010 }});
 
-    // the stop's dark step: the ground alone, where the band was, and once it is shown no
-    // frame more
-    said.dark = true;
-    controls.publish(&said);
-    // the thread says the panel is dark once the ground, its last frame, is shown, however
-    // long a frame takes to paint
-    try awaitDark();
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
-    const asleep_at = try frames();
-    far.picture();
-    far.pixel(300, 50, 0x101010);
-    try far.caughtUp();
-    // and nothing wakes the thread but the stop. A watch set before the last frame was shown
-    // may end first
-    far.sleepMs(100);
-    const slept_at = try wakes();
-    far.sleepMs(500);
-    try testing.expectEqual(asleep_at, try frames());
-    try testing.expectEqual(slept_at, try wakes());
-
     thread.stop();
     try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
     var drawn: Draw.Said = undefined;
@@ -492,18 +443,16 @@ fn make() void {
 /// The case's thread made anew (`make`) and started, and in its place, its first frame
 /// shown; stopped again if it is not. `end` ends it.
 fn begin() !void {
-    try shared.init();
-    errdefer shared.deinit();
+    shared = .{};
     make();
     try thread.start();
     errdefer if (thread.thread.current() != .ended) thread.stop();
     try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
 }
 
-/// The thread stopped, unless the case saw it end, and what `begin` opened closed.
+/// The thread stopped, unless the case saw it end.
 fn end() void {
     if (thread.thread.current() != .ended) thread.stop();
-    shared.deinit();
 }
 
 /// Whether the program has a card's memory mapped, which holds the card open.
@@ -529,11 +478,10 @@ fn cardMapped() !bool {
 
 test "stopped while it draws, at any place in a refresh, it ends with no frame on its way, and holds nothing of the display" {
     try os.sched.lockPresentMemory();
-    // stops an eighth of a refresh apart over the watch's two, every other with the dark word
-    // given just before it
+    // stops an eighth of a refresh apart over the watch's two. The panel's light stays as it is
     var judged: u32 = 0;
     for (0..16) |eighth| {
-        controls.publish(&.{});
+        controls.publish(&.{ .panel_lit = true });
         try begin();
         defer end();
         // the late periods counted before the last frames asked for: one counted since may be
@@ -544,11 +492,9 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
         try testing.expect(try cardMapped());
         const until = os.sys.monotonicNs() + eighth * before.refresh_us * std.time.ns_per_us / 8;
         while (os.sys.monotonicNs() < until) {}
-        const dark = eighth % 2 == 1;
-        if (dark) controls.publish(&.{ .dark = true });
         thread.stop();
         try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
-        try testing.expectEqual(dark, try level(deck.config.lights.panel.path) == 0);
+        try testing.expect(try level(deck.config.lights.panel.path) != 0);
         try testing.expect(!try cardMapped());
         var after: Draw.Said = undefined;
         try testing.expect(shared.said.read(&after) != null);
@@ -561,23 +507,7 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
     try testing.expect(judged != 0);
 }
 
-test "told to be dark and stopped at any place in its start, it leaves the light out" {
-    try os.sched.lockPresentMemory();
-    for (0..8) |step| {
-        try shared.init();
-        defer shared.deinit();
-        controls.publish(&.{});
-        make();
-        try thread.start();
-        far.sleepMs(@intCast(step * 8));
-        controls.publish(&.{ .dark = true });
-        thread.stop();
-        try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
-        try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
-    }
-}
-
-test "the display lost after a frame was shown: the light is put out and the panel said to be dark, which the machine's stop waits for" {
+test "the display lost after a frame was shown: the light is put out" {
     try os.sched.lockPresentMemory();
     controls.publish(&.{});
     try begin();
@@ -587,17 +517,27 @@ test "the display lost after a frame was shown: the light is put out and the pan
     const other = os.sys.open("/dev/null", .{ .ACCMODE = .RDWR }, 0) orelse return error.NoNull;
     defer os.sys.close(other);
     try testing.expect(!os.sys.failed(linux.dup3(other, thread.display.fd(), 0)));
-    try awaitDark();
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
     thread.thread.join();
     try testing.expectEqual(deck.Thread.State{ .ended = .body }, thread.thread.current());
+    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
 }
 
-test "started with the dark word given, it leaves the light out" {
+test "the light goes off with the display; started again, it stays off with frames shown until the controls say it may come up, and then rises to its level" {
     try os.sched.lockPresentMemory();
-    controls.publish(&.{ .dark = true });
+    {
+        controls.publish(&.{ .panel_lit = true });
+        try begin();
+        defer end();
+        try awaitFrames(try frames(), 3);
+    }
+    // the kernel's word, whatever the level's file says: 0 is on
+    try testing.expect(try level(deck.config.lights.panel.power_path) != 0);
+    controls.publish(&.{});
     try begin();
     defer end();
-    try awaitDark();
+    try awaitFrames(try frames(), 3);
+    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.power_path));
     try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
+    controls.publish(&.{ .panel_lit = true });
+    try awaitLit();
 }

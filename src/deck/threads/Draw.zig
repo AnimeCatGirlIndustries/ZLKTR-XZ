@@ -1,8 +1,7 @@
 //! The draw thread: the one thread that has the display. It reads what the decks and the
 //! disk thread publish, makes the screen's frame from it, and gives the frame to the
 //! display; then it waits, in one place, for the frame to be shown or for a frame's time
-//! to pass, and looks then whether it was told to stop. With the panel dark it gives none,
-//! and waits for the stop alone. Nothing waits on it: whatever time the graphics core's
+//! to pass, and looks then whether it was told to stop. Nothing waits on it: whatever time the graphics core's
 //! kernel calls take is spent here and nowhere else.
 //!
 //! A frame is drawn when the one before was shown, and at no other time (`draw.pace`). What
@@ -81,10 +80,6 @@ pub const Said = struct {
     times: Display.Times = .{},
     /// The panel's refresh, in microseconds: 0 until the display is open.
     refresh_us: u32 = 0,
-    /// The panel dark, as the controls thread's `dark` asks: the backlight out and the ground
-    /// alone on the panel, no frame given after it. Or the display lost, and the backlight
-    /// out. Not undone in a run.
-    dark: bool = false,
 
     /// Whether this is to be logged, `logged` being what the log last said: a count of
     /// trouble moved, a longest time grew, or the reads missed since then are
@@ -129,26 +124,14 @@ pub const Info = struct {
 /// What every other thread reaches of this one. Placed once, by whoever starts it.
 pub const Shared = struct {
     said: rt.Published(Said) = .{},
-    /// The counter `stop` adds to, which the thread waits on while the panel is dark.
-    wake: i32,
-
-    pub fn init(self: *Shared) error{NoCounter}!void {
-        self.* = .{ .wake = os.sys.eventfd() orelse return error.NoCounter };
-    }
-
-    pub fn deinit(self: *Shared) void {
-        os.sys.close(self.wake);
-    }
 };
 
 /// The ring's words.
 const card_tag = 0;
 const watch_tag = 1;
-/// The stop, waited for with the panel dark.
-const stop_tag = 2;
 /// The card's wait taken back at the end, and the longest that is given.
-const let_go_tag = 3;
-const let_go_limit_tag = 4;
+const let_go_tag = 2;
+const let_go_limit_tag = 3;
 /// A power of two, as io_uring asks.
 const ring_entries = 4;
 
@@ -169,7 +152,7 @@ decks: [board.decks]FromDeck,
 disk: Disk,
 /// What the controls thread publishes: each deck's vinyl settings and its panel's times,
 /// the menu's and the browser's state, the jogs' display mode, the mixer's settings and the
-/// dark word.
+/// word that the panel's light may come up.
 controls: *rt.Published(Controls.Said),
 /// What the settings menu's INFO says, as the main thread has it.
 of_info: Info,
@@ -198,14 +181,9 @@ browser_page: Copy(loader.browser.View) = .{},
 code: Copy(scene.pairing.Pairing) = .{},
 /// The shown tab's rows, made each frame while the menu is open.
 menu_rows: screen_model.Rows = .{},
-/// The panel's light: lit once the first frame is shown, put out when the controls thread
-/// says dark or the display is lost.
+/// The panel's light: raised once a frame is shown and the controls thread says it may be, put
+/// out when the display is lost.
 backlight: Backlight = .{},
-/// The controls thread said dark, at the stop's dark step: the light is out and the ground
-/// alone is drawn. Not undone.
-dark: bool = false,
-/// Dark, the ground shown: no frame is drawn, and none is waited for, from then on.
-asleep: bool = false,
 /// The refresh the display last said it showed a frame on: what the blink is counted from.
 last_shown: ?draw.display.Shown = null,
 pace: draw.pace.State = .{},
@@ -230,12 +208,11 @@ pub fn start(self: *Draw) std.Thread.SpawnError!void {
 }
 
 /// Ask the thread to stop and wait for it: it looks once a turn, and a turn is a frame
-/// shown or the watch's time at the longest; with the panel dark, this wakes it. A frame on
-/// its way to the panel is waited for, until it is late. The display is given
-/// back, and the panel keeps nothing of the program's.
+/// shown or the watch's time at the longest. A frame on its way to the panel is waited for,
+/// until it is late. The display is given back, and the panel keeps nothing of the program's:
+/// its light stays as it is.
 pub fn stop(self: *Draw) void {
     self.thread.askToStop();
-    os.sys.signal(self.shared.wake);
     self.thread.join();
 }
 
@@ -260,31 +237,22 @@ fn run(self: *Draw, thread: *Thread) !void {
     var list: scene.screen.List = .empty;
     var waves: [scene.decks.sources]draw.wave.Source = undefined;
     self.frame(&list, &waves);
+    self.backlight.begin(Backlight.Files{});
     try display.show(&list, &waves);
     self.shown = display.frames;
-    // a stop before this program left the light out; one asked for since the frame was made
-    // leaves it so
-    _ = self.readControls();
-    if (!self.dark) self.backlight.lit();
     self.publish(display);
-    // the display lost from here on: no ground will be shown, and the stop waits for the word
-    errdefer {
-        self.backlight.off();
-        self.asleep = true;
-        self.publish(display);
-    }
+    // the display lost from here on: the panel shows nothing true
+    errdefer self.backlight.off(Backlight.Files{});
     thread.inPlace();
     log.info("started: a frame every {d} us", .{display.periodNs() / std.time.ns_per_us});
 
     // a frame is given this long to be shown before the wait is counted as late
     const watch_ns = display.periodNs() * config.display.watch_frames;
     const watch: linux.kernel_timespec = .{ .sec = @intCast(watch_ns / std.time.ns_per_s), .nsec = @intCast(watch_ns % std.time.ns_per_s) };
-    var armed: struct { card: bool = false, watch: bool = false, stop: bool = false } = .{};
+    var armed: struct { card: bool = false, watch: bool = false } = .{};
     defer if (armed.card) letGo(&io);
     // whether a frame was shown since the watch was last set: a watch that ends with none is late
     var shown_since = false;
-    // the frame given last was the ground alone, made while the panel was dark
-    var drawn_dark = false;
     // the first frame is on the panel: the next is drawn at once
     var next: draw.pace.Action = .draw;
     // told to stop, it draws nothing more, and leaves once the frame given is shown or late
@@ -292,7 +260,9 @@ fn run(self: *Draw, thread: *Thread) !void {
         switch (next) {
             .draw => {
                 self.frame(&list, &waves);
-                drawn_dark = self.dark;
+                // a frame is on the panel already. The rise goes on with the frames drawn, one every
+                // refresh: were a frame drawn only where the picture changed, it would need a turn of its own
+                if (self.said.of(self.controls, &self.missed).panel_lit) self.backlight.rise(Backlight.Files{}, os.sys.monotonicNs());
                 try display.draw(&list, &waves);
             },
             .wait => {},
@@ -300,21 +270,14 @@ fn run(self: *Draw, thread: *Thread) !void {
         }
         next = .wait;
 
-        if (self.asleep) {
-            if (!armed.stop) {
-                _ = try io.poll_add(stop_tag, self.shared.wake, linux.POLL.IN);
-                armed.stop = true;
-            }
-        } else {
-            if (!armed.card) {
-                _ = try io.poll_add(card_tag, display.fd(), linux.POLL.IN);
-                armed.card = true;
-            }
-            if (!armed.watch) {
-                _ = try io.timeout(watch_tag, &watch, 0, 0);
-                armed.watch = true;
-                shown_since = false;
-            }
+        if (!armed.card) {
+            _ = try io.poll_add(card_tag, display.fd(), linux.POLL.IN);
+            armed.card = true;
+        }
+        if (!armed.watch) {
+            _ = try io.timeout(watch_tag, &watch, 0, 0);
+            armed.watch = true;
+            shown_since = false;
         }
 
         var cqes: [ring_entries]linux.io_uring_cqe = undefined;
@@ -328,25 +291,16 @@ fn run(self: *Draw, thread: *Thread) !void {
                     self.shown = display.frames;
                     shown_since = true;
                     next = draw.pace.turn(&self.pace, .shown, config.display.late_limit);
-                    // the ground is on the dark panel: nothing more is drawn
-                    if (next == .draw and drawn_dark and self.dark) {
-                        self.asleep = true;
-                        next = .wait;
-                    }
                 }
             },
             watch_tag => {
                 armed.watch = false;
-                // asleep, no frame is given, so none is late
-                if (!self.asleep and !shown_since and draw.pace.turn(&self.pace, .period, config.display.late_limit) == .lost) next = .lost;
+                if (!shown_since and draw.pace.turn(&self.pace, .period, config.display.late_limit) == .lost) next = .lost;
             },
-            stop_tag => armed.stop = false,
             else => unreachable,
         };
         self.publish(display);
     }
-    // the dark word, if it came after the last frame was made
-    _ = self.readControls();
     log.info("stopped: {d} frames, {d} refreshes repeated, {d} periods late", .{ display.frames, display.repeated(), self.pace.late });
 }
 
@@ -364,7 +318,7 @@ fn letGo(io: *linux.IoUring) void {
 fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]draw.wave.Source) void {
     // each deck is drawn where it will be heard when its playhead's row is lit
     const lit_ns = self.display.litNs(@intCast(scene.decks.playhead_y)) orelse os.sys.monotonicNs();
-    const says = self.readControls();
+    const says = self.said.of(self.controls, &self.missed);
     var decks: [board.decks]scene.decks.DeckView = undefined;
     for (std.enums.values(board.Deck), &decks, self.decks) |which, *shown, deck| {
         const d = @backingInt(which);
@@ -387,6 +341,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         .pairing = pairing,
         .jog_display = says.jog_display,
         .mixer = says.mixer,
+        .attenuator_left = says.attenuator_left,
         .connection = self.connection.of(self.disk.peer, &self.missed),
     }, &self.menu_rows) } else null;
     var page: core.browser.Page = undefined;
@@ -395,8 +350,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         break :shown .{ .selection = b, .page = &page };
     } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
-    // nothing is drawn behind the dark panel: the ground alone
-    if (self.dark) scene.screen.ground(list) else scene.screen.build(list, &decks, open, browsing, pairing, &says.overlays, says.cursor, at);
+    scene.screen.build(list, &decks, open, browsing, pairing, &says.overlays, says.cursor, at);
     self.dropped +%= list.dropped;
 }
 
@@ -413,17 +367,6 @@ pub fn cause(self: *const Draw) []const u8 {
         error.EventsLost => "the display's card could no longer be read",
         else => @errorName(e),
     };
-}
-
-/// What the controls thread last said, and the panel's light put out when it says dark.
-fn readControls(self: *Draw) *const Controls.Said {
-    const says = self.said.of(self.controls, &self.missed);
-    // dark is the stop's and is not undone
-    if (says.dark and !self.dark) {
-        self.dark = true;
-        self.backlight.off();
-    }
-    return says;
 }
 
 /// A published value as last read whole: read again when it has moved, into the copy the
@@ -478,6 +421,5 @@ fn publish(self: *Draw, display: *const Display) void {
         .missed = self.missed,
         .times = display.times,
         .refresh_us = @intCast(display.periodNs() / std.time.ns_per_us),
-        .dark = self.asleep,
     });
 }

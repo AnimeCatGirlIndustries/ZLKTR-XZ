@@ -1,8 +1,7 @@
 //! The controls thread on the machine, started as the program will start it: a slider moved
 //! at the erp controller's far end is the tempo its deck is sent; the
-//! outputs are brought up once the decks' streams are running and silent and the kernel has
-//! been up long enough for them to come up clean; a
-//! stop takes them down; LOAD is a load asked of the disk thread; each jog is written its
+//! outputs are brought up once the decks' streams are running and silent, and stay up over a
+//! stop; LOAD is a load asked of the disk thread; each jog is written its
 //! display; the knob shows its overlay and a touch locks it; a pad and TEMPO RANGE
 //! pressed are a deck's events, and its range and SLIP are shown, and the range kept, as the
 //! deck's report says them; a USB pointing device plugged, moved, clicked and pulled at the
@@ -21,7 +20,7 @@ const engine = deck.engine;
 const Controls = deck.threads.Controls;
 
 /// A playing deck's lights, which stand still: PLAY, CUE, LOOP IN and LOOP OUT lit, its SLIP off.
-const playing_lights: deck.lights.jog.Jog = .lit(.{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, false, .{});
+const playing_lights: deck.lights.jog.Jog = .{ .keys = .{ .play = true, .cue = true, .loop_in = true, .loop_out = true } };
 
 /// A deck's report as its thread publishes it once a block, at `phase`.
 fn reportAt(phase: engine.report.Phase) engine.Report {
@@ -128,6 +127,13 @@ const Running = struct {
         try self.made.start();
     }
 
+    /// The same with both decks' streams running, a deck the case has published no report of an
+    /// empty one: what the lights, the jogs' frames among them, wait for with the mute open.
+    fn beginLit(self: *Running) !void {
+        for (&self.made.reports) |*report| if (report.generation() == 0) report.publish(&reportAt(.running));
+        try self.begin();
+    }
+
     /// The thread stopped (`stop`) and what `begin` opened closed: the end of a case that
     /// judges nothing after its stop.
     fn end(self: *Running) void {
@@ -218,7 +224,7 @@ const Running = struct {
     }
 };
 
-test "the controls thread: a slider moved at the erp controller's far end is where it stands, sent its deck and no other; the outputs come up as soon as the decks are running and silent, and go down at the stop" {
+test "the controls thread: a slider moved at the erp controller's far end is where it stands, sent its deck and no other; the outputs come up as soon as the decks are running and silent, and stay up over the stop" {
     var running: Running = .{};
     try running.begin();
     // a failure below must not leave the thread running on this case's stack
@@ -262,7 +268,7 @@ test "the controls thread: a slider moved at the erp controller's far end is whe
     try running.awaitOutputs(.up, 3_000);
 
     // A stop: the owner tells each deck's thread to fade; with each saying it is done, the
-    // outputs are taken down and the thread ends. The right deck's ring is full when the
+    // thread ends, and nothing is asked of the outputs. The right deck's ring is full when the
     // stop comes, as a deck's is whose thread has not turned: it is told all the same, for
     // the fade is told outside the ring
     const full = &running.made.rings[@backingInt(board.Deck.right)];
@@ -272,7 +278,7 @@ test "the controls thread: a slider moved at the erp controller's far end is whe
     running.stop();
     stopped = true;
     const last = try running.said();
-    try testing.expectEqual(deck.threads.Controls.Outputs.down, last.outputs);
+    try testing.expectEqual(deck.threads.Controls.Outputs.up, last.outputs);
     try testing.expectEqual(@as(u32, 0), last.events_dropped);
     // each deck's thread told to fade, the one whose ring was full among them, and no
     // event sent a deck by the stop: the full ring holds what filled it and no more
@@ -290,10 +296,118 @@ test "the controls thread: a slider moved at the erp controller's far end is whe
     // opener: unless the ring lets go first, this open is refused one run in three.)
     var erp = deck.links.Link.init(.erp, .read_write);
     try testing.expect(erp.open());
-    // and the driver holds no release asked: the thread took it back at its stop, and its
-    // close left the node to the next opener unheld
+    // and the driver holds no release asked: it drops it when its last writer closes the node
     defer erp.close();
     try testing.expect(!erp.outputsState().?.up);
+}
+
+/// The mute open, by the driver's word, waited for: on a machine started cold the erp
+/// controller opens it some 12 s after its own start, once asked.
+fn awaitMute(running: *Running) !void {
+    for (&running.made.reports) |*report| report.publish(&reportAt(.running));
+    try running.awaitMachine(.running, 30_000);
+}
+
+test "the program started again with the mute open: the master attenuator's pins are left as they are until a drive's settings or a hand says where they stand" {
+    // the program before: a drive's settings have the attenuator at -12 dB, and the mixer
+    // holds it from then on, whether a program runs or not
+    var kept: deck.disk.preferences.Preferences = .{};
+    kept.mixer.master_attenuator = .minus12db;
+    const buttons = deck.config.lights.levels.mixer_buttons_less_one;
+    const held = deck.links.mixer_frame.of(.{ .settings = kept.mixer, .buttons = buttons });
+    {
+        var before: Running = .{};
+        before.made.read.publish(&kept);
+        try before.begin();
+        defer before.end();
+        try awaitMute(&before);
+        try before.written(.mixer, 1);
+        far.sleepMs(50);
+        far.sent(.mixer, &held);
+    }
+    // its stop, with the mute open, took both decks' channels off the links: byte 1 bits 6 and 7
+    far.sent(.mixer, &deck.links.mixer_frame.of(.{ .settings = kept.mixer, .decks_away = @splat(true), .buttons = buttons }));
+    // the program now: no drive is read yet. Byte 6 bits 4 and 5 at 3 leave the pins
+    var running: Running = .{};
+    try running.begin();
+    defer running.end();
+    try running.written(.mixer, 1);
+    far.sleepMs(50);
+    far.sent(.mixer, &deck.links.mixer_frame.of(.{ .attenuator_left = true, .decks_away = @splat(true), .buttons = buttons }));
+    // the drive read: what it says is what the pins already hold
+    running.made.read.publish(&kept);
+    try running.written(.mixer, 2);
+}
+
+test "the program started again with the mute open: both decks' channels are off the links before a stream is told to begin and back once each runs; no light moves and the release is not asked before that; then the lights come up" {
+    var given: deck.lights.Erp.Blocks = undefined;
+    {
+        var before: Running = .{};
+        try before.begin();
+        errdefer before.end();
+        // its decks' SLIP on, a key lit in each block of the erp controller's
+        try awaitMute(&before);
+        var slipping = reportAt(.running);
+        slipping.view.slip_on = true;
+        for (&before.made.reports) |*published| published.publish(&slipping);
+        try awaitLines(.initOne(.selector));
+        // all up: the panel's turn is the last
+        const up: far.Wait = .within(5_000);
+        while (!(try before.said()).panel_lit) try up.again(5);
+        // each deck done, its SLIP on to the last
+        slipping.phase = .done;
+        for (&before.made.reports) |*published| published.publish(&slipping);
+        before.made.controls.stop();
+        before.made.end();
+        given = before.made.controls.erp.taken.?.lights;
+    }
+    // its stop left every light: the driver holds the state it was last given, the release alone
+    // taken back
+    {
+        var erp = deck.links.Link.init(.erp, .read_write);
+        try testing.expect(erp.open());
+        defer erp.close();
+        const held = erp.erpHeld().?;
+        try testing.expect(given[0][deck.lights.deck_block.keys_at] != 0);
+        try testing.expectEqual(given, held.lights);
+        try testing.expectEqual(@as(u8, 0), held.mute_off);
+    }
+    // the decks' devices are open and their streams not begun; the left deck's SLIP and
+    // QUANTIZE are on, which light a key of its block and a line
+    var report = reportAt(.opened);
+    report.view.slip_on = true;
+    report.view.quantize = true;
+    var running: Running = .{};
+    for (&running.made.reports) |*published| published.publish(&report);
+    try running.begin();
+    defer running.end();
+    // told to begin once the mixer's first frame, which takes the channels off, has gone out
+    const wait: far.Wait = .within(5_000);
+    for (&running.made.told) |*told| while (!told.read().start) try wait.again(1);
+    try testing.expectEqual(@as(u32, 1), (try running.said()).written[@backingInt(links.Id.mixer)]);
+    far.sent(.mixer, &deck.links.mixer_frame.of(.{ .attenuator_left = true, .decks_away = @splat(true), .buttons = deck.config.lights.levels.mixer_buttons_less_one }));
+    // however long the streams take, nothing else moves: the lines are as the stop left them
+    far.sleepMs(300);
+    const held = try running.said();
+    try testing.expectEqual([board.links.count]u32{ 0, 1, 0, 0 }, writtenInOrder(held));
+    try testing.expect(!held.panel_lit);
+    try testing.expectEqual(deck.lights.Lines.Set.initOne(.selector), try linesLit());
+    // both run silent: the channels go back, and that change ends before a light comes up
+    report.phase = .running;
+    for (&running.made.reports) |*published| published.publish(&report);
+    try running.written(.mixer, 2);
+    far.sent(.mixer, &deck.links.mixer_frame.of(.{ .attenuator_left = true, .buttons = deck.config.lights.levels.mixer_buttons_less_one }));
+    try running.written(.erp, 1);
+    try awaitLines(.initMany(&.{ .selector, .quantize }));
+    try running.written(.jog_l, 1);
+    while (!(try running.said()).panel_lit) try wait.again(5);
+}
+
+/// The frames the thread has written: the erp controller's, the mixer's, the two jogs'.
+fn writtenInOrder(said: Controls.Said) [board.links.count]u32 {
+    var out: [board.links.count]u32 = undefined;
+    for (&out, [_]links.Id{ .erp, .mixer, .jog_l, .jog_r }) |*n, id| n.* = said.written[@backingInt(id)];
+    return out;
 }
 
 /// A reply of a link with one row's bits set, or none, over what stands in every reply of
@@ -424,7 +538,7 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     held.view.at = .{ .frame = 2 * deck.config.arena.rate };
     held.view.tempo = 25_000;
     running.made.reports[@backingInt(board.Deck.left)].publish(&held);
-    try running.begin();
+    try running.beginLit();
     defer running.end();
     // each jog's transfers take out the frame written last, and the thread writes the next
     // when the node says it has gone
@@ -466,7 +580,7 @@ test "a deck whose track's marks hold a grid has its jog written its tempo, the 
     const tempo = deck.core.units.beatFramesFromMicroBpm(deck.config.arena.rate, 128_000_000);
     running.made.marks[left.lane].publish(&.{ .of = left, .marks = .{ .grid = .{ .tempo = tempo } } });
     running.made.marks[right.lane].publish(&.{ .of = before, .marks = .{ .grid = .{ .tempo = tempo } } });
-    try running.begin();
+    try running.beginLit();
     defer running.end();
     const frames = 9;
     try running.written(.jog_l, frames);
@@ -496,7 +610,7 @@ test "a deck that says hot cues has its jog written them: the track's whole time
     running.made.points[@backingInt(board.Deck.left)].publish(&said);
     said.of = before;
     running.made.points[@backingInt(board.Deck.right)].publish(&said);
-    try running.begin();
+    try running.beginLit();
     defer running.end();
     // the load's five records, then two rounds: each round's last record is the list
     const frames = 13;
@@ -536,7 +650,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     var overview: Overview = .{ .of = load, .filled = deck.core.constants.waveform.overview_columns };
     for (&overview.columns, 0..) |*c, i| c.peak = @intCast(i * 255 / (deck.core.constants.waveform.overview_columns - 1));
     running.made.overviews[deck.disk.lane.of(.left)].publish(&overview);
-    try running.begin();
+    try running.beginLit();
     defer running.end();
     // the load's records, the first round, and the strip's 73 fragments three a round: about
     // 105 frames, each taken out by a transfer; all of them written before the case ends
@@ -570,7 +684,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     var slot: deck.disk.lane.Artwork = .{ .of = load, .len = head.len };
     @memcpy(slot.bytes[0..head.len], &head);
     running.made.artworks[deck.disk.lane.of(.left)].publish(&slot);
-    try running.begin();
+    try running.beginLit();
     defer running.end();
     // the records the sender gives with that picture, the first taken (its number 1), up to
     // and with its one fragment, in the default mode
@@ -590,7 +704,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
 
 test "the right jog's device removed while its display's frame waits to go out, and added again: the thread opens its node again, write-only, and writes it its display; the node's reader stays free for the deck" {
     var running: Running = .{};
-    try running.begin();
+    try running.beginLit();
     defer running.end();
     const jog_r = @backingInt(links.Id.jog_r);
     // the thread writes the right jog its status records one after another, each once the
@@ -727,7 +841,7 @@ fn erpGiven(running: *Running) !u32 {
     return given;
 }
 
-test "the lights the program sets beyond the jogs': each deck's block of the erp controller's state is its own deck's lights, sent with the mute's release and only when it changes, and again to a node that came back; a line is lit with what its key says; the stop puts the lights dark before the release is taken back, and every line out" {
+test "the lights the program sets beyond the jogs': each deck's block of the erp controller's state is its own deck's lights, sent with the mute's release and only when it changes, and again to a node that came back; a line is lit with what its key says; the stop leaves the lines as they are" {
     var running: Running = .{};
     // the left deck plays a track with SLIP on and its third hot cue set, QUANTIZE on; the
     // right holds one stopped, in reverse, its pads HOT CUE's too. Both run silent and
@@ -806,14 +920,9 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     running.made.reports[@backingInt(board.Deck.left)].publish(&playing);
     try awaitLines(.initMany(&.{ .selector, .browse }));
 
-    // the stop: every line is out after it, and its dark step gives the erp controller both
-    // decks' lights dark with the release still asked, a state no other path makes; the
-    // release is taken back after it. That the dark step itself puts the lines out is the
-    // lights module's own test: here the thread's end would put them out too
     running.stop();
     stopped = true;
-    try testing.expectEqual(deck.lights.Lines.Set{}, try linesLit());
-    far.sent(.erp, &far.erpFrame(&@splat(block.dark), 0, true));
+    try testing.expectEqual(deck.lights.Lines.Set.initMany(&.{ .selector, .browse }), try linesLit());
     running.made.end();
 }
 
@@ -934,7 +1043,7 @@ test "at the erp controller's far end: a pad going down and coming up are each i
 
 test "at the erp controller's far end: TEMPO RANGE is its deck's event alone; once the deck reports its next range it is kept on a drive, and its jog is written it, and SLIP as the report has it" {
     var running: Running = .{};
-    try running.begin();
+    try running.beginLit();
     defer running.end();
     // the right deck's TEMPO RANGE, pressed as a change (`press`): its event, the range the
     // deck's own to change; let go, nothing
@@ -943,7 +1052,7 @@ test "at the erp controller's far end: TEMPO RANGE is its deck's event alone; on
     try erpKey(&running, null);
     // the deck's report then says the next range, 16 parts a hundred
     const tempo = deck.core.control.tempo;
-    var report = reportAt(.trying);
+    var report = reportAt(.running);
     report.view.range = tempo.next(tempo.range_default);
     report.view.slip_on = true;
     try testing.expectEqual(@as(u32, 160_000), tempo.ranges_ppm[report.view.range]);

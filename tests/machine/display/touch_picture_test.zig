@@ -43,8 +43,7 @@ fn panelWhole() !bool {
 test "a finger on the left deck's flank block opens its panel on the picture, through the controls and draw threads" {
     try os.sched.lockPresentMemory();
 
-    try draw_shared.init();
-    defer draw_shared.deinit();
+    draw_shared = .{};
     try made.begin();
     defer made.end();
     try made.start();
@@ -56,8 +55,7 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
         made.controls.stop();
         return e;
     };
-    // stopped as the program stops them: the controls first, whose stop darkens the screen
-    // and waits for the draw thread to say so; then the draw thread
+    // stopped as the program stops them: the controls first, then the draw thread
     defer {
         made.controls.stop();
         drawing.stop();

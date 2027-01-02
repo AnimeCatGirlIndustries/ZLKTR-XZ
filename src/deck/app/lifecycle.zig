@@ -21,10 +21,10 @@
 //!      that are in place
 //!
 //! The stop, in order: the controls thread, whose owner of the machine's state tells each
-//! deck to fade, waits for each to say it is done, darkens the lights and ends; the decks'
-//! threads, done by then, asked to end and waited for; the draw thread, whose frames go on
-//! through the decks' fade; the network thread, its connections closed; the disk thread, its
-//! drives let go. Where the controls thread never started, the decks are asked to end
+//! deck to fade, waits for each to say it is done, takes their channels off the links and
+//! ends, the lights left as they are; the decks' threads, done by then, asked to end and
+//! waited for; the draw thread, whose frames go on through the decks' fade; the network
+//! thread, its connections closed; the disk thread, its drives let go. Where the controls thread never started, the decks are asked to end
 //! themselves, and a deck that is heard fades as it does.
 const std = @import("std");
 const core = @import("zlktr_core");
@@ -146,7 +146,7 @@ var decks_shared: [board.decks]deck_thread.Shared = @splat(.{});
 var decks: [board.decks]Deck = undefined;
 var controls_shared: Controls.Shared = undefined;
 var controls: Controls = undefined;
-var draw_shared: Draw.Shared = undefined;
+var draw_shared: Draw.Shared = .{};
 /// What the settings menu's INFO says: the versions, read once at the start, and the status,
 /// gathered at each beat; the draw thread reads both.
 var versions: info.Versions = undefined;
@@ -212,11 +212,6 @@ pub fn run() Exit {
         return .event_ring;
     };
     defer controls_shared.deinit();
-    draw_shared.init() catch |e| {
-        log.err("the draw thread's wake cannot be made ({t})", .{e});
-        return .event_ring;
-    };
-    defer draw_shared.deinit();
     // standby is the supervisor's power-off: asked of it where this program is its child
     if (os.process.parent() == os.power.supervisor_pid) controls_shared.supervisor = os.power.supervisor_pid;
 

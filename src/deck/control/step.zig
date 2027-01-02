@@ -62,6 +62,9 @@ pub const State = struct {
     jog_display: jog_display.Mode = .simple,
     /// The mixer's settings, one for the machine: MIXER's rows, written in the mixer's frame.
     mixer: mixer_frame.Settings = .{},
+    /// Where the master attenuator stands is a program's before this one, and not known here:
+    /// until a drive's settings or a hand says it.
+    attenuator_left: bool = false,
     /// The interface's model, Core's: the panel over the decks, the menu's tab and how far it
     /// is scrolled, the browser's choice on the page last heard of, each deck's panel's times
     /// and the pairing box. Core's step is its only writer, called from here.
@@ -150,6 +153,8 @@ pub const Input = union(enum) {
     decks: struct { since_start_ms: u64, playing: [board.decks]Playing = @splat(.{}), kept: Kept },
     /// The mixer answers its link, or does not, or its node is gone.
     mixer_answers: bool,
+    /// The program started with the mute open: the mixer holds what a program before set.
+    warm_start,
     /// The disk thread's ring took the play asked for this deck's load.
     play_asked: board.Deck,
     /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
@@ -401,6 +406,7 @@ pub fn step(state: *State, input: Input) Effects {
             }
         },
         .mixer_answers => |answers| state.mixer_answers = answers,
+        .warm_start => state.attenuator_left = true,
         .play_asked => |deck| state.plays[@backingInt(deck)].taken(),
         // A touch's report. Settled here into a press, it is the interface's input: what it
         // lands on and what that shows is Core's step, and what a part of a deck's panel or
@@ -438,9 +444,18 @@ pub fn step(state: *State, input: Input) Effects {
         // deck's times and lock, the knob catching up to them; the jogs' display, the mixer's
         // settings, QUANTIZE and each deck's tempo range. Not a hand's change.
         .preferences => |read| {
-            if (state.changed != 0) return effects;
+            if (state.changed != 0) {
+                // no hand has said where the attenuator stands: the drive's word is the first
+                if (state.attenuator_left) {
+                    state.attenuator_left = false;
+                    state.mixer.master_attenuator = read.mixer.master_attenuator;
+                    state.changed +%= 1;
+                }
+                return effects;
+            }
             state.jog_display = read.jog_display;
             state.mixer = read.mixer;
+            state.attenuator_left = false;
             for (&state.controls, read.deck, std.enums.values(board.Deck)) |*d, kept, deck| {
                 const was = d.vinyl.times;
                 d.vinyl.apply(kept);
@@ -571,7 +586,7 @@ fn pressedRow(state: *State, tab: menus.Tab, row: u8, effects: *Effects) void {
         },
         .files => ui.browsed(&state.model),
         .mixer => |setting| {
-            stepMixer(&state.mixer, setting);
+            stepMixer(state, setting);
             state.changed +%= 1;
         },
     }
@@ -590,11 +605,17 @@ fn summary(page: *const disk.browser.View) ui.Listing {
     return listing;
 }
 
-/// A touch on MIXER's row: its setting to its next value, round to its first.
-fn stepMixer(m: *mixer_frame.Settings, row: menus.MixerRow) void {
+/// A touch on MIXER's row: its setting to its next value, round to its first. The master
+/// attenuator's, while where it stands is not known, to its first.
+fn stepMixer(state: *State, row: menus.MixerRow) void {
+    if (row == .master_attenuator and state.attenuator_left) {
+        state.attenuator_left = false;
+        state.mixer.master_attenuator = .db0;
+        return;
+    }
     switch (row) {
         inline else => |setting| {
-            const held = &@field(m, @tagName(setting));
+            const held = &@field(state.mixer, @tagName(setting));
             held.* = nextOf(held.*);
         },
     }
@@ -682,7 +703,7 @@ fn timesSent(effects: *Effects, deck: board.Deck, was: core.control.vinyl.Times,
 /// The settings kept on a drive, as the disk thread is given them: what the controls hold,
 /// and the decks' own as their reports say it.
 pub fn preferences(state: *const State) disk.preferences.Preferences {
-    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .mixer = state.mixer, .quantize = state.kept.quantize, .tempo_range = state.kept.tempo_range };
+    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .mixer = state.mixer, .attenuator_left = state.attenuator_left, .quantize = state.kept.quantize, .tempo_range = state.kept.tempo_range };
     for (&out.deck, state.controls) |*vinyl, d| vinyl.* = d.vinyl.kept();
     return out;
 }
@@ -1215,6 +1236,47 @@ test "a hand's change is counted: a knob's turn that sets a value, a preset, the
     _ = step(&state, lifted(whole + 3));
     try testing.expectEqual(@as(u32, 4), state.changed);
     try testing.expectEqual(core.control.vinyl.Kept{ .times = .{ .brake_ms = 4_000, .start_ms = 2_000, .lift_ms = (core.control.vinyl.Times{}).lift_ms }, .locked = false }, preferences(&state).deck[1]);
+}
+
+test "started with the mute open, the master attenuator is as it was left until a drive's settings or a touch on its own row says it; the first touch is its first value" {
+    var read: State = .{};
+    _ = step(&read, .warm_start);
+    try testing.expect(read.attenuator_left);
+    var kept: disk.preferences.Preferences = .{};
+    kept.mixer.master_attenuator = .minus12db;
+    _ = step(&read, .{ .preferences = kept });
+    try testing.expect(!read.attenuator_left);
+    try testing.expectEqual(mixer_frame.Attenuation.minus12db, read.mixer.master_attenuator);
+
+    var state: State = .{};
+    _ = step(&state, .warm_start);
+    stepMixer(&state, .eq_curve);
+    try testing.expect(state.attenuator_left);
+    for ([_]mixer_frame.Attenuation{ .db0, .minus6db }) |want| {
+        stepMixer(&state, .master_attenuator);
+        try testing.expect(!state.attenuator_left);
+        try testing.expectEqual(want, state.mixer.master_attenuator);
+    }
+}
+
+test "a hand's change before the drive is read: the drive's settings are passed over, but where the master attenuator stands is still the drive's to say while it is not known, and is then held as the rest" {
+    var state: State = .{};
+    _ = step(&state, .warm_start);
+    stepMixer(&state, .eq_curve);
+    state.changed = 1;
+    var kept: disk.preferences.Preferences = .{};
+    kept.mixer.master_attenuator = .minus12db;
+    _ = step(&state, .{ .preferences = kept });
+    try testing.expect(!state.attenuator_left);
+    try testing.expectEqual(mixer_frame.Attenuation.minus12db, state.mixer.master_attenuator);
+    try testing.expectEqual(mixer_frame.EqCurve.isolator, state.mixer.eq_curve);
+    // what is held is to be said anew
+    try testing.expectEqual(@as(u32, 2), state.changed);
+    // known, it is passed over with the rest
+    kept.mixer.master_attenuator = .minus6db;
+    _ = step(&state, .{ .preferences = kept });
+    try testing.expectEqual(mixer_frame.Attenuation.minus12db, state.mixer.master_attenuator);
+    try testing.expectEqual(@as(u32, 2), state.changed);
 }
 
 test "a touch on MIXER's row steps that setting to its next value, round to its first, and is a hand's change kept on a drive; a drive's mixer settings are applied as the rest" {

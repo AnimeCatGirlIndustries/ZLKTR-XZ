@@ -162,15 +162,19 @@ const stamp_monotonic = 1;
 /// How a deck's stream is run on a device that settled on `at`: a wait ends when there is
 /// room for a block; the stream starts when its buffer has been written full, so it begins
 /// with every period it has between the device and an underrun; it is stopped as underrun
-/// when the buffer has run empty; nothing is filled with silence for the deck; and every
-/// period's end is stamped on the monotonic clock.
+/// a period after the buffer has run empty; what has been played is filled with silence by the
+/// kernel, so that a program that is gone leaves the card silence to play in that period and
+/// not its last blocks again, and the kernel's ramp down to it; and every period's end is
+/// stamped on the monotonic clock.
 pub fn swParams(at: Settled) SwParams {
     var s = std.mem.zeroes(SwParams);
     s.tstamp_mode = stamp_enable;
     s.period_step = 1;
     s.avail_min = at.period_frames;
     s.start_threshold = at.buffer_frames;
-    s.stop_threshold = at.buffer_frames;
+    s.stop_threshold = at.buffer_frames + at.period_frames;
+    // at the stream's boundary or past it, the whole buffer
+    s.silence_size = std.math.maxInt(usize);
     s.proto = proto_stamp_type;
     s.tstamp_type = stamp_monotonic;
     return s;
@@ -325,19 +329,19 @@ test "what a device settled on is read from the record handed back; a period or 
     try testing.expectEqual(@as(?Settled, null), settled(&p));
 }
 
-test "a stream wakes its deck at a block's room, starts full, stops empty, and stamps each period on the monotonic clock" {
+test "a stream wakes its deck at a block's room, starts full, stops a period past empty with what was played made silence, and stamps each period on the monotonic clock" {
     const s = swParams(.{ .period_frames = 128, .buffer_frames = 512 });
     try testing.expectEqual(@as(usize, 128), s.avail_min);
     try testing.expectEqual(@as(usize, 512), s.start_threshold);
-    try testing.expectEqual(@as(usize, 512), s.stop_threshold);
+    try testing.expectEqual(@as(usize, 512 + 128), s.stop_threshold);
     try testing.expectEqual(@as(i32, 1), s.tstamp_mode);
     try testing.expectEqual(@as(u32, 1), s.tstamp_type);
     // the version from which the kernel takes the stamps' clock from this record
     try testing.expectEqual(@as(u32, 0x0002_000c), s.proto);
     try testing.expectEqual(@as(u32, 1), s.period_step);
-    // no silence is filled in for the deck
+    // silence over all that was played, which the kernel takes with no threshold
     try testing.expectEqual(@as(usize, 0), s.silence_threshold);
-    try testing.expectEqual(@as(usize, 0), s.silence_size);
+    try testing.expectEqual(@as(usize, std.math.maxInt(usize)), s.silence_size);
 }
 
 test "a period's end is read from a running stream that has taken frames, and from no other" {

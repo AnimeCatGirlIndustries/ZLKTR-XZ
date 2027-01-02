@@ -45,7 +45,6 @@ Offsets are of the frame in the link driver's byte order.
 | 5 | `22`: the display's brightness less one, 2, and the ring's brightness, 2 | the lights' `jog.Levels.display`, `.ring` | as captured |
 | 6 | the PLAY, CUE, LOOP IN and LOOP OUT lights: the deck's state in the stock program's patterns, and its loop's in those proposed for it ([links.md](links.md), "The patterns", "Proposed: the loop's lights"), as the lights' value says them at the frame's making | the lights' `jog.Keys`; core's `deck.lights`, by `lights/root.zig`'s `jogAt` | named; the patterns the stock program's as captured |
 | 7 | `83`: the JogRing light, the Vinyl light, the RT display flag (the backlight's gate); `87` with the deck's SLIP on (bit 2) | `header7`, from the lights' `Jog`, which carries the deck's SLIP (`Jog.slip`) | as captured; SLIP named, which the jog does not read |
-| 6, 7 at the stop's dark step | both `00`: the four lights, the ring and Vinyl lights and the backlight's gate off, the records unchanged. Byte 0 bit 7, the jog's one-way standby, is never sent: it is the kernel's, at the power-off ([machine.md](machine.md), "The stop") | the lights' `Jog.dark` | built; not seen at the unit |
 | 8 | `01 40`: the first record there, its length 64 | `record_head` | named |
 | 10 | the record's number, big endian | `Record.number` | ours |
 | 12 | the deck: `10` left, `20` right | `sideOf` | named |
@@ -262,7 +261,7 @@ One setting for both jogs.
 |---|---|---|
 | The frame's bytes for each record, the two time forms, the captured status rebuilt, the sender's order, the strip, the fragments, `pictureFits` | `src/deck/links/jog_display.zig` | pure |
 | A view from a report, its tempo from a grid, its slip's place; the hot cues' times from the deck's points; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
-| The header's byte 6 for a deck walked through its states; the levels in bytes 4 and 5; bytes 6 and 7 dark; the deck's SLIP in the jog's value, lit and dark | `src/deck/lights/root.zig`, `src/deck/links/jog_display.zig` | pure |
+| The header's byte 6 for a deck walked through its states; the levels in bytes 4 and 5; the deck's SLIP in the jog's value | `src/deck/lights/root.zig`, `src/deck/links/jog_display.zig` | pure |
 | The mode applied from a drive's settings; its line in `deck.conf` | `src/deck/control/step.zig`, `src/deck/disk/preferences.zig` | pure |
 | Where the JOG DISPLAY row is and that a touch falls on it; what the row says | core's `src/scene/targets.zig`, core's `src/scene/menu.zig` | pure |
 | Each jog written its deck's display; its track's tempo from the lane's marks, and none from another load's; its deck's hot cues in every round's list, and none from another load's points; SLIP on once its deck reports it; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |
