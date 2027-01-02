@@ -141,7 +141,7 @@ kernel, or for a power-off.
 | Says, never does | the step reads no clock, file or device. One performer carries out each effect and hands back what became of it as an input |
 | One tool at a time | the state holds at most one running tool, and no row of the step starts one while it does |
 | No write without a go | a tool that writes is started only from the state that a person's go, or a go found at the start, leads to. The plan shown is the tool's own; the program never works out what will be written |
-| A stop does not tear a write | a stop asked is passed on to the tool, which ends where what it writes is sound (the tools' contract). No input of the menu stops a tool. The unit's switch does, through the supervisor's stop, and the program does when the tool's line has gone stale |
+| A stop does not tear a write | a stop asked is passed on to the tool, which ends where what it writes is sound (the tools' contract). No input of the menu stops a tool that writes ([the self test](#the-self-test)'s only reads). The unit's switch does, through the supervisor's stop, and the program does when the tool's line has gone stale |
 | What is not reached is undone | a kernel loaded for a restart that is then not made is taken out again |
 
 ## One instance
@@ -257,11 +257,11 @@ its box that the screen goes dark before it leaves.
 | Input | From | |
 |---|---|---|
 | Touch | the touch controller | needs its driver in the recovery kernel |
-| Keys named on the screen | the erp link, opened read-only: an open for writing is what the kernel's driver counts as holding the outputs. [The self test](#the-self-test)'s lights are the one exception | for a unit whose touch fails. Which keys, and what each does, is set with the program |
+| Keys named on the screen | the erp link, opened read-only: an open for writing is what the kernel's driver counts as holding the outputs. The lights are the one exception: [the self test](#the-self-test)'s, and the dark ones each run writes once when it opens its inputs | for a unit whose touch fails. Which keys, and what each does, is set with the program |
 | The encoder, its push, MENU, BACK | the mixer's link, opened read-only, which needs that link in the recovery kernel | the menu's focus, its yes, and the way back |
 
 With a go found at the start the inputs are opened when the tool has ended. While any tool
-runs the screen shows its progress and no row is taken.
+that writes runs the screen shows its progress and no row is taken.
 
 The program writes the mixer nothing. Until a first write the kernel's driver sends zeros of
 the whole length, which the mixer drops by their check, and the mixer keeps every setting it
@@ -360,8 +360,8 @@ under the row.
 ## The self test
 
 One row of the menu, begun by a person and never by a start, a go or an update. It says of
-each part of the unit whether it works. It writes nothing to the flash, asks nothing that is
-heard, and changes no setting.
+each part of the unit whether it works. It writes nothing to the flash, plays nothing and
+changes no setting.
 
 **A part is never said to pass that was not tested.** Each check ends as one of four:
 
@@ -369,67 +369,97 @@ heard, and changes no setting.
 |---|---|
 | passed | what the check asks for was seen |
 | failed | something else was seen, and it is said |
-| not seen | a person was asked, and nothing came before the time or before they went on |
+| not seen | a person was asked, and nothing came before the step ended |
 | not tested | the check could not be made, and why |
 
-The whole is "passed" only when every check passed. Otherwise it is the count of each
-result, with the failed ones first.
+The whole has no word of its own, only the count of each result, the failed ones first. Some
+parts are never tested here (sound, the mixer section's lights), so a word such as "passed"
+for the unit would be false, and its absence would make a sound unit look faulty.
 
 ### By itself
 
-These need no one, and run one after the other. A check that fails ends nothing.
+These run one after the other, and one that fails ends none of the rest.
 
-| Check | Passes when | Shown beside it |
+| Check | Passes when | Else |
 |---|---|---|
-| The flash | `zlktr-state` ends done, `volumes` are laid out and attachable, every region is whole, and none has a `verified` of false | each region's bad blocks, corrected pages and most bits mended in a part: a chip wears, and no number of them is a failure here |
-| The last start's end | `/sys/fs/pstore` holds no panic | the panic's first line |
-| Each microcontroller's link that this kernel drives | over 5 s it answers, and neither the errors nor the bad checks of its `stats` move | the version it reports, which is not judged |
-| The touch controller | its input device is there | |
-| The USB hub | the hub and its sockets are in `/sys/bus/usb/devices` | the drive in each socket, by its name and size |
-| The network | an address was given by DHCP | with none it is "not tested": the unit sees no cable, since its port is behind a switch with a fixed link |
-| The display | the flip's event of [the attempt](#the-display) came | without it there is no menu to begin a self test from |
-| The processor's temperature | it is under the kernel's first trip | the figure |
+| The flash is read | of `zlktr-state`'s report: `volumes` laid out and attachable, every region `whole`, and none empty but `config` and `data` | failed, by the region's name. Each region's bad blocks and mended pages are shown and judged by nobody: a chip wears |
+| The flash holds what it says | a region's `verified` is true | false is failed. Null is "not tested", region by region: a loader of a build the tool does not know, and the volumes, of which nothing on the chip says what they should hold |
+| The boot ROM's control blocks | each of `control` names a copy of the loader | failed, with how many still name one |
+| Each microcontroller's link that this kernel drives | a good reply was read after the open, and over 5 s, of the link's `stats`, `transfers` moved, `errors` and `bad-check` together moved by less than one in a hundred of them, and `realigned` and `stalled` stood | failed, with the counts. A ready line that never comes is no error to the driver, so the moving of `transfers` is what shows it. A jog is asked no sooner than 10 s after the kernel's start: after a cold start it has no link for about 6 |
+| The touch controller | its input device is there: the driver makes it only when the chip has answered | failed |
+| The USB hub | the hub is in `/sys/bus/usb/devices` | failed. A socket with a drive in it passes, with the drive's name and size shown; an empty one is "not tested", since nothing tells of an empty socket |
+| The network | an address was given by DHCP | "not tested": the port is behind a switch with a fixed link, so the unit sees no cable |
+| The processor's temperature | it is under the kernel's first trip | failed, with the figure |
+
+- An earlier kernel's crash kept in `/sys/fs/pstore` is shown above the results and is no
+  check. It may be many starts old, and with the power gone it is lost.
+- The flash's two checks are "not tested" when the unit's lock was seen held at any time while
+  the chip was read: another's tool was writing.
+- The flash is read as it is now. What an attach before it can have erased is the tool's
+  document's to say ([zlktr-state](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/zlktr-state.md)).
 
 ### With a person
 
-Each step stands until it is done, until END is touched, until BACK is held for 2 s, or
-until 60 s have gone with nothing moved. So a broken touch panel, a broken BACK, or both,
-leaves a way out. While a step stands no control does what it does in the menu.
-
 | Step | Asked | Passes when |
 |---|---|---|
-| The screen | whole pictures of red, green, blue, white and black | the person says each is even |
+| The screen | whole pictures of red, green, blue, white and black, 2 s each, then the question | the person says that each was even |
 | The touch | a mark pressed in each corner and in the middle | each press is within 40 pixels of its mark, and is let go |
-| The keys and pads | each of the decks' keys and pads, and each key beside the display, pressed once in any order, on a picture of the unit that marks what was seen | it was seen down, then up. One that is down when the step begins, and stays down, failed: it is stuck |
-| The sliders and knobs the links tell | moved from end to end | both ends were reached, by the ranges [the links' document](../../deck/spec/links.md) gives |
+| The keys and pads | each of the decks' keys and pads, and each key beside the display, pressed once in any order, on a picture of the unit that marks what was seen | it was seen up, then down, then up |
+| The sliders and knobs the links tell | moved from stop to stop | readings came within 2 % of the range from each of its ends. Two units' stops differ, and neither is at the range's end |
 | The encoder | turned both ways and pushed | a detent each way, and the push |
 | The jogs | each turned both ways, touched and let go | the count moved each way, and the touch came and went |
-| The lights | the steps of the charting probe ([the unit's checks](../../../unit.md#the-lights)) that this kernel can light, and the twelve lights on the SoC's lines | the person says it is as the step says |
+| The lights | the steps of the charting probe ([the unit's checks](../../../unit.md#the-lights)) that this kernel can light but the last, which writes the mixer, then the twelve lights on the SoC's lines. Under each step stand its words and the question | the person says that it is as the step says |
 
-- The power switch is not among the keys: turned off, it ends the machine. Its level is
-  shown.
-- The names and bytes of the controls and lights are the deck's own, from the control map and
-  the lights' layouts, which move into the module both programs use. So a control that is
-  added there is asked for here with no second list.
-- The probe's walk of the lights (`:confirm`) is the same steps with the same words. They
-  move to that module too, and the probe's own copy goes in the same change.
+**The question** has three answers on the screen: as it says, not as it says, and again. The
+second is "failed". They are chosen as any row of the menu is, by touch, the encoder or the
+named keys, so one of these that is broken leaves the others. In every other step no control
+does what it does in the menu.
+
+**A key that is down.** One that is down when the step begins, or goes down and has not come
+up when it ends, failed: it is stuck. Some keys share a resistor ladder, which tells one key
+at a time ([the links' document](../../deck/spec/links.md)). The others of a stuck key's ladder
+are "not tested", and the stuck key is named as why.
+
+**A way out of everything.** A step ends when it is done, and before that in three ways:
+
+- END is touched, or BACK is held for 2 s. Both count only from a press that began in this
+  step, so a stuck BACK or a touch that stands ends nothing.
+- 60 s have gone in which the step marked nothing new. A slider that trembles or a key that
+  chatters marks nothing new, so it holds no step open.
+
+The next step then begins. Two steps in a row that end by the 60 s end the self test: no one
+is there, or nothing works. END and BACK also end a check that the unit makes by itself. What
+was not reached is "not tested".
 
 ### What it must not do
 
 | Rule | Because |
 |---|---|
-| The analogue mute is never asked open | a start from a cold unit has it closed, and nothing the SoC sends closes it again |
-| The mixer is written nothing, in this step as in all others | its settings would move ([the inputs](#the-inputs)). So the lights and meters of the mixer section are "not tested" |
+| The analogue mute is never asked open. The erp node is opened for writing for the lights' steps alone, with the state call's `mute_off` 0, and the mute's own call is not used | after a cold start the mute is closed, and stays so |
+| It does not promise silence | a restart or a kexec leaves a mute open that a deck had opened, and nothing the SoC sends closes it. The lights are then switched with the outputs open |
+| The mixer is written nothing, in this step as in all others ([the inputs](#the-inputs)) | its settings would move. So the mixer section's lights and the channel meters are "not tested", by name |
 | The mixer's own test mode is never asked for | only a reset of the mixer leaves it |
-| The erp node is opened for writing for the lights' steps alone, with the state call's `mute_off` 0, and closed after them | with no file open for writing the driver sends the lights dark and asks no release, so the close is also the way back to rest |
+| Neither a jog nor the mixer is sent its standby request, and a jog's frame is built by the shared layout alone | the request is the kernel's, at a power-off |
+| **Every light is written dark at each way out of the lights' step, a stop included**: the erp's by the state call, each jog's by a frame, and the twelve. The program waits until the links have taken them, at most 1 s, and then closes | a close, a stop or a kill leaves every light as it was last written. A run that was killed in this step cannot do it, so each run writes them dark once when it opens its inputs |
 | It does not begin while a tool holds the unit's lock or a go is carried out | its flash check would read what is being written |
-| A stop ends it at once | `zlktr-state` only reads, and the lights go dark with the node's close |
+
+`zlktr-state` only reads, so it is the one tool that a person's END, a BACK or a stop ends at
+once, by a kill. So does a progress line that has not changed for 5 minutes, and the flash is
+then "failed". It says its progress on its standard error and takes no lock, so neither
+[the progress file](#the-processes) nor the restart for a hung tool has a part in this. A read
+that the kernel does not let go of cannot be killed: the self test goes on without it, and no
+tool that writes is started until it has gone.
 
 ### The result
 
-It is shown, said in the log line by line, and kept until the kernel ends. A row saves it to
-a stick as `selftest.json`: each check's name, its result and what was seen. Nothing of the
-unit's identity is in it. Nothing of it is written to the flash.
+It is shown, said in the log line by line, and written to `/run/maintenance.selftest.json`,
+where it is kept until the kernel ends. A row saves it to a stick as `selftest.json`, whole
+or not at all. Without a stick the row cannot be taken. A stick that is full or is pulled is
+said, and the row can be taken again.
+
+The file holds each check's name, its result, the counts and figures that were judged, and
+why a check was not made. It leaves out what tells one unit or one person from another: every
+hash and UUID that `zlktr-state` gives, the network's address and a drive's name.
 
 ### How it is built
 
@@ -437,16 +467,33 @@ It is a step of its own beside the operation's, pure in the same way, in `src/ma
 and not in zlktr-tools, since it knows the unit's controls. The operation has one more state
 for it, in which no tool that writes can be started.
 
+Its effects, a fixed list: start and kill `zlktr-state`; read the links' counters and the
+devices that are there; set the erp's, the jogs' and the twelve lights; write the result; save
+it to the stick. The stick is mounted for that under `/run/stick/` and let go after it.
+
+It keeps no list of the unit's controls and lights. The control map, the lights' layouts and
+the probe's steps with their words move into the module both programs use, and the probe's
+own copy goes in the same change. The map needs two things first:
+
+- what each row is: a key, a slider, a knob or an encoder that a person can move, or a field
+  that is none (the power switch, whose turning off ends the machine, the factory's trimmers,
+  a version, a flag);
+- a name and a row for each key that the player does nothing with. Today several of them share
+  one row, which cannot tell them apart.
+
+The jogs are not in the map, and are read by their own reply's layout.
+
 ### What recovery lacks for it
 
-The recovery kernel drives the erp controller and, in its change that has not landed, the
-mixer's link and the touch. Until it also drives them, these are "not tested", by name:
+What the recovery kernel does not drive is "not tested", by name:
 
 | Part | Needs |
 |---|---|
-| The jogs: their links, wheels, touch, keys, lights and displays | the two nodes that its tree turns off; the driver is already built in |
-| The twelve lights on the SoC's lines | the kernel's LED class and its driver for lines |
-| The mixer section's faders, knobs and keys | nothing would do: its controller acts on them itself and tells the SoC only some switches and a channel's on-air flag |
+| The mixer's link, the touch, the USB hub | the change to the recovery kernel that the program itself waits for, which has not landed |
+| The jogs: their links, wheels, touch, keys, lights and displays | the two nodes that its tree turns off; the driver is already built in. Agreed for the same change, and not in it yet |
+| The twelve lights on the SoC's lines | the kernel's LED class and its driver for lines. Agreed in the same way |
+| The mixer section's faders, knobs and headphone keys | nothing would do: its controller acts on them itself and does not tell the SoC |
+| The mixer section's switches, its effect's keys and the touch strip, which it does tell | to be known to be told before the start-up flag, which this program never gives ([Open](#open)) |
 | Sound, in and out | see [Open](#open) |
 
 ## Tests
@@ -455,10 +502,10 @@ mixer's link and the touch. Until it also drives them, these are "not tested", b
 |---|---|---|
 | Unit | the operation's step: every input in every state; one tool at most; no write without a go; a stale line of another's tool, for which nothing is done; a stop during a write; with a go, the mark and the display before the tool, and the tool started at the attempt's word or when the 3 s are over, whichever is first; a line gone stale, the stop passed on, and the restart with `maintenance` asked only with the lock still held; no display with the mark found, and the backlight put out in each case that has no picture of the run's own; from every row of the start's table the first effect | zlktr-tools, host and 32-bit |
 | Unit | the step run against a made-up tool and chip with cuts, restarts and the program ended at every point: it ends at the release or stops with a stated reason, never with two goes or two tools | zlktr-tools |
-| Unit | the self test's step: each check's four results; the whole never "passed" with one not tested or not seen; a key stuck from the start; each way out of a step; no effect that writes the flash or the mixer or asks the mute, in any state; the controls asked for are exactly the map's | here, host and 32-bit |
+| Unit | the self test's step: each check's four results; no word for the whole; a null `verified` never passed; a link whose `transfers` stand, failed; the lock seen held in the flash's read; a key stuck from the start and one that never comes up, with the rest of its ladder; a BACK stuck down and a slider that trembles, which neither end a step nor hold it open; each way out of a step, each with every light dark after it; no effect that writes the flash or the mixer or asks the mute, in any state; the controls asked for are exactly those the map says a person can move; the saved file with no hash, UUID, address or drive's name | here, host and 32-bit |
 | Unit | each screen's draw list and the painter's picture of it | ZLKTR-Core |
 | Integration | the program built for the host with a display in memory and its inputs as lines, the real tools over a file that stands for the chip and a directory that stands for the stick: a whole update with its restarts made by ending and starting the program; the program ended in a write and started again; a display that does not open; with the supervisor beside it, a display lost in both forms (a call that never comes back, and one back with no flip), each with a go: the beat stays fresh, the tool is started when the 3 s are over, with the display thread stuck by then in the first form, runs once, the result is written, the go removed and the restart asked, with no screen; after the flip lost, a second start that opens no display; the same with a write longer than the heartbeat's limit and the watchdog's period together, which completes uncut; a stop passed on to a tool the program did not start, and not to another process that has its number; a tool that renews its line no more, which is told to stop and, holding the lock still, restarted away from, and the start after it showing the menu with the go left alone; a second copy started by hand; each screen's picture | here, in the Linux container |
-| Machine | an area of its own, `maintenance`: the recovery image on the recovery kernel with a NAND file and a stick. The supervisor starts the program; the picture; a touch, the erp keys and the encoder at the far ends through the menu; `data` formatted; the program ended and started again, its last picture standing until the first frame of the new run; a start with the word `failed` on the kernel's line, the menu saying so; a run with no display, the backlight out, and the light given back by a run whose display comes into use; the self test with every control moved at the far ends, which passes what is there, and again with a key held down, a link that does not answer, replies that fail their check and a page of the flash past mending, each of which fails by name; a go carried out with no card in the tree, and with the end of a frame held back; "Back to the player" by kexec into the release | `zig build test-deck -Dtest-area=maintenance` |
+| Machine | an area of its own, `maintenance`: the recovery image on the recovery kernel with a NAND file and a stick. The supervisor starts the program; the picture; a touch, the erp keys and the encoder at the far ends through the menu; `data` formatted; the program ended and started again, its last picture standing until the first frame of the new run; a start with the word `failed` on the kernel's line, the menu saying so; a run with no display, the backlight out, and the light given back by a run whose display comes into use; the self test with every control moved at the far ends, which passes what is there, and again with a key held down, a link that does not answer, replies that fail their check and a page of the flash past mending, each of which fails by name (the two faults of a link are to be made at the emulator's far ends, which have neither today); the lights read at the far ends, dark after the step and after a stop in it, and after a kill once the next run has its inputs; a go carried out with no card in the tree, and with the end of a frame held back; "Back to the player" by kexec into the release | `zig build test-deck -Dtest-area=maintenance` |
 | Machine | the real release, its root on UBIFS, to recovery and back by kexec, the volumes read back whole after one written | here |
 | The unit | the two kexecs timed, heard and looked at; the menu by hand | by separate direction for each change to the unit |
 
@@ -482,8 +529,9 @@ program.
 | The kernel's stop of the display after a lost commit, and the late restart it makes, are read in the source and not made to happen | the machine with the end of a frame held back |
 | The self test makes no sound, so the outputs, the inputs, the converters and the DSP are "not tested" | sound would need the audio drivers in the recovery kernel and the mute opened there, which today the deck program alone does, and then the pop that the stop has to lose. Proposed: not before the quiet stop has landed, and then as a step with a yes of its own that says sound will come. The owner's to choose |
 | Whether the memory is tested. A program can test only what the kernel lets it have, and not what it runs from | not planned. The loader could test all of it before Linux, which is the loader's to propose |
-| How long the flash's check takes: every page is read twice, and `zlktr-state` has not run on the unit | the unit, read only |
-| The 5 s, 40 pixels, 60 s and 2 s of the self test are chosen | the first run on the unit |
+| How long the flash's check takes, every page being read twice, and whether a sound unit has all four control blocks named | `zlktr-state` on the unit, which only reads |
+| What the lights' steps say is read in the firmware, and none has been looked at: a "not as it says" may be the reading's fault and not the unit's | the probe's walk on the unit ([the unit's checks](../../../unit.md#the-lights)), before the self test judges a light by it |
+| The self test's figures are chosen: 5 s and one in a hundred for a link, 10 s before a jog's, 40 pixels, 2 %, 60 s, 2 s, 1 s | the first run on the unit |
 | Which of the mixer's switches it tells before it is given its start-up flag, which this program never gives | the sitting in [the inputs](#the-inputs) |
 | The USB drive's format has no tool and no contract | the tool, with its contract in the tools' document ([the menu](#the-menu)) |
 | A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release until the word `failed` is in the loader, the kernel and the supervisor | a count of failed starts, which is not built; and the three parts of the word |
