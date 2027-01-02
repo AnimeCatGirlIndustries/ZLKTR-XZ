@@ -7,7 +7,7 @@
 | Reaches | Control | Gesture | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | spec:system/what-the-unit-starts#turn-on | The power switch | turned on | The hardware's | the erp controller, which gives the supply | |
-| spec:system/what-the-unit-starts#turn-off | The power switch | turned off, which ends the run and then the supply | The hardware's | [the erp controller's reply][erp], to the kernel's driver | |
+| spec:system/what-the-unit-starts#turn-off | The power switch | turned off, which ends the run and then the supply | Built | [the erp controller's reply][erp], to the kernel's driver, and [the supervisor][supervisor] | [loop.zig][stop] |
 | spec:system/standby#rest | SHIFT + REC/WAKE | a press with either deck's SHIFT down and no deck playing | Built | [the erp controller's reply][erp] | [controls_test.zig][far]; no deck playing, [machine/root.zig][machine] |
 | spec:system/standby#wake | REC/WAKE | a press, in standby | The hardware's | the erp controller, the one part that is awake | |
 
@@ -17,7 +17,7 @@
 |---|---|---|---|---|---|
 | spec:system/standby#shows-standby | REC/WAKE's light | lit in standby; dark while the program runs | The hardware's | the erp controller | |
 | Update and maintenance: how far a write is, and how it ended | The progress of a write | the step, its share, and then its end. A program of its own shows it, never the player | Proposed | [the maintenance program][maintenance] | |
-| spec:system/what-the-unit-starts#shows-starting | The loader's picture | plain magenta, until the player's first picture | Built | the loader: ZLKTR-UBoot's `docs/display.md` | none |
+| spec:system/what-the-unit-starts#shows-starting | The loader's picture | plain magenta, until the player's first picture | Built | the loader: ZLKTR-UBoot's `docs/display.md` | the same, "What is checked" |
 | spec:system/what-the-unit-starts#shows-what-runs | The settings menu | INFO's `BUILD`, `KERNEL` and `BOOT LOADER` | Built | [the screen][menu] | [screen_model.zig][rows] |
 
 ## Not on this target
@@ -45,4 +45,6 @@ None.
 [rows]: ../../src/deck/threads/screen_model.zig
 [maintenance]: ../components/maintenance/spec/README.md
 [machine]: ../../src/deck/machine/root.zig
+[supervisor]: ../components/supervisor/spec/README.md#how-a-run-ends
+[stop]: ../../src/supervisor/loop.zig
 [far]: ../../tests/machine/far/controls_test.zig

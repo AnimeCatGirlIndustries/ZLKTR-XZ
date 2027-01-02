@@ -20,7 +20,7 @@ lists the controls, and says what a row's Status is.
 |---|---|---|---|---|---|
 | spec:link/who-talks#shows-connected | The browser | whether a desktop is there: `PRESENT` or `NO SERVER` at the end of its row | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
 | spec:link/who-talks#shows-connected | The settings menu | which desktop, and whether it is connected or being reached: NETWORK's rows | Built | [the screen][menu] | [screen_model.zig][rows] |
-| spec:link/who-talks#shows-not-serving | The settings menu | `NOT SERVING`, in the place of SYSTEM's `PAIR` and of INFO's `PEER` | Built | [the screen][menu] | [screen_model.zig][rows] |
+| spec:link/who-talks#shows-not-serving | The settings menu | `NOT SERVING`, beside SYSTEM's `PAIR` and INFO's `PEER` | Built | [the screen][menu] | [screen_model.zig][rows] |
 | spec:link/pairing#shows-code | The pairing box | six digits, the time and the tries left | Built | [the screen][pairing] | Core's `src/scene/pairing.zig` |
 | spec:link/pairing#shows-end | The pairing box | how the code ended, for 3 s | Built | [the screen][pairing] | Core's `src/scene/pairing.zig` |
 | Access by a drive: how the drive's tie stands | The browser | the second line of the drive's row | Proposed | [the screen][browser] | |
