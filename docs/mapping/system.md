@@ -17,7 +17,7 @@
 |---|---|---|---|---|---|
 | spec:system/standby#shows-standby | REC/WAKE's light | lit in standby; dark while the program runs | The hardware's | the erp controller | |
 | Update and maintenance: how far a write is, and how it ended | The progress of a write | the step, its share, and then its end. A program of its own shows it, never the player | Proposed | [the maintenance program][maintenance] | |
-| spec:system/what-the-unit-starts#shows-starting | The loader's picture | plain magenta, until the player's first picture | Built | the loader: ZLKTR-UBoot's `docs/display.md` | the same, "What is checked" |
+| spec:system/what-the-unit-starts#shows-starting | The loader's picture | plain magenta, until the player's first picture | Built | the loader: ZLKTR-UBoot's `docs/display.md` | ZLKTR-UBoot's `tests/test_display.py` and `xzboot/diagnostic.py` |
 | spec:system/what-the-unit-starts#shows-what-runs | The settings menu | INFO's `BUILD`, `KERNEL` and `BOOT LOADER` | Built | [the screen][menu] | [screen_model.zig][rows] |
 
 ## Not on this target
