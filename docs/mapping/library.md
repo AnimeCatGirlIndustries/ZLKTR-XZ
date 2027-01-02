@@ -26,6 +26,7 @@ A pointing device and a keyboard are plugged into a USB socket.
 | spec:library/finding-a-track#read-again | The browser | a touch on `REFRESH` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
 | spec:library/finding-a-track#close | The browser | a touch on `CLOSE` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
 | spec:library/finding-a-track#back | BACK | a press | Proposed | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#back | A keyboard | ESCAPE | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
 | spec:library/finding-a-track#to-devices | BACK | kept up for 1 s, with the browser up | Proposed | [the mixer's reply][mixer] | |
 | spec:library/finding-a-track#to-the-decks | SHIFT + BACK | a press with SHIFT down | Proposed | [the mixer's reply][mixer] | |
 | spec:library/finding-a-track#by-text | BROWSE | kept up for 1 s | Proposed | [the mixer's reply][mixer] | |
@@ -46,13 +47,25 @@ A pointing device and a keyboard are plugged into a USB socket.
 | Prepare playlists: the track of the deck last loaded, added | TAG TRACK | a press, with the decks in sight | Proposed | [the mixer's reply][mixer] | |
 | Prepare playlists: a track taken out | TAG TRACK | kept up for 1 s, in the prepare playlist | Proposed | [the mixer's reply][mixer] | |
 | Profiles: a drive chosen | The browser | a touch on `USE`, on the drive's row | Proposed | [a touch][touch] | |
-| Views and the selection: the selection moved | The selector | turned, with the menu or the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
-| Views and the selection: what is selected, pressed | The selector | pushed | Built | [the mixer's reply][mixer] | [step.zig][step]; Core's `src/ui/model.zig` |
-| Views and the selection: the selection moved | A pointing device | moved: a step to the next thing that way | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
-| Views and the selection: the selection moved | A pointing device | its wheel turned, as the selector, with the menu or the browser up | Built | [its reports][pointing] | [step.zig][step]; Core's `src/ui/model.zig` |
-| Views and the selection: what is selected, pressed | A pointing device | its left button | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
-| Views and the selection: to another section | A pointing device | its right button: the next. Kept down and moved sideways, one step that way | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
-| Views and the selection: moved, pressed, to another section or view | A keyboard | the keys of Core's `docs/spec/ui.md`, "Keys" | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#turn | The selector | turned, with the menu or the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
+| spec:library/views-and-selection#press | The selector | pushed | Built | [the mixer's reply][mixer] | [step.zig][step]; Core's `src/ui/model.zig` |
+| spec:library/views-and-selection#move-way | A pointing device | moved: a step to the next thing that way | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#turn | A pointing device | its wheel turned, as the selector, with the menu or the browser up | Built | [its reports][pointing] | [step.zig][step]; Core's `src/ui/model.zig` |
+| spec:library/views-and-selection#press | A pointing device | its left button | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#section-next | A pointing device | its right button: the next. Kept down and moved sideways, one step that way | Built | [its reports][pointing] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#view-named | BROWSE | a press: the browser | Built | [the mixer's reply][mixer] | [controls_test.zig][far] |
+| spec:library/views-and-selection#view-named | MENU | a press: the settings menu | Built | [the mixer's reply][mixer] | [controls_test.zig][far] |
+| spec:library/views-and-selection#touch | The browser | a touch on a row or a button | Built | [a touch][touch] | [step.zig][step] |
+| spec:library/views-and-selection#touch | The settings menu | a touch on a tab or a row | Built | [a touch][touch] | [step.zig][step] |
+| spec:library/views-and-selection#view-named | A keyboard | F1 the settings menu, F2 the browser | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#move-way | A keyboard | an arrow | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#place-next | A keyboard | TAB; with SHIFT the one before | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#page | A keyboard | PAGE DOWN, PAGE UP | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#press | A keyboard | ENTER or SPACE | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#section-next | A keyboard | CTRL and PAGE DOWN, or PAGE UP | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#view-next | A keyboard | CTRL and TAB; with SHIFT the one before | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#home | A keyboard | HOME, or SHIFT and ESCAPE | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
+| spec:library/views-and-selection#back | A keyboard | ESCAPE | Built | [its keys][keyboard] | [step.zig][step]; [controls_test.zig][far] |
 
 ## Indications
 
@@ -64,12 +77,15 @@ A pointing device and a keyboard are plugged into a USB socket.
 | spec:library/finding-a-track#shows-chosen | The browser | the chosen row marked | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
 | spec:library/finding-a-track#shows-how-far | The browser | `33-64 OF 900` and `2 NOT SHOWN`, at the path's end | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
 | spec:library/finding-a-track#shows-why-none | The browser | a message in the rows' place | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
-| Views and the selection: where the selection is | The browser | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
-| Views and the selection: where the selection is | The settings menu | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
-| Views and the selection: where the selection is | The decks | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
-| Views and the selection: where the selection is | A deck's panel | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
-| Views and the selection: where the selection is | The pairing box | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
-| Views and the selection: where the selection is | The question box | a mark round it | Proposed | the design's elements.md | |
+| spec:library/views-and-selection#shows-selection | The browser | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
+| spec:library/views-and-selection#shows-selection | The settings menu | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
+| spec:library/views-and-selection#shows-selection | The decks | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
+| spec:library/views-and-selection#shows-selection | A deck's panel | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
+| spec:library/views-and-selection#shows-selection | The pairing box | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
+| spec:library/views-and-selection#shows-selection | The question box | a mark round it | Proposed | the design's elements.md | |
+| spec:library/views-and-selection#shows-view | The browser | itself, over the decks | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
+| spec:library/views-and-selection#shows-view | The settings menu | itself, over the decks | Built | [the screen][menu] | Core's `src/scene/menu.zig` |
+| spec:library/views-and-selection#shows-section | The settings menu | its open tab, marked | Built | [the screen][menu] | Core's `src/scene/menu.zig` |
 | spec:library/finding-a-track#shows-device | USB1's light | lit while the browser shows that drive | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
 | spec:library/finding-a-track#shows-device | USB2's light | lit while the browser shows that drive | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
 | Categories, jumps and a track's details: that details are shown | INFO's light | lit | Proposed | [a line of the SoC][lines] | |
@@ -120,6 +136,7 @@ A pointing device and a keyboard are plugged into a USB socket.
 [lines]: ../components/deck/spec/links.md#who-drives-which-light
 [touch]: ../components/deck/spec/screen.md#a-touch-in-order
 [browser]: ../components/deck/spec/screen.md#the-file-browser
+[menu]: ../components/deck/spec/screen.md#the-settings-menu
 [mark]: ../components/deck/spec/screen.md#the-frame
 [pointing]: ../components/deck/spec/controls.md#a-pointing-devices-reports
 [keyboard]: ../components/deck/spec/links.md#a-keyboard

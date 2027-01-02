@@ -112,7 +112,7 @@ says, and whose files"). What this thread does with what it reads:
 
 | Rule | |
 |---|---|
-| A frame | is built and painted when the card's frame event comes and what is drawn would differ from the last frame, by Core's list (`docs/spec/ui.md`, "Work and storage"). On this target a deck's view is compared with the one last drawn, and a deck that plays or is scrubbed is moving, so its lane is placed anew. A deck's report alone is no cause: a deck publishes every turn |
+| A frame | is built and painted when the card's frame event comes and what is drawn would differ from the last frame, by Core's list (`docs/spec/ui-rest.md`, "Shown"). On this target a deck's view is compared with the one last drawn, and a deck that plays or is scrubbed is moving, so its lane is placed anew. A deck's report alone is no cause: a deck publishes every turn |
 | Nothing changed | a vertical-blank event is asked in place of a frame, so the thread stays on the display's clock and paints nothing |
 | Stop | a flag the thread looks at once a turn; it draws nothing more, and leaves once the frame given is shown or late. Built |
 | Liveness | judged at the program's one-second beat from the count of frames and blanks: none in `config.display.lost_ms` (proposed 2,000; today's limit is 2,079) ends the program with the display's status |
