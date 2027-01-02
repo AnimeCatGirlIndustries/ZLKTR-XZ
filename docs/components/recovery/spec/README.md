@@ -9,12 +9,12 @@ controller's.
 
 Five of its programs are the unit's own tools, from
 [ZLKTR-Tools](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools) at the commit `build.zig.zon` names:
-[mtd-block-write](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/mtd-block-write.md),
-[recovery-reboot](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/recovery-reboot.md),
-[zlktr-state](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/zlktr-state.md),
-[zlktr-backup](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/zlktr-backup.md) and
-[zlktr-load](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/zlktr-load.md).
-Their forms, words, statuses and own tests are there (the links are to its main). Those
+[mtd-block-write](../../../../../zlktr-tools/docs/contracts/mtd-block-write.md),
+[recovery-reboot](../../../../../zlktr-tools/docs/contracts/recovery-reboot.md),
+[zlktr-state](../../../../../zlktr-tools/docs/contracts/zlktr-state.md),
+[zlktr-backup](../../../../../zlktr-tools/docs/contracts/zlktr-backup.md) and
+[zlktr-load](../../../../../zlktr-tools/docs/contracts/zlktr-load.md).
+Their forms, words, statuses and own tests are there. Those
 that change something hold the tools' lock, `/run/zlktr-tools.lock`, while they do, and refuse with
 status 1 when another tool has it; the supervisor's plan mounts `/run`.
 

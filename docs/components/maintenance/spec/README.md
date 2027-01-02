@@ -378,7 +378,7 @@ under the row.
   unit's switch.
 
 The contracts of `zlktr-drive-state` and `zlktr-drive-format` are
-[ZLKTR-Tools'](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/tree/main/docs).
+[ZLKTR-Tools'](../../../../../zlktr-tools/docs/README.md).
 
 ## The self test
 
@@ -429,7 +429,7 @@ These run one after the other, and one that fails ends none of the rest.
   held at any time while the chip was read: another's tool was writing.
 - The flash is read as it is now. What an attach before it can have erased is the tool's
   document's to say
-  ([zlktr-state](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/zlktr-state.md)).
+  ([zlktr-state](../../../../../zlktr-tools/docs/contracts/zlktr-state.md)).
 
 ### With a person
 
