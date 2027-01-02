@@ -426,7 +426,7 @@ fn run(self: *Controls, thread: *Thread) !void {
             _ = try io.poll_add(tag, node, linux.POLL.OUT);
             armed.poll[tag] = true;
         }
-        try self.inputs.arm(&io, self);
+        try self.inputs.arm(&io);
         // what the input devices gave is said before the wait. A read whose reports were only
         // summed changed nothing that is said but the count of them, which the tick says
         if (self.given != self.given_published) self.publish();

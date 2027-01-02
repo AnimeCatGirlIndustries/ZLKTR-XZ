@@ -421,8 +421,8 @@ pub const control = struct {
     /// screen's device, the kernel's device events and the pointing devices' nodes, the draw
     /// thread's on the display's card. Each
     /// is given back at once when nothing holds it; a poll not given back is said and left.
-    /// And how long the controls thread waits, before that, for the open of a pointing
-    /// device's node that is still out: the kernel's open of a USB input device sleeps 50 ms.
+    /// And how long the controls thread waits, before that, for the open of an input device's
+    /// node and the close of one's descriptor that are still out: the kernel's open of a USB input device sleeps 50 ms.
     pub const let_go_within_ms = 200;
 
     /// How long the brake and start overlay stays up after its last adjustment, a knob's

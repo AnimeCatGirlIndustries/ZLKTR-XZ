@@ -1,9 +1,9 @@
-//! The kernel's input devices. One is found by the name its driver gives it
-//! (`/sys/class/input/eventN/device/name`): the kernel numbers the devices in the order their
-//! drivers come up, so the number is not the caller's to know. One that is known by what it
-//! reports, and by no name, is opened by its node's number (`/dev/input/eventN`) once the
-//! relative axes the node says it has show what it is. With them: an event's layout and the
-//! codes read from it, a node's clock, and its keys' and buttons' levels.
+//! The kernel's input devices. What a node is (`/dev/input/eventN`) is read from what the
+//! kernel says of its device: the name its driver gives it
+//! (`/sys/class/input/eventN/device/name`) or the relative axes it has. The kernel numbers
+//! the devices in the order their drivers come up, so the number is not the caller's to know.
+//! With them: an event's layout and the codes read from it, a node's clock, and the levels of
+//! its keys, its buttons and its absolute axes.
 const std = @import("std");
 const sys = @import("sys.zig");
 const ioctl = @import("ioctl.zig");

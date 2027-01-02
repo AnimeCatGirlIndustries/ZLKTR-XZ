@@ -788,7 +788,7 @@ test "a pointing device that goes with its secondary button held is no click, wi
     }
 }
 
-test "the touch screen's device that goes with a finger down makes no press of it, and is said open no more; what it read before is a touch at the kernel's time" {
+test "the touch screen's device that goes with a finger down makes no press of it, and is said open no more; a finger still there makes its press by the kernel's time of its report" {
     const linux = std.os.linux;
     const targets = deck.scene.targets;
     const settle_ns: u64 = deck.config.control.touch_settle_ms * std.time.ns_per_ms;
@@ -832,6 +832,35 @@ test "the touch screen's device that goes with a finger down makes no press of i
         try testing.expectEqual(!goes, said.touch);
         try testing.expectEqual(if (goes) deck.control.menu.Tab.info else .deck, said.menu.?.tab);
     }
+}
+
+test "an open that gives no device frees its slot for one refused, and the node is passed over till the kernel's next word of it" {
+    var made: Made = .{};
+    try made.begin();
+    defer made.end();
+    const inputs = &made.controls.inputs;
+    const InputDevices = deck.links.InputDevices;
+    // the last slot's node asked and refused by the kernel (ENODEV), a device refused meanwhile
+    const slot = &inputs.slots[inputs.slots.len - 1];
+    slot.* = .{ .device = .{ .pointer = .{} }, .node = 7, .opening = .asked };
+    inputs.refused = true;
+    // the word of an open follows the polls'
+    inputs.completed(.{ .user_data = inputs.first + InputDevices.polls, .res = -@as(i32, @backingInt(std.os.linux.E.NODEV)), .flags = 0 }, &made.controls);
+    try testing.expectEqual(.none, slot.opening);
+    try testing.expectEqual(null, slot.device.fd());
+    try testing.expect(!inputs.refused);
+    try testing.expect(inputs.failed.isSet(7));
+    // and a descriptor of a node that is no pointing device any more is not read as one: the
+    // host has no input node
+    var ends: [2]i32 = undefined;
+    try testing.expectEqual(std.os.linux.E.SUCCESS, std.os.linux.errno(std.os.linux.pipe2(&ends, .{ .CLOEXEC = true })));
+    defer for (ends) |fd| os.sys.close(fd);
+    slot.* = .{ .device = .{ .pointer = .{} }, .node = 8, .opening = .asked };
+    inputs.completed(.{ .user_data = inputs.first + InputDevices.polls, .res = ends[0], .flags = 0 }, &made.controls);
+    try testing.expectEqual(null, slot.device.fd());
+    try testing.expectEqual(ends[0], slot.closing.wanted);
+    try testing.expect(!inputs.failed.isSet(8));
+    slot.* = .{};
 }
 
 test "a control and a touch act after the motion summed before them" {

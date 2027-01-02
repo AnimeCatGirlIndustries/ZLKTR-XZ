@@ -40,12 +40,18 @@ pub const Decoder = struct {
     touching: bool = false,
     /// A report was given while touching, so a lift is worth telling.
     told: bool = false,
+    /// The finger was on the screen by the levels read at the open, and has not been lifted
+    /// since: it is no touch.
+    found: bool = false,
+    /// Events were lost and the levels have not been read since: nothing is told till then.
+    /// The place would be of one axis as it is and the other as it was before the loss.
+    lost: bool = false,
 
     /// A decoder for a node just opened, the screen standing so: where the last touch was,
     /// which the input layer leaves out of the next one that is there too. A finger found on
     /// the screen is no touch until it has been lifted and is down again.
     pub fn start(levels_at_open: Levels) Decoder {
-        return .{ .x = levels_at_open.x, .y = levels_at_open.y, .pressure = levels_at_open.pressure };
+        return .{ .x = levels_at_open.x, .y = levels_at_open.y, .pressure = levels_at_open.pressure, .found = levels_at_open.touching };
     }
 
     /// One event; a report at its SYN_REPORT, or nothing. A report at the greatest pressure
@@ -72,6 +78,7 @@ pub const Decoder = struct {
             },
             input.EV_KEY => if (e.code == input.BTN_TOUCH) {
                 self.touching = e.value != 0;
+                if (!self.touching) self.found = false;
             },
             input.EV_SYN => if (e.code == input.SYN_REPORT) {
                 if (!self.touching and e.value != 0) return null;
@@ -83,16 +90,19 @@ pub const Decoder = struct {
     }
 
     /// Events were lost: each of them said how one thing stood, which the levels say again.
-    pub fn dropped(_: *Decoder) void {}
+    pub fn dropped(self: *Decoder) void {
+        self.lost = true;
+    }
 
     /// How the screen stands at `at_ns`, as read from the node after a loss.
     pub fn levels(self: *Decoder, read: Levels, at_ns: u64) ?Report {
-        self.* = .{ .x = read.x, .y = read.y, .pressure = read.pressure, .touching = read.touching, .told = self.told };
+        self.* = .{ .x = read.x, .y = read.y, .pressure = read.pressure, .touching = read.touching, .told = self.told, .found = self.found and read.touching };
         return self.stands(at_ns);
     }
 
     /// A finger where it is, or its lift once, or nothing to tell.
     fn stands(self: *Decoder, at_ns: u64) ?Report {
+        if (self.lost or self.found) return null;
         if (self.touching) {
             if (self.pressure >= config.touch.pressure_max) return null;
             self.told = true;
@@ -183,6 +193,9 @@ test "a finger lost in a loss is where the levels say: lifted once, or held at a
     _ = d.feed(ev(input.EV_ABS, input.ABS_X, 2000));
     try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)) != null);
     d.dropped();
+    // an axis that moved after the loss's end is no place without the other
+    _ = d.feed(ev(input.EV_ABS, input.ABS_X, 2500));
+    try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)) == null);
     const up: Decoder.Levels = .{ .touching = false, .x = 2000, .y = 0, .pressure = 0 };
     try testing.expectEqual(Report{ .at_ns = 7, .finger = .lifted }, d.levels(up, 7).?);
     try testing.expectEqual(@as(?Report, null), d.levels(up, 8));

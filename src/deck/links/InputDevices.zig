@@ -197,12 +197,13 @@ out: [words]bool = @splat(false),
 /// The devices open, being opened or being closed, a slot each: the touch screen's first, and
 /// as many others at once as there are slots.
 slots: [slots_count]Slot = @splat(.{}),
-/// A device was refused for want of a slot, and it was said (`said`): said once
-/// until a device that was open goes. Then, and when one is refused while a slot's
-/// descriptor is still being closed, the nodes are to be looked at again (`look_owed`),
-/// since the kernel says nothing more of the one refused: the next arming looks once no
-/// descriptor is still to be closed.
-refused: enum { none, said, look_owed } = .none,
+/// A device was refused for want of a slot, and it was said: once until a slot is free again.
+/// The nodes are then looked at again, since the kernel says nothing more of the one refused.
+refused: bool = false,
+/// The nodes whose open gave no device, passed over by a look until the kernel's word of the
+/// node comes again: without it a look that a failed open's slot asks for would ask for the
+/// same open, for ever.
+failed: std.bit_set.Static(os.input.looked_through) = .empty,
 
 /// Begin: the kernel's device events heard first, so that no input device that comes from
 /// here on is missed, then one look at those that are there. `first` is the first of `words`
@@ -239,13 +240,7 @@ pub fn has(self: *const InputDevices, word: u64) bool {
 
 /// What is not out and has something to wait for, queued on the owner's ring: before each
 /// wait.
-pub fn arm(self: *InputDevices, io: *linux.IoUring, to: anytype) !void {
-    // a device refused for want of a slot is looked for once the slot of one that went is
-    // free, which is when its descriptor has been closed
-    if (self.refused == .look_owed and !self.closing()) {
-        self.refused = .none;
-        self.seek(to);
-    }
+pub fn arm(self: *InputDevices, io: *linux.IoUring) !void {
     try self.poll(io, events_word, self.events);
     // one open is out at a time, so its completion is of the one slot asked
     if (!self.out[open_word]) for (&self.slots) |*slot| {
@@ -351,11 +346,14 @@ pub fn asidesOver(self: *InputDevices, within_ms: u64) void {
     }
 }
 
-/// One look at the kernel's input nodes: every node that is a device read here is wanted. At
-/// the start, after the kernel has said it lost a device's event, and after a device went
-/// while one was refused for want of its slot.
+/// One look at the kernel's input nodes: every node that is a device read here is wanted, but
+/// for one whose open gave no device since the kernel's last word of it. At the start, after
+/// the kernel has said it lost a device's event, and when a slot is free again after a device
+/// was refused for want of one.
 fn seek(self: *InputDevices, to: anytype) void {
-    for (0..os.input.looked_through) |n| self.found(@intCast(n), to);
+    for (0..os.input.looked_through) |n| {
+        if (!self.failed.isSet(n)) self.found(@intCast(n), to);
+    }
 }
 
 /// What node `n` (`eventN`) is, by the kernel's word of its device: null when it is no
@@ -379,10 +377,15 @@ fn readEvents(self: *InputDevices, to: anytype) void {
         switch (os.uevent.next(self.events, &buf)) {
             .event => |event| {
                 if (event.action != .add or !std.mem.eql(u8, event.subsystem, "input")) continue;
-                self.found(os.input.nodeNumber(event.devname) orelse continue, to);
+                const n = os.input.nodeNumber(event.devname) orelse continue;
+                if (n < self.failed.capacity()) self.failed.unset(n);
+                self.found(n, to);
             },
             .none => break,
-            .lost => self.seek(to),
+            .lost => {
+                self.failed = .empty;
+                self.seek(to);
+            },
         }
     }
 }
@@ -390,31 +393,26 @@ fn readEvents(self: *InputDevices, to: anytype) void {
 /// The kernel has said that node `n` (`eventN`) is a device of this kind that is there: a
 /// free slot of its kind's is given it and its open wanted. Nothing is opened here: the open
 /// is asked of the ring, one at a time (`arm`), and its completion is `opened`. A node that
-/// is open is this node found twice and is left. A slot that holds the number with its open
-/// out or a descriptor to be closed keeps the word (`Slot.said_again`). With every slot
-/// taken the node is refused, which is said once until a device that was open goes.
+/// is open as this kind, or whose open is still to be asked, is this node found twice and is
+/// left. A slot that holds the number with its open out or a descriptor to be closed keeps
+/// the word (`Slot.said_again`), whatever its kind: the number can be another device's now.
+/// One of another kind whose open is still to be asked finds that out as it is open
+/// (`opened`). With every slot
+/// taken the node is refused, which is said once until a slot is free again.
 fn want(self: *InputDevices, kind: Kind, n: u32, to: anytype) void {
     for (&self.slots) |*slot| {
         if (slot.node != n or slot.free()) continue;
         // the kernel gives a number again once the device that had it has gone: what is left
-        // of an open one is read, which finds it gone. One that stays open is this node,
-        // found twice
+        // of an open one is read, which finds it gone
         if (slot.device.fd() != null) self.readSlot(slot, to);
-        if (slot.device.fd() != null) return;
-        if (slot.opening != .wanted) {
-            slot.said_again = true;
-            return;
-        }
-        // nothing of the slot is out: the node is wanted anew, as what it is now
-        slot.opening = .none;
+        if (slot.device.fd() == null and slot.opening != .wanted) slot.said_again = true;
+        if (slot.device == kind) return;
     }
     const slot = for (self.slotsOf(kind)) |*slot| {
         if (slot.free()) break slot;
     } else {
-        if (self.refused == .none) log.warn("{s} (event{d}) is not opened: {d} are open, being opened or being closed, the most at once", .{ kind.text(), n, self.slotsOf(kind).len });
-        // refused with a slot's descriptor still being closed, a slot is about to be free:
-        // the look for the one refused is owed already, and is not taken back
-        self.refused = if (self.refused == .look_owed or self.closing()) .look_owed else .said;
+        if (!self.refused) log.warn("{s} (event{d}) is not opened: {d} are open, being opened or being closed, the most at once", .{ kind.text(), n, self.slotsOf(kind).len });
+        self.refused = true;
         return;
     };
     slot.device = .of(kind);
@@ -429,8 +427,11 @@ fn want(self: *InputDevices, kind: Kind, n: u32, to: anytype) void {
 ///
 /// An open the kernel refuses is said with its error, and the slot is free. A descriptor
 /// that will not be taken is said, and is closed as a device's that went is
-/// (`Slot.Closing`): the slot is free when that is done. So is one whose node has become
-/// another kind of device's while the open was out. Nothing tries a node again by a timer:
+/// (`Slot.Closing`): the slot is free when that is done. So is one whose node is no longer a
+/// device of the slot's kind, looked at once it is open: the kernel makes a node before it
+/// says so (drivers/base/core.c, `device_add`), so the open can be of a device that has the
+/// number since and whose word has not been read yet. That word finds it its own slot.
+/// Nothing tries a node again by a timer:
 /// it is wanted again only at the kernel's word that a device has come, which is an event of
 /// the node added, or a look at the nodes (`seek`). A word that came while the open was out
 /// is that word already, and the node is looked at again, once, as soon as the slot has
@@ -442,11 +443,13 @@ fn opened(self: *InputDevices, cqe: linux.io_uring_cqe, to: anytype) void {
     slot.opening = .none;
     if (cqe.res < 0) {
         log.warn("{s} (event{d}) does not open ({t}): it is opened when the kernel says the device has come", .{ slot.text(), slot.node, cqe.err() });
+        self.fail(slot);
         return self.left(slot, to);
     }
     const kind = std.meta.activeTag(slot.device);
     const others = self.open(kind);
-    if (slot.said_again and kindOf(slot.node) != kind) {
+    if (kindOf(slot.node) != kind) {
+        log.info("event{d} is {s} no longer: it is closed", .{ slot.node, slot.text() });
         slot.closing = .{ .wanted = cqe.res };
     } else if (slot.device.adopt(cqe.res)) {
         slot.said_again = false;
@@ -454,8 +457,15 @@ fn opened(self: *InputDevices, cqe: linux.io_uring_cqe, to: anytype) void {
         to.came(kind, others);
     } else {
         log.warn("{s} (event{d}) opens and will not take the clock or say its levels: it is opened when the kernel says the device has come", .{ slot.text(), slot.node });
+        self.fail(slot);
         slot.closing = .{ .wanted = cqe.res };
     }
+}
+
+/// The open of a slot's node gave no device. A word of the node that came while the open was
+/// out is a later one, which stands.
+fn fail(self: *InputDevices, slot: *const Slot) void {
+    if (slot.node < self.failed.capacity() and !slot.said_again) self.failed.set(slot.node);
 }
 
 /// The completion of the close that was out, for the slot it was asked for: the slot has
@@ -471,26 +481,23 @@ fn closed(self: *InputDevices, cqe: linux.io_uring_cqe, to: anytype) void {
 }
 
 /// A slot has no device, no open and nothing to close: it is free. When the kernel named its
-/// node again meanwhile (`Slot.said_again`) the node is looked at again.
+/// node again meanwhile (`Slot.said_again`) the node is looked at again, and when a device was
+/// refused for want of a slot, every node.
 fn left(self: *InputDevices, slot: *Slot, to: anytype) void {
-    if (!slot.said_again) return;
-    slot.said_again = false;
-    self.found(slot.node, to);
-}
-
-/// Whether a slot has a descriptor still to be closed.
-fn closing(self: *const InputDevices) bool {
-    for (&self.slots) |*slot| {
-        if (slot.closing != .none) return true;
+    if (slot.said_again) {
+        slot.said_again = false;
+        self.found(slot.node, to);
     }
-    return false;
+    if (self.refused) {
+        self.refused = false;
+        self.seek(to);
+    }
 }
 
 /// A device's reports, to a count of reads a wake, each read's given the owner. One that has
 /// gone is told after them. Only an open device is read, so only one the owner was told of
 /// goes. Its descriptor is the slot's to have closed (`Slot.Closing`), and the slot is free
-/// when that is done: when a device was refused for want of a slot the nodes are looked at
-/// again then.
+/// when that is done (`left`).
 fn readSlot(self: *InputDevices, slot: *Slot, to: anytype) void {
     if (slot.device.fd() == null) return;
     for (0..config.control.records_a_wake) |_| switch (slot.device.read(to)) {
@@ -499,9 +506,49 @@ fn readSlot(self: *InputDevices, slot: *Slot, to: anytype) void {
         .gone => |descriptor| {
             slot.closing = .{ .wanted = descriptor };
             log.info("{s} has gone (event{d})", .{ slot.text(), slot.node });
-            if (self.refused == .said) self.refused = .look_owed;
             const kind = std.meta.activeTag(slot.device);
             return to.went(kind, self.open(kind));
         },
     };
+}
+
+const testing = std.testing;
+
+/// An owner that is told nothing: the devices here are never open.
+const Nobody = struct {
+    fn touched(_: Nobody, _: []const touch.Report) void {}
+    fn pointed(_: Nobody, _: []const pointer.Report) void {}
+    fn came(_: Nobody, _: Kind, _: u8) void {}
+    fn went(_: Nobody, _: Kind, _: u8) void {}
+};
+
+test "the touch screen has its own slot, the pointers' slots taken or not, and no pointer has it; one more of either is refused" {
+    var devices: InputDevices = .{};
+    for (1..slots_count + 1) |n| {
+        try testing.expect(!devices.refused);
+        devices.want(.pointer, @intCast(n), Nobody{});
+    }
+    try testing.expect(devices.refused);
+    try testing.expect(devices.slots[0].free());
+    for (devices.slots[1..], 1..) |*slot, n| try testing.expectEqual(@as(u32, @intCast(n)), slot.node);
+    devices.refused = false;
+    devices.want(.touch, 0, Nobody{});
+    try testing.expect(!devices.refused and devices.slots[0].device == .touch and devices.slots[0].opening == .wanted);
+    devices.want(.touch, 20, Nobody{});
+    try testing.expect(devices.refused and devices.slots[0].node == 0);
+}
+
+test "a node named again has one slot of its kind: its open still to be asked, that open is the word's; its open out or its descriptor to be closed, the word is kept; and as another kind it has a slot of that kind beside" {
+    for ([_]Slot{ .{ .opening = .wanted }, .{ .opening = .asked }, .{ .closing = .asked }, .{ .closing = .{ .wanted = 9 } } }) |as| {
+        var devices: InputDevices = .{};
+        devices.slots[1] = as;
+        devices.slots[1].node = 5;
+        devices.want(.pointer, 5, Nobody{});
+        try testing.expectEqual(as.opening != .wanted, devices.slots[1].said_again);
+        for (devices.slots[2..]) |*slot| try testing.expect(slot.free());
+        devices.slots[1].said_again = false;
+        devices.want(.touch, 5, Nobody{});
+        try testing.expectEqual(as.opening != .wanted, devices.slots[1].said_again);
+        try testing.expect(devices.slots[0].opening == .wanted and devices.slots[0].node == 5);
+    }
 }

@@ -30,7 +30,7 @@ is [controls.md](controls.md), "The jog's reply".
 | `src/deck/links/pointer.zig` | a pointing device's input events as reports (`Decoder`, `Report`), and the motion summed between the motions sent on (`Summed`) |
 | `src/deck/links/event_node.zig` | an input device's event node (`Device`, of one of the two kinds above): its descriptor taken once the node is open, read through its kind's decoder, a loss passed over, closed |
 | `src/deck/links/InputDevices.zig` | the touch device and the pointing devices together, for the one thread that reads them on its ring: found by the kernel's device events, a slot each, opened, read and closed; what they say is given the owner through calls of its own ([controls.md](controls.md), "Input devices found") |
-| `src/os/input.zig` | the kernel's input interface: a device found by its name; an event's layout and codes; the relative axes a node has and the rule that makes it a pointer; a node's number from a device event's name; a node's path and how it is opened, its clock, its keys' and buttons' levels |
+| `src/os/input.zig` | the kernel's input interface: a device found by its name; an event's layout and codes; the relative axes a node has and the rule that makes it a pointer; a node's number from a device event's name; a node's path and how it is opened, its clock, the levels of its keys, buttons and absolute axes |
 | `src/os/uring.zig` | a thread's ring: its wait, polls taken back, and an open and a close made by the ring's worker (`openAside`, `closeAside`) |
 | `src/deck/threads/Controls.zig` | the thread that opens the erp controller's and the mixer's links to read and write, each jog's to write, and that owns the input devices (`InputDevices`) and gives the step what they say |
 | `src/deck/threads/deck.zig` | each deck's thread, which opens its own jog's node to read ([controls.md](controls.md)) |
@@ -392,8 +392,9 @@ panel's edges.
 | Case | |
 |---|---|
 | The node's levels | whether the screen is touched (`EVIOCGKEY`), and X, Y and the pressure (`EVIOCGABS`): read once at the open, and after a loss |
-| A finger on the screen at the open | no touch until it has been lifted and is down again. Where the levels have the last X, Y and pressure stands for what the input layer then leaves out |
-| After a loss | the finger is where the levels say: a held report there, or its lift, told once. At the greatest pressure, nothing |
+| A finger on the screen by the levels at the open | no touch until it has been lifted and is down again. Where the levels have the last X, Y and pressure stands for what the input layer then leaves out |
+| A finger that rests on the screen as the program starts | is a touch, and makes a press: the driver reads the panel only while its node is open (`tsc2007_open`), so the finger is down by the driver's first report, which comes after the open |
+| After a loss | nothing is told until the levels are read, since a report would have one axis as it is and the other as it was before. The finger is then where they say: a held report there, or its lift, told once. At the greatest pressure, nothing |
 | A lift by the kernel | not told: a `SYN_REPORT` of 1, as the device is taken away (below, "A button the kernel lets go"). The controls thread's step lets the finger go with the device, and makes no press of it |
 
 ## A pointing device
