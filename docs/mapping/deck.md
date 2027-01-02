@@ -192,6 +192,9 @@ What each blink's time is, is in [the numbers](#the-targets-numbers).
 | spec:deck/brake-start-lift#shows-preset | A deck's panel | a bar under the preset | Built | [the screen][panel] | Core's `src/scene/overlay.zig` |
 | spec:deck/brake-start-lift#shows-times-locked | A deck's panel | a bar under `LOCK`, the rest dark, the flank block too | Built | [the screen][panel] | Core's `src/scene/overlay.zig` |
 
+A refusal with no row here is proposed as a short word on its deck too, by the conventions'
+`refused-is-shown`.
+
 ### A jog's display
 
 The jog's own controller draws it from what it is sent, in the mode the menu
