@@ -69,6 +69,42 @@ pub fn run(comptime A: type, arena: *A, of: Loaded, first: u32, out: [][2]f32) u
     return missing;
 }
 
+/// The frames a deck's block may read past its last place, and before its first: the
+/// resampler's reach at the shape the deck plays with.
+pub const reach = core.sinc.Kernel(core.sinc.shape.shared).reach_max;
+
+/// What a deck may play of lane `l`'s track, `frames` long, when no more of it will come: the
+/// runs of its pages that are resident, each `margin` frames short of an end that is not the
+/// track's, so that no block of a deck inside one reads a frame that is not there. The run
+/// of page `near`, where the deck is, first, and of more runs than are said the rest in the
+/// track's order. Null for a track that is whole. The lane's writer's: one look at each of the
+/// track's pages.
+pub fn there(comptime A: type, arena: *const A, l: u8, frames: u32, near: u32) ?core.deck.model.There {
+    return thereWithin(A, arena, l, frames, near, reach);
+}
+
+fn thereWithin(comptime A: type, arena: *const A, l: u8, frames: u32, near: u32, margin: u32) ?core.deck.model.There {
+    const page_frames = pageFrames(A);
+    const pages = std.math.divCeil(u32, frames, page_frames) catch unreachable;
+    var said: core.deck.model.There = .{};
+    for ([_]bool{ true, false }) |nearest| {
+        var page: u32 = 0;
+        while (page < pages) {
+            const first = page;
+            while (page < pages and arena.lookup(l, page) != null) page += 1;
+            if (first == 0 and page == pages) return null;
+            if (page > first and (near >= first and near < page) == nearest) {
+                const in = first * page_frames + if (first == 0) 0 else margin;
+                const out = if (page == pages) frames else page * page_frames - margin;
+                said.add(.{ .in = in, .out = out }, frames);
+            }
+            // the page that ended the run is not resident
+            page += 1;
+        }
+    }
+    return said;
+}
+
 /// A run of which nothing is the deck's to hear.
 fn nothing(out: [][2]f32) u32 {
     @memset(out, .{ 0, 0 });
@@ -263,4 +299,24 @@ test "a run of no frames reads nothing, and a long run reads every page it lies 
     var out: [60][2]f32 = undefined;
     try testing.expectEqual(@as(u32, 0), run(Small, &a, a.loaded(0), 3, &out));
     try expectFrames(0, 3, &out);
+}
+
+test "what there is of a track no more of which will come: the run the deck is in first, each run short of an end that is not the track's by the margin; none said of a whole track" {
+    const Said = core.deck.model.There;
+    var a: Small = undefined;
+    a.init(&small_memory);
+    // a track of 75 frames, ten pages: 0 and 1, 4 and 5, and its last
+    for ([_]u32{ 0, 1, 4, 5, 9 }) |page| load(&a, 0, page);
+    var want: Said = .{ .count = 3 };
+    want.runs[0..3].* = .{ .{ .in = 34, .out = 46 }, .{ .in = 0, .out = 14 }, .{ .in = 74, .out = 75 } };
+    try testing.expectEqual(want, thereWithin(Small, &a, 0, 75, 5, 2).?);
+    // the deck on a page that is not there: in the track's order
+    want.runs[0..3].* = .{ .{ .in = 0, .out = 14 }, .{ .in = 34, .out = 46 }, .{ .in = 74, .out = 75 } };
+    try testing.expectEqual(want, thereWithin(Small, &a, 0, 75, 7, 2).?);
+    // a last page with less than the margin in it is nothing to play
+    try testing.expectEqual(@as(u8, 2), thereWithin(Small, &a, 0, 74, 0, 2).?.count);
+    // the other lane holds none of its track, and then all of it
+    try testing.expectEqual(Said{}, thereWithin(Small, &a, 1, 12, 0, 2).?);
+    for ([_]u32{ 0, 1 }) |page| load(&a, 1, page);
+    try testing.expectEqual(null, thereWithin(Small, &a, 1, 12, 0, 2));
 }

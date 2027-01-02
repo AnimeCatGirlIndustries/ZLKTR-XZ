@@ -194,10 +194,14 @@ test "a file at 48,000 Hz is converted as it is loaded: its length is in the are
     try testing.expectEqual(@as(?deck.arena.Loaded, ready.loaded), kept.held.ready.loaded);
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), ready.loaded, 0, &heard));
 
-    // pulled, with no word: the lane says its track is gone, and what is resident still reads
+    // pulled, with no word: the lane says its track is gone, and what is resident still reads:
+    // the whole of it, so there is nothing to say of what there is
+    _ = try awaitOverview(shared, right, null);
     far.stickPull(.usb_2);
-    const gone = (try awaitLane(shared, right, .gone)).held.gone;
+    const left_whole = try awaitLane(shared, right, .gone);
+    const gone = left_whole.held.gone;
     try testing.expectEqual(ready.loaded, gone.loaded);
+    try testing.expectEqual(null, left_whole.there);
     try testing.expectEqual(@as(u32, 0), deck.arena.read.run(Arena, running.arena(), gone.loaded, 0, heard[0..1024]));
     _ = try bench.awaitState(shared, .usb_2, .absent);
 }
@@ -227,8 +231,14 @@ test "a drive ejected with a change owed it while a slow load reads it: it is sa
     const saving: far.Wait = .within(15_000);
     while (!(try bench.awaitDrive(shared, .usb_1, .present)).ejecting) try saving.again(1);
     _ = try bench.awaitState(shared, .usb_1, .ejected);
-    _ = try awaitLane(shared, left, .gone);
+    // the track is gone, and the lane says what there is of it: its pages from the first, short
+    // of the one that is not there by what a deck's block reads past its place
+    const there = (try awaitLane(shared, left, .gone)).there.?;
     try testing.expect(!resident(running.arena(), ready.loaded, (long_frames - 1) / 4096));
+    try testing.expectEqual(@as(u8, 1), there.count);
+    try testing.expectEqual(@as(u32, 0), there.runs[0].in);
+    const pages = @divExact(there.runs[0].out + deck.arena.read.reach, 4096);
+    try testing.expect(resident(running.arena(), ready.loaded, pages - 1) and !resident(running.arena(), ready.loaded, pages));
 
     // in again: the change is on it
     far.stickSlow(.usb_1, 0, 0);

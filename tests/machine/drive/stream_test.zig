@@ -171,9 +171,12 @@ test "a track longer than its lane's share is streamed: its first pass keeps the
     // 1 December 2026, in seconds since 1970
     try bench.stampFile(path, 1_796_083_200);
     running.reports[0].publish(&reportAt(ready.loaded, ready.frames, far_page, cue_page));
-    _ = try lanes.awaitLane(shared, left, .gone);
+    const there = (try lanes.awaitLane(shared, left, .gone)).there.?;
     try testing.expect(arena.isLoaded(ready.loaded));
     try awaitPages(arena, ready.loaded, 0, window, 0);
+    // what there is of it said: the window, and nothing where the playhead is
+    try testing.expectEqual(deck.core.sinc.Loop{ .in = 0, .out = window * 4096 - deck.arena.read.reach }, there.runs[0]);
+    for (there.runs[0..there.count]) |run| try testing.expect(far_page * 4096 < run.in or far_page * 4096 >= run.out);
     const held = try pagesHeld(arena, ready.loaded);
     // and the playhead moved again asks nothing more of it
     running.reports[0].publish(&reportAt(ready.loaded, ready.frames, window + behind, cue_page));

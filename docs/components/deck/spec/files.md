@@ -229,7 +229,14 @@ leaves the lane holding none. The thread loads nothing unasked, and only a deck'
 |---|---|---|
 | `none` | nothing a deck can play: nothing loaded, or a track committed and not yet ready | |
 | `ready` | the track can be played and jumped in | `Track`: its `arena.Loaded`, its length in the arena's frames, its name (the file's last name, cut to `lane.Name.max`, 64 bytes, at the end of a character) |
-| `gone` | as `ready`; nothing more of it is read (its volume left, its reads failed to the end of their tries, or a refill's file did not open or was another one); what is resident still reads | the same |
+| `gone` | as `ready`; nothing more of it is read (its volume left, its reads failed to the end of their tries, or a refill's file did not open or was another one); what is resident still reads | the same, and `there`: the runs of it a deck may play (below); null of a track that is whole |
+
+`there` is core's `There`, made from the arena's tables as the lane says `gone`
+(`arena/read.zig`, `there`): each run of resident pages, `read.reach` frames (the resampler's
+reach) short of an end that is not the track's, so that no block of a deck inside one reads a
+frame that is not there. The run the deck is in is first, then the others in the track's order.
+A load whose drive left while its last pages were being made says `gone` once they are made,
+and of a track that is whole by then no `there`.
 
 | `asked` | Is | Carries |
 |---|---|---|
@@ -676,7 +683,6 @@ controller's fields). `tests/encoded/`, the reference encoders' files, is a chec
 
 Defects:
 
-- A lane whose load has every byte read, its pages still being made, goes on saying `ready` after its drive leaves and never says `gone` (`Loader.left`).
 - A first sector's read in flight when the thread stops leaves its descriptor open to the program's end.
 - The drive the settings are kept on is the first with a file to be looked at: with both sticks in at the start that is whichever mounts first, and a drive that comes later is not looked at.
 

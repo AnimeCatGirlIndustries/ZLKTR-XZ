@@ -103,6 +103,12 @@ in the program keeps which track a deck has: another reader takes it from the de
 | none | a track | `unload` |
 | none | none | nothing |
 
+When a lane says its track `gone` and that it is not whole, the deck is sent what there is of it
+(`Event.remains`) in the same turn, after the load if there is one, and again when that changes.
+It then loops by itself at the end of what there is (core's `docs/spec/deck.md`, "A track that
+can no longer be read"). It is not traced: a trace holds no runs of
+frames, so a replay of a turn after it may differ.
+
 Both are applied before the turn's jog records and ring events, whatever their times: a press
 learnt in the turn a track is taken in acts on that track. Both are traced, so a replay makes
 them again. A lane is `gone` only after it was `ready`: a load that fails before it can be

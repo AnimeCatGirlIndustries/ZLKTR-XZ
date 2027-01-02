@@ -60,11 +60,16 @@ pub const Track = struct {
 pub const Said = struct {
     held: Held = .none,
     asked: Asked = .none,
+    /// What a deck may play of a track that is `gone`: the runs of it that are resident
+    /// (`arena.read.there`). Null for one that is whole, and for any other.
+    there: ?There = null,
 };
 
+pub const There = core.deck.model.There;
+
 comptime {
-    // small enough to copy whole at every look
-    std.debug.assert(@sizeOf(Said) <= 192);
+    // small enough to copy whole when it has changed
+    std.debug.assert(@sizeOf(Said) <= 384);
 }
 
 /// The track a lane holds.

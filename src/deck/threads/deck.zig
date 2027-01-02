@@ -233,6 +233,7 @@ pub fn Of(comptime A: type) type {
                     applied(&deck, &counts, engine.deck.next(deck, marks, &jog.tracker, limits, .{ .command = command }, woke));
                     self.track.begin();
                 }
+                self.track.remain(&deck, &counts, &jog.tracker, limits, woke);
                 self.track.read(self.file_marks);
                 self.track.fill(&deck, &counts, &jog.tracker, limits, woke);
                 // the jog's records and the ring's events, each in its own order and the two
@@ -387,6 +388,10 @@ const Track = struct {
     marks: core.deck.model.TrackMarks = .{},
     /// The generation of the lane's word last read.
     lane_seen: u32 = 0,
+    /// What there is of the lane's track, when no more of it will come and it is not whole; and
+    /// whether the deck is still to be sent it.
+    there: ?lane.There = null,
+    there_new: bool = false,
     /// The lane's marks as last read, and the generation they were read at.
     file: lane.Marks = .{},
     seen: u32 = 0,
@@ -402,6 +407,8 @@ const Track = struct {
     fn follow(self: *Track, published: *rt.Published(lane.Said), deck: *const engine.Deck) ?engine.Command {
         var said: lane.Said = undefined;
         if (published.news(&self.lane_seen, &said) != .read) return null;
+        self.there_new = said.there != null or self.there != null;
+        self.there = said.there;
         const has: ?Loaded = switch (deck.track) {
             .empty => null,
             .loaded => |playing| playing.of,
@@ -413,6 +420,15 @@ const Track = struct {
             .none => return if (has == null) null else .unload,
         };
         return if (has == track.loaded) null else .{ .load = .{ .of = track.loaded, .frames = track.frames } };
+    }
+
+    /// What there is of a track no more of which will come, sent the deck when the lane has said
+    /// it, after the load of that track (spec/deck.md, "A track that can no longer be read").
+    /// Not traced, as the marks are not: a trace holds no runs.
+    fn remain(self: *Track, deck: *engine.Deck, counts: *engine.report.Counts, tracker: *const Tracker, platter_limits: *const core.jog.platter.Limits, woke: u64) void {
+        if (!self.there_new) return;
+        self.there_new = false;
+        applied(deck, counts, engine.deck.next(deck.*, &self.marks, tracker, platter_limits, .{ .remains = if (self.there) |*there| there else null }, woke));
     }
 
     /// The lane's marks read when they have been published anew: one look at the generation
@@ -708,6 +724,45 @@ test "a deck's track's marks: a point the deck set before its file's marks came 
     track.file.of = second;
     track.fill(&deck, &counts, &idle, limits, 0);
     try testing.expectEqual(@as(?u64, 1_000), track.marks.marks.points.hotCue(0));
+}
+
+test "what there is of a track no more of which will come is the deck's from the turn its lane says so, a track first seen gone among them; sent once, and another track has none of it" {
+    const testing = std.testing;
+    const S = struct {
+        var said: rt.Published(lane.Said) = .{};
+    };
+    const idle: Tracker = .{};
+    var track: Track = .{};
+    var counts: engine.report.Counts = .{};
+    var deck: engine.Deck = .{};
+    const first: lane.Track = .{ .loaded = .{ .lane = 0, .load = 7 }, .frames = 441_000, .name = .cut("first.wav") };
+    const next: lane.Track = .{ .loaded = .{ .lane = 0, .load = 8 }, .frames = 441_000, .name = .cut("next.wav") };
+    var there: lane.There = .{};
+    there.add(.{ .in = 0, .out = 200_000 }, first.frames);
+    for ([_]struct { lane.Said, ?u32 }{
+        .{ .{ .held = .{ .ready = first } }, null },
+        .{ .{ .held = .{ .gone = first }, .there = there }, 200_000 },
+        .{ .{ .held = .{ .gone = first }, .there = there, .asked = .{ .loading = .{ .name = .cut("next.wav") } } }, 200_000 },
+        .{ .{ .held = .{ .ready = next } }, null },
+        // whole when its drive left: nothing to say
+        .{ .{ .held = .{ .gone = next } }, null },
+        .{ .{}, null },
+        .{ .{ .held = .{ .gone = first }, .there = there }, 200_000 },
+    }, 0..) |turn, i| {
+        errdefer std.debug.print("turn {d}\n", .{i});
+        S.said.publish(&turn[0]);
+        for (0..2) |_| {
+            if (track.follow(&S.said, &deck)) |command| applied(&deck, &counts, engine.deck.next(deck, &track.marks, &idle, limits, .{ .command = command }, 0));
+            track.remain(&deck, &counts, &idle, limits, 0);
+            try testing.expect(!track.there_new);
+            const out: ?u32 = switch (deck.track) {
+                .empty => null,
+                .loaded => |now| if (now.remains) |r| r.out else null,
+            };
+            try testing.expectEqual(turn[1], out);
+        }
+    }
+    try testing.expectEqual(@as(u32, 0), counts.refused);
 }
 
 test "a deck's counts have its jog's reader's totals, each in its own place" {

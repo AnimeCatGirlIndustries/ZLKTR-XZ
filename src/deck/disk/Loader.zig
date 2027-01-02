@@ -530,6 +530,18 @@ pub fn left(self: *Loader, source: Source) void {
     }
 }
 
+/// A load over that has made all it was to make. Its source may have left with the bytes of
+/// its last pages here: no more of the track is read then.
+fn finished(self: *Loader, w: *Work) void {
+    const l = w.load.?.lane;
+    const lane = &self.lane[l];
+    self.endLoad(w);
+    if (lane.holds != .ready or self.there(&lane.held.?)) return;
+    lane.refill = .none;
+    lane.holds = .gone;
+    self.tell(l);
+}
+
 /// What a play of a deck's track is reported with, when its file is another device's: the
 /// device, the library and the path under its `audio/` as core reads them from the path the
 /// file was opened by, and the file's version. A view of the lane, valid until its next load.
@@ -901,7 +913,7 @@ fn makePages(self: *Loader, w: *Work, until: u64) void {
             // lies after the audio)
             if (load.next_page >= load.end_page) {
                 if (load.refill) return self.refilled(w);
-                if ((load.find == null and load.marks == null) or load.reads.ended()) self.endLoad(w);
+                if ((load.find == null and load.marks == null) or load.reads.ended()) self.finished(w);
                 return;
             }
             const p = load.next_page;
@@ -989,7 +1001,7 @@ fn makePages(self: *Loader, w: *Work, until: u64) void {
             log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.decode_frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
             const clipped = load.clipped +| w.decoding.clipped;
             if (clipped != 0) log.info("lane {d}: {d} samples held to full scale", .{ l, clipped });
-            if ((load.find == null and load.marks == null) or load.reads.ended()) return self.endLoad(w);
+            if ((load.find == null and load.marks == null) or load.reads.ended()) return self.finished(w);
             return;
         }
         if (now >= until) return;
@@ -1273,7 +1285,7 @@ fn refillOpened(self: *Loader, w: *Work) void {
 fn refilled(self: *Loader, w: *Work) void {
     const l = w.load.?.lane;
     const lane = &self.lane[l];
-    self.endLoad(w);
+    self.finished(w);
     lane.refill = if (lane.holds == .ready and self.nextRun(l) != null) .waiting else .none;
 }
 
@@ -1525,7 +1537,8 @@ fn close(self: *Loader, file: core.files.op.File) void {
     log.err("a file could not be queued to be closed", .{});
 }
 
-/// What a lane says, published: the track it holds while ready or gone; the load asked,
+/// What a lane says, published: the track it holds while ready or gone, and of one gone what
+/// there is of it; the load asked,
 /// or the track committed and not yet ready, as loading; else the last refused.
 fn tell(self: *Loader, l: u8) void {
     const lane = &self.lane[l];
@@ -1545,6 +1558,7 @@ fn tell(self: *Loader, l: u8) void {
             .{ .refused = .{ .why = why } }
         else
             .none,
+        .there = if (lane.holds == .gone) arena_module.read.there(Arena, self.arena, l, lane.frames, lane.playhead_page) else null,
     };
     self.said[l].publish(&said);
 }
