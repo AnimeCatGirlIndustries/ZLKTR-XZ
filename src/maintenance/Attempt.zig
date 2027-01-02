@@ -46,9 +46,20 @@ pub fn of(picture: *const Interface.Picture) ?Attempt {
     return .{ .picture = picture, .told = os.sys.eventfd() orelse return null };
 }
 
-/// Begin. False when there is no thread for it.
+/// Begin. False when there is no thread for it, or it could not be put in its place, which is
+/// waited for: it is the thread's first calls, none of them on the card.
 pub fn start(attempt: *Attempt) bool {
-    attempt.thread.start(Attempt, attempt, body) catch return false;
+    attempt.thread.start(Attempt, attempt, body) catch |e| {
+        log.warn("no display in this run: no thread for it: {t}", .{e});
+        return false;
+    };
+    switch (attempt.thread.awaitInPlace(std.time.ns_per_s)) {
+        .ended => |why| if (why != .requested) {
+            log.warn("no display in this run: its thread has no place: {t}", .{why});
+            return false;
+        },
+        .in_place, .late => {},
+    }
     return true;
 }
 

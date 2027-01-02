@@ -329,15 +329,15 @@ and mounts nothing of the flash.
 The start carries out the plan's steps in order. No step stops the start; what fails is a
 line in the log.
 
-1. Mounts: `/sys`, `/dev`, `/run`, `/tmp` and the cgroup tree; with a program, a cache and
+1. Mounts: `/sys`, `/dev`, `/run`, `/tmp` and the cgroup tree; with the deck program, a cache and
    `/var/log` in RAM. Then the hardware watchdog is opened, which arms it, and kicked.
-2. With a program, the kernel's command line is checked for the audio core's isolation.
+2. With the deck program, the kernel's command line is checked for the audio core's isolation.
    Seven sysctls are written and the kernel's log is opened.
-3. With a program, the NAND's volumes `ubi0:config` and `ubi0:data` are mounted.
+3. With the deck program, the NAND's volumes `ubi0:config` and `ubi0:data` are mounted.
 4. Three cgroups: `rt` on cores 2 and 3 for the deck program, `io` and `system` on cores 0
    and 1 for the services. Their memory numbers are starting values, never tried on a unit.
    The frequency governor is set to `performance`, except on the emulator.
-5. With a program, the audio interrupt's thread is made `SCHED_FIFO` 85, above the deck
+5. With the deck program, the audio interrupt's thread is made `SCHED_FIFO` 85, above the deck
    threads' 80, and the interrupt is put on core 3.
 6. The Ethernet interface is found. The unit's identity is read from the boot loader's
    environment and recorded in `/run/deck.identity`. The loopback and Ethernet are brought up.
@@ -347,7 +347,7 @@ line in the log.
 
 The loop then starts what the plan lists: a DHCP client and a link-local address client in
 `io`; in the utility and recovery plans an SSH server and the serial shell in `system`; and
-the deck program in `rt`. A turn of the loop is two pure decisions (`loop.zig`) carried out
+the plan's program, the deck in `rt` or, in the recovery plan, the maintenance program in `io`. A turn of the loop is two pure decisions (`loop.zig`) carried out
 by `turn.zig`. `begin` takes the children that ended and the deck's last beat, and says
 whether to kick the watchdog, whether a hung program is ended and what is due to start. `end` takes the power switch and any
 signal, and says whether a stop begins or goes on. The loop sleeps 2 s at most, and wakes

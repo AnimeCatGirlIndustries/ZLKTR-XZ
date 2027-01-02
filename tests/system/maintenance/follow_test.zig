@@ -36,6 +36,9 @@ test "a tool is heard while it runs, its output is kept apart from its progress,
     }
     try testing.expectEqualStrings("kernel_a", follow.line.?.region.?);
     try testing.expect(os.sys.exists(files.note));
+    // in a group of its own: what ends this one's ends nothing of it
+    const pid: i32 = @intCast(follow.pid.?);
+    try testing.expectEqual(pid, @as(i32, @intCast(std.os.linux.syscall1(.getpgid, @intCast(pid)))));
     try gone(&follow);
     try testing.expectEqual(.done, follow.ended());
     var buf: [64]u8 = undefined;

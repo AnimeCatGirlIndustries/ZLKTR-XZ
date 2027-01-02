@@ -23,14 +23,12 @@ page: screen.Page = .{},
 about: operation.Row = .power_off,
 
 /// What the operation has come to, for the model: to be said before an input is taken and
-/// before a frame is made. A question whose row can no longer be taken ends.
+/// before a frame is made. A progress that comes takes the question that stood with it, and
+/// nothing else takes a question's row away.
 pub fn told(it: *Interface, seen: *const screen.Seen, now: u64) void {
     const rows = screen.tabRows(seen);
     @memcpy(it.model.tab_rows[0..rows.len], &rows);
     ui.progressed(&it.model, screen.progressOf(seen), .from(now));
-    const question = &it.model.question;
-    if (question.state == .stands and !seen.state.takes(it.about))
-        ui.questioned(&it.model, .{ .number = question.number, .ended = true, .ended_at = .from(now) });
 }
 
 /// One input taken: what it asks of the operation, if anything. A row that asks first puts its
@@ -59,15 +57,10 @@ pub fn take(it: *Interface, state: *const operation.State, input: *const ui.Inpu
 pub fn paint(it: *Interface, seen: *const screen.Seen, now: u64, picture: *Picture) void {
     const at: Mono = .from(now);
     const up = screen.progressOf(seen) != .none;
-    const question = it.model.question.showing(at);
     scene.screen.build(&it.list, .{
         .menu = if (up) null else it.page.menu(seen, @fromBackingInt(@intCast(it.model.tab)), it.model.scroll),
         .progress = if (up) it.page.progress(seen, now, ui.progressTakes(it.model.progress_at, at)) else null,
-        .question = if (question == .none) null else .{
-            .words = screen.asks(it.about).?,
-            .ended = question == .ended,
-            .takes = it.questionTakes(at),
-        },
+        .question = if (it.model.question.state == .stands) .{ .words = screen.asks(it.about).?, .takes = it.questionTakes(at) } else null,
         .selection = ui.focused(scene, &it.model, at),
     }, .{ .lit_ns = now, .refresh = 0 });
     core.draw.reference.paint(
@@ -80,15 +73,11 @@ pub fn paint(it: *Interface, seen: *const screen.Seen, now: u64, picture: *Pictu
 }
 
 /// When the picture changes with nothing but the time: each second while a tool runs, when a
-/// button comes to take a press, and when a question that ended has said why.
+/// button comes to take a press.
 pub fn changes(it: *const Interface, now: u64) ?u64 {
     const question = &it.model.question;
     return switch (it.model.progress) {
-        .none => switch (question.showing(.from(now))) {
-            .none => null,
-            .stands => if (it.questionTakes(.from(now))) null else question.came_at.value() + guard_ns,
-            .ended => question.ended_at.value() + said_ns,
-        },
+        .none => if (question.state != .stands or it.questionTakes(.from(now))) null else question.came_at.value() + guard_ns,
         .ended => if (ui.progressTakes(it.model.progress_at, .from(now))) null else it.model.progress_at.value() + guard_ns,
         .runs, .stoppable, .stopping => now + std.time.ns_per_s,
     };
@@ -99,7 +88,6 @@ fn questionTakes(it: *const Interface, at: Mono) bool {
     return ui.questionTakes(scene, it.model.question, &@splat(.{}), at);
 }
 
-const said_ns = @as(u64, core.constants.ui.question_said_ms) * std.time.ns_per_ms;
 const guard_ns = @as(u64, core.constants.ui.question_guard_ms) * std.time.ns_per_ms;
 
 const testing = std.testing;
@@ -152,7 +140,7 @@ test "the first push shows the mark and does nothing else, and the next takes th
     try testing.expectEqual(operation.Input{ .row = .read }, h.does(.activate).?);
 }
 
-test "a question's act waits for the guard, and one whose row can no longer be taken ends, says why for its time and is never a yes" {
+test "a question's act waits for the guard, and one that another's tool came over has gone and is never a yes" {
     const act: ui.Target = .{ .kind = .question, .index = @backingInt(scene.targets.QuestionPart.act) };
     var h: Hand = .{};
     _ = h.touches(.{ .kind = .menu_tab, .index = 1 });
@@ -166,12 +154,11 @@ test "a question's act waits for the guard, and one whose row can no longer be t
     try testing.expectEqual(@as(?u64, h.now + guard_ns), h.it.changes(h.now));
     h.now += guard_ns;
     try testing.expect(h.it.changes(h.now) == null);
-    h.state.inputs = false;
+    h.state.busy = true;
     try testing.expect(h.touches(act) == null);
-    try testing.expectEqual(@as(?u64, h.now + said_ns), h.it.changes(h.now));
-    h.state.inputs = true;
+    try testing.expectEqual(@as(?u64, h.now + s), h.it.changes(h.now));
+    h.state.busy = false;
     try testing.expect(h.touches(act) == null);
-    h.now += said_ns;
     try testing.expect(h.it.changes(h.now) == null);
     // the next is another question, and its yes is its own row's
     try testing.expect(h.touches(.{ .kind = .menu_row, .index = 1 }) == null);

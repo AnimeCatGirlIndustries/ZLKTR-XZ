@@ -227,8 +227,8 @@ pub fn build(b: *std.Build) void {
         install_tools.dependOn(&b.addInstallArtifact(tool, .{ .dest_dir = .{ .override = .{ .custom = "sbin" } } }).step);
     }
     // ---- the maintenance program, in the recovery image alone
-    const host_maintenance = program.maintenanceLibrary(b, host_core, host_os, host_board, host_devices);
-    const deck_maintenance = program.maintenanceLibrary(b, deck_core, deck_os, deck_board, deck_devices);
+    const host_maintenance = program.maintenanceLibrary(b, host_core, host_os, host_board, host_config, host_devices);
+    const deck_maintenance = program.maintenanceLibrary(b, deck_core, deck_os, deck_board, deck_config, deck_devices);
     const deck_maintenance_program = program.maintenance(b, deck_maintenance, deck_os, true);
     check.dependOn(&program.maintenance(b, host_maintenance, host_os, false).step);
     check.dependOn(&deck_maintenance_program.step);

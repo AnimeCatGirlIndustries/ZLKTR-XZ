@@ -4,7 +4,7 @@ const os = @import("os");
 const linux = std.os.linux;
 const testing = std.testing;
 
-test "a file is locked while an open of it has the lock, and looking does not make the file" {
+test "a file is locked while an open of it has the lock, and looking says by whom and does not make the file" {
     // a file system in RAM where there is one: a container's own root may name a file's
     // device one way to who asks and another in the list of locks
     const dir = if (os.sys.exists("/dev/shm")) "/dev/shm" else "/tmp";
@@ -17,7 +17,7 @@ test "a file is locked while an open of it has the lock, and looking does not ma
     try testing.expectEqual(.free, os.flock.look(path));
     // LOCK_EX (Linux include/uapi/asm-generic/fcntl.h)
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.flock(fd, 2)));
-    try testing.expectEqual(.held, os.flock.look(path));
+    try testing.expectEqual(@as(u32, @intCast(linux.getpid())), os.flock.look(path).held);
     os.sys.close(fd);
     try testing.expectEqual(.free, os.flock.look(path));
 }

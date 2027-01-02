@@ -17,8 +17,8 @@ much of that is planned as well:
 | The loader's two pictures and the register that holds the word | ZLKTR-UBoot `docs/display.md` | planned |
 | One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | there, in the kernel that `kernel.lock` names. Not run on the unit |
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
-| The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s, a restart with a mode, and what a plan does when its program is given up. Planned: a program in the recovery plan |
-| The menu, the selection, a box for a yes, `back`, a painter that needs no graphics core | ZLKTR-Core `docs/spec/ui.md`, and `docs/spec/draw.md` for the painter | the menu, the selection, `back` and the painter, which this program is to be a caller of. The box is there as "a question", with what is shown while a tool works as "a progress" |
+| The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | all of it |
+| The menu, the selection, a box for a yes, `back`, a painter that needs no graphics core | ZLKTR-Core `docs/spec/ui.md`, and `docs/spec/draw.md` for the painter | all of it, and this program calls it. The box is there as "a question", with what is shown while a tool works as "a progress" |
 | The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its tools' contracts are in ZLKTR-Tools |
 
 ## What is decided
@@ -26,7 +26,7 @@ much of that is planned as well:
 | | |
 |---|---|
 | Where it runs | in the recovery system only. The deck has one row, which loads recovery and stops. "Back to the player" loads the release. Both are a kexec; a restart through the loader is the other way |
-| PID 1 | the supervisor. Its recovery plan gains one program |
+| PID 1 | the supervisor. Its recovery plan has one program |
 | Processes | one program: the menu, the order of an operation and the screen. Every write to the unit is a separate tool it starts. With a go to carry out, the display is tried before the tool, which waits for it a bounded time and no longer: no update depends on the screen |
 | Code | what is decided (the order of an operation, the go, the progress record) is a library in zlktr-tools with no Core and no device in it. The program is here, in `src/maintenance/`, and takes zlktr-tools at a pinned commit as it takes Core |
 | Inputs | the touch screen; keys on the erp link; the browse encoder with its push, MENU and BACK |
@@ -56,9 +56,11 @@ plan's program), over the operation's step in ZLKTR-Tools. It changes nothing on
 | `Program.zig`, `main.zig` | all of it on one ring: what the step says is carried out |
 
 The menu has two tabs. STATUS checks the flash (`zlktr-state`), says how the unit was started and
-what each region holds. RESTART has the player (`zlktr-load --slot a`, then a restart
-by kexec, or through the loader where the load is refused), this menu again and the power off,
-each behind its box.
+what each region holds. RESTART has the player, this menu again and the power off, each behind its
+box. The player is `zlktr-load --slot a` and then a restart by kexec. Where the release is not
+loaded, `zlktr-load --unload` clears what may be in memory, whoever put it there, and the
+restart is the loader's. While a tool started elsewhere is at work no restart is asked for: a
+load that met one ends as refused, with the reason.
 
 | In `/run` | Is |
 |---|---|
@@ -136,8 +138,10 @@ recovery kernel
   kernel. The progress line does not say who started a tool, so the program notes the run it
   starts, by name, process number and start time, in `/run/maintenance.tool`, as soon as the fork
   has given it the number, and removes the note at the tool's end. A tool with no such note
-  is another's, the Mac's command over SSH for one: the program says that it was started
-  elsewhere, takes no row while it holds the lock, and waits for its end, at a stop too. It
+  is another's, the Mac's command over SSH for one. The kernel's list of locks names the
+  process that holds the unit's, and one that is not the noted tool is another's, also while
+  a tool of this program's runs. The program says that it was started elsewhere, takes no row
+  and asks for no restart while it holds the lock, and waits for its end, at a stop too. It
   never signals it: most tools take no stop, and a signal could end one inside a write.
   Whoever started it bounds it.
 - A stick is mounted under `/run/stick/`, which the stop lets go of. A tool that mounts a
@@ -393,7 +397,8 @@ the player, through the loader, power off).
 Every row that changes the unit shows what will be done and takes a yes in a box, never
 under the row. So does each row of the restart tab, as it takes the display away: a restart's
 box says that the display comes back by itself, and the power off's that it stays dark until
-REC/WAKE is pressed. A box whose row can no longer be taken says so and goes, and is no yes.
+REC/WAKE is pressed. A tool that starts elsewhere while a box stands takes its place with its
+progress, and the box gives no yes.
 
 - Laying the NAND out removes the release: its box says that the unit then has no player
   until an update puts one in, and the tools' contract gives the order it is done in.

@@ -253,7 +253,7 @@ pub fn tools(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
 
 /// The maintenance program's library (src/maintenance/), the recovery system's menu, over the same
 /// modules the deck's is made of and the unit's tools' library.
-pub fn maintenanceLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, devices_module: *std.Build.Module) *std.Build.Module {
+pub fn maintenanceLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, config_module: *std.Build.Module, devices_module: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("src/maintenance/root.zig"),
         .target = core_module.resolved_target,
@@ -263,6 +263,7 @@ pub fn maintenanceLibrary(b: *std.Build, core_module: *std.Build.Module, os_modu
             .{ .name = "zlktr_tools", .module = tools(b, core_module.resolved_target.?, core_module.optimize.?) },
             .{ .name = "os", .module = os_module },
             .{ .name = "board", .module = board_module },
+            .{ .name = "config", .module = config_module },
             .{ .name = "devices", .module = devices_module },
         },
     });

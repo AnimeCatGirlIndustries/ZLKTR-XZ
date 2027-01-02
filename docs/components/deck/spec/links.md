@@ -75,7 +75,7 @@ The kernel's link driver is xz-linux's (`drivers/misc/mculink/`; its spec
 
 | Link | Node | Read | Written | Pacing | Opened by, for |
 |---|---:|---:|---:|---|---|
-| `erp` | `/dev/mcu-erp` | 36 | 116 | polled | the controls thread: read, and the state call |
+| `erp` | `/dev/mcu-erp` | 36 | 116 | polled | the controls thread: read, and the state call. On the recovery kernel the [maintenance program](../../maintenance/spec/README.md#the-inputs), read-only |
 | `mixer` | `/dev/mcu-mixer` | 56 | 96 | gated | the controls thread: read and write |
 | `jog-l`, `jog-r` | `/dev/mcu-jog-l`, `/dev/mcu-jog-r` | 24 | 148 | gated | its deck's thread, read; the controls thread, write-only |
 
@@ -93,9 +93,10 @@ Anything else is `malformed`; a kind not known is passed over and counted `unkno
 
 ### Reading and owning a node
 
-`Link` owns a node as a descriptor it has or has not. It is made with its `Use`, `read_write`
-or `write`, which is the open's access mode; only an opener that reads takes the node's one
-reader. A deck reads its jog's node itself, not through a link ([controls.md](controls.md),
+`Link` owns a node as a descriptor it has or has not. It is made with its `Use`, `read_write`,
+`write` or `read`, which is the open's access mode; only an opener that reads takes the node's one
+reader, and the kernel's driver does not count one that only reads the erp controller's node as
+a holder of the outputs. A deck reads its jog's node itself, not through a link ([controls.md](controls.md),
 "The node's two opens"). `open` writes nothing, and begins the reader where it reads. `next`
 reads one record without waiting; a node that has gone is closed there. `write` writes one
 frame without waiting: taken, refused `busy` while the frame before waits, or `failed`; a

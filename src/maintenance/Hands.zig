@@ -6,6 +6,7 @@
 const std = @import("std");
 const os = @import("os");
 const core = @import("zlktr_core");
+const config = @import("config");
 const devices = @import("devices");
 
 const ui = core.ui;
@@ -51,11 +52,12 @@ pub fn arm(hands: *Hands, io: *linux.IoUring) !void {
     hands.erp_out = true;
 }
 
-/// The completion of one of the words: each input it leaves is given to `to.given`.
+/// The completion of one of the words: each input it leaves is given to `to.given`. Of the link
+/// that is the controls thread's count of records at most: what is left is there at the next wait.
 pub fn completed(hands: *Hands, cqe: linux.io_uring_cqe, to: anytype) void {
     if (cqe.user_data != hands.erpWord()) return hands.inputs.completed(cqe, hands.through(to));
     hands.erp_out = false;
-    while (true) switch (hands.erp.next()) {
+    for (0..config.control.records_a_wake) |_| switch (hands.erp.next()) {
         .record => |record| switch (record) {
             .frame => |frame| {
                 var changes: [links.control_map.max_changes]links.control_map.Change = undefined;

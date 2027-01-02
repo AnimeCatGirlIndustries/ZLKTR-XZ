@@ -152,7 +152,7 @@ pub const Plan = struct {
     /// What is unmounted before the power-off: everything mounted under it.
     sticks_dir: []const u8 = board.usb.sticks_dir,
     /// The NAND's writable volumes, unmounted at the stop after the sticks, in the reverse
-    /// of their mounting; one still held is made read-only. None in a plan with no program.
+    /// of their mounting; one still held is made read-only. None in a plan without the deck program.
     volumes: []const Mount = &.{},
 };
 
@@ -175,7 +175,7 @@ pub const program_binary_path = "/run/deck.path";
 /// While this exists the program is not started, in the utility image only: a probe can
 /// have the devices with the watchdog kicked.
 pub const program_hold_path = "/run/deck.hold";
-/// How the program's last run ended, one line, in every plan that has a program.
+/// How the deck program's last run ended, one line, in the plans that have it.
 pub const program_exit_path = "/run/deck.exit";
 
 /// The name of the input device the link driver reports the power switch on.
@@ -192,7 +192,7 @@ const system = [_]Mount{
     // record, read after a restart nothing else explains
     .{ .source = "pstore", .target = "/sys/fs/pstore", .fstype = "pstore" },
 };
-/// Logs, in RAM, never written to the flash: the plans that have a program.
+/// Logs, in RAM, never written to the flash: the plans that have the deck program.
 const logs: Mount = .{ .source = "tmpfs", .target = "/var/log", .fstype = "tmpfs", .flags = .{ .nosuid = true, .nodev = true }, .data = "size=8m,mode=0755" };
 /// The lock each of the unit's tools that changes it holds while it runs (ZLKTR-Tools'
 /// `src/lock.zig`). A stop waits for its holder, and so does the putting out of the panel's light;
@@ -200,7 +200,7 @@ const logs: Mount = .{ .source = "tmpfs", .target = "/var/log", .fstype = "tmpfs
 pub const tools_lock = "/run/zlktr-tools.lock";
 
 /// The NAND's writable volumes in the `ubi` partition the kernel attaches: the system's
-/// configuration, and what the program keeps. The plans that have a program mount them, the
+/// configuration, and what the deck program keeps. The plans that have that program mount them, the
 /// release on its flash root and the utility on its RAM root alike, since the program writes
 /// the NAND in its use and development is to exercise that. They are mounted after the
 /// watchdog, since a mount that replays a journal takes a while, and after the kernel's log
@@ -210,7 +210,7 @@ const volumes = [_]Mount{
     .{ .source = "ubi0:config", .target = "/var/lib/config", .fstype = "ubifs", .flags = .{ .nosuid = true, .nodev = true, .noexec = true } },
     .{ .source = "ubi0:data", .target = "/var/lib/data", .fstype = "ubifs", .flags = .{ .nosuid = true, .nodev = true, .noexec = true } },
 };
-/// The program's scratch space: the plans that have a program.
+/// The deck program's scratch space: the plans that have it.
 const cache: Mount = .{ .source = "tmpfs", .target = "/mnt/cache", .fstype = "tmpfs", .data = "size=64m,mode=0755" };
 /// The pseudo-terminals an SSH login is given: the plans that have the SSH server. The
 /// kernel mounts nothing for an initramfs, and without this a login that asks for a

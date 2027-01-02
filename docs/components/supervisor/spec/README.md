@@ -137,7 +137,7 @@ At most 8 processes are supervised (`loop.max_supervised`). The program's files:
 | File | Plans | Is |
 |---|---|---|
 | `/run/deck.heartbeat` | with a program | touched by the program at each beat (`os.heartbeat`, `config.heartbeat.period_ms` 1,000 in `src/deck/config.zig`) |
-| `/run/deck.exit` | with a program | how the last run ended, one line replaced at every exit: `exited with status N at S.mmm s` or `killed by signal N (NAME) at S.mmm s` |
+| `/run/deck.exit` | with the deck program | how the last run ended, one line replaced at every exit: `exited with status N at S.mmm s` or `killed by signal N (NAME) at S.mmm s` |
 | `/run/deck.hold` | utility | while it exists the program is not started, uncounted; started at the first turn after it is gone |
 | `/run/deck.path` | utility | one absolute path of at most 255 bytes: an executable regular file named `deck` is started in the program's place. Anything else is refused and said |
 
@@ -361,7 +361,7 @@ Built: the release and the utility plans mount `/var/log` in RAM and the NAND's 
 volumes ("The start", steps 1 and 5a), and the stop lets the volumes go ("How a run ends",
 step 4). A volume that does not mount is said and the program is started without it: it
 keeps nothing it cannot lose, and its settings are on the stick. The plan's test says the
-plans with a program mount `ubi0:config` and `ubi0:data` and nothing else of the NAND, that
+plans with the deck program mount `ubi0:config` and `ubi0:data` and nothing else of the NAND, that
 recovery mounts nothing of it, and that no plan mounts `ubi0:system`.
 
 | Plan | With the root on flash |

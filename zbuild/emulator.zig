@@ -367,14 +367,15 @@ const root_s = 120;
 
 /// What the recovery's start says once the machine has started again, in this order: the
 /// kernel, as `recovery-reboot` asked it to restart with the word for the loader's second
-/// copy; then the supervisor of the second start, its loop open.
+/// copy; then the supervisor of the second start, its loop open, and the program it started.
 const recovery_restarted_says = [_][]const u8{
     "reboot: Restarting system with command 'secondary'",
     "supervisor: the loop wakes on child exits and the power switch's key",
+    // and its program, which a stop that came before would end by the signal
+    "maintenance: the display is in use",
 };
 
-/// What it says once the power switch has gone off: with no program to stop, the stop is
-/// its end at once (docs/components/supervisor/spec/README.md, "How a run ends").
+/// What it says once the power switch has gone off and everything has ended (docs/components/supervisor/spec/README.md, "How a run ends").
 const power_off_says = [_][]const u8{
     "supervisor: stopped: the kernel is asked to power off",
     "supervisor: the kernel is asked for the power_off now",
@@ -574,6 +575,7 @@ const maintenance_says = [_][]const u8{
     "hand: the next run ends the read it finds",
     "hand: a question is cancelled",
     "maintenance: load_release: refused it is no whole image",
+    "maintenance: unload: done",
     "maintenance: asks the supervisor: player",
     "supervisor: maintenance exited with status 0",
     "reboot: Restarting system",

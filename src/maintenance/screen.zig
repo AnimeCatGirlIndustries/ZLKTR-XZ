@@ -28,10 +28,10 @@ pub const Seen = struct {
     /// What the last read of the flash said.
     flash: ?tools.said.State = null,
     state: *const operation.State,
-    /// The running tool's last line, or the last one's.
+    /// The last line of this program's tool, the running one or the last: never of another's.
     line: ?Line = null,
-    /// When that line last changed.
-    line_at: u64 = 0,
+    /// When another's tool was first seen at work.
+    busy_at: u64 = 0,
 };
 
 /// How the progress stands for Core's model.
@@ -78,16 +78,13 @@ pub fn asks(row: operation.Row) ?*const scene.question.Words {
 
 const Words = scene.question.Words;
 const comes_back = "THE DISPLAY GOES DARK AND COMES BACK BY ITSELF";
-const to_player: Words = .{ .what = headingOf(.to_player), .means = &.{comes_back}, .act = "RESTART", .ended = not_now };
-const to_maintenance: Words = .{ .what = headingOf(.to_maintenance), .means = &.{comes_back}, .act = "RESTART", .ended = not_now };
+const to_player: Words = .{ .what = headingOf(.to_player), .means = &.{comes_back}, .act = "RESTART" };
+const to_maintenance: Words = .{ .what = headingOf(.to_maintenance), .means = &.{comes_back}, .act = "RESTART" };
 const power_off: Words = .{
     .what = headingOf(.power_off),
     .means = &.{ "THE DISPLAY GOES DARK AND STAYS DARK", "PRESS REC/WAKE TO START THE UNIT AGAIN" },
     .act = "SWITCH OFF",
-    .ended = not_now,
 };
-/// The one thing that takes a row away while its question stands.
-const not_now = "ANOTHER TOOL HAS STARTED";
 
 /// What a row does, above its question and its progress.
 fn headingOf(row: operation.Row) []const u8 {
@@ -167,12 +164,14 @@ pub const Page = struct {
         page.n_said = 0;
         const is = progressOf(seen);
         const state = seen.state;
+        // a read that was killed is none of what is said here: another's tool may be at work
+        const working = state.working();
         var shown: scene.progress.Shown = .{
             .heading = if (is == .ended) headingOf(state.last.?.row) else if (state.asked) |asked| headingOf(switch (asked) {
                 .player => .to_player,
                 .maintenance => .to_maintenance,
                 .power_off => .power_off,
-            }) else if (state.run) |run| headingOf(switch (run.tool) {
+            }) else if (working) |run| headingOf(switch (run.tool) {
                 .read => .read,
                 .load_release, .unload => .to_player,
             }) else "STARTED ELSEWHERE",
@@ -191,26 +190,27 @@ pub const Page = struct {
                 .power_off => "THE UNIT SWITCHES OFF",
             });
         } else {
-            if (seen.line) |line| if (line.does == .reads) {
+            if (working != null) if (seen.line) |line| if (line.does == .reads) {
                 if (line.region) |region| shown.step = cut(page.print("STEP {d} OF {d}: READS {s}", .{ line.step, line.steps, page.upped(region) }));
                 if (line.of != 0) {
                     shown.bar = .{ .done = line.blocks, .of = line.of };
                     shown.figures = page.print("{d} OF {d} BLOCKS", .{ line.blocks, line.of });
                 }
             };
-            page.waited(state, now -| seen.line_at);
+            page.waited(state, working, now -| if (working) |run| run.line_at else seen.busy_at);
         }
         shown.said = page.said[0..page.n_said];
         return shown;
     }
 
-    /// How long nothing new was said, once it is long.
-    fn waited(page: *Page, state: *const operation.State, ns: u64) void {
-        const told = if (state.run) |run| run.told_at != null else false;
-        if (told) return page.say("NOTHING NEW FOR 5 MIN. IT IS BEING TOLD TO STOP");
+    /// How long nothing new was said, once it is long: by this program's tool, or another's.
+    fn waited(page: *Page, state: *const operation.State, working: ?operation.Run, ns: u64) void {
+        // told at a stop of this program, or as it hung
+        if (working) |run| if (run.told_at != null)
+            return page.say(if (state.stop != .no) "IT IS BEING TOLD TO STOP" else "NOTHING NEW FOR 5 MIN. IT IS BEING TOLD TO STOP");
         const quiet_s = ns / std.time.ns_per_s;
         if (quiet_s <= 5) return;
-        const alone = if (state.busy) ". IT WAS STARTED ELSEWHERE AND IS LEFT ALONE" else "";
+        const alone = if (working == null) ". IT WAS STARTED ELSEWHERE AND IS LEFT ALONE" else "";
         // as many figures as the line has room for
         if (quiet_s < 600) return page.say(page.print("NOTHING NEW FOR {d} S{s}", .{ quiet_s, alone }));
         page.say(page.print("NOTHING NEW FOR {d} MIN{s}", .{ @min(quiet_s / 60, 999), alone }));
@@ -343,7 +343,7 @@ test "each row of the restart tab asks first, in words the box has room for; the
     try testing.expect(asks(.read) == null);
     for (ways) |way| {
         const words = asks(way.row).?;
-        try testing.expect(words.fit() and words.ended.len != 0);
+        try testing.expect(words.fit());
         try testing.expectEqualStrings(headingOf(way.row), words.what);
     }
     try testing.expectEqualStrings("SWITCH OFF", asks(.power_off).?.act);
@@ -364,10 +364,22 @@ test "a tool's progress: what was begun, its step, its bar, and how long it has 
     try testing.expectEqualStrings("5 OF 80 BLOCKS", runs.figures);
     try testing.expectEqual(@as(usize, 0), runs.said.len);
     try testing.expectEqualStrings("NOTHING NEW FOR 6 S", page.progress(&seen, 6 * s, false).said[0]);
-    state = .{ .busy = true };
-    const other = page.progress(&seen, 7 * s, false);
-    try testing.expectEqualStrings("STARTED ELSEWHERE", other.heading);
-    try testing.expectEqualStrings("NOTHING NEW FOR 7 S. IT WAS STARTED ELSEWHERE AND IS LEFT ALONE", other.said[0]);
+    // another's beside it changes nothing of what is said of this program's
+    state.busy = true;
+    try testing.expectEqualStrings("NOTHING NEW FOR 6 S", page.progress(&seen, 6 * s, false).said[0]);
+    // and with none, or one that was killed, nothing of it is said of another's
+    for ([_]operation.State{ .{ .busy = true }, .{ .busy = true, .run = .{ .tool = .read, .line_at = 0, .told_at = 1 } } }) |others| {
+        state = others;
+        seen.busy_at = 1 * s;
+        const other = page.progress(&seen, 8 * s, false);
+        try testing.expectEqualStrings("STARTED ELSEWHERE", other.heading);
+        try testing.expect(other.step.len == 0 and other.bar == null and other.figures.len == 0);
+        try testing.expectEqualStrings("NOTHING NEW FOR 7 S. IT WAS STARTED ELSEWHERE AND IS LEFT ALONE", other.said[0]);
+    }
+    state = .{ .run = .{ .tool = .load_release, .line_at = 0, .told_at = 1 } };
+    try testing.expectEqualStrings("NOTHING NEW FOR 5 MIN. IT IS BEING TOLD TO STOP", page.progress(&seen, 1, false).said[0]);
+    state.stop = .asked;
+    try testing.expectEqualStrings("IT IS BEING TOLD TO STOP", page.progress(&seen, 1, false).said[0]);
 }
 
 test "every state's words have room, an end says that nothing was changed, and no end says to keep the unit on" {

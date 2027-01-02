@@ -32,6 +32,8 @@ const line_most = 2048;
 files: Files,
 /// The running tool's process, held: a number given to another process meanwhile is not it.
 held: ?i32 = null,
+/// That process's number, by which the tools' lock is known for its own.
+pid: ?u32 = null,
 /// Its progress, as far as it was read.
 progress: ?i32 = null,
 /// The line that is not whole yet.
@@ -61,6 +63,7 @@ pub fn start(follow: *Follow, name: []const u8, command: Command) bool {
         _ = os.process.signal(pid, .KILL);
         return false;
     };
+    follow.pid = pid;
     var buf: [96]u8 = undefined;
     follow.write(std.fmt.bufPrint(&buf, "{s} {d} {d}\n", .{ name, pid, os.process.startOf(pid) orelse 0 }) catch unreachable);
     return true;
@@ -87,6 +90,7 @@ pub fn find(follow: *Follow, buf: *[96]u8) ?[]const u8 {
         return follow.gone();
     }
     follow.held = held;
+    follow.pid = note.pid;
     follow.progress = os.sys.open(follow.files.progress, .{ .ACCMODE = .RDONLY }, 0);
     _ = follow.heard();
     return note.name;
@@ -160,6 +164,7 @@ pub fn ended(follow: *Follow) operation.Result {
     _ = follow.heard();
     os.sys.close(follow.held.?);
     follow.held = null;
+    follow.pid = null;
     // a child of this run is taken in; one of an earlier run was PID 1's
     while (os.process.reap()) |_| {}
     _ = os.sys.unlink(follow.files.note);
@@ -183,8 +188,9 @@ pub fn output(follow: *const Follow, buf: []u8) ?[]const u8 {
     };
 }
 
-/// Nothing of the run before.
-fn forget(follow: *Follow) void {
+/// Nothing of the run before, nor of a tool that is not to be followed: it goes on.
+pub fn forget(follow: *Follow) void {
+    if (follow.held) |fd| os.sys.close(fd);
     if (follow.progress) |fd| os.sys.close(fd);
     follow.* = .{ .files = follow.files };
 }
@@ -214,7 +220,8 @@ test "a tool's last whole line is how far it is: a line in two pieces, one said 
     try testing.expect(given(&follow, "a fault\n"));
     try testing.expectEqual(operation.Result.died, resultOf(follow.line));
     try testing.expect(!given(&follow, &@as([line_most]u8, @splat('x'))));
-    try testing.expect(given(&follow, "{\"tool\":\"t\",\"step\":2,\"steps\":2,\"region\":null,\"does\":\"done\"}\n"));
+    // as a tool on no region writes it
+    try testing.expect(given(&follow, "{\"tool\":\"t\",\"step\":2,\"steps\":2,\"does\":\"done\",\"blocks\":0,\"of\":0}\n"));
     try testing.expectEqual(operation.Result.done, resultOf(follow.line));
 }
 

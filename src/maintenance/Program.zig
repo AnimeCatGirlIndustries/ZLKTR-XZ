@@ -1,6 +1,7 @@
 //! The maintenance program as it runs: one ring, one loop. What happens is given to the
 //! operation's step (zlktr-tools) as its inputs, and each effect the step gives is carried out
-//! here. Nothing here decides; nothing here waits but the loop's one wait. The spec:
+//! here. Nothing here decides; nothing here waits but the loop's one wait, and the start of the
+//! display's thread, which is short. The spec:
 //! docs/components/maintenance/spec/README.md, "The processes".
 const std = @import("std");
 const os = @import("os");
@@ -85,8 +86,8 @@ repaint_at: ?u64 = null,
 flash: ?tools.said.State = null,
 flash_text: [16 * 1024]u8 = undefined,
 flash_memory: [16 * 1024]u8 = undefined,
-/// When the running tool's line last changed.
-line_at: u64 = 0,
+/// When another's tool was first seen at work.
+busy_at: u64 = 0,
 /// The light on its way up, and when its next level is due.
 light: ?Backlight = null,
 light_at: u64 = 0,
@@ -152,9 +153,15 @@ fn loop(program: *Program) !void {
     defer io.deinit();
 
     var noted: [96]u8 = undefined;
-    const tool = if (program.follow.find(&noted)) |name| std.meta.stringToEnum(operation.Tool, name) else null;
+    const tool: ?operation.Tool = if (program.follow.find(&noted)) |name| std.meta.stringToEnum(operation.Tool, name) orelse unknown: {
+        // another build's: it is then as any tool started elsewhere, by the lock if it takes it
+        log.warn("a tool that this program does not know is still at work, started by an earlier run", .{});
+        program.follow.forget();
+        break :unknown null;
+    } else null;
     if (tool) |t| log.info("{t} is still at work, started by an earlier run", .{t});
-    program.give(.{ .begin = .{ .marked = os.sys.exists(mark_path), .noted = tool, .busy = lockHeld() == true and !takesLock(tool) } });
+    program.busy_at = os.sys.monotonicNs();
+    program.give(.{ .begin = .{ .marked = os.sys.exists(mark_path), .noted = tool, .busy = program.another() == true } });
 
     while (!program.over) {
         program.turn();
@@ -175,7 +182,10 @@ fn turn(program: *Program) void {
         if (program.hands) |*hands| hands.beat(program);
     }
     if (program.hands) |*hands| hands.late(now, program);
-    if (program.state.due()) |due| if (now >= due) program.give(.time);
+    if (program.state.due()) |due| if (now >= due) {
+        program.look();
+        program.give(.time);
+    };
     // a level asked while the light is still being put out could be overtaken by that
     if (program.light) |*light| if (now >= program.light_at and !program.out.get(.light)) {
         light.rise(Backlight.Files{}, now);
@@ -240,9 +250,8 @@ fn completed(program: *Program, cqe: linux.io_uring_cqe) void {
             switch (program.attempt.became) {
                 .used => |shown| {
                     program.display = shown;
-                    program.dirty = true;
-                    log.info("the display is in use", .{});
                     program.give(.{ .display = .used });
+                    log.info("the display is in use", .{});
                 },
                 .lost => {
                     log.warn("the display is lost: its first picture was not shown", .{});
@@ -260,11 +269,14 @@ fn completed(program: *Program, cqe: linux.io_uring_cqe) void {
 pub fn given(program: *Program, input: *const core.ui.Input) void {
     program.interface.told(&program.seen(), os.sys.monotonicNs());
     program.dirty = true;
-    if (program.interface.take(&program.state, input)) |asked| program.give(asked);
+    if (program.interface.take(&program.state, input)) |asked| {
+        if (asked == .row) program.look();
+        program.give(asked);
+    }
 }
 
 fn seen(program: *const Program) screen.Seen {
-    return .{ .started = program.started, .flash = program.flash, .state = &program.state, .line = program.follow.line, .line_at = program.line_at };
+    return .{ .started = program.started, .flash = program.flash, .state = &program.state, .line = program.follow.line, .busy_at = program.busy_at };
 }
 
 /// The picture, when it may be another than the one that stands: painted in memory, and the rows
@@ -297,52 +309,47 @@ fn seeFiles(program: *Program) void {
     while (events.next()) |event| {
         if (std.mem.eql(u8, event.name, std.fs.path.basename(files.progress))) {
             if (event.what != .written or !program.follow.heard()) continue;
-            program.line_at = os.sys.monotonicNs();
-            program.dirty = true;
             program.give(.line);
         } else if (std.mem.eql(u8, event.name, std.fs.path.basename(tools.lock.path))) program.look();
     }
 }
 
-/// Whether another's tool is at work, by the tools' lock: seen, and never tried.
+/// Whether another's tool is at work, by the tools' lock: seen, and never tried. Looked at when the
+/// watch says something of it, each second, as a lock taken on a file that is there is no event, and
+/// before whatever may ask for a restart.
 fn look(program: *Program) void {
-    const held = lockHeld() orelse return;
-    const busy = held and !takesLock(if (program.state.run) |run_of| run_of.tool else null);
+    const busy = program.another() orelse return;
     if (busy == program.state.busy) return;
     log.info("{s}", .{if (busy) "a tool started elsewhere is at work" else "the tool started elsewhere has ended"});
-    program.dirty = true;
-    program.line_at = os.sys.monotonicNs();
+    program.busy_at = os.sys.monotonicNs();
     program.give(.{ .busy = busy });
 }
 
-/// Null when the kernel does not say.
-fn lockHeld() ?bool {
+/// Whether a process that is not this program's tool has the lock; null when the kernel does not
+/// say.
+fn another(program: *const Program) ?bool {
     return switch (os.flock.look(tools.lock.path)) {
-        .held => true,
+        .held => |by| by != program.follow.pid,
         .free => false,
         .unknown => null,
     };
 }
 
-/// Whether the program's own running tool takes the lock, which is then taken for its.
-fn takesLock(tool: ?operation.Tool) bool {
-    return switch (tool orelse return false) {
-        .read => false,
-        .load_release, .unload => true,
-    };
-}
-
 fn toolEnded(program: *Program) void {
     const tool = program.state.run.?.tool;
-    const result = program.follow.ended();
+    var result = program.follow.ended();
     if (tool == .read and result == .done) {
-        if (program.follow.output(&program.flash_text)) |text| program.flash = tools.said.read(text, &program.flash_memory);
+        program.flash = if (program.follow.output(&program.flash_text)) |text| tools.said.read(text, &program.flash_memory) else null;
+        if (program.flash == null) {
+            log.warn("what the flash holds was said in no form that is known here", .{});
+            result = .died;
+        }
     }
     const reason = if (program.follow.line) |line| line.reason orelse "" else "";
     log.info("{t}: {t} {s}", .{ tool, result, reason });
-    program.dirty = true;
-    program.give(.{ .ended = result });
+    // first, whether another's tool is at work: this one may be refused for that
     program.look();
+    program.give(.{ .ended = result });
 }
 
 /// One thing that happened, to the operation's step; what it says is carried out in its order, and
@@ -373,8 +380,10 @@ fn carryOut(program: *Program, effect: operation.Effect) ?operation.Input {
             program.light = .{};
             program.put_out = false;
         } else {
-            log.info("the light goes out: no picture of this run's is shown", .{});
             program.light_fd = program.light_fd orelse os.sys.open(board.panel.light.path, .{ .ACCMODE = .WRONLY }, 0);
+            if (program.light_fd == null) {
+                log.warn("no picture of this run's is shown, and the light stays: {s} does not open", .{board.panel.light.path});
+            } else log.info("the light goes out: no picture of this run's is shown", .{});
         },
         .open_inputs => {
             program.hands = .{ .first = 0 };
@@ -384,10 +393,12 @@ fn carryOut(program: *Program, effect: operation.Effect) ?operation.Input {
             };
         },
         .start => |tool| {
-            log.info("starts {t}", .{tool});
             if (tool == .read) program.flash = null;
-            program.line_at = os.sys.monotonicNs();
-            if (!program.follow.start(@tagName(tool), commandOf(tool))) return .{ .ended = .died };
+            if (!program.follow.start(@tagName(tool), commandOf(tool))) {
+                log.err("{t} could not be started", .{tool});
+                return .{ .ended = .died };
+            }
+            log.info("starts {t}", .{tool});
         },
         .tell => {
             log.info("tells its tool to stop", .{});
