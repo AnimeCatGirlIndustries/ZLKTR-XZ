@@ -61,7 +61,7 @@ The backlight is the last of the lights to come up. The panel's driver in the ke
 with the display's mode, at the level its file has, and off when the program's display is let
 go. A start that finds it off (`bl_power`) writes level 0 before it sets the mode, so the mode
 lights nothing, and raises it once its turn comes to the default light, 89/248 of the greatest
-level the kernel says it has (`max_brightness`; `config.lights.panel.default`). One that finds
+level the kernel says it has (`max_brightness`; `board.panel.light.default`). One that finds
 it on, as the loader leaves it at a cold start, leaves it as it is. With no greatest level to be
 read it writes nothing, and the mode lights the panel at the level the file has; a read or a write
 that fails later is said, and tried again at the next frame. Nothing else in the program sets a level but the loss of the

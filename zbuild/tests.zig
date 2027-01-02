@@ -155,7 +155,7 @@ pub const specs = [_]Spec{
     // threads whole (its memory locked, both decks' devices prepared, the controls' links
     // opened) and stops them with a fade: 5,040 to 6,533 ms at the host's load 11 to 17,
     // over 8 s at 19
-    .{ .name = "supervisor-machine", .kind = .machine, .on_deck = .{ .area = .supervisor, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .supervisor, .far } } } },
+    .{ .name = "supervisor-machine", .kind = .machine, .on_deck = .{ .area = .supervisor, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .board, .supervisor, .far } } } },
     .{ .name = "links-machine", .kind = .machine, .on_deck = .{ .area = .links, .budget_s = 3 }, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // after links-machine, whose cases are of links nothing has answered on before them. Its
     // budget holds the charting probe's case (1.3 s of waits on the runner and the probe). The

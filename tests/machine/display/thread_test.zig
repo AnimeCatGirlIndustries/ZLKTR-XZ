@@ -84,10 +84,10 @@ fn level(path: [*:0]const u8) !u32 {
 /// The panel's light at the default's share of the greatest level this kernel's tree gives, to
 /// the nearest, waited for.
 fn awaitLit() !void {
-    const share = deck.config.lights.panel.default;
-    const max: u64 = try level(deck.config.lights.panel.max_path);
+    const share = board.panel.light.default;
+    const max: u64 = try level(board.panel.light.max_path);
     const wait: far.Wait = .within(5_000);
-    while (try level(deck.config.lights.panel.path) != (max * share.level + share.of / 2) / share.of) wait.again(5) catch return error.NotLit;
+    while (try level(board.panel.light.path) != (max * share.level + share.of / 2) / share.of) wait.again(5) catch return error.NotLit;
 }
 
 fn frames() !u32 {
@@ -541,7 +541,7 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
         while (os.sys.monotonicNs() < until) {}
         thread.stop();
         try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
-        try testing.expect(try level(deck.config.lights.panel.path) != 0);
+        try testing.expect(try level(board.panel.light.path) != 0);
         try testing.expect(!try cardMapped());
         var after: Draw.Said = undefined;
         try testing.expect(shared.said.read(&after) != null);
@@ -566,7 +566,7 @@ test "the display lost after a frame was shown: the light is put out" {
     try testing.expect(!os.sys.failed(linux.dup3(other, thread.display.fd(), 0)));
     thread.thread.join();
     try testing.expectEqual(deck.Thread.State{ .ended = .body }, thread.thread.current());
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
+    try testing.expectEqual(@as(u32, 0), try level(board.panel.light.path));
 }
 
 test "the light goes off with the display; started again, it stays off with frames shown until the controls say it may come up, and then rises to its level" {
@@ -578,13 +578,13 @@ test "the light goes off with the display; started again, it stays off with fram
         try awaitFrames(try frames(), 3);
     }
     // the kernel's word, whatever the level's file says: 0 is on
-    try testing.expect(try level(deck.config.lights.panel.power_path) != 0);
+    try testing.expect(try level(board.panel.light.power_path) != 0);
     controls.publish(&.{});
     try begin();
     defer end();
     try awaitFrames(try frames(), 3);
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.power_path));
-    try testing.expectEqual(@as(u32, 0), try level(deck.config.lights.panel.path));
+    try testing.expectEqual(@as(u32, 0), try level(board.panel.light.power_path));
+    try testing.expectEqual(@as(u32, 0), try level(board.panel.light.path));
     controls.publish(&.{ .panel_lit = true });
     try awaitLit();
 }

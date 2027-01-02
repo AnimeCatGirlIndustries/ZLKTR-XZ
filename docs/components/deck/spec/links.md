@@ -579,7 +579,7 @@ A count that is not 0 is never divided to 0. A grey between the host's own four 
 dim mode key look has not been seen on the unit ("What a look at the unit confirms").
 
 The levels are `config.lights.levels`; the blinks' times are `config.lights.blinks`; the
-backlight's files and its default are `config.lights.panel`. Nothing puts the lights out at the
+backlight's files and its default are `board.panel.light`. Nothing puts the lights out at the
 program's end: the erp controller's stand in its driver, the lines in the kernel and the jogs' in
 the jogs, as last given, until the next start's turn for each. A line
 whose file refused its write stays as it was until it is to show something else, so

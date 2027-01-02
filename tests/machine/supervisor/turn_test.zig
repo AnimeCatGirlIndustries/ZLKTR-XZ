@@ -9,6 +9,7 @@
 //! a limit sized for its whole start and stop on a busy emulator, never for a fixed time.
 const std = @import("std");
 const os = @import("os");
+const board = @import("board");
 const far = @import("far");
 const supervisor = @import("supervisor");
 const start = supervisor.start;
@@ -263,4 +264,27 @@ test "the loop's sleep ends at its deadline, or at once when a child has ended" 
     w.wait(asleep + 10 * std.time.ns_per_s);
     try testing.expect(os.sys.monotonicNs() - asleep < 2 * std.time.ns_per_s);
     try testing.expectEqual(pid, ended().?.pid);
+}
+
+/// The panel's light, as its file says it.
+fn light() !u32 {
+    var text: [16]u8 = undefined;
+    return std.fmt.parseInt(u32, std.mem.trimEnd(u8, kernel.readText(board.panel.light.path, &text), "\n"), 10);
+}
+
+test "the program given up puts the panel's light out; one that is to be started again, and a service given up, leave it" {
+    var text: [16]u8 = undefined;
+    const before = kernel.readText(board.panel.light.path, &text);
+    defer kernel.write(board.panel.light.path, before);
+    kernel.write(board.panel.light.path, "40");
+    for ([_]bool{ false, true }) |is_program| {
+        var it: services.Supervised = .{ .service = deck, .is_program = is_program };
+        for (1..6) |exit| {
+            it.ran(7, 0);
+            var report: services.Report = .{};
+            try testing.expect(it.exited(.{ .pid = 7, .how = .{ .exited = 1 } }, 1_000 * std.time.ns_per_s, false, &report));
+            turn.carryOut(&report);
+            try testing.expectEqual(@as(u32, if (is_program and exit == 5) 0 else 40), try light());
+        }
+    }
 }

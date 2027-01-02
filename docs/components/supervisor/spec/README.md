@@ -184,7 +184,7 @@ count said.
 |---|---|
 | Status 0 | a stop that was asked for: started again after 500 ms, not counted. `NAME exited cleanly; restart in 500 ms` |
 | Any other status, or a signal | a failure, counted: `NAME failed; restart in N ms`. Status 127 is a program that could not be run (`os.process.not_run`) |
-| The fifth failure within 60 s | given up: `NAME keeps failing; escalating`, and for the program `DIAGNOSTIC: deck failed repeatedly`. It is not started again |
+| The fifth failure within 60 s | given up: `NAME keeps failing; escalating`, and for the program `DIAGNOSTIC: deck failed repeatedly`, and the panel's light is put out (`board.panel.light`; `the panel's light is put out: its program is not started again`): the kernel keeps the last picture, which would look alive and answer nothing. It is not started again |
 | Any, while the machine stops | said and written; it stays down |
 
 The policy's numbers (`backoff.Policy`):
@@ -436,7 +436,7 @@ recovery plan with `emu`. What a change here needs before it is merged is in `AG
 
 | | |
 |---|---|
-| The give-up is silent | A program that fails five times within 60 s is given up until the machine is restarted: two lines in the log, nothing on the screen, the watchdog kicked. A service likewise, with one line |
+| The give-up says nothing on the screen | A program that fails five times within 60 s is given up until the machine is restarted: three lines in the log, the panel dark, the watchdog kicked. A service likewise, with one line and the panel as it is |
 | A failed fork spins | A process waiting to be started again whose fork fails stays due: the loop turns without sleeping, a line each turn, until one succeeds |
 | No session | A child is not made a session's leader and has no controlling terminal from the supervisor |
 | `/proc/locks` is read into 4,096 bytes | about 60 locks. In a longer list the tools' lock is looked for in what was read; not found there, or the list not read, no tool is waited for, and that is said |

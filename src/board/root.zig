@@ -48,6 +48,21 @@ pub const decks = std.enums.values(Deck).len;
 pub const panel = struct {
     pub const width = 800;
     pub const height = 480;
+
+    /// Its backlight, through the kernel's backlight class.
+    pub const light = struct {
+        /// Its level, 0 dark.
+        pub const path = "/sys/class/backlight/backlight/brightness";
+        /// The greatest level the kernel's tree gives it. The light is the same share of
+        /// full at the same share of this, however many levels there are.
+        pub const max_path = "/sys/class/backlight/backlight/max_brightness";
+        /// Whether the kernel has it on, whatever its level: 0 on. The panel's driver puts it on
+        /// with the display's mode and off with it.
+        pub const power_path = "/sys/class/backlight/backlight/bl_power";
+        /// The light a program gives a backlight it finds out, as a share of the greatest
+        /// level: the share the kernel's tree gives it at power-on.
+        pub const default = .{ .level = 89, .of = 248 };
+    };
 };
 
 /// The control surface's microcontrollers and the links to them.

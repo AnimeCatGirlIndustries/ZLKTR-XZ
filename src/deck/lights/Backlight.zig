@@ -8,6 +8,7 @@
 //! it gives.
 const std = @import("std");
 const os = @import("os");
+const board = @import("board");
 const config = @import("config");
 
 const Backlight = @This();
@@ -39,8 +40,8 @@ pub const Files = struct {
 /// With no greatest level to be read nothing could raise it again, and the kernel's light is left
 /// to come up as it does.
 pub fn begin(self: *Backlight, files: anytype) void {
-    if ((files.read(config.lights.panel.power_path) orelse return) == 0) return;
-    if (files.read(config.lights.panel.max_path) == null) return self.fault(config.lights.panel.max_path, "cannot be read");
+    if ((files.read(board.panel.light.power_path) orelse return) == 0) return;
+    if (files.read(board.panel.light.max_path) == null) return self.fault(board.panel.light.max_path, "cannot be read");
     _ = self.set(files, 0);
 }
 
@@ -56,12 +57,12 @@ pub fn off(self: *Backlight, files: anytype) void {
 pub fn rise(self: *Backlight, files: anytype, now_ns: u64) void {
     switch (self.state) {
         .found => {
-            const level = files.read(config.lights.panel.path) orelse return self.fault(config.lights.panel.path, "cannot be read");
+            const level = files.read(board.panel.light.path) orelse return self.fault(board.panel.light.path, "cannot be read");
             if (level != 0) {
                 self.state = .up;
                 return;
             }
-            const max = files.read(config.lights.panel.max_path) orelse return self.fault(config.lights.panel.max_path, "cannot be read");
+            const max = files.read(board.panel.light.max_path) orelse return self.fault(board.panel.light.max_path, "cannot be read");
             self.state = .{ .rising = .{ .to = defaultOf(max), .at = 0, .from_ns = now_ns } };
         },
         .rising => |*rising| {
@@ -90,7 +91,7 @@ test "the light rises evenly from 0 to its level over the rise's time, and stays
 
 /// The level that is the default share of `max`, to the nearest, and never dark.
 fn defaultOf(max: u32) u32 {
-    const share = config.lights.panel.default;
+    const share = board.panel.light.default;
     return @max(1, @as(u32, @intCast((@as(u64, max) * share.level + share.of / 2) / share.of)));
 }
 
@@ -104,13 +105,13 @@ test "the default light is the same share of the greatest level, however many le
 
 /// The level written: false when it was not.
 fn set(self: *Backlight, files: anytype, level: u32) bool {
-    switch (files.write(config.lights.panel.path, level)) {
+    switch (files.write(board.panel.light.path, level)) {
         .wrote => {
             self.fault_said = false;
             return true;
         },
-        .not_opened => self.fault(config.lights.panel.path, "cannot be opened"),
-        .err => self.fault(config.lights.panel.path, "refused the level"),
+        .not_opened => self.fault(board.panel.light.path, "cannot be opened"),
+        .err => self.fault(board.panel.light.path, "refused the level"),
     }
     return false;
 }
@@ -131,8 +132,8 @@ const Panel = struct {
     takes: bool = true,
 
     fn read(self: *Panel, path: [*:0]const u8) ?u32 {
-        if (std.mem.eql(u8, std.mem.span(path), config.lights.panel.power_path)) return self.power;
-        if (std.mem.eql(u8, std.mem.span(path), config.lights.panel.max_path)) return self.max;
+        if (std.mem.eql(u8, std.mem.span(path), board.panel.light.power_path)) return self.power;
+        if (std.mem.eql(u8, std.mem.span(path), board.panel.light.max_path)) return self.max;
         return if (self.level_read) self.level else null;
     }
 
