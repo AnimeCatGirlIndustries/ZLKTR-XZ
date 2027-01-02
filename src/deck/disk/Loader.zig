@@ -1001,8 +1001,7 @@ fn makePages(self: *Loader, w: *Work, until: u64) void {
             log.info("lane {d}: on the disk thread: decoding {d} ms (its longest frame {d} us), making the pages {d} ms, the waveforms {d} ms, moving the load window {d} ms ({d} times, {d} kB); its longest turn {d} us", .{ l, spent.decode_ns / std.time.ns_per_ms, spent.decode_frame_most_ns / std.time.ns_per_us, spent.convert_ns / std.time.ns_per_ms, spent.waveform_ns / std.time.ns_per_ms, spent.window_ns / std.time.ns_per_ms, spent.window_moves, spent.window_moved / 1000, spent.turn_most_ns / std.time.ns_per_us });
             const clipped = load.clipped +| w.decoding.clipped;
             if (clipped != 0) log.info("lane {d}: {d} samples held to full scale", .{ l, clipped });
-            if ((load.find == null and load.marks == null) or load.reads.ended()) return self.finished(w);
-            return;
+            continue;
         }
         if (now >= until) return;
     }
@@ -1410,15 +1409,20 @@ fn request(self: *Loader, w: *Work) !bool {
     // the window full, and no read of its own still to fill it: only its pages make room
     if (free == 0 and load.reads.settled()) {
         if (load.next_page >= load.end_page) {
-            // every page made and the window full of what follows the audio: the tag is not in
-            // reach, and the load ends without its picture and its marks
+            // every page made and the window full of what follows the audio. A refill looks for
+            // nothing there
+            if (load.refill) {
+                self.refilled(w);
+                return false;
+            }
+            // the tag is not in reach, and the load ends without its picture and its marks
             log.warn("lane {d}: the tag lies past the load window's {d} bytes after the audio: not looked for further", .{ l, w.region.len });
             load.find = null;
             if (load.marks != null) {
                 self.marks_out.marks = .{};
                 self.showMarks(w);
             }
-            if (load.refill) self.refilled(w) else self.finished(w);
+            self.finished(w);
         } else if (load.stalled) {
             // the window full of bytes a page needs, and no page made of them: no read could
             // change that
@@ -1574,7 +1578,8 @@ var drives_seen: [sockets]volume.Drive = undefined;
 var window_seen: [std.heap.page_size_min]u8 align(std.heap.page_size_min) = undefined;
 
 /// A loader whose first lane plays a track of two pages from USB 1's drive, one of them
-/// resident, with a load of it in the lane's first place.
+/// resident, with a load of it in the lane's first place. There is no memory under the arena's
+/// pages: a case reads and writes none.
 fn ofOnePage(load: Load) *Loader {
     const loader = &loader_seen;
     arena_seen.init(@as([*]u8, @ptrCast(&window_seen))[0..Arena.memory_bytes]);
@@ -1602,15 +1607,24 @@ fn saidOf(l: u8) !Said {
 }
 
 test "a load whose last page is made once its drive has left ends with its track gone, and what there is of it said; with the drive there its track is as it was" {
-    const load: Load = .{ .lane = 0, .asked_ns = 0, .source = .{ .drive = .usb_1 } };
+    var load: Load = .{
+        .lane = 0,
+        .asked_ns = 0,
+        .source = .{ .drive = .usb_1 },
+        .next_page = 2,
+        .end_page = 2,
+        .info = .{ .pcm = .{ .audio_offset = 0, .audio_bytes = 0, .frames = 0, .rate = config.arena.rate, .depth = .s16, .order = .little } },
+    };
+    load.reads.stop();
     var loader = ofOnePage(load);
-    loader.finished(&loader.work[0]);
+    loader.makePages(&loader.work[0], 0);
+    try testing.expectEqual(null, loader.work[0].load);
     try testing.expectEqual(.ready, loader.lane[0].holds);
     try testing.expectEqual(0, said_seen[0].generation());
 
     loader = ofOnePage(load);
     drives_seen[@backingInt(board.usb.Socket.usb_1)].state = .absent;
-    loader.finished(&loader.work[0]);
+    loader.makePages(&loader.work[0], 0);
     try testing.expectEqual(null, loader.work[0].load);
     const said = try saidOf(0);
     try testing.expectEqual(loader.lane[0].loaded, said.held.gone.loaded);

@@ -466,7 +466,7 @@ heard, the block the arena gives at the model's step.
 | `src/deck/engine/report.zig` | an empty and a playing deck's; a deck slip holds away; a deck that missed frames; the counts; an episode |
 | `src/deck/app/trace.zig` | a line of the trace as text, a pad's and a jump of beats' among them |
 | `tests/machine/far/controls_test.zig`, `far-machine` | a pad, a pad mode key and TEMPO RANGE pressed at the links' far end, what the deck is sent ([controls.md](controls.md)) |
-| `tests/machine/deck/thread_test.zig`, `deck-machine` | a deck's thread on the card: silence, a track played at its pitch, the tempo, a pause, a suspended link, both decks |
+| `tests/machine/deck/thread_test.zig`, `deck-machine` | a deck's thread on the card: silence, a track played at its pitch, the tempo, a pause, a suspended link, a track whose drive is gone looped at the end of what there is, both decks |
 | `tests/machine/far/jog_test.zig`, `far-jog-machine` | a deck's thread reading its jog at the far end ([controls.md](controls.md), "How it is checked") |
 
 ## Open
