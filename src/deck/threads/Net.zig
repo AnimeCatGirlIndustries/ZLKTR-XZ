@@ -17,7 +17,7 @@ const os = @import("os");
 const board = @import("board");
 const rt = core.rt;
 const config = @import("config");
-const Thread = @import("../app/Thread.zig");
+const Thread = os.Thread;
 const net = @import("../net/root.zig");
 
 const linux = std.os.linux;

@@ -201,7 +201,7 @@ pub const Running = struct {
         self.shared.events_room = with.events_room;
         self.disk.init(&self.shared, &tracks, region.?);
         try self.disk.start();
-        try testing.expectEqual(deck.Thread.Placed.in_place, self.disk.thread.awaitInPlace(5 * std.time.ns_per_s));
+        try testing.expectEqual(os.Thread.Placed.in_place, self.disk.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
 
     pub fn end(self: *Running) void {

@@ -128,7 +128,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
 }
 
-fn inPlace(thread: *deck.Thread) !void {
+fn inPlace(thread: *os.Thread) !void {
     if (thread.awaitInPlace(5 * std.time.ns_per_s) != .in_place) return error.NotInPlace;
 }
 

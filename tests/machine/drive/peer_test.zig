@@ -453,7 +453,7 @@ test "the network thread and the disk thread together: a desktop announcing itse
     // the network thread started as the program starts it: its ring, its listener, the group
     try joined_net.start();
     defer joined_net.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, joined_net.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try testing.expectEqual(os.Thread.Placed.in_place, joined_net.thread.awaitInPlace(5 * std.time.ns_per_s));
     try testing.expectEqual(@as(i32, -1), far_end.connection.load(.acquire));
 
     // the desktop announces itself on the group until the deck has reached it: the network

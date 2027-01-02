@@ -54,7 +54,7 @@ pub const Made = struct {
     pub fn start(self: *Made) !void {
         try self.controls.start();
         errdefer self.controls.stop();
-        try std.testing.expectEqual(deck.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
+        try std.testing.expectEqual(os.Thread.Placed.in_place, self.controls.thread.awaitInPlace(5 * std.time.ns_per_s));
     }
 
     /// What `begin` opened, closed.

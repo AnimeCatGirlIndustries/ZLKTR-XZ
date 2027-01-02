@@ -1,9 +1,8 @@
-//! The frame every thread of the program is started in: its name, its stack, its core, its
+//! The frame a program's threads are started in: its name, its stack, its core, its
 //! class, its report that it is in place, its request to stop and its join. A thread with a
-//! deadline is in a real-time class; one with none (the disk thread, its helper) is in the
-//! scheduler's default class, and says so, since a thread starts in its maker's. A
-//! thread's owner writes the body and nothing of the frame; the frame runs nothing once the
-//! body has it.
+//! deadline is in a real-time class; one with none is in the scheduler's default
+//! class, and says so, since a thread starts in its maker's. A thread's owner writes the body
+//! and nothing of the frame; the frame runs nothing once the body has it.
 //!
 //! A thread is in one state at a time, and the state is one atomic word, so whoever reads it
 //! sees a thread that has ended together with why:
@@ -18,7 +17,7 @@
 //! The starter's wait for a thread to be in place sleeps on that word (`os.futex`) with a
 //! limit: a thread at a real-time priority is never waited for by spinning.
 const std = @import("std");
-const os = @import("os");
+const os = @import("root.zig");
 
 const Thread = @This();
 

@@ -7,6 +7,7 @@
 //! block and the sinc engine are the program's own. How a case starts a deck, waits for it and
 //! judges a take: tests/emulator/seat.zig.
 const std = @import("std");
+const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
 const far = @import("far");
@@ -113,7 +114,7 @@ test "an empty deck's thread writes its link silence, a block a period, and says
     try far.soundSilence(.left, judged_frames);
     // told to stop: it ends as asked, and its last report says done
     d.end();
-    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, d.thread.thread.current());
+    try testing.expectEqual(os.Thread.State{ .ended = .requested }, d.thread.thread.current());
     try testing.expectEqual(engine.report.Phase.done, d.report.phase);
     // nothing was cut and nothing clipped in a deck that made no sound
     try testing.expectEqual(@as(u32, 0), d.counts.starts + d.counts.clipped + d.counts.starved);
@@ -159,7 +160,7 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     try testing.expect(d.report.view.at.frame >= paused_at.frame);
     // every sample of it was resident, and each cut was counted by its kind
     d.end();
-    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, d.thread.thread.current());
+    try testing.expectEqual(os.Thread.State{ .ended = .requested }, d.thread.thread.current());
     try testing.expectEqual(@as(u32, 2), d.counts.starts);
     try testing.expectEqual(@as(u32, 1), d.counts.stops);
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
@@ -190,7 +191,7 @@ test "a link whose clock is held: the deck says it is suspended and holds its pl
     try testing.expect(d.report.view.at.frame > held_at.frame);
     try far.soundTone(.left, judged_frames, heard(0));
     d.end();
-    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, d.thread.thread.current());
+    try testing.expectEqual(os.Thread.State{ .ended = .requested }, d.thread.thread.current());
 }
 
 test "both decks' threads at once, each on its own link: deck 2 plays while deck 1 is silent" {
@@ -211,7 +212,7 @@ test "both decks' threads at once, each on its own link: deck 2 plays while deck
     try far.soundSilence(.left, judged_frames);
     try far.soundTone(.right, judged_frames, heard(80_000));
     right.end();
-    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, right.thread.thread.current());
+    try testing.expectEqual(os.Thread.State{ .ended = .requested }, right.thread.thread.current());
     left.end();
-    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, left.thread.thread.current());
+    try testing.expectEqual(os.Thread.State{ .ended = .requested }, left.thread.thread.current());
 }

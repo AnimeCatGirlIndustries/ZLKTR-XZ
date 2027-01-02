@@ -34,7 +34,7 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
     try mounter.init();
     try mounter.start();
     defer mounter.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, mounter.thread.awaitInPlace(2 * std.time.ns_per_s));
+    try testing.expectEqual(os.Thread.Placed.in_place, mounter.thread.awaitInPlace(2 * std.time.ns_per_s));
 
     const name = try bench.plugged(events, socket);
     try testing.expect(mounter.ask(.{ .mount = .{ .socket = socket, .name = name } }));

@@ -24,6 +24,7 @@
 //!   input       an input device found by its name, or opened by its number: an event and its
 //!               codes, the relative axes a node has, its clock, its keys' and buttons' levels
 //!   sched       a thread's name, core and class; memory locked in place
+//!   Thread      the frame a program's threads are started in
 //!   flock       whether a file is locked, by the kernel's list
 //!   futex       a word one thread sleeps on until another changes it
 //!   log         std.log's sink: the console, and a copy to the kernel's log
@@ -43,6 +44,7 @@ pub const net = @import("net.zig");
 pub const uevent = @import("uevent.zig");
 pub const input = @import("input.zig");
 pub const sched = @import("sched.zig");
+pub const Thread = @import("Thread.zig");
 pub const flock = @import("flock.zig");
 pub const futex = @import("futex.zig");
 pub const log = @import("log.zig");
@@ -64,6 +66,7 @@ test {
     _ = uevent;
     _ = input;
     _ = sched;
+    _ = Thread;
     _ = flock;
     _ = futex;
     _ = log;

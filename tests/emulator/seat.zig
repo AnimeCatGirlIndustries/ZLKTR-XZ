@@ -95,7 +95,7 @@ pub fn Seat(comptime Arena: type) type {
             self.thread.init(self.which, self.shared, arena, lane, marks);
             try self.thread.start();
             self.going = true;
-            try testing.expectEqual(deck.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+            try testing.expectEqual(os.Thread.Placed.in_place, self.thread.thread.awaitInPlace(5 * std.time.ns_per_s));
             self.shared.told.start();
         }
 

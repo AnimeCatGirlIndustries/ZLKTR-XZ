@@ -46,7 +46,7 @@ test "a stick plugged while the thread runs is found, mounted and said to be pre
     _ = try awaitState(&running.shared, .usb_1, .absent);
     try testing.expect(!far.mounted("/run/stick/1"));
     far.stickClean(.usb_1);
-    try testing.expectEqual(deck.Thread.State.in_place, running.disk.thread.current());
+    try testing.expectEqual(os.Thread.State.in_place, running.disk.thread.current());
 }
 
 test "a stick already in when the thread starts is met as one plugged later; at the stop it is let go and nothing is left mounted" {
@@ -64,7 +64,7 @@ test "a stick already in when the thread starts is met as one plugged later; at 
     // the program stopping: the drive is let go, and the thread ends as one asked to
     running.end();
     try testing.expect(!far.mounted("/run/stick/2"));
-    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, running.disk.thread.current());
+    try testing.expectEqual(os.Thread.State{ .ended = .requested }, running.disk.thread.current());
     try bench.pulled(events, .usb_2, &name);
     far.stickClean(.usb_2);
 }
@@ -287,7 +287,7 @@ test "device events dropped by the kernel: a stick pulled, one plugged, and one 
     far.stickPull(.usb_1);
     _ = try awaitState(shared, .usb_1, .absent);
     far.stickClean(.usb_1);
-    try testing.expectEqual(deck.Thread.State.in_place, running.disk.thread.current());
+    try testing.expectEqual(os.Thread.State.in_place, running.disk.thread.current());
 }
 
 test "two sticks, one a socket: each is its own drive, and pulling one leaves the other present" {

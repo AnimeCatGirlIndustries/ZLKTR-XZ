@@ -41,7 +41,7 @@ const config = @import("config");
 /// The arena's lanes, one a deck.
 const lanes = @import("../arena/root.zig").Deck.lanes;
 const Loaded = @import("../arena/root.zig").Loaded;
-const Thread = @import("../app/Thread.zig");
+const Thread = os.Thread;
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
 const network = @import("../net/root.zig");

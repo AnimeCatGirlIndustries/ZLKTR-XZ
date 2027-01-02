@@ -96,7 +96,7 @@ channels off the links; the lights stay as they are
 ([machine.md](components/deck/spec/machine.md), "The stop"). Then the decks' threads are asked
 to end and joined, and the draw, network and disk threads stop, in that order. The exit
 status is 0 for a stop that was asked, 1 for an internal fault, 3 for the display, 4 for audio and 7
-for an event ring. Every thread starts in the same frame (`app/Thread.zig`): it is named,
+for an event ring. Every thread starts in the same frame (`src/os/Thread.zig`): it is named,
 put on its core, put in its class, and then given to its body.
 
 | Thread | Body | Core | Class | Owns |

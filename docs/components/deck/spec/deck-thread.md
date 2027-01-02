@@ -21,7 +21,7 @@ takes no lock and has one wait.
 |---|---|
 | `deck.Of(A)` | a deck's thread over an arena of type `A`: `init(which, shared, arena, lane_said, file_marks)`, the last two what the disk thread says of the deck's lane (`Disk.Shared.lane`, `.marks`), `start()`, `stop()` (asks, and waits for it) |
 | `deck.name(which)` | `deck-1`, `deck-2`: the thread's name in the kernel |
-| Its place | the audio core (`board.cores.audio`, 3), SCHED_FIFO `board.fifo.deck_thread` (80), a stack of `config.audio.stack_bytes` (256 KiB) with every page written before the thread takes its class (`app/Thread.zig`) |
+| Its place | the audio core (`board.cores.audio`, 3), SCHED_FIFO `board.fifo.deck_thread` (80), a stack of `config.audio.stack_bytes` (256 KiB) with every page written before the thread takes its class (`src/os/Thread.zig`) |
 | Its start | the device opened and prepared, the ring made, the jog's node tried, then it says it is in place. A device or a ring it cannot have is logged and ends it as failed |
 | `deck.Shared` | what every other thread reaches of a deck, placed once and never moved: the six below |
 | `Shared.commands` | a ring of `config.deck.command_ring` (64) `engine.Command`s ([deck.md](deck.md), "What a deck is sent, and what it reads"), pushed by the controls thread: all the controls send a deck, its levels among them (SHIFT, the loop's end the jog moves, the brake, start and lift times, the slider, QUANTIZE, SLIP) |

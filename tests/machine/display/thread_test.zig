@@ -427,7 +427,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     try pictured(3, &.{.{ 162, 158, 0x101010 }});
 
     thread.stop();
-    try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
+    try testing.expectEqual(os.Thread.State{ .ended = .requested }, thread.thread.current());
     // everything the thread opened is closed, each frame's fence with it
     try testing.expectEqual(open_before, descriptorsOpen());
     var drawn: Draw.Said = undefined;
@@ -506,7 +506,7 @@ fn begin() !void {
     make();
     try thread.start();
     errdefer if (thread.thread.current() != .ended) thread.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try testing.expectEqual(os.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
 }
 
 /// The thread stopped, unless the case saw it end.
@@ -559,7 +559,7 @@ test "stopped while it draws, at any place in a refresh, it ends with no frame o
         const until = os.sys.monotonicNs() + eighth * before.refresh_us * std.time.ns_per_us / 8;
         while (os.sys.monotonicNs() < until) {}
         thread.stop();
-        try testing.expectEqual(deck.Thread.State{ .ended = .requested }, thread.thread.current());
+        try testing.expectEqual(os.Thread.State{ .ended = .requested }, thread.thread.current());
         try testing.expect(try level(board.panel.light.path) != 0);
         try testing.expect(!try cardMapped());
         var after: Draw.Said = undefined;
@@ -584,7 +584,7 @@ test "the display lost after a frame was shown: the light is put out" {
     defer os.sys.close(other);
     try testing.expect(!os.sys.failed(linux.dup3(other, thread.display.fd(), 0)));
     thread.thread.join();
-    try testing.expectEqual(deck.Thread.State{ .ended = .body }, thread.thread.current());
+    try testing.expectEqual(os.Thread.State{ .ended = .body }, thread.thread.current());
     try testing.expectEqual(@as(u32, 0), try level(board.panel.light.path));
 }
 

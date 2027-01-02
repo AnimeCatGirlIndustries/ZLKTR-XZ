@@ -84,7 +84,7 @@ fn readBlocks(blocks: u32) Exit {
         log.err("the arena could not be filled", .{});
         return .not_read;
     }
-    var thread = deck.Thread.init(.{
+    var thread = os.Thread.init(.{
         .name = "measure",
         .cpu = board.cores.audio,
         .class = .{ .fifo = board.fifo.deck_thread },
@@ -115,7 +115,7 @@ fn told(args: std.process.Args) ?Asked {
     return if (blocks >= 1 and blocks <= blocks_most) .{ .blocks = blocks } else null;
 }
 
-fn body(made: *Made, thread: *deck.Thread) deck.Thread.Ended {
+fn body(made: *Made, thread: *os.Thread) os.Thread.Ended {
     thread.inPlace();
     log.info("each reading over {d} blocks, {d} ms of audio; made on core {d} at SCHED_FIFO {d}, memory {s}; with the deck program stopped no audio interrupt runs beside it", .{
         made.blocks,

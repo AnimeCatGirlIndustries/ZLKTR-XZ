@@ -60,7 +60,7 @@ test "a finger on the left deck's flank block opens its panel on the picture, th
         made.controls.stop();
         drawing.stop();
     }
-    try testing.expectEqual(deck.Thread.Placed.in_place, drawing.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try testing.expectEqual(os.Thread.Placed.in_place, drawing.thread.awaitInPlace(5 * std.time.ns_per_s));
 
     // the touch screen's device is opened after the thread has begun
     const opening: far.Wait = .within(15_000);

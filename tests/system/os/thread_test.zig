@@ -4,7 +4,7 @@
 //! between turns, so it never holds a core from the test that waits for it.
 const std = @import("std");
 const os = @import("os");
-const Thread = @import("deck").Thread;
+const Thread = os.Thread;
 
 const linux = std.os.linux;
 const testing = std.testing;

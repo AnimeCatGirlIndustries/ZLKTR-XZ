@@ -139,7 +139,7 @@ test "startup pairing publication lets fresh controls request and cancel the fir
 
     try thread.start();
     defer thread.stop();
-    try testing.expectEqual(deck.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try testing.expectEqual(os.Thread.Placed.in_place, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
     controls.look();
     try testing.expect(controls.state.serving);
     try testing.expect(!controls.state.model.pairing.standing);
@@ -189,7 +189,7 @@ fn failedStartup() !void {
     thread.init(shared, deck_uid, net_running.program);
     try thread.start();
     defer thread.stop();
-    try testing.expectEqual(deck.Thread.Placed{ .ended = .body }, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
+    try testing.expectEqual(os.Thread.Placed{ .ended = .body }, thread.thread.awaitInPlace(5 * std.time.ns_per_s));
     try testing.expectEqual(@as(u32, 0), shared.pairing.generation());
     controls.look();
     try testing.expect(!controls.state.serving);

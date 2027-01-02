@@ -122,8 +122,9 @@ pub const Spec = struct {
     root: Root,
 };
 
-// Budgets: what each takes on the emulator, in milliseconds, and a few times that. os-system 121
-// to 146; os-machine 57 to 59; supervisor-machine 2,246 to 2,344 (it waits for a program's restarts), and half a second more for the program's beat it waits out;
+// Budgets: what each takes on the emulator, in milliseconds, and a few times that. os-system about
+// 420 with the thread frame's cases (the area's time on the machine's clock less its other two
+// binaries'); os-machine 57 to 59; supervisor-machine 2,246 to 2,344 (it waits for a program's restarts), and half a second more for the program's beat it waits out;
 // links-machine 615 to 630; far-machine 163 to 169
 // (and it waits on the runner, which looks at the console every 10 ms); os-watchdog 3,029 to
 // 3,039 (it sits out the watchdog's hand-back). The deck program's life, which waits out one of its beats, is
@@ -144,11 +145,12 @@ pub const specs = [_]Spec{
     .{ .name = "supervisor", .kind = .pure, .on_deck = null, .root = .{ .module = .supervisor } },
     // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
     .{ .name = "links-chart", .kind = .pure, .on_deck = null, .root = .{ .module = .links_chart } },
-    .{ .name = "os-system", .kind = .system, .on_deck = .{ .area = .os, .budget_s = 2 }, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
-    // deck-system's budget: 1,958 to 2,434 ms at the host's load 6 to 10. A budget is for a
-    // binary that hangs, on the slowest host the tests run on, and that is one of origin's
-    // runners, not the development machine: there os-system took four
-    // times its time here (587 ms), and this one was still running at 6 s there. So about twice its time there
+    .{ .name = "os-system", .kind = .system, .on_deck = .{ .area = .os, .budget_s = 5 }, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
+    // deck-system's budget: 1,958 to 2,434 ms at the host's load 6 to 10, read while the thread
+    // frame's cases were its too. A budget is for a binary that hangs, on the slowest host the
+    // tests run on, and that is one of origin's runners, not the development machine: there
+    // os-system took 587 ms when it took a quarter of that here, and this one was still running
+    // at 6 s. So about twice its time there
     .{ .name = "deck-system", .kind = .system, .on_deck = .{ .area = .deck, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     .{ .name = "os-machine", .kind = .machine, .on_deck = .{ .area = .os, .budget_s = 2 }, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     // its turn cases start the deck program four times, and the program starts its

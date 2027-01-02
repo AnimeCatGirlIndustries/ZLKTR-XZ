@@ -23,7 +23,7 @@ const rt = core.rt;
 const config = @import("config");
 /// The arena's lanes, one a deck.
 const lane_count = @import("../arena/root.zig").Deck.lanes;
-const Thread = @import("../app/Thread.zig");
+const Thread = os.Thread;
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
 const scene = @import("../screen.zig").scene;

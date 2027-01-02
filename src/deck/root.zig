@@ -3,7 +3,6 @@
 //!
 //!   core        zlktr-core, the data and state every zlktr program shares
 //!   config      the deck program's own numbers
-//!   Thread      the frame every thread is started in
 //!   lifecycle   the program from its start to its end: the beat, and the stop when told
 //!   info        what the INFO tab shows: the versions and the machine's status
 //!   trace       the decks' traces, kept by the main thread and written into /run when asked
@@ -25,7 +24,6 @@
 //!   audio       the deck's audio out: the kernel's PCM interface, and a block as the device's words
 pub const core = @import("zlktr_core");
 pub const config = @import("config");
-pub const Thread = @import("app/Thread.zig");
 pub const lifecycle = @import("app/lifecycle.zig");
 pub const info = @import("app/info.zig");
 pub const trace = @import("app/trace.zig");
@@ -48,7 +46,6 @@ pub const display = @import("display/root.zig");
 
 test {
     _ = core;
-    _ = Thread;
     _ = lifecycle;
     _ = info;
     _ = trace;
