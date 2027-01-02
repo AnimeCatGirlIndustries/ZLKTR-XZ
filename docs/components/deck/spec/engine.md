@@ -78,7 +78,7 @@ but `out`.
 | `Made` | What the model's `after`, which `make` hands it, does with it |
 |---|---|
 | `at` | the deck's position. `Position.before_start` becomes frame 0: a deck run back off its start rests on its first frame ([deck.md](deck.md) has whether it is stopped and when it is heard again) |
-| `ended` | `Rendered.ended`, when the walk ran off the track's last frame and the deck was playing or its step was not 0, or off its first and the deck was playing with its motor going back: the deck is stopped there, its motor and step 0. In a rev slip neither stops it |
+| `ended` | `Rendered.ended`, when the walk ran off the track's last frame and the deck was playing or its step was not 0, or off its first, the block going back, and the deck was playing with its motor going back: the deck is stopped there, its motor and step 0. In a rev slip neither stops it |
 | `held` | with the platter held: the frames between the platter's place and where the deck got to are given up, the hold's anchor moved by them (`Rendered.given_up`) |
 | `moved`, `held`, `seam`, `missing` | counted (`Counts.rendered`) |
 | `still`, `made` | `still` is counted only in a platter episode ([deck-thread.md](deck-thread.md#what-it-says)); `made` is not read |

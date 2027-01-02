@@ -108,7 +108,7 @@ has changed since the line was last said (`Counts.movedSince`).
 |---|---|---|
 | `starts`, `stops`, `replaced`, `jumps` | a cut, by its kind: a start or a stop with no time to come or go in, a track taken from under a playing deck, a scrub's jump or a jump of beats | said; brings the line |
 | `cues`, `reloops`, `hot_cues`, `slips`, `refused` | a cut, by its kind: CUE's, a loop's start gone back to, a hot cue's point gone to, at once or at the block that took a jump that waited for its beat (`Rendered.taken`), a deck put back where its motor had gone on to when slip ended; a cue or loop key the deck's state refused | said; brings the line |
-| `ended`, `moved` | a block the track's end stopped playing, or that ran onto it: a hand pushing the record on against it after is held there and not counted again; a block that put the position on a whole frame | said; brings the line |
+| `ended`, `moved` | a block an end of the track stopped playing, or that ran onto its last: a hand pushing the record on against it after is held there and not counted again; a block that put the position on a whole frame | said; brings the line |
 | `seams` | a block that read the track on both sides of a loop's seam (`Made.seam`) | said; brings the line |
 | `at_greatest` | a block whose step was held to the greatest | said; brings the line |
 | `starved`, `missing` | blocks with frames not resident; those frames | said; brings the line |

@@ -216,7 +216,7 @@ Two calls for every deck, the step and the making (`step`, then `make`).
 | stopped, its motor at rest, the platter free | a step of 0: silence, the position held; while a SEARCH key scans it, the tempo's step |
 | moving | made at its step ([below](#a-blocks-step)); its position after it is the block's answer |
 | run off its track's end | stopped there, its motor and step 0; counted once (`Counts.ended`) |
-| run back off its track's start | rests on its first frame, silent until it goes forward or is put elsewhere. A playing deck whose motor goes back is stopped there, by its motor or by a hand; any other keeps its transport, one in a rev slip among them (core's `docs/spec/deck.md`, "Reverse") |
+| run back off its track's start | rests on its first frame, silent until it goes forward or is put elsewhere. A playing deck whose motor goes back is stopped there, by its motor or by a hand that turns it back; under a hand at rest it is stopped once the hand is off. Any other keeps its transport, one in a rev slip among them (core's `docs/spec/deck.md`, "Reverse") |
 | its lane unloaded under it | silence, counted (`Counts.starved`, `missing`); its position moves |
 | slower than 1/`deck.still_below` (1,024) of the record's speed at both ends | silence, its position still moving |
 
