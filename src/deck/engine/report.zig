@@ -937,15 +937,22 @@ test "a loop's seam is the audio's to the frame, a part of a frame carried over 
     try testing.expectEqual(@as(u32, 10_370), r.heardFrame(later));
     r.view.loop.out = 10_370;
     try testing.expectEqual(@as(u32, 9_000), r.heardFrame(later));
-    // three quarters of a frame on, at half the speed: 185 frames and three quarters to go,
-    // the half of the last one over the seam
+    // from three quarters into a frame, at half the speed, 185 frames on: on the loop's end
+    // and three quarters past it, or three quarters into its last frame
     r = moving(@divExact(unit, 2));
     r.view.at.part = 3 << 30;
     r.view.loop = .{ .state = .looping, .in = 9_900, .out = 10_185 };
     try testing.expectEqual(@as(u32, 9_900), r.heardFrame(later));
     r.view.loop = .{ .state = .looping, .in = 9_900, .out = 10_186 };
     try testing.expectEqual(@as(u32, 10_185), r.heardFrame(later));
-    // behind, a quarter of a frame before the loop's start is a quarter before its end
+    // behind by half a frame, three quarters into the loop's first frame is a quarter into
+    // it: with no part it would be before the loop's start, and so at its end
+    r.written = 4_096 + 1;
+    r.view.at = .{ .frame = 10_000, .part = 3 << 30 };
+    r.view.loop = .{ .state = .looping, .in = 10_000, .out = 10_400 };
+    try testing.expectEqual(@as(u32, 10_000), r.heardFrame(edge));
+    // and by a whole one, a quarter of a frame before the loop's start is a quarter before
+    // its end
     r.written = 4_096 + 2;
     r.view.at = .{ .frame = 10_000, .part = 3 << 30 };
     r.view.loop = .{ .state = .looping, .in = 10_000, .out = 10_400 };

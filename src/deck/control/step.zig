@@ -309,11 +309,11 @@ pub fn step(state: *State, input: Input) Effects {
                 .slip => |deck| if (!change.level and change.value != 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .slip } });
                 },
-                // REV pressed and let go: the deck's own to read, by its SHIFT and its SLIP as
-                // the press finds them. The press turns its direction over, or begins a rev
-                // slip that the let-go ends (Core's deck spec, "Rev slip"). Found up after a gap
-                // is its let-go too, as a pad's: a rev slip whose let-go the gap lost ends, and
-                // a deck with none passes over it.
+                // REV pressed and let go: the deck's own to read, by its SHIFT, its SLIP and
+                // its direction as the press finds them. The press turns its direction over, or
+                // begins a rev slip that the let-go ends (Core's deck spec, "Rev slip"). Found
+                // up after a gap is its let-go too, as a pad's: a rev slip whose let-go the gap
+                // lost ends, and a deck with none passes over it.
                 .reverse => |deck| if (change.value == 0) {
                     effects.add(.{ .deck = .{ .deck = deck, .command = .reverse_up } });
                 } else if (!change.level) {
