@@ -84,10 +84,22 @@ fn level(path: [*:0]const u8) !u32 {
 /// The panel's light at the default's share of the greatest level this kernel's tree gives, to
 /// the nearest, waited for.
 fn awaitLit() !void {
+    return awaitLitFrom(0);
+}
+
+/// The same, and on its way there never below `from` and never falling.
+fn awaitLitFrom(from: u32) !void {
     const share = board.panel.light.default;
     const max: u64 = try level(board.panel.light.max_path);
     const wait: far.Wait = .within(5_000);
-    while (try level(board.panel.light.path) != (max * share.level + share.of / 2) / share.of) wait.again(5) catch return error.NotLit;
+    var last = from;
+    while (true) {
+        const now = try level(board.panel.light.path);
+        try testing.expect(now >= last);
+        if (now == (max * share.level + share.of / 2) / share.of) return;
+        last = now;
+        wait.again(5) catch return error.NotLit;
+    }
 }
 
 fn frames() !u32 {
@@ -569,22 +581,83 @@ test "the display lost after a frame was shown: the light is put out" {
     try testing.expectEqual(@as(u32, 0), try level(board.panel.light.path));
 }
 
-test "the light goes off with the display; started again, it stays off with frames shown until the controls say it may come up, and then rises to its level" {
+/// A level of the kernel's backlight written, as a program that ended left it.
+fn leave(to: u32) !void {
+    var text: [16]u8 = undefined;
+    switch (os.sys.writeFile(board.panel.light.path, try std.fmt.bufPrint(&text, "{d}", .{to}))) {
+        .wrote => {},
+        else => return error.LevelRefused,
+    }
+}
+
+/// The display switched off, as a start of the machine finds it: the kernel leaves it on when a
+/// program ends.
+fn displayOff() !void {
+    const xz = deck.display.xdj_xz;
+    // DRM_IOCTL_MODE_SETCRTC's argument: no connector, no buffer and no mode is off
+    const Crtc = extern struct {
+        connectors: u64 = 0,
+        count: u32 = 0,
+        id: u32,
+        fb_id: u32 = 0,
+        x: u32 = 0,
+        y: u32 = 0,
+        gamma_size: u32 = 0,
+        mode_valid: u32 = 0,
+        mode: [68]u8 = @splat(0),
+    };
+    var card = try xz.kms.Card.open();
+    defer card.close();
+    var off: Crtc = .{ .id = card.crtc_id };
+    try xz.drm.call(card.fd, os.ioctl.number(.read_write, 'd', 0xa2, @sizeOf(Crtc)), &off);
+}
+
+test "the light stays with the picture when the program ends, and a start leaves one at its level as it is, before the controls say it may come up and after" {
     try os.sched.lockPresentMemory();
     {
         controls.publish(&.{ .panel_lit = true });
         try begin();
         defer end();
-        try awaitFrames(try frames(), 3);
+        try awaitLit();
     }
+    const left = try level(board.panel.light.path);
     // the kernel's word, whatever the level's file says: 0 is on
-    try testing.expect(try level(board.panel.light.power_path) != 0);
+    try testing.expectEqual(@as(u32, 0), try level(board.panel.light.power_path));
     controls.publish(&.{});
     try begin();
     defer end();
-    try awaitFrames(try frames(), 3);
-    try testing.expectEqual(@as(u32, 0), try level(board.panel.light.power_path));
-    try testing.expectEqual(@as(u32, 0), try level(board.panel.light.path));
-    controls.publish(&.{ .panel_lit = true });
-    try awaitLit();
+    for ([_]bool{ false, true }) |lit| {
+        controls.publish(&.{ .panel_lit = lit });
+        try awaitFrames(try frames(), 3);
+        try testing.expectEqual(left, try level(board.panel.light.path));
+        try testing.expectEqual(@as(u32, 0), try level(board.panel.light.power_path));
+    }
+}
+
+test "a light found off with the display, out, or on its way up stays where it is with frames shown until the controls say it may come up, and rises to its level from there" {
+    try os.sched.lockPresentMemory();
+    const Found = enum { display_off, out, part_way };
+    for ([_]Found{ .display_off, .out, .part_way }) |found| {
+        const from: u32 = switch (found) {
+            .display_off, .out => 0,
+            .part_way => 300,
+        };
+        switch (found) {
+            // the level's file keeps one that would light the panel with the mode
+            .display_off => {
+                try displayOff();
+                try testing.expect(try level(board.panel.light.power_path) != 0);
+                try testing.expect(try level(board.panel.light.path) != 0);
+            },
+            .out, .part_way => try leave(from),
+        }
+        controls.publish(&.{});
+        try begin();
+        defer end();
+        try awaitFrames(try frames(), 3);
+        try testing.expectEqual(@as(u32, 0), try level(board.panel.light.power_path));
+        try testing.expectEqual(from, try level(board.panel.light.path));
+        controls.publish(&.{ .panel_lit = true });
+        try awaitLitFrom(from);
+    }
 }

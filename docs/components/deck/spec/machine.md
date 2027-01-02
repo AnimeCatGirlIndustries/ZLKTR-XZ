@@ -58,16 +58,18 @@ left the mute open the driver says so from its binding (bit 3 warm, bit 2 open),
 for it.
 
 The backlight is the last of the lights to come up. The panel's driver in the kernel puts it on
-with the display's mode, at the level its file has, and off when the program's display is let
-go. A start that finds it off (`bl_power`) writes level 0 before it sets the mode, so the mode
-lights nothing, and raises it once its turn comes to the default light, 89/248 of the greatest
-level the kernel says it has (`max_brightness`; `board.panel.light.default`). One that finds
-it on, as the loader leaves it at a cold start, leaves it as it is. With no greatest level to be
+with the display's mode, at the level its file has, and keeps it on with the picture when a
+program ends. A start that finds it off (`bl_power`) writes level 0 before it sets the mode, so the
+mode lights nothing. Once its turn comes, a light below the default, 89/248 of the greatest level
+the kernel says it has (`max_brightness`; `board.panel.light.default`), is raised to it from where it
+stands: from 0, or from as far as a program that was killed had brought it. One at the default or
+above, as the loader leaves it at a cold start, is left as it is. With no greatest level to be
 read it writes nothing, and the mode lights the panel at the level the file has; a read or a write
 that fails later is said, and tried again at the next frame. Nothing else in the program sets a level but the loss of the
 display, which writes 0: no key, slider or saved setting does. The share is checked on the host
-(`lights/Backlight.zig`); the emulator's display area checks that a light found off stays off
-with frames shown until the controls say it may come up, and then reaches that share
+(`lights/Backlight.zig`); the emulator's display area checks that a light found at its level stays
+there, and that one found off, out or part way stays so with frames shown until the controls say
+it may come up, and then reaches that share without falling
 (`tests/machine/display/thread_test.zig`).
 
 The streams are begun by the owner. A deck's thread opens its device and its jog and is
@@ -124,7 +126,7 @@ is a choice; no reading at the unit says how slow is slow enough.
 
 With the mute closed, as at a cold start, none of this is needed: the channels stay on the
 links, the attenuator takes its value, and every light is up at the first tick, but a backlight
-found off, which rises all the same.
+found below its default, which rises all the same.
 
 ## The stop
 
@@ -138,8 +140,11 @@ The stop puts out no light, leaves one still coming up where it has come to, and
 - The deck lights and the twelve lines stay as they stand. The kernel puts the lines out at a
   restart of the machine.
 - Each jog keeps its last picture and its lights: it goes on showing the last frame it was sent.
-- The panel goes black and its backlight off when the display is let go, which is the kernel's.
-  This is the one light that still changes in a step at a restart, and it does so at a crash too.
+- The panel keeps the last frame and its light: the kernel holds both after any end of the program,
+  a crash or a kill included, until the next program's first frame (ZLKTR-Linux
+  `xz/docs/kernel/spec/README.md`, "Between programs"). The stop closes the display and removes no
+  framebuffer: removing the one on the screen would switch the display off. A restart of the machine,
+  a power-off or a kexec puts the panel out, at the kernel's own shutdown.
 
 The stop is the owner's from the first step: `lifecycle.zig` stops the controls thread
 first, then asks the decks' threads, done by then, to end, and joins them; then the draw,
