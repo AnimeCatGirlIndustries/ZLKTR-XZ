@@ -174,7 +174,7 @@ marks: [board.decks]Copy(loader.lane.Marks) = @splat(.{}),
 overviews: [board.decks]Copy(waveform.Overview) = @splat(.{}),
 details: [board.decks]Copy(detail.Detail) = @splat(.{}),
 /// What the controls thread last said: each deck's overlay, the settings menu and the
-/// browser, null while closed, a pointing device's cursor, null while hidden, the jogs'
+/// browser, null while closed, the target the selection's mark is on, null while none, the jogs'
 /// display's mode and the mixer's settings.
 said: Copy(Controls.Said) = .{},
 /// INFO's status and the peer, read while the menu is open; the browser's page, while it is;
@@ -357,7 +357,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         break :shown .{ .selection = b, .page = &page };
     } else null;
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
-    scene.screen.build(list, &decks, open, browsing, pairing, &says.overlays, says.cursor, at);
+    scene.screen.build(list, &decks, open, browsing, pairing, &says.overlays, says.focused, at);
     self.dropped +%= list.dropped;
     self.unread = 0;
     for (list.items()) |c| if (c.op == .wave_up) {

@@ -22,10 +22,10 @@
 //! `config.control.input_devices` are open at once. Its node is opened by the ring's worker
 //! and never in this thread's turn: the kernel's open of a USB input device sleeps 50 ms,
 //! and the pads, the keys, the sliders, the jogs' displays and the lights wait on this
-//! thread (`wantPointer`, `pointerOpened`). Their reports move one cursor, so their
+//! thread (`wantPointer`, `pointerOpened`). Their reports move one selection, so their
 //! motion is summed together and given the step as one motion no more often than core's
 //! `constants.ui.motion_ms`; a button or a notch goes at once, after the motion before it
-//! (`pointed`).
+//! (`pointed`), and a control's change and a touch after it too (`feed`).
 //!
 //! It opens the four links (board/links.zig), each once: the erp controller's and the
 //! mixer's to read and write, and each jog's write-only.
@@ -131,9 +131,9 @@ pub const Said = struct {
     attenuator_left: bool = false,
     /// Whether the touch screen's input device is open.
     touch: bool = false,
-    /// The pixel of the panel a pointing device's cursor is on, its tip: null while none is
-    /// shown. What the screen draws its arrow at.
-    cursor: ?core.ui.Input.Place = null,
+    /// The target the selection's mark is on, which the screen draws it round: null while
+    /// none shows.
+    focused: ?core.ui.Target = null,
     /// Pointing devices open. And their reports read, and the motions of them given the step,
     /// the fewer for the summing: running totals from the program's start, which wrap.
     pointers: u8 = 0,
@@ -430,7 +430,7 @@ published_changed: u32 = 0,
 read_seen: u32 = 0,
 browser_seen: u32 = 0,
 /// The pointing devices' motion summed since the last motion given the step: all of them
-/// together, since they move one cursor.
+/// together, since they move one selection.
 motion: pointer_input.Summed = .{},
 /// A pointing device's reports read, and the motions of them given the step: published.
 pointer_reports: u32 = 0,
@@ -896,9 +896,10 @@ fn pointerClosing(self: *const Controls) bool {
 }
 
 /// A pointing device's reports, to a count of reads a wake, each read's through the sum to
-/// the step (`pointed`). One that has gone has what it held released, and when it was the
-/// last one open the step is told that none is there, after the motion still summed: the
-/// step is told so only of a device it was told of, since only an open device is read. Its
+/// the step (`pointed`). One that has gone is said so to the step, after the motion still
+/// summed: the step lets go what was held, which is no click. While another is open the
+/// step is told at once that a device is there: which of them held a button the step does
+/// not keep. Only an open device is read, so only one the step was told of goes. Its
 /// descriptor is the slot's to have closed (`Pointer.Closing`), and the slot is free when
 /// that is done: when a device was refused for want of a slot the nodes are looked at again
 /// then.
@@ -912,15 +913,14 @@ fn readPointer(self: *Controls, slot: *Pointer) void {
             .reports => |got| self.pointed(got),
             .nothing => break,
             .gone => |gone| {
-                self.pointed(gone.released);
+                self.pointed(gone.reports);
                 slot.closing = .{ .wanted = gone.fd };
                 log.info("a pointing device has gone (event{d})", .{slot.node});
                 if (self.pointers_refused == .said) self.pointers_refused = .look_owed;
-                if (self.pointersOpen() == 0) {
-                    const now = os.sys.monotonicNs();
-                    self.sendMotion(now);
-                    self.point(.{ .device = false }, now);
-                }
+                const now = os.sys.monotonicNs();
+                self.sendMotion(now);
+                self.point(.{ .device = false }, now);
+                if (self.pointersOpen() != 0) self.point(.{ .device = true }, now);
                 break;
             },
         }
@@ -985,13 +985,6 @@ fn sendMotion(self: *Controls, now_ns: u64) void {
     self.point(.{ .motion = .{ .dx = by.dx, .dy = by.dy } }, now_ns);
 }
 
-/// The step given the time alone, `now_ns` of the monotonic clock, once it has reached the
-/// time the step says it needs it at: the cursor's hiding.
-pub fn tickAt(self: *Controls, now_ns: u64) void {
-    const due_ns = step.pointerDue(&self.state) orelse return;
-    if (now_ns >= due_ns) self.point(.tick, now_ns);
-}
-
 /// Whether a change is the machine's owner's and not the step's: the standby key. Pressed
 /// with a deck's SHIFT held it asks standby; alone it does nothing. SHIFT is the step's: the
 /// hold it keeps for each deck is what is read here.
@@ -1016,6 +1009,11 @@ pub fn feed(self: *Controls, input: step.Input) void {
         .pointer => |p| p.t_ns,
         .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .warm_start, .play_asked => os.sys.monotonicNs(),
     };
+    // a control or a touch acts on the selection as the motion read before it leaves it
+    switch (input) {
+        .control, .touch => self.sendMotion(ns),
+        else => {},
+    }
     const effects = step.step(&self.state, input);
     self.apply(effects, ns);
     if (self.state.changed != self.published_changed) self.publishPreferences();
@@ -1054,8 +1052,7 @@ fn publishPreferences(self: *Controls) void {
 }
 
 /// What is looked at on a period: a link to open again; each deck's lane and the decks'
-/// reports, for the step; what is owed; a pointing device's levels still owed; and the time,
-/// which the step is given when it has said it needs it.
+/// reports, for the step; what is owed; and a pointing device's levels still owed.
 fn onTick(self: *Controls) void {
     for (&self.links) |*link| {
         if (!link.isOpen() and link.open()) switch (link.reader.link) {
@@ -1078,7 +1075,6 @@ fn onTick(self: *Controls) void {
     self.viewJogs();
     self.look();
     self.readOwed();
-    self.tickAt(os.sys.monotonicNs());
     // what the mixer's frame says changed since it was taken: written again, once the owner
     // has had the first one taken
     if (self.owner.mixer_settled) _ = self.writeMixer();
@@ -1376,10 +1372,11 @@ fn askPowerOff(self: *Controls) void {
 /// What this thread says of itself, published whole. The published value has one writer:
 /// this is the thread's own to call while it runs, and a test's with no thread running.
 pub fn publish(self: *Controls) void {
+    const now: core.units.MonoNs = .from(os.sys.monotonicNs());
     var said: Said = .{
         .overlays = undefined,
         .touch = self.touch.fd != null,
-        .cursor = step.cursor(&self.state),
+        .focused = step.focused(&self.state, now),
         .pointers = self.pointersOpen(),
         .pointer_reports = self.pointer_reports,
         .pointer_motions = self.pointer_motions,
@@ -1404,7 +1401,6 @@ pub fn publish(self: *Controls) void {
         const reader = &self.links[@backingInt(id)].reader;
         trouble.* = .{ .lost = reader.lost, .malformed = reader.malformed, .unknown = reader.unknown };
     }
-    const now: core.units.MonoNs = .from(os.sys.monotonicNs());
     for (&said.overlays, self.state.controls, std.enums.values(board.Deck)) |*o, d, deck| o.* = .{ .vinyl = d.vinyl, .overlay = step.panelTimes(&self.state, deck), .knob = d.knob(now) };
     self.shared.said.publish(&said);
 }

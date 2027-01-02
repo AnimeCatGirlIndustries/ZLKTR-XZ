@@ -116,7 +116,7 @@ const Plugged = struct {
                 .gone => |gone| gone: {
                     try testing.expectEqual(@as(?i32, null), self.device.fd);
                     os.sys.close(gone.fd);
-                    break :gone .{ gone.released, true };
+                    break :gone .{ gone.reports, true };
                 },
             };
             if (n + got.len > out.len) return error.TestUnexpectedResult;
@@ -297,7 +297,7 @@ test "a pointer plugged is the kernel's one pointer and opens with nothing held;
     try testing.expectEqual(@as(?i32, null), plugged.device.fd);
 }
 
-test "a button held when the pointer is pulled is released as the device goes, once, and the descriptor given up; plugged again, a pointer is there again, opens and is read" {
+test "a button held when the pointer is pulled is not told up, though the kernel lets it go, and the descriptor is given up; plugged again, a pointer is there again, opens and is read" {
     var plugged: Plugged = try .begin();
     defer plugged.end();
     try plugged.plug();
@@ -306,16 +306,11 @@ test "a button held when the pointer is pulled is released as the device goes, o
     const down = try plugged.next();
     try testing.expectEqual(pointer.Report{ .at_ns = down.at_ns, .changed = .{ .primary = true }, .held = .{ .primary = true } }, down);
 
-    // the release is told once: by the read that says the device is gone, at the program's
-    // time; or, when a read falls between the kernel's own release of the button and the
-    // end of its node, as the kernel's report, and then the read that says gone has none
-    const before = os.sys.monotonicNs();
+    // the kernel lets the button go before it ends the node (`input_disconnect_device`): a
+    // read that falls between the two has that report, and none is made of it
     try plugged.pull();
     var released: [PointerDevice.reports_a_read]pointer.Report = undefined;
-    const reports = try plugged.readToGone(&released);
-    try testing.expectEqual(@as(usize, 1), reports.len);
-    try expectStamped(before, reports[0]);
-    try testing.expectEqual(pointer.Report{ .at_ns = reports[0].at_ns, .changed = .{ .primary = true }, .held = .{} }, reports[0]);
+    try testing.expectEqual(@as(usize, 0), (try plugged.readToGone(&released)).len);
     try testing.expectEqual(@as(?i32, null), plugged.device.fd);
 
     // plugged again: a new device to the kernel, its node's number the kernel's to give,

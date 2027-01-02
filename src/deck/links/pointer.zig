@@ -131,6 +131,12 @@ pub const Decoder = struct {
     /// At `SYN_DROPPED` the kernel has dropped events: what the report being read held so far
     /// is let go, and the events up to and including the next SYN_REPORT are passed over, as
     /// the kernel's documentation says to. The motion lost is gone and is not made up.
+    ///
+    /// The kernel lets a device's keys go by itself as the device is taken away, before its
+    /// node is, and ends that report with a SYN_REPORT of 1 where a device's own ends with 0
+    /// (drivers/input/input.c, `input_disconnect_device` and `input_sync`). A button up in
+    /// such a report was let go by no hand, and is not told: the read that finds the device
+    /// gone says what became of it. A key's repeat ends with 1 as well and lets nothing go.
     fn feed(self: *Decoder, e: input.Event) ?Fed {
         const report_ends = e.type == input.EV_SYN and e.code == input.SYN_REPORT;
         if (e.type == input.EV_SYN and e.code == input.SYN_DROPPED) {
@@ -145,6 +151,7 @@ pub const Decoder = struct {
                 return .read_levels;
             }
         } else if (report_ends) {
+            if (e.value != 0) self.told = @bitCast(@as(u3, @bitCast(self.told)) & @as(u3, @bitCast(self.now)));
             const changed = self.tell();
             const report: Report = .{
                 .at_ns = e.ns(),
@@ -187,9 +194,9 @@ pub const Decoder = struct {
     }
 
     /// A decoder for a node just opened, its buttons' levels as read then: taken as they
-    /// stand, with nothing told. A button found held is not a press. What acts on a press
-    /// acts where the cursor is, and a device that comes with a button held has pointed at
-    /// nothing: its press would land wherever another device left the cursor. The button's
+    /// stand, with nothing told. A button found held is not a press. A press acts
+    /// on the selection, and a device that comes with a button held has moved it nowhere:
+    /// its press would be of whatever another device left selected. The button's
     /// release is a change, and is told.
     pub fn start(held_at_open: Buttons) Decoder {
         return .{ .now = held_at_open, .told = held_at_open };
@@ -203,20 +210,12 @@ pub const Decoder = struct {
         const changed = self.tell();
         return if (changed == Buttons{}) null else .{ .at_ns = at_ns, .changed = changed, .held = read };
     }
-
-    /// The device has gone, at `at_ns`: a report of whatever is held as released, or nothing
-    /// when nothing is held. The decoder is then as new.
-    pub fn end(self: *Decoder, at_ns: u64) ?Report {
-        const release = self.levels(.{}, at_ns);
-        self.* = .{};
-        return release;
-    }
 };
 
 /// The motion a caller sums between the motions it sends on, by the rule: motion is summed
 /// and sent as one motion no more often than once in an interval; a button or the wheel is
 /// sent at once, after the motion summed before it. The caller adds each report's motion,
-/// takes the sum when it is due or when a button or a notch is to go, and arms its timer to
+/// takes the sum when it is due or when what acts on the selection is to go, and arms its timer to
 /// `dueAt` while something is summed. Times are the caller's monotonic nanoseconds, given.
 pub const Summed = struct {
     /// The motion summed and not yet taken, each held at an `i32`'s ends.
@@ -482,11 +481,27 @@ test "a button held at a node's open is not told; a motion while it is held says
         Report{ .at_ns = 0, .changed = .{ .primary = true }, .held = .{ .primary = true } },
         try reportOf(&d, &.{ ev(input.EV_KEY, input.BTN_LEFT, 1), syn }),
     );
-    // a node opened with nothing held is a new decoder; one that goes while the button it
-    // came with is still held releases it
+    // a node opened with nothing held is a new decoder
     try testing.expectEqual(Decoder{}, Decoder.start(.{}));
-    var gone: Decoder = .start(.{ .middle = true });
-    try testing.expectEqual(Report{ .at_ns = 5, .changed = .{ .middle = true }, .held = .{} }, gone.end(5).?);
+}
+
+test "a button the kernel lets go by itself is not told up, and its next press is told; what else its report held is told, and a key's repeat lets nothing go" {
+    const kernels = ev(input.EV_SYN, input.SYN_REPORT, 1);
+    const both: Buttons = .{ .primary = true, .secondary = true };
+    var d: Decoder = .{};
+    _ = try reportOf(&d, &.{ ev(input.EV_KEY, input.BTN_LEFT, 1), ev(input.EV_KEY, input.BTN_RIGHT, 1), syn });
+    // another key's repeat on the same node
+    try testing.expectEqual(@as(?Fed, null), try fedBy(&d, &.{ ev(input.EV_KEY, 30, 2), kernels }));
+    try testing.expectEqual(Report{ .at_ns = 0, .dx = 1, .held = both }, try reportOf(&d, &.{ ev(input.EV_REL, input.REL_X, 1), syn }));
+    // both let go by the kernel
+    var alone = d;
+    try testing.expectEqual(@as(?Fed, null), try fedBy(&alone, &.{ ev(input.EV_KEY, input.BTN_LEFT, 0), ev(input.EV_KEY, input.BTN_RIGHT, 0), kernels }));
+    try testing.expectEqual(Decoder{}, alone);
+    try testing.expectEqual(Report{ .at_ns = 0, .dy = 3 }, try reportOf(&d, &.{ ev(input.EV_REL, input.REL_Y, 3), ev(input.EV_KEY, input.BTN_LEFT, 0), ev(input.EV_KEY, input.BTN_RIGHT, 0), kernels }));
+    try testing.expectEqual(
+        Report{ .at_ns = 0, .changed = .{ .secondary = true }, .held = .{ .secondary = true } },
+        try reportOf(&d, &.{ ev(input.EV_KEY, input.BTN_RIGHT, 1), syn }),
+    );
 }
 
 test "the three buttons are read from a node's keys' levels by their codes" {
@@ -502,17 +517,6 @@ test "the three buttons are read from a node's keys' levels by their codes" {
     keys.set(input.BTN_MIDDLE + 1);
     keys.set(input.BTN_LEFT - 1);
     try testing.expectEqual(Buttons{}, held(&keys));
-}
-
-test "a device's end releases the buttons held, and the decoder is as new" {
-    var d: Decoder = .{};
-    try testing.expectEqual(@as(?Report, null), d.end(1));
-    _ = try reportOf(&d, &.{ ev(input.EV_KEY, input.BTN_LEFT, 1), ev(input.EV_KEY, input.BTN_MIDDLE, 1), syn });
-    // a report half read and a loss not yet ended go with the device
-    try testing.expectEqual(@as(?Fed, null), try fedBy(&d, &.{ ev(input.EV_REL, input.REL_X, 8), dropped }));
-    try testing.expectEqual(Report{ .at_ns = 77, .changed = .{ .primary = true, .middle = true }, .held = .{} }, d.end(77).?);
-    try testing.expectEqual(Decoder{}, d);
-    try testing.expectEqual(@as(?Report, null), d.end(78));
 }
 
 test "a report's motion and notches are held at an i32's ends" {

@@ -44,7 +44,7 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | the jog's link | the deck | every reply, with its time and its number | the deck's own read of its node, up to `deck.jog.records_a_turn` (16) a turn, never waiting |
 | the controls | the deck | events, each with the time what it says happened (`engine.command.Sent`), and nothing else: `tempo_reset`, a loop key's and a pad's ("The pads and the rest of the cue and loop keys"), and each change of SHIFT, where the slider stands, TEMPO RANGE's press, `brake_ms`, `start_ms`, `lift_ms`, SLIP, QUANTIZE, REV going down and coming up and each SEARCH key's ([deck.md](deck.md), "What a deck is sent, and what it reads") | the deck's ring (`Shared.commands`, `deck.command_ring`, 64). The controls thread is its one producer. An event the ring has no room for is dropped and counted (`events_dropped`, said at the beat, logged once), and every event after it until the ring has room for `released` and every level as it stands (`step.levels`), which the deck is then sent, at an event or a tick (`Controls.recover`). Nothing is kept beside the ring ([deck.md](deck.md), "A full ring") |
 | the deck | every thread | its report, its SLIP and QUANTIZE in it | `Shared.report`, published once a turn |
-| the controls | the screen | each deck's core's `src/scene/overlay.zig` `PanelView` (its `Vinyl`, the overlay's times, which value the knob sets), the menu, the browser, the cursor's place while one is shown, the jog display's mode, counts | `Controls.Shared.said`, published after each wake that read an input and at each tick |
+| the controls | the screen | each deck's core's `src/scene/overlay.zig` `PanelView` (its `Vinyl`, the overlay's times, which value the knob sets), the menu, the browser, the target the selection's mark is on while it shows, the jog display's mode, counts | `Controls.Shared.said`, published after each wake that read an input and at each tick |
 | the controls | the disk thread | what is kept in `deck.conf` | `Controls.Shared.preferences`, published at the start and after each change a hand makes, with the disk thread's wake |
 | the disk thread | the controls | each lane's state, a drive's settings, the file list; for the jogs' displays each lane's overview, its picture and its track's marks (the grid, for the tempo) | published values, read on the controls' tick (`control.tick_ms`, 10); the three large ones only when their generation has moved, into values the thread keeps, never onto its stack |
 | the controls | the jog's link | the display's frames | a write-only open of the node; up to `control.jog_frames_a_tick` (4) a tick, each when the node is writable |
@@ -356,29 +356,28 @@ range), whether the mixer answers, that the disk thread's ring took a play asked
 room for the browser's request, a touch on the screen, a drive's settings, the file list,
 the pairing dialog, and a pointing device's (`pointer`): a time and one of a motion (`dx`,
 `dy` in the device's counts), a button (which, down or up), the wheel's notches, a device
-there or the last gone, or the time alone (`tick`). Its effects are an event on a deck's
+there or one gone. Its effects are an event on a deck's
 ring and a request to the disk or the network thread. What becomes of an event is noted beside it: a drive's tempo
 range that a deck's ring had no room for is owed the deck (`unsent`) until its levels are
 on the ring (`levelsSent`).
 
 The interface is core's (`src/ui`, core's `docs/spec/ui.md`): `State.model` is a `ui.Model`,
 the menu's tab and scroll, the browser's choice, each deck's panel in time, the pairing
-box and a pointing device's cursor, and `ui.step` is the one function that changes it. The step here gives it what a control
+box and the selection, and `ui.step` is the one function that changes it. The step here gives it what a control
 asks (`menu`, `browser`, `activate`, `next` with the browse knob's steps, `load_first`,
 `load_second`), a touch's press at the place it settled on and every other report of the
 finger as a move, a page's summary (`ui.listed`), a request the disk thread's ring had no
 room for (`ui.refused`), the pairing's standing (`ui.paired`), a turn of a deck's knob
 (`ui.adjusted`), and a pointing device's input as it is: `motion`, `button`, `wheel`,
-`device` and `tick`. Where the cursor goes, what a click lands on and what a notch scrolls
-are core's: a primary click with the cursor shown does what a touch's press at the cursor's
-place does, and leaves the same to carry out. The step says when it next needs the time
-(`pointerDue`, core's `ui.due`: the cursor's hiding), and the thread gives it `tick` at its
-first tick at or after that time. What `ui.step` leaves is carried out here: a page, a load or an eject asked
+and `device`. What a motion, a button or a notch moves the selection to and what a press
+of it does are core's: pressed, the selection leaves the same to carry out as a touch's press
+on its target, but for the browser's chosen row, which it enters. With neither the menu nor
+the browser up the knob's steps and a notch do nothing. What `ui.step` leaves is carried out here: a page, a load or an eject asked
 of the disk thread, the pairing code ended, a part of a deck's panel (`pressedPart`) and a
 row of the menu (`pressedRow`, by `control/menu.zig` `partOf`), of which NETWORK's FILES puts
 up the browser over the menu (`ui.browsed`). The screen and the lights read
-the model through `menuShown`, `browserShown`, `panelTimes` and `cursor` (core's
-`ui.cursor`: the pixel the cursor's tip is on while it is shown).
+the model through `menuShown`, `browserShown`, `panelTimes` and `focused` (core's
+`ui.focused`: the target the selection's mark is on at a time, null while none shows).
 
 The thread (`threads/Controls.zig`) waits in one ring (`control.ring_entries`, 32: its 12
 polls and their taking back at the stop, the open of a pointing device's node, the close of
@@ -420,8 +419,8 @@ It publishes `Said` after every wake that read an input or the kernel's device e
 a pointing device's node has been opened, when the summed motion's time has come and at each
 tick; a read of a pointing device publishes only when it gave the step an input
 ([A pointing device's reports](#a-pointing-devices-reports)). It says each deck's
-panel, the menu and the browser while shown, `cursor` (the cursor's place, null while none
-is shown), the jogs' display's mode, the mixer's settings, whether the touch screen's device
+panel, the menu and the browser while shown, `focused` (the target the selection's mark is
+on at the time it is published, null while none shows), the jogs' display's mode, the mixer's settings, whether the touch screen's device
 is open, how many pointing devices are (`pointers`), their reports read and the motions of
 them given the step (`pointer_reports`, `pointer_motions`: running totals that wrap), the
 outputs, the machine's state and the counts of what was dropped and of each link.
@@ -444,11 +443,11 @@ looks for a device.
 | How many | `control.input_devices` (4) open, being opened or being closed at once. One more is refused, and that is said once in the log, at warn, until a device that was open goes. The kernel says nothing more of the one refused, so when a device that was open goes after a refusal, or one is refused while a descriptor is still being closed, the thread looks at the input nodes again once no descriptor is still to be closed, and the one refused is given the slot. A slot freed by an open that gave no device starts no look |
 | A number given again | the node open at that number is read first, which finds it gone if it went, and its number's word is then kept as above; one that stays open, or whose open is wanted, is the same node found twice, and is left |
 | Events the kernel dropped (`ENOBUFS`) | the look at the start, made again |
-| Gone | a read of the node says so: what it held is released, and when it was the last one open the step is told `device` gone, after the motion still summed; its descriptor is closed by the ring's worker (the close). Only an open device is read, so the step is told `device` gone only after it was told one present. A device that goes while its open is out: the open is refused; or it gives the node of the device that went, which the reader will not take (its first call on it is refused), and the descriptor is closed; or the first read of the node says gone |
+| Gone | a read of the node says so: the step is told `device` gone, after the motion still summed, and lets go what was held, which is no click. While another device is open the step is told next that one is there; a button that one held is let go too, since the step does not keep which device holds it. The kernel's own release of them, before the node goes, is no hand's and is not told ([links.md](links.md), "A pointing device"). Its descriptor is closed by the ring's worker (the close). Only an open device is read, so the step is told only of one it was told is present. A device that goes while its open is out: the open is refused; or it gives the node of the device that went, which the reader will not take (its first call on it is refused), and the descriptor is closed; or the first read of the node says gone |
 
 ### A pointing device's reports
 
-Every pointing device moves the one cursor, so their motion is summed together
+Every pointing device moves the one selection, so their motion is summed together
 (`links/pointer.zig`, `Summed`; `Controls.pointed`). Times are the kernel's stamp of each
 report, on the monotonic clock.
 
@@ -459,10 +458,14 @@ report, on the monotonic clock.
 | a button's change or a notch | at once, in this order and all at the report's time: the sum as one `motion`, each button that changed (primary, secondary, middle), then the wheel |
 | a sum of nothing | no `motion`, ever |
 
+A control's change and a report of the touch screen are given the step after the motion
+summed before them, as a button is (`Controls.feed`): a push of the browse knob presses what
+the motion read before it selected.
+
 So a device's 1,000 reports a second of motion alone are at most 63 motions a second; a
-button's change or a notch sends the sum before it besides, however soon after the last.
-A report is at most five inputs. The cursor is where the whole of the motion puts it once the time the
-last sum is due at has come.
+button's change, a notch, a control or a touch sends the sum before it besides, however soon after the last.
+A report is at most five inputs. Every count of a motion has been given the step once the time
+the last sum is due at has come.
 
 A read that gave the step an input publishes `Said` at once: a button, a notch and a motion
 that was due are published when they are given. A read whose reports were only summed
@@ -482,7 +485,7 @@ counts publications.
 | `kept` | QUANTIZE and each deck's tempo range as the decks' reports last said them | the decks' own, held for QUANTIZE's next press and its light, for a deck's levels after lost events, and for the drive; the settings' defaults until a deck reports |
 | `on_air`, `plays` | each channel on air as the mixer last said, and how long each deck's load has been heard | [The play meter](#the-play-meter) |
 
-The rest of `State` is the touch's press, the interface's model (the cursor in it), whether
+The rest of `State` is the touch's press, the interface's model (the selection in it), whether
 the network thread serves, the mixer's settings and whether it answers, and a kept tempo
 range still owed to a deck.
 
@@ -619,10 +622,10 @@ reply is made in the test with the field under test named. The catalog is `zbuil
 | core's `src/jog/platter.zig` | core's `core-test` | the follow point and the band; the correction; a count's frames; the nudge's bend; a load and CUE |
 | core's `src/deck/model.zig` | core's `core-test` | every transition through `next` and a block's step and what the block leaves: a steady drag, ten held turns, a resting hand, let-gos on a playing and a stopped deck, a platter stopped dead, a load and PLAY during a hold, a hold by motion, the provisional let-go, a flick past 8, a nudge, a scrub, a load in a spin, the coast, a press and a braking hand in a spin, a drift under the hand's speed not caught, a slow move, a creep, a hand found down when the link answers again |
 | `src/deck/engine/deck.zig` | `deck` | what is heard of them, the block read from the arena: a resting hand silent, at this deck's band |
-| `src/deck/control/step.zig`, `deck_controls.zig` | `deck` | the slider; TEMPO RANGE; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the play meter: heard long enough, off the air, the right deck's byte, a ring that is full; a drive's settings; the loop keys, the pads, the pad mode keys, SEARCH, REV, QUANTIZE and SLIP: the exact event each input sends; a pointing device's inputs: a motion as the cursor's pixel, held at the panel's edges, a primary click on a menu's row and tab as the touch's press there, the wheel's three rows a notch, the cursor hidden when the last device goes and by the tick at the time the step says. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
-| `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: the events a full ring refused (the slider, a key, SHIFT) dropped and counted, with every one after them until the ring has room for `released` and the levels as they stand, sent once, SHIFT let go with no room for its event among them, the settings published at a hand's change, a drive's file applied once; TEMPO RANGE's press not undone by the levels sent after an overflow, a drive's kept range that was dropped sent with them, and each deck's range kept as its report says it; a track a deck plays asked of the disk thread as a play, once, and not while it is paused, held still or its device's clock away; a pointing device's reports given the thread with their own times: 100 reports a millisecond apart as 7 motions and the eighth when its time has come, the cursor where all of the motion puts it; a button after the motion before it, a notch with no motion, and one report's motion, button and notch given in that order; the cursor published, gone at the tick at its time, shown again by a motion and hidden by a touch; a pointing device whose levels are owed read at the tick's call with no word of its node, and one that owes none left |
+| `src/deck/control/step.zig`, `deck_controls.zig` | `deck` | the slider; TEMPO RANGE; SHIFT's and JOG MODE's cool-down; TEMPO RESET; the knob's catch-up and dead band through the step; the presets; the lock; the overlay; LOAD; the play meter: heard long enough, off the air, the right deck's byte, a ring that is full; a drive's settings; the loop keys, the pads, the pad mode keys, SEARCH, REV, QUANTIZE and SLIP: the exact event each input sends; a pointing device's inputs: a motion as places of the selection, a primary press of a menu's row as the touch's press there, a secondary click as the next tab, a notch as the next row. The catch-up, the stops, `Hold`, the slider's line, the presets and the lock on their own are core's tests, beside `src/control/` there |
+| `tests/system/deck/controls_test.zig` | `deck-system` | the controls thread fed inputs: the events a full ring refused (the slider, a key, SHIFT) dropped and counted, with every one after them until the ring has room for `released` and the levels as they stand, sent once, SHIFT let go with no room for its event among them, the settings published at a hand's change, a drive's file applied once; TEMPO RANGE's press not undone by the levels sent after an overflow, a drive's kept range that was dropped sent with them, and each deck's range kept as its report says it; a track a deck plays asked of the disk thread as a play, once, and not while it is paused, held still or its device's clock away; a pointing device's reports given the thread with their own times: 100 reports a millisecond apart as 7 motions and the eighth when its time has come, no count of them lost; a button after the motion before it, a notch with no motion, and one report's motion, button and notch given in that order; the selection's mark published, gone at a touch and shown again by a motion where the touch put the selection; a pointing device whose levels are owed read at the tick's call with no word of its node, and one that owes none left; a device gone with its button held as no click, with another open or none, after the motion summed before it; a control and a touch after that motion |
 | `tests/machine/far/jog_test.zig` | `far-jog-machine`, area `far` | a deck's thread reading its jog at the far end: a held platter turned through the wrap, stopped, let go turning and followed to rest with one reply late, the link dropped and back, CUE held when the link is lost, the display written to the same node meanwhile |
-| `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, its track's tempo and its deck's hot cues, a jog's device removed and added, the knob and the overlay's lock, a pad down and up in two modes on both decks, TEMPO RANGE with its range kept and written to its jog; the runner's pointing device: plugged with the thread running and opened at the kernel's event, no cursor before a motion, a motion as the cursor's pixel, 24 reports of one motion as fewer motions, a button's press showing the cursor, a click on the menu's tab and row as a touch there, pulled and the cursor gone, plugged again; and one in before the thread starts, found by its look. A click is asked as a motion and a press in one report of the device, so it lands whatever time the runner took: no case waits on the cursor staying shown. Every other key's event is the host's: its bit by `control_map.zig`, what it sends by `control/step.zig` |
+| `tests/machine/far/controls_test.zig` | `far-machine`, area `far` | the controls thread on its links: the slider, the outputs, LOAD, each jog's display, its track's tempo and its deck's hot cues, a jog's device removed and added, the knob and the overlay's lock, a pad down and up in two modes on both decks, TEMPO RANGE with its range kept and written to its jog; the runner's pointing device: plugged with the thread running and opened at the kernel's event, no mark before a motion, a motion as a place of the selection, 24 reports of one motion as fewer motions, the secondary button as the menu's next tab, a press of a row as a touch there, a touch taking the mark away, pulled, and plugged again with the selection where it was; and one in before the thread starts, found by its look. Every other key's event is the host's: its bit by `control_map.zig`, what it sends by `control/step.zig` |
 
 Which areas a change runs on the emulator is `AGENTS.md`'s table, by path.
 

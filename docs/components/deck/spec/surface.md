@@ -9,15 +9,15 @@ of work in Core's `docs/ui-plan.md`.
 Built of it: the controls thread's step gives the controls' actions, the touch screen's
 reports and a pointing device's motion, buttons and wheel to Core's `ui.step` on one
 `ui.Model`, which holds the menu, the browser, each deck's panel, the pairing box and the
-cursor ([controls.md](controls.md), "The controls thread's state"). The screen draws the
-cursor's arrow ([screen.md](screen.md)).
+selection ([controls.md](controls.md), "The controls thread's state"). The screen draws the
+selection's mark ([screen.md](screen.md)).
 
 Open for the owner, by their numbers in that plan's "Decisions for the owner", where each
 has its recommendation and the other choice:
 
 | # | Decision | Decides here |
 |---|---|---|
-| 7 | Whether the brightness and pointer rows travel on the DJ's drive | the settings under "Lights and levels"; `pointer.speed`, which is Core's (`docs/spec/ui.md`, "Targets, focus and the cursor") |
+| 7 | Whether the brightness and pointer rows travel on the DJ's drive | the settings under "Lights and levels"; `pointer.speed`, which is Core's (`docs/spec/settings-store.md`) |
 | 11 | The hotkeys | what a keyboard's key does: "Keyboards and pointers" |
 | 16 | How far brightness reaches | the levels each setting has, under "Lights and levels" |
 
@@ -41,7 +41,7 @@ lands.
 |---|---|
 | One thread runs the interface | the controls thread is the only caller of `ui.step` (built: `control/step.zig`) and the only writer of what it publishes |
 | Every source is an event | a device is read when its node is readable, a frame written when its node is writable, a device found by its uevent. What a deck says is not an event: its published values are read on the thread's tick (`config.control.tick_ms`, 10 ms), and the mute's opening with them, which the driver gives no event (Gaps) |
-| A timer is for a deadline | the tick stays for as long as the thread runs, for the decks' reports (Core's `docs/ui-plan.md`, gap 12); a hold, an overlay's end and the cursor's hiding are judged at it. One timer more is armed only while something is due between two ticks: a pointer's summed motion. A save is timed by the settings' keeper, on the disk thread |
+| A timer is for a deadline | the tick stays for as long as the thread runs, for the decks' reports (Core's `docs/ui-plan.md`, gap 12); a hold and an overlay's end are judged at it. One timer more is armed only while something is due between two ticks: a pointer's summed motion. A save is timed by the settings' keeper, on the disk thread |
 | A frame is written when its content changed | to a controller, an LED or the backlight. The driver repeats the standing frame at every transfer by itself |
 | Bounded | fixed storage placed before the threads start; a stated most of records a wake; a full ring counted and answered by the levels sent afresh |
 
@@ -82,7 +82,7 @@ right and middle buttons, X, Y and a wheel).
 | Key codes | Linux key codes to `ui.Key` by one table in `os/`; a character by a US layout until a setting names another |
 | Repeats | the kernel's repeat is passed with its flag; the step drops it for a key bound to a deck's control |
 | A loss | `SYN_DROPPED`: the node's key and button levels are read again and sent as levels. A lost uevent: the class is scanned again. Built for a pointer's buttons ([links.md](links.md), "A pointing device") and for the scan ([controls.md](controls.md), "Input devices found") |
-| Gone | the node closed, its held keys released, `ui.Input.device` sent when the last keyboard or pointer goes. Built for pointers |
+| Gone | the node closed and `ui.Input.device` sent, gone and then present again while another of its kind is open: the step lets go what was held. Built for pointers |
 | Not opened | a node with no mapped key and no relative X and Y. A system or consumer control node is opened only if the key table maps one of its keys; the proposed table maps none |
 
 ## The controls thread
@@ -119,7 +119,7 @@ says, and whose files"). What this thread does with what it reads:
 | Liveness | judged at the program's one-second beat from the count of frames and blanks: none in `config.display.lost_ms` (proposed 2,000; today's limit is 2,079) ends the program with the display's status |
 | The card | opened non-blocking; an error on it is the display lost. Built |
 | Cost | the paint's and the commit's largest a beat, reset each beat, with the frames painted and skipped |
-| The cursor and the focus's mark | draw commands at the list's end, from the model |
+| The selection's mark | four draw commands at the most, from the model: three where the chosen bar is its foot |
 
 The panel's refresh is 61.58 Hz by its timing, 16.24 ms (`board.panel`). A frame's deadline is the next
 refresh; a frame not ready is shown one refresh late and counted.
@@ -211,7 +211,7 @@ an event (a reader's node open, a node gone) and means hung when it runs out, ne
 
 | Check | Where |
 |---|---|
-| a key, a motion and a click through the controls thread to a picture | the display area, with the emulator's keyboard and pointer. Built for the pointer in two parts that meet at `Controls.Said.cursor`: the device's motion and click to what the controls thread says, in the far area; and the cursor that word says to the picture, in the display area, where the case publishes the place. No case carries a motion from the device to the picture: the cursor is hidden a while after its last use, in the machine's time, and the runner takes the picture in the host's |
+| a key, a motion and a click through the controls thread to a picture | the display area, with the emulator's keyboard and pointer. Built for the pointer in two parts that meet at `Controls.Said.focused`: the device's motion and press to what the controls thread says, in the far area; and the mark that word says to the picture, in the display area, where the case publishes the target. No case carries a motion from the device to the picture |
 | a keyboard plugged, pulled and plugged; a lost uevent | a machine case |
 | which nodes are opened, as what: a keyboard, a pointer, both, neither, from made capability bits | a host test |
 | `SYN_DROPPED`: the key and button levels read again and sent as levels | a host test, from a made stream of events |
