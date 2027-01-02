@@ -101,6 +101,8 @@ it stands, and Core's `src/deck/model.zig` holds what the deck then does.
 | spec:deck/pads#choose-mode | BEAT LOOP | a press: loops of beats | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/pads#choose-mode | SLIP LOOP | a press: slip loops | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/pads#choose-mode | BEAT JUMP | a press: jumps of beats | Built | [the erp controller's reply][erp] | [step.zig][step] |
+| spec:deck/kept-points#call-hot-cues | HOT CUE | a press, in its own mode | Proposed | [the erp controller's reply][erp] | |
+| The beat grid shifted: its panel put up | The selector | kept up for 1 s, with the decks in sight | Proposed | [the mixer's reply][mixer] | |
 | spec:deck/hot-cue#hot-cue | Pads 1 to 8 | a press, and kept up, in HOT CUE | Built | [the erp controller's reply][erp] | [controls_test.zig][far] |
 | spec:deck/hot-cue#clear | SHIFT + Pads 1 to 8 | a press with SHIFT down, in HOT CUE | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/hot-cue#play-while-sounding | Pads 1 to 8 + PLAY/PAUSE | PLAY/PAUSE pressed while the pad sounds a stopped deck | Built | [the erp controller's reply][erp], [the jog][jog] | Core's `src/deck/model.zig` |
@@ -170,6 +172,10 @@ What each blink's time is, is in [the numbers](#the-targets-numbers).
 | spec:deck/loop#shows-stored | The decks | tinted on the strip, two lines on the lane | Built | [the screen][points] | [thread_test.zig][draw] |
 | spec:deck/kept-points#shows-stored-cues | The decks | as a stored loop's start | Proposed | the design's elements.md | |
 | spec:deck/emergency-loop#shows-lost | The decks | not designed yet | Proposed | none | |
+| spec:deck/beat-jump#shows-refused | The decks | a short word on that deck | Proposed | the design's elements.md | |
+| spec:deck/hot-cue#shows-refused | The decks | a short word on that deck | Proposed | the design's elements.md | |
+| spec:deck/loop#shows-refused | The decks | a short word on that deck | Proposed | the design's elements.md | |
+| spec:deck/search#shows-refused | The decks | a short word on that deck | Proposed | the design's elements.md | |
 | The time shown: the end of a track warned | The decks | its time blinks in the last 30 s | Proposed | the design's decks.md | |
 | spec:deck/slip#shows-slip | The decks | `S` on the band | Built | [the screen][band] | Core's `src/scene/decks.zig` |
 | spec:deck/quantize#shows-on | The decks | `Q` on the band | Built | [the screen][band] | Core's `src/scene/decks.zig` |
@@ -208,11 +214,8 @@ chooses: what each mode shows is not stated, and is learned by looking.
 
 | Definition | Why |
 |---|---|
-| spec:deck/beat-jump#shows-refused | proposed, and the design has no place for it |
 | spec:deck/quantize#shows-waits | proposed, and the design has no place for it |
-| spec:deck/search#shows-refused | proposed, and the design has no place for it |
 | spec:deck/track-search#shows-in-list | proposed: the browser shows no list of a library |
-| spec:deck/loop#shows-refused | proposed, and the design has no place for it |
 | spec:deck/brake-start-lift#shows-start-unused | proposed, and the design has no place for it |
 | spec:deck/jog#shows-held | proposed, and the design has no place for it |
 | spec:deck/tempo#shows-locked | proposed, and the design has no place for it |
@@ -230,14 +233,12 @@ chooses: what each mode shows is not stated, and is learned by looking.
 | spec:deck/samples#shows-sample | proposed: the edit screen is not built |
 | The active loop | not in the first release |
 | The size of a quantize step | not in the first release: it is a whole beat |
-| The beat grid shifted | not built: nothing here changes a grid |
 | Auto play | not in the first release: a track's end stops the deck |
 
 ## Undefined
 
 | Name | What is known | Carried by |
 |---|---|---|
-| The selector | kept up with the decks in sight: the unit's manual has its turn then move the track's grid, and nothing here changes a grid | [the mixer's reply][mixer] |
 | TRACK SEARCH, back | kept up with the jog turned: the jog does what it does without it | [the erp controller's reply][erp] |
 | TRACK SEARCH, on | the same | [the erp controller's reply][erp] |
 | Pads 1 to 8 | pressed with SHIFT down in BEAT LOOP, SLIP LOOP or BEAT JUMP: the pad does what it does without it | [the erp controller's reply][erp] |
