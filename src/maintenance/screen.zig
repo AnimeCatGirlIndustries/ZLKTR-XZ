@@ -57,7 +57,7 @@ pub fn pressed(tab: Tab, row: usize) ?operation.Row {
 }
 
 const ways = [_]struct { row: operation.Row, label: []const u8, value: []const u8 }{
-    .{ .row = .to_player, .label = "PLAYER", .value = "START IT" },
+    .{ .row = .to_player, .label = "PLAYER", .value = "RESTART INTO IT" },
     .{ .row = .to_maintenance, .label = "THIS MENU", .value = "RESTART INTO IT" },
     .{ .row = .power_off, .label = "POWER", .value = "SWITCH THE UNIT OFF" },
 };
@@ -90,7 +90,7 @@ pub const Page = struct {
     }
 
     fn status(page: *Page, seen: *const Seen) void {
-        page.add(.{ .label = "FLASH", .value = if (seen.flash == null) "READ IT" else "READ IT AGAIN", .touch = true, .dim = !seen.state.takes(.read) });
+        page.add(.{ .label = "FLASH", .value = if (seen.flash == null) "CHECK IT" else "CHECK IT AGAIN", .touch = true, .dim = !seen.state.takes(.read) });
         page.add(.{ .label = "STARTED", .value = if (seen.started.source) |source| switch (source) {
             .@"nand-a" => "BY THE LOADER, FROM KERNEL A",
             .@"nand-b" => "BY THE LOADER, FROM KERNEL B",
@@ -114,7 +114,7 @@ pub const Page = struct {
     /// that is a build's. A volume's is a number that says nothing to a person.
     fn holds(page: *Page, region: *const tools.said.Entry) []const u8 {
         if (region.sha256 == null) return "NOT THERE";
-        const sound: []const u8 = if (!region.whole) "DAMAGED" else if (region.bytes == 0) "EMPTY" else if (region.verified) |verified| (if (verified) "GOOD" else "NOT WHAT IT SAYS IT IS") else "READ WHOLE";
+        const sound: []const u8 = if (!region.whole or region.verified == false) "DAMAGED" else if (region.bytes == 0) "EMPTY" else if (region.verified == null) "READABLE" else "GOOD";
         const volume = tools.region.Region.of(region.region) orelse return sound;
         const name = region.name orelse return sound;
         if (volume.isVolume()) return sound;
@@ -140,7 +140,7 @@ pub const Page = struct {
             .takes = takes,
         };
         if (is == .ended) {
-            page.ending(state.last.?.how, seen.line);
+            page.ending(state.last.?.row, state.last.?.how, seen.line);
             shown.said = page.said[0..page.n_said];
             return shown;
         }
@@ -176,26 +176,31 @@ pub const Page = struct {
         page.say(page.print("NOTHING NEW FOR {d} MIN{s}", .{ @min(quiet_s / 60, 999), alone }));
     }
 
-    /// How what was begun has ended, the ends told apart by their first word. None of these
-    /// tools changes the unit.
-    fn ending(page: *Page, how: operation.How, line: ?Line) void {
+    /// How what was begun has ended, the ends told apart by their first word; why, and what to
+    /// do next. None of these tools changes the unit.
+    fn ending(page: *Page, row: operation.Row, how: operation.How, line: ?Line) void {
         page.say(switch (how) {
             .done => "DONE",
-            .refused => "REFUSED. THIS RUN CHANGED NOTHING",
-            .stopped => "STOPPED. NOTHING WAS CHANGED",
+            .refused, .not_made => "REFUSED. THIS RUN CHANGED NOTHING",
+            .stopped, .hung => "STOPPED. NOTHING WAS CHANGED",
             .died => "IT ENDED WITH NO RESULT. NOTHING WAS CHANGED",
-            .hung => "ENDED, AS IT SAID NOTHING NEW FOR 5 MIN. NOTHING WAS CHANGED",
-            .not_made => "THE UNIT DOES NOT DO IT NOW. NOTHING WAS CHANGED",
         });
-        if (how != .refused and how != .stopped) return;
-        if (line) |l| if (l.reason) |reason| page.say(page.upped(reason));
+        switch (how) {
+            .done, .died => {},
+            .refused, .stopped => if (line) |l| if (l.reason) |reason| page.say(page.upped(reason)),
+            .hung => {
+                page.say("IT SAID NOTHING NEW FOR 5 MIN");
+                page.say("CHECK IT AGAIN");
+            },
+            .not_made => page.say(if (row == .power_off) "THE UNIT CANNOT SWITCH OFF NOW" else "THE UNIT CANNOT RESTART NOW"),
+        }
     }
 
     fn headingOf(row: operation.Row) []const u8 {
         return switch (row) {
-            .read => "READ THE FLASH",
-            .to_player => "TO THE PLAYER",
-            .to_maintenance => "INTO THIS MENU",
+            .read => "CHECK THE FLASH",
+            .to_player => "RESTART INTO THE PLAYER",
+            .to_maintenance => "RESTART INTO THIS MENU",
             .power_off => "SWITCH THE UNIT OFF",
         };
     }
@@ -272,13 +277,13 @@ test "the status: how the unit started, and after a read what each region holds,
     seen.flash = a_flash;
     const shown = page.menu(&seen, .status, 0);
     for ([_][2][]const u8{
-        .{ "FLASH", "READ IT AGAIN" },
+        .{ "FLASH", "CHECK IT AGAIN" },
         .{ "STARTED", "BY THE LOADER, FROM KERNEL B" },
         .{ "LOADER 1", "GOOD: U-Boot 2026.10 (Dec 01 2026 - 10:00:00 +0000) fo" },
-        .{ "LOADER 2", "READ WHOLE" },
-        .{ "KERNEL A", "NOT WHAT IT SAYS IT IS: release-1" },
+        .{ "LOADER 2", "READABLE" },
+        .{ "KERNEL A", "DAMAGED: release-1" },
         .{ "KERNEL B", "DAMAGED: recovery-1" },
-        .{ "SYSTEM", "READ WHOLE" },
+        .{ "SYSTEM", "READABLE" },
         .{ "CONFIG", "NOT THERE" },
         .{ "DATA", "EMPTY" },
         .{ "ENV", "GOOD" },
@@ -308,7 +313,7 @@ test "a tool's progress: what was begun, its step, its bar, and how long it has 
     var page: Page = .{};
     try testing.expectEqual(ui.Progress.runs, progressOf(&seen));
     const begun = page.progress(&seen, 0, false);
-    try testing.expectEqualStrings("READ THE FLASH", begun.heading);
+    try testing.expectEqualStrings("CHECK THE FLASH", begun.heading);
     try testing.expectEqualStrings("KEEP THE UNIT ON", begun.keep);
     try testing.expect(begun.step.len == 0 and begun.bar == null and begun.said.len == 0);
     seen.line = .{ .tool = "zlktr-state", .step = 3, .steps = 8, .region = "kernel_a", .does = .reads, .blocks = 5, .of = 80 };
