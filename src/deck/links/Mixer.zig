@@ -13,7 +13,8 @@
 const std = @import("std");
 const board = @import("board");
 const config = @import("config");
-const mixer_frame = @import("mixer_frame.zig");
+const devices = @import("devices");
+const mixer_frame = devices.links.mixer_frame;
 
 const Mixer = @This();
 const log = std.log.scoped(.controls);
@@ -102,7 +103,7 @@ pub fn channels(self: *Mixer, gone_out: bool, now_ms: u64) [board.decks]Channel 
 }
 
 const testing = std.testing;
-const Link = @import("Link.zig");
+const Link = devices.links.Link;
 
 /// A test's driver: how many frames it took, the last of them, and whether it takes one.
 const Driver = struct {

@@ -196,7 +196,7 @@ is flushed, the op fails `late` at once and the session goes on; a flush unanswe
 ## What the controls ask
 
 The controls thread is the only sender of requests to either thread
-(`src/deck/control/step.zig`; the link fields are in `src/deck/links/control_map.zig`).
+(`src/deck/control/step.zig`; the link fields are in `src/devices/links/control_map.zig`).
 What the screen draws of the navigator is [files](files.md)'s; NETWORK's rows (the link,
 the address, PAIR, the outgoing connection's state, name, address and port, FILES) are
 the scene's (core's `src/scene/menu.zig`, `targets.zig`).

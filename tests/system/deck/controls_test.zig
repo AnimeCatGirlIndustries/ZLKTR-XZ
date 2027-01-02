@@ -9,6 +9,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 
 const testing = std.testing;
@@ -28,7 +29,7 @@ fn sent(made: *Made, of: board.Deck) ?engine.Command {
 }
 
 /// A control's change as the decoder tells it.
-fn changed(control: deck.links.control_map.Control, value: u16) deck.control.step.Input {
+fn changed(control: devices.links.control_map.Control, value: u16) deck.control.step.Input {
     return .{ .control = .{ .control = control, .value = value, .t_ns = 0, .level = false } };
 }
 
@@ -328,7 +329,7 @@ test "the settings kept on a drive: published, and the disk thread woken, at a h
     try made.begin();
     defer made.end();
     const controls = &made.controls;
-    const knob = deck.links.control_map.Control{ .vinyl_speed = .left };
+    const knob = devices.links.control_map.Control{ .vinyl_speed = .left };
     const top = deck.config.control.vinyl_top;
 
     // the knob's first reading, at 0, a level: on the brake it holds, so caught, and nothing
@@ -383,7 +384,7 @@ test "QUANTIZE and a range from a drive's file are no press: a hand's change in 
     try made.begin();
     defer made.end();
     const controls = &made.controls;
-    const knob = deck.links.control_map.Control{ .vinyl_speed = .left };
+    const knob = devices.links.control_map.Control{ .vinyl_speed = .left };
     controls.feed(.{ .control = .{ .control = knob, .value = 0, .t_ns = 1, .level = true } });
     made.read.publish(&.{});
     controls.look();
@@ -613,7 +614,7 @@ test "what went wrong at the links the controls read is published, a link each, 
     try testing.expectEqualStrings("controls: mixer: replies lost 4294967295, reads that were no record 4294967295, records of a kind not known 4294967295", more.troubleLine(&line, 1));
 }
 
-const pointer = deck.links.pointer;
+const pointer = devices.links.pointer;
 
 /// What the thread last published.
 fn saidBy(made: *Made) !Controls.Said {
@@ -715,7 +716,7 @@ test "a pointing device's button goes at once, after the motion summed before it
     // MIXER's second row is the crossfader's curve, its third the master attenuator
     const MixerRow = deck.control.menu.MixerRow;
     try testing.expect(@backingInt(MixerRow.crossfader_curve) == 1 and @backingInt(MixerRow.master_attenuator) == 2);
-    const defaults: deck.links.mixer_frame.Settings = .{};
+    const defaults: devices.links.mixer_frame.Settings = .{};
     var want = defaults;
     want.crossfader_curve = said.mixer.crossfader_curve;
     try testing.expectEqual(want, said.mixer);
@@ -881,7 +882,7 @@ test "an open that gives no device frees its slot and notes its node, and a desc
     try made.begin();
     defer made.end();
     const inputs = &made.controls.inputs;
-    const InputDevices = deck.links.InputDevices;
+    const InputDevices = devices.links.InputDevices;
     // the last slot's node asked and refused by the kernel (ENODEV), a device refused meanwhile
     const slot = &inputs.slots[inputs.slots.len - 1];
     slot.* = .{ .device = .{ .pointer = .{} }, .node = 7, .opening = .asked };

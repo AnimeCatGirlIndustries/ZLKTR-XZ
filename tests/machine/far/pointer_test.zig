@@ -21,13 +21,13 @@
 //!   - at a pull, the node gone and a read of it refused.
 const std = @import("std");
 const os = @import("os");
-const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 
 const testing = std.testing;
 const input = os.input;
-const pointer = deck.links.pointer;
-const event_node = deck.links.event_node;
+const pointer = devices.links.pointer;
+const event_node = devices.links.event_node;
 const PointerDevice = event_node.Device(pointer);
 
 /// How long a report is waited for.

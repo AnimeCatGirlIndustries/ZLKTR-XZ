@@ -119,14 +119,14 @@ pub fn deck(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.Mod
 }
 
 /// The charting probe's module (src/probes/links-chart/): made of the deck's library, the
-/// kernel's calls and the board's numbers, so that what it opens and reads is what the deck
+/// unit's devices, the kernel's calls and the board's numbers, so that what it opens and reads is what the deck
 /// program opens and reads. Its program and its tests are both made of it.
-pub fn linksChartModule(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {
+pub fn linksChartModule(b: *std.Build, library: *std.Build.Module, devices_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("src/probes/links-chart/root.zig"),
         .target = library.resolved_target,
         .optimize = library.optimize,
-        .imports = &.{ .{ .name = "deck", .module = library }, .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module } },
+        .imports = &.{ .{ .name = "deck", .module = library }, .{ .name = "devices", .module = devices_module }, .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module } },
     });
 }
 
@@ -144,17 +144,17 @@ pub fn linksChart(b: *std.Build, module: *std.Build.Module) *std.Build.Step.Comp
     });
 }
 
-/// The measuring program (src/measure/), made from the deck's library as the deck program
-/// is: what the deck's hot paths cost, read by hand on the unit. For the deck alone, with
+/// The measuring program (src/measure/), made from the deck's library and the unit's
+/// devices as the deck program is: what the deck's hot paths cost, read by hand on the unit. For the deck alone, with
 /// the deck's mode and its symbols: a reading is of the code the deck program runs.
-pub fn measure(b: *std.Build, library: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Step.Compile {
+pub fn measure(b: *std.Build, library: *std.Build.Module, devices_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module) *std.Build.Step.Compile {
     return b.addExecutable(.{
         .name = "measure",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/measure/main.zig"),
             .target = library.resolved_target,
             .optimize = library.optimize,
-            .imports = &.{ .{ .name = "deck", .module = library }, .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module } },
+            .imports = &.{ .{ .name = "deck", .module = library }, .{ .name = "devices", .module = devices_module }, .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module } },
         }),
     });
 }
@@ -176,14 +176,14 @@ pub fn jogReplay(b: *std.Build, library: *std.Build.Module) *std.Build.Step.Comp
 }
 
 /// What a machine test asks of the emulator's runner (tests/emulator/far.zig), over the
-/// kernel's calls, the board's numbers and the deck's touch device, by which a case sees that
-/// the runner has done what was asked, for the target the tests are built for.
-pub fn far(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module, library: *std.Build.Module) *std.Build.Module {
+/// kernel's calls, the board's numbers, the unit's devices and the deck's library, by which a
+/// case sees that the runner has done what was asked and seats a deck's threads, for the target the tests are built for.
+pub fn far(b: *std.Build, os_module: *std.Build.Module, board_module: *std.Build.Module, library: *std.Build.Module, devices_module: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("tests/emulator/far.zig"),
         .target = os_module.resolved_target,
         .optimize = os_module.optimize,
-        .imports = &.{ .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module }, .{ .name = "deck", .module = library } },
+        .imports = &.{ .{ .name = "os", .module = os_module }, .{ .name = "board", .module = board_module }, .{ .name = "deck", .module = library }, .{ .name = "devices", .module = devices_module } },
     });
 }
 

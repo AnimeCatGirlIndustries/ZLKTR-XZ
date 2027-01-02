@@ -286,8 +286,8 @@ chooses: what each mode shows is not stated, and is learned by looking.
 [step]: ../../src/deck/control/step.zig
 [reply]: ../../src/deck/jog/reply.zig
 [lights]: ../../src/deck/lights/root.zig
-[block]: ../../src/deck/lights/deck_block.zig
-[jog frame]: ../../src/deck/links/jog_display.zig
+[block]: ../../src/devices/lights/deck_block.zig
+[jog frame]: ../../src/devices/links/jog_display.zig
 [jog view]: ../../src/deck/control/jog_view.zig
 [far]: ../../tests/machine/far/controls_test.zig
 [far jog]: ../../tests/machine/far/jog_test.zig

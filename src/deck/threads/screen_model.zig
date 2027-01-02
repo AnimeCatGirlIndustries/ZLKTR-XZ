@@ -18,8 +18,9 @@ const Loaded = @import("../arena/root.zig").Loaded;
 const volume = @import("../disk/volume.zig");
 const info = @import("../app/info.zig");
 const Outgoing = @import("../net/outgoing.zig").Outgoing;
-const jog_display = @import("../links/jog_display.zig");
-const mixer_frame = @import("../links/mixer_frame.zig");
+const devices = @import("devices");
+const jog_display = devices.links.jog_display;
+const mixer_frame = devices.links.mixer_frame;
 const scene = @import("../screen.zig").scene;
 
 const menus = @import("../control/menu.zig");

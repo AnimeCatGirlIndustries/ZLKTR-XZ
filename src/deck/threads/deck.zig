@@ -48,7 +48,6 @@ const Output = @import("../audio/Output.zig");
 const words = @import("../audio/words.zig");
 const Clock = @import("../audio/clock.zig").Clock;
 const phase = @import("deck_phase.zig");
-const links = @import("../links/root.zig");
 const jog_reply = @import("../jog/reply.zig");
 const lane = @import("../disk/lane.zig");
 const preferences = @import("../disk/preferences.zig");
@@ -466,7 +465,7 @@ fn applied(deck: *engine.Deck, counts: *engine.report.Counts, next: engine.deck.
 /// deck plays on under its motor (spec/deck.md, "The deck's thread's turn").
 const Jog = struct {
     fd: ?i32 = null,
-    reader: links.Reader,
+    reader: @import("devices").links.Reader,
     tracker: Tracker = .{},
     /// PLAY and CUE as the replies have had them.
     keys: jog_reply.Keys = .{},

@@ -11,6 +11,7 @@
 const std = @import("std");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 const jog_far = @import("jog_far.zig");
 
@@ -292,7 +293,7 @@ test "the jog's link lost while CUE is held is CUE let go: the deck is back on i
 fn erpAtRest() !void {
     const rest = far.sliders(0, 0);
     far.reply(.erp, &rest);
-    var link = deck.links.Link.init(.erp, .read_write);
+    var link = devices.links.Link.init(.erp, .read_write);
     try testing.expect(link.open());
     defer link.close();
     const wait: far.Wait = .within(patience_ms);

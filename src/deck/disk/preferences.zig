@@ -35,8 +35,9 @@ const core = @import("zlktr_core");
 const config = @import("config");
 const io = @import("io.zig");
 const whole = core.files.whole;
-const jog_display = @import("../links/jog_display.zig");
-const mixer_frame = @import("../links/mixer_frame.zig");
+const devices = @import("devices");
+const jog_display = devices.links.jog_display;
+const mixer_frame = devices.links.mixer_frame;
 
 const Kept = core.control.vinyl.Kept;
 const Socket = board.usb.Socket;

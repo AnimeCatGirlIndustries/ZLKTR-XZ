@@ -23,21 +23,22 @@
 const std = @import("std");
 const board = @import("board");
 const engine = @import("../engine/root.zig");
-const control_map = @import("../links/control_map.zig");
+const devices = @import("devices");
+const control_map = devices.links.control_map;
 const disk = @import("../disk/root.zig");
 const core = @import("zlktr_core");
 const MonoNs = core.units.MonoNs;
 const Loaded = @import("../arena/root.zig").Loaded;
 const config = @import("config");
 const deck_controls = @import("deck_controls.zig");
-const touch = @import("../links/touch.zig");
+const touch = devices.links.touch;
 const menus = @import("menu.zig");
 const scene = @import("../screen.zig").scene;
 const targets = scene.targets;
 const overlay_times = scene.overlay_times;
 const ui = core.ui;
-const jog_display = @import("../links/jog_display.zig");
-const mixer_frame = @import("../links/mixer_frame.zig");
+const jog_display = devices.links.jog_display;
+const mixer_frame = devices.links.mixer_frame;
 const net = @import("../net/root.zig");
 
 pub const State = struct {

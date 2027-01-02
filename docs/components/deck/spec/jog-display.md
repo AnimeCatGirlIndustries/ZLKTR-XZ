@@ -2,7 +2,7 @@
 
 What each jog wheel's own display is sent, and which thread sends it. A jog is written a
 148-byte frame on its link (`/dev/mcu-jog-l`, `/dev/mcu-jog-r`); the frame is made by
-`src/deck/links/jog_display.zig` from a view of the deck, and written by the controls
+`src/devices/links/jog_display.zig` from a view of the deck, and written by the controls
 thread. The jog's replies (the wheel, its touch) are read by the deck's thread and are in
 [controls.md](controls.md).
 
@@ -10,11 +10,12 @@ thread. The jog's replies (the wheel, its touch) are read by the deck's thread a
 
 | Path | Holds |
 |---|---|
-| `src/deck/links/jog_display.zig` | `View`, `Record`, `Body`, `frame` (the bytes), `Sender` (which record goes next), `Strip`, `Picture`, `pictureFits` |
+| `src/devices/links/jog_display.zig` | `View`, `Record`, `Body`, `frame` (the bytes), `Sender` (which record goes next), `Strip`, `Picture`, `pictureFits` |
 | `src/deck/control/jog_view.zig` | `of`: a `View` from a deck's report and its track's grid; `stripOf`: a `Strip` from a lane's overview |
-| `src/deck/lights/` | the header's light fields, bytes 4 to 7, and the deck's SLIP beside them (`jog.zig`), and what they are at a frame's making (`root.zig`, `jogAt`) |
+| `src/devices/lights/jog.zig` | the header's light fields, bytes 4 to 7, and the deck's SLIP beside them |
+| `src/deck/lights/root.zig` | what they are at a frame's making (`jogAt`) |
 | `src/deck/threads/Controls.zig` | `viewJogs`, `takeArt`, `writeJog`, and the reopening in `onTick` |
-| `src/deck/links/Link.zig` | a node opened write-only, `write` |
+| `src/devices/links/Link.zig` | a node opened write-only, `write` |
 | `src/board/links.zig` | the links' table (a jog's write is 148 bytes) |
 | `src/deck/control/step.zig` | `State.jog_display`, the mode, and the touch that steps it |
 | `src/deck/disk/preferences.zig` | the mode kept on a drive as `jog.display` |
@@ -259,9 +260,9 @@ One setting for both jogs.
 
 | What | Where | Kind |
 |---|---|---|
-| The frame's bytes for each record, the two time forms, the captured status rebuilt, the sender's order, the strip, the fragments, `pictureFits` | `src/deck/links/jog_display.zig` | pure |
+| The frame's bytes for each record, the two time forms, the captured status rebuilt, the sender's order, the strip, the fragments, `pictureFits` | `src/devices/links/jog_display.zig` | pure |
 | A view from a report, its tempo from a grid, its slip's place; the hot cues' times from the deck's points; a strip from an overview | `src/deck/control/jog_view.zig` | pure |
-| The header's byte 6 for a deck walked through its states; the levels in bytes 4 and 5; the deck's SLIP in the jog's value | `src/deck/lights/root.zig`, `src/deck/links/jog_display.zig` | pure |
+| The header's byte 6 for a deck walked through its states; the levels in bytes 4 and 5; the deck's SLIP in the jog's value | `src/deck/lights/root.zig`, `src/devices/links/jog_display.zig` | pure |
 | The mode applied from a drive's settings; its line in `deck.conf` | `src/deck/control/step.zig`, `src/deck/disk/preferences.zig` | pure |
 | Where the JOG DISPLAY row is and that a touch falls on it; what the row says | core's `src/scene/targets.zig`, core's `src/scene/menu.zig` | pure |
 | Each jog written its deck's display; its track's tempo from the lane's marks, and none from another load's; its deck's hot cues in every round's list, and none from another load's points; SLIP on once its deck reports it; the strip; the artwork; a jog's device removed and added while its frame waits; a jog read by its deck while written | `tests/machine/far/controls_test.zig` | machine, area `far` |

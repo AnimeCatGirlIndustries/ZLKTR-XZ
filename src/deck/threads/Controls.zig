@@ -2,7 +2,7 @@
 //! links but the jogs, and sends each deck its events and levels. It waits in its own ring
 //! and nowhere else. On that ring: each link's node it reads, readable when a record waits;
 //! each jog's, writable for its display; what the input devices wait for
-//! (`links/InputDevices.zig`); a tick; the time the pointing devices' summed motion is due
+//! (`devices.links.InputDevices`); a tick; the time the pointing devices' summed motion is due
 //! at; and its own wake.
 //!
 //! What decides is `control/step.zig`, one pure function; this file feeds it each input and
@@ -27,7 +27,7 @@
 //! mixer's to read and write, and each jog's write-only.
 //! A jog is read by its deck, the node's one reader, which the driver allows beside a
 //! writer (spec/controls.md, "The node's two opens"). This thread writes each jog its
-//! display's frames (`links/jog_display.zig`): a view of each deck made from its report at
+//! display's frames (`devices.links.jog_display`): a view of each deck made from its report at
 //! the start and on each tick, and a frame written each time the jog's node says the last
 //! has gone out, to a count a tick, never waiting.
 //!
@@ -45,7 +45,7 @@ const Thread = os.Thread;
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
 const network = @import("../net/root.zig");
-const control_links = @import("../links/root.zig");
+const devices = @import("devices");
 const step = @import("../control/step.zig");
 const targets = @import("../screen.zig").scene.targets;
 const overlay = @import("../screen.zig").scene.overlay;
@@ -56,17 +56,17 @@ const waveform = @import("../waveform/overview.zig");
 const machine = @import("../machine/root.zig");
 const deck_phase = @import("deck_phase.zig");
 const Draw = @import("Draw.zig");
-const touch_input = control_links.touch;
-const pointer_input = control_links.pointer;
-const InputDevices = control_links.InputDevices;
+const touch_input = devices.links.touch;
+const pointer_input = devices.links.pointer;
+const InputDevices = devices.links.InputDevices;
 
 const linux = std.os.linux;
 const log = std.log.scoped(.controls);
 /// The owner of the machine's state says its steps under its own name, `machine:`.
 const machine_log = std.log.scoped(.machine);
-const Link = control_links.Link;
-const control_map = control_links.control_map;
-const jog_display = control_links.jog_display;
+const Link = devices.links.Link;
+const control_map = devices.links.control_map;
+const jog_display = devices.links.jog_display;
 
 const Controls = @This();
 
@@ -119,10 +119,10 @@ pub const Said = struct {
     menu: ?@import("../control/menu.zig").Menu = null,
     browser: ?targets.Browser = null,
     /// What the jogs' displays show.
-    jog_display: control_links.jog_display.Mode = .simple,
+    jog_display: devices.links.jog_display.Mode = .simple,
     /// The mixer's settings, as the step holds them: MIXER's rows. Where the master attenuator
     /// stands is not known while `attenuator_left`.
-    mixer: control_links.mixer_frame.Settings = .{},
+    mixer: devices.links.mixer_frame.Settings = .{},
     attenuator_left: bool = false,
     /// Whether the touch screen's input device is open.
     touch: bool = false,
@@ -313,14 +313,14 @@ playing: [board.decks]step.Playing = @splat(.{}),
 lights: Lights = .{},
 /// The erp controller's state as the driver last took it from this thread: both decks'
 /// light blocks, and the mute's release as the machine's owner last had it taken.
-erp: deck_lights.Erp = .{},
+erp: devices.lights.Erp = .{},
 /// The twelve key lights on the SoC's lines, as they were last written.
-lines: deck_lights.Lines = .{},
+lines: devices.lights.Lines = .{},
 /// Standby was asked: published.
 standby_asked: bool = false,
 /// The mixer's frame as the driver last took it from this thread. What it says changed since
 /// is written again at the tick.
-mixer: control_links.Mixer = .{},
+mixer: @import("../links/Mixer.zig") = .{},
 jogs: [board.decks]JogDisplay = @splat(.{}),
 /// Where a lane's overview is read to, whole, before a strip is made of it: a read can meet
 /// the loader publishing, and then what it copied is not used.
@@ -750,10 +750,10 @@ fn showLights(self: *Controls) void {
 
 /// Each deck's block of the erp controller's state as it is to stand now: on its way, while the
 /// lights come up, from what the driver was found to hold. Its node is open.
-fn erpLights(self: *Controls) deck_lights.Erp.Blocks {
+fn erpLights(self: *Controls) devices.lights.Erp.Blocks {
     var blocks = self.lights.erpAt(os.sys.monotonicNs() / std.time.ns_per_ms);
     const found = self.erp.foundBlocks(&self.links[@backingInt(board.links.Id.erp)]);
-    for (&blocks, found) |*to, *from| to.* = deck_lights.deck_block.between(from, to, self.lights.risenOf(.erp), deck_lights.rise_ticks);
+    for (&blocks, found) |*to, *from| to.* = devices.lights.deck_block.between(from, to, self.lights.risenOf(.erp), deck_lights.rise_ticks);
     return blocks;
 }
 
@@ -930,7 +930,7 @@ fn runMachine(self: *Controls, event: machine.Event) void {
         .write_mixer => if (self.writeMixer()) self.runMachine(.mixer_taken),
         .warm => {
             const given = self.links[@backingInt(board.links.Id.mixer)].mixerGiven();
-            self.feed(.{ .warm_start = if (given) |*frame| control_links.mixer_frame.heldIn(frame) else null });
+            self.feed(.{ .warm_start = if (given) |*frame| devices.links.mixer_frame.heldIn(frame) else null });
         },
         .outputs => self.outputs(),
         .fade => for (self.decks) |deck| deck.told.fade(),

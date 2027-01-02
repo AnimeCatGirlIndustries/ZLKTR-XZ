@@ -2,7 +2,7 @@
 //! the report's frames and parts a million become the jog's milliseconds and hundredths
 //! (docs/components/deck/spec/jog-display.md). Pure; the controls thread makes a view on
 //! its tick from the report it reads there, and hands it to the jog's sender
-//! (`links/jog_display.zig`).
+//! (`devices.links.jog_display`).
 //!
 //! A deck stopped where its cue is, is `cued`; stopped elsewhere, `paused`. Its loop is
 //! shown once it has both ends, set or looping: a start alone (IN with no OUT yet) shows
@@ -10,7 +10,7 @@
 const std = @import("std");
 const config = @import("config");
 const engine = @import("../engine/root.zig");
-const jog_display = @import("../links/jog_display.zig");
+const jog_display = @import("devices").links.jog_display;
 const core = @import("zlktr_core");
 const Grid = core.model.grid.Grid;
 const Loaded = @import("../arena/arena.zig").Loaded;

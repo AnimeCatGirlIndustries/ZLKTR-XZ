@@ -4,7 +4,7 @@
 //! `ui`); what each row says is `threads/screen_model.zig`'s.
 const std = @import("std");
 const config = @import("config");
-const mixer_frame = @import("../links/mixer_frame.zig");
+const mixer_frame = @import("devices").links.mixer_frame;
 
 /// The menu's tabs, left to right.
 pub const Tab = enum(u8) { deck, mixer, system, info, network };

@@ -23,8 +23,8 @@ There is one jog mode, VINYL. JOG MODE is only the button held for the knob to s
 | zlktr-core's `control` (its `docs/spec/control.md`) | what the controls mean, with no XDJ-XZ number in it: `catchup` (an absolute control's reading as a value, its dead band and stop zones, its catch-up), `hold` (`Hold`, up, down or cooling), `tempo` (`place`: a slider's reading as where it stands, given its calibration and hold; `over`: the tempo a slider there asks over a range; `ranges_ppm`, a deck's ranges), `vinyl` (`Vinyl`: the brake, start and lift, the lock, the presets, the knob; `Kept`, what the settings table keeps of them) |
 | `src/deck/control/jog_view.zig` | what a jog's display shows of a deck, from its report |
 | `src/deck/threads/Controls.zig` | the controls thread: feeds `step`, carries out its effects, writes the jogs' displays |
-| `src/deck/links/Link.zig`, `Reader.zig`, `record.zig` | a link's node opened by its use; its records |
-| `src/deck/links/control_map.zig` | the erp controller's and the mixer's bytes as controls; no row for a jog |
+| `src/devices/links/Link.zig`, `Reader.zig`, `record.zig` | a link's node opened by its use; its records |
+| `src/devices/links/control_map.zig` | the erp controller's and the mixer's bytes as controls; no row for a jog |
 | core's `src/scene/targets.zig`, core's `src/scene/overlay.zig` | the overlay's boxes and its `Times`; how it is drawn |
 | `src/deck/disk/preferences.zig` | `deck.conf`: read, and written by the disk thread |
 | `src/deck/config.zig` | every number: `deck.jog`, `control` |
@@ -349,7 +349,7 @@ first reply holds the platter at once.
 
 `control/step.zig`: one pure function, `step(state, input)`, the one writer of `State` but
 for what became of an event (below), which returns effects the thread carries out. Its
-inputs are a control's change (from `links/control_map.zig`, each with its time and
+inputs are a control's change (from `src/devices/links/control_map.zig`, each with its time and
 whether it is a level), the tick (its time and, from the decks' reports, each deck's load,
 whether it plays, and what the decks hold that a drive keeps: QUANTIZE and each tempo
 range), whether the mixer answers, that the disk thread's ring took a play asked or had no
@@ -424,7 +424,7 @@ outputs, the machine's state and the counts of what was dropped and of each link
 ### Input devices found
 
 The touch screen's device and the pointing devices are found the same way, by
-`links/InputDevices.zig`, which the thread owns and runs on its ring: it
+`src/devices/links/InputDevices.zig`, which the thread owns and runs on its ring: it
 opens its device events' socket, then looks once at the kernel's input nodes (`event0` to
 `event31`), and after that hears the kernel's event of each input node it adds. No timer
 looks for a device.
@@ -446,7 +446,7 @@ looks for a device.
 ### A pointing device's reports
 
 Every pointing device moves the one selection, so their motion is summed together
-(`links/pointer.zig`, `Summed`; `Controls.pointed`). Times are the kernel's stamp of each
+(`src/devices/links/pointer.zig`, `Summed`; `Controls.pointed`). Times are the kernel's stamp of each
 report, on the monotonic clock.
 
 | A report with | Given the step |
@@ -490,7 +490,7 @@ range still owed to a deck.
 ### The pads and the rest of the cue and loop keys
 
 What a deck does with each event is core's `docs/spec/deck.md`; this is the controls' half:
-the bytes (`links/control_map.zig`), and what is sent (`control/step.zig`). The bits are
+the bytes (`src/devices/links/control_map.zig`), and what is sent (`control/step.zig`). The bits are
 stated from the firmware analysis, and [links.md](links.md) says of each how far the unit has
 confirmed it. On the erp controller's link the right deck's are the left's byte plus 12. The
 pads' and the mode keys' lights are [links.md](links.md)'s.
@@ -547,7 +547,7 @@ Rules:
 Checked by pure tests beside the code (`control/step.zig`: one table of the keys above but TEMPO RANGE
 and QUANTIZE, on both decks: each one's event going down and coming up, whatever SHIFT does, a
 level, no tick making anything of it held and nothing kept of it; TEMPO RANGE and QUANTIZE, each
-its own test; the holds and the modes are core's model's tests; `links/control_map.zig`: each row;
+its own test; the holds and the modes are core's model's tests; `src/devices/links/control_map.zig`: each row;
 `disk/preferences.zig`: every setting's line), and on the emulator at the links' far end, which
 sets any bit of a reply (`tests/machine/far/controls_test.zig`): a pad in two modes and
 TEMPO RANGE, read from each deck's ring. No deck's thread runs in those cases: for TEMPO
@@ -582,7 +582,7 @@ kernel's power-off with the power switch on is what leaves the controller in sta
 
 | | What | Where |
 |---|---|---|
-| The keys | SHIFT of either deck held, and the standby key pressed. The standby key is the one labelled REC: the erp controller's reply byte 24 bit 0 (told down a quarter of a millisecond after the press and up 20 ms after the release, by its firmware); a press is its 0 to 1 edge, never a level. SHIFT is each deck's reply bit (11 and 23, bit 0), a level. The standby key alone does nothing | `links/control_map.zig` `.standby`, `.shift`; `threads/Controls.zig` `takenByMachine` |
+| The keys | SHIFT of either deck held, and the standby key pressed. The standby key is the one labelled REC: the erp controller's reply byte 24 bit 0 (told down a quarter of a millisecond after the press and up 20 ms after the release, by its firmware); a press is its 0 to 1 edge, never a level. SHIFT is each deck's reply bit (11 and 23, bit 0), a level. The standby key alone does nothing | `src/devices/links/control_map.zig` `.standby`, `.shift`; `threads/Controls.zig` `takenByMachine` |
 | Refused | while a deck plays: `standby refused: a deck is playing` | `machine/root.zig` `toStandby` |
 | Without the supervisor as parent | a program delivered by `xs deck` runs beside the supervisor, not under it, and has nobody to ask: `standby: no supervisor to ask for the power-off; nothing is done`. A delivered program cannot enter standby; the unit does when the program is the system volume's, started by the supervisor | `Controls.zig` `askPowerOff` |
 | What the person sees | nothing, in both cases above: no light and no screen line says the keys were read and standby was not entered. The lines go to the log only. A sign on the screen is not built ([board](../../../board.md), Machine) | |

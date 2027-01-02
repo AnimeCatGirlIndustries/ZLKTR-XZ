@@ -2,12 +2,12 @@
 //! node that has ended. The far end is a socket that keeps each write as one read, as the
 //! node does; the real node is tests/machine/links/.
 const std = @import("std");
-const deck = @import("deck");
+const devices = @import("devices");
 
 const linux = std.os.linux;
 const testing = std.testing;
-const Reader = deck.links.Reader;
-const record = deck.links.record;
+const Reader = devices.links.Reader;
+const record = devices.links.record;
 
 /// A pair of descriptors: what is written to the second is read from the first, a write a
 /// read, and the first never waits.

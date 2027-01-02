@@ -15,13 +15,13 @@
 //! The last case also unbinds a device under its reader and binds it again.
 const std = @import("std");
 const board = @import("board");
-const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 
 const testing = std.testing;
-const Link = deck.links.Link;
-const Reader = deck.links.Reader;
-const State = deck.links.record.State;
+const Link = devices.links.Link;
+const Reader = devices.links.Reader;
+const State = devices.links.record.State;
 
 /// Long enough to see that a polled link is silent: ten of its exchanges (2 ms each).
 const quiet_ms = 20;
@@ -93,7 +93,7 @@ test "the state call: the release not asked since the driver bound, then asked a
     defer link.close();
     // from binding the driver sends the controller a frame it accepts, no release asked
     try testing.expect(!(try awaitCarried(&link)).up);
-    var state = deck.lights.deck_block.rest;
+    var state = devices.lights.deck_block.rest;
     state.mute_off = 1;
     try testing.expectEqual(std.os.linux.E.SUCCESS, link.erpSet(&state));
     try testing.expect(link.outputsState().?.up);

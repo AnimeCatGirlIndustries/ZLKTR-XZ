@@ -12,6 +12,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 
 const testing = std.testing;
@@ -20,7 +21,7 @@ const engine = deck.engine;
 const Controls = deck.threads.Controls;
 
 /// A playing deck's lights, which stand still: PLAY, CUE, LOOP IN and LOOP OUT lit, its SLIP off.
-const playing_lights: deck.lights.jog.Jog = .{ .keys = .{ .play = true, .cue = true, .loop_in = true, .loop_out = true } };
+const playing_lights: devices.lights.jog.Jog = .{ .keys = .{ .play = true, .cue = true, .loop_in = true, .loop_out = true } };
 
 /// A deck's report as its thread publishes it once a block, at `phase`.
 fn reportAt(phase: engine.report.Phase) engine.Report {
@@ -40,9 +41,9 @@ fn playingOf(load: deck.arena.Loaded, seconds: u32) engine.Report {
 /// What a deck's jog's far end is to have been sent, judged by the runner at the run's end:
 /// `record`'s frame in `mode`, with its lights as `lights` has them. The frame counter and
 /// the check are the driver's, which the runner does not compare.
-fn jogSent(which: board.Deck, mode: deck.links.jog_display.Mode, lights: deck.lights.jog.Jog, record: deck.links.jog_display.Record) void {
-    var buf: [deck.links.jog_display.frame_len]u8 = undefined;
-    deck.links.jog_display.frame(record, which, mode, lights, &buf);
+fn jogSent(which: board.Deck, mode: devices.links.jog_display.Mode, lights: devices.lights.jog.Jog, record: devices.links.jog_display.Record) void {
+    var buf: [devices.links.jog_display.frame_len]u8 = undefined;
+    devices.links.jog_display.frame(record, which, mode, lights, &buf);
     far.sent(links.jogOf(which), &buf);
 }
 
@@ -294,7 +295,7 @@ test "the controls thread: a slider moved at the erp controller's far end is whe
     // it is lent to or, as here, by whoever comes after. (A poll left waiting in the
     // thread's ring keeps a node open past its close, and the driver gives a node to one
     // opener: unless the ring lets go first, this open is refused one run in three.)
-    var erp = deck.links.Link.init(.erp, .read_write);
+    var erp = devices.links.Link.init(.erp, .read_write);
     try testing.expect(erp.open());
     // and the driver holds no release asked: it drops it when its last writer closes the node
     defer erp.close();
@@ -315,7 +316,7 @@ test "the program started again with the mute open: the mixer's settings are tho
     kept.mixer.master_attenuator = .minus12db;
     kept.mixer.eq_curve = .isolator;
     const buttons = deck.config.lights.levels.mixer_buttons_less_one;
-    const held = deck.links.mixer_frame.of(.{ .settings = kept.mixer, .buttons = buttons });
+    const held = devices.links.mixer_frame.of(.{ .settings = kept.mixer, .buttons = buttons });
     {
         var before: Running = .{};
         before.made.read.publish(&kept);
@@ -327,7 +328,7 @@ test "the program started again with the mute open: the mixer's settings are tho
         far.sent(.mixer, &held);
     }
     // its stop, with the mute open, took both decks' channels off the links: byte 1 bits 6 and 7
-    far.sent(.mixer, &deck.links.mixer_frame.of(.{ .settings = kept.mixer, .decks_away = @splat(true), .buttons = buttons }));
+    far.sent(.mixer, &devices.links.mixer_frame.of(.{ .settings = kept.mixer, .decks_away = @splat(true), .buttons = buttons }));
     // the program now, with no drive read: what the driver says the mixer was last told, and so
     // the frame it is given is the one it has
     var running: Running = .{};
@@ -341,7 +342,7 @@ test "the program started again with the mute open: the mixer's settings are tho
 }
 
 test "the program started again with the mute open: both decks' channels are off the links before a stream is told to begin and back once each runs; no light moves and the release is not asked before that; then the lights come up" {
-    var given: deck.lights.Erp.Blocks = undefined;
+    var given: devices.lights.Erp.Blocks = undefined;
     {
         // with a drive's settings read, every default, which the mixer then holds
         var before: Running = .{};
@@ -367,11 +368,11 @@ test "the program started again with the mute open: both decks' channels are off
     // its stop left every light: the driver holds the state it was last given, the release alone
     // taken back
     {
-        var erp = deck.links.Link.init(.erp, .read_write);
+        var erp = devices.links.Link.init(.erp, .read_write);
         try testing.expect(erp.open());
         defer erp.close();
         const held = erp.erpHeld().?;
-        try testing.expect(given[0][deck.lights.deck_block.keys_at] != 0);
+        try testing.expect(given[0][devices.lights.deck_block.keys_at] != 0);
         try testing.expectEqual(given, held.lights);
         try testing.expectEqual(@as(u8, 0), held.mute_off);
     }
@@ -394,7 +395,7 @@ test "the program started again with the mute open: both decks' channels are off
     const held = try running.said();
     try testing.expectEqual([board.links.count]u32{ 0, 1, 0, 0 }, writtenInOrder(held));
     try testing.expect(!held.panel_lit);
-    try testing.expectEqual(deck.lights.Lines.Set.initOne(.selector), try linesLit());
+    try testing.expectEqual(devices.lights.Lines.Set.initOne(.selector), try linesLit());
     // both run silent: the channels go back, and that change ends before a light comes up
     report.phase = .running;
     for (&running.made.reports) |*published| published.publish(&report);
@@ -409,11 +410,11 @@ test "the program started again with the mute open: both decks' channels are off
 /// The frame last written to the mixer, by the driver's word, is this one, or soon is: two decks'
 /// channels may go back in two frames, a tick apart. What went out in a run is no proof of it: the
 /// program before, or another case, may have sent the same.
-fn mixerHolds(sent: deck.links.mixer_frame.Sent) !void {
-    var link = deck.links.Link.init(.mixer, .write);
+fn mixerHolds(sent: devices.links.mixer_frame.Sent) !void {
+    var link = devices.links.Link.init(.mixer, .write);
     try testing.expect(link.open());
     defer link.close();
-    const wanted = deck.links.mixer_frame.of(sent);
+    const wanted = devices.links.mixer_frame.of(sent);
     const wait: far.Wait = .within(1_000);
     while (true) {
         const given = link.mixerGiven() orelse return error.NoFrameGiven;
@@ -432,7 +433,7 @@ fn writtenInOrder(said: Controls.Said) [board.links.count]u32 {
 
 /// A reply of a link with one row's bits set, or none, over what stands in every reply of
 /// it (`far.replyOf`).
-fn replyWith(link: links.Id, row: ?deck.links.control_map.Row) [links.max_read]u8 {
+fn replyWith(link: links.Id, row: ?devices.links.control_map.Row) [links.max_read]u8 {
     var frame: [links.max_read]u8 = @splat(0);
     switch (link) {
         inline else => |id| @memcpy(frame[0..links.of(id).read], &far.replyOf(id, &.{})),
@@ -456,7 +457,7 @@ fn repliesOf(running: *Running, link: links.Id) !u32 {
 /// reply read (or, if the thread already holds it, nothing comes and nothing is owed),
 /// and only then the reply with the key down. If the down reply is read as the key as it
 /// stands (after a gap) it is let go and pressed again, up to a few times.
-fn press(running: *Running, row: deck.links.control_map.Row, seen: *const fn (*Running, board.Deck) bool, of: board.Deck) !void {
+fn press(running: *Running, row: devices.links.control_map.Row, seen: *const fn (*Running, board.Deck) bool, of: board.Deck) !void {
     const len = links.of(row.link).read;
     var tries: u32 = 0;
     while (tries < 4) : (tries += 1) {
@@ -498,7 +499,7 @@ test "LOAD pressed at its link's far end opens the browser when it is closed, an
     try press(&running, try rowOf(.{ .load = .left }), &browserOpened, .left);
     var request: deck.disk.Request = undefined;
     while (running.made.requests.pop(&request)) try testing.expect(request != .load);
-    for (deck.links.control_map.map) |row| {
+    for (devices.links.control_map.map) |row| {
         if (row.reads != .control) continue;
         switch (row.reads.control) {
             .load => |of| try press(&running, row, &loadAsked, of),
@@ -570,14 +571,14 @@ test "each jog is written its deck's display: the left, holding a track, the rec
     // the frame counter and the check are the driver's, which the runner does not compare
     // the mode the program starts with, which no drive's file has changed here
     const mode = (deck.control.step.State{}).jog_display;
-    var shown: deck.links.jog_display.View = .{ .tempo = 250, .track = .{ .loaded = .{
+    var shown: devices.links.jog_display.View = .{ .tempo = 250, .track = .{ .loaded = .{
         .id = @bitCast(load),
         .transport = .playing,
         .playhead = 2000,
         .length = 90_000,
         .cue = 0,
     } } };
-    var sender: deck.links.jog_display.Sender = .{};
+    var sender: devices.links.jog_display.Sender = .{};
     for (0..frames) |k| {
         // no overview is published: no strip
         const record = sender.next(shown, .{});
@@ -606,7 +607,7 @@ test "a deck whose track's marks hold a grid has its jog written its tempo, the 
     try running.written(.jog_l, frames);
     try running.written(.jog_r, frames);
     // the left jog's every status says 128.00 beats a minute; the right's says none
-    const jd = deck.links.jog_display;
+    const jd = devices.links.jog_display;
     const mode = (deck.control.step.State{}).jog_display;
     inline for (.{ .{ left, board.Deck.left, @as(?u16, 12_800) }, .{ right, board.Deck.right, @as(?u16, null) } }) |one| {
         const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(one[0]), .transport = .playing, .playhead = 0, .length = 60_000, .cue = 0, .bpm = one[2] } } };
@@ -636,7 +637,7 @@ test "a deck that says hot cues has its jog written them: the track's whole time
     const frames = 13;
     try running.written(.jog_l, frames);
     try running.written(.jog_r, frames);
-    const jd = deck.links.jog_display;
+    const jd = devices.links.jog_display;
     const mode = (deck.control.step.State{}).jog_display;
     var at: jd.HotCues = @splat(null);
     at[1] = 12_000;
@@ -674,7 +675,7 @@ test "a deck whose track's overview is whole has its jog sent the strip made of 
     defer running.end();
     // the load's records, the first round, and the strip's 73 fragments three a round: about
     // 105 frames, each taken out by a transfer; all of them written before the case ends
-    const jd = deck.links.jog_display;
+    const jd = devices.links.jog_display;
     const mode = (deck.control.step.State{}).jog_display;
     const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .playing, .playhead = 0, .length = 60_000, .cue = 0 } } };
     var strip: jd.Strip = undefined;
@@ -708,7 +709,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     defer running.end();
     // the records the sender gives with that picture, the first taken (its number 1), up to
     // and with its one fragment, in the default mode
-    const jd = deck.links.jog_display;
+    const jd = devices.links.jog_display;
     const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .playing, .playhead = 0, .length = 30_000, .cue = 0 } } };
     const picture: jd.Picture = .{ .of = @bitCast(load), .serial = 1, .jpeg = &head };
     try testing.expect(jd.pictureFits(picture.jpeg));
@@ -744,7 +745,7 @@ test "the right jog's device removed while its display's frame waits to go out, 
     // opened again on a tick, it is written again
     try running.written(.jog_r, before.written[jog_r] + 1);
     // and its one reader is free for the deck, beside the thread's write-only open
-    var reads = deck.links.Link.init(.jog_r, .read_write);
+    var reads = devices.links.Link.init(.jog_r, .read_write);
     try testing.expect(reads.open());
     reads.close();
 }
@@ -818,8 +819,8 @@ test "MENU and BROWSE at the mixer open their screens; selector and pressure-bea
 }
 
 /// The lights on the SoC's lines that the kernel says are lit.
-fn linesLit() !deck.lights.Lines.Set {
-    var lit: deck.lights.Lines.Set = .{};
+fn linesLit() !devices.lights.Lines.Set {
+    var lit: devices.lights.Lines.Set = .{};
     for (std.enums.values(board.lights.Line)) |line| {
         var buf: [8]u8 = undefined;
         const level = switch (os.sys.readFile(line.path(), &buf)) {
@@ -832,7 +833,7 @@ fn linesLit() !deck.lights.Lines.Set {
 }
 
 /// The lines lit are `want` and no other, waited for: the limit is the test's patience.
-fn awaitLines(want: deck.lights.Lines.Set) !void {
+fn awaitLines(want: devices.lights.Lines.Set) !void {
     const wait: far.Wait = .within(15_000);
     var lit = try linesLit();
     while (!lit.eql(want)) : (lit = try linesLit()) {
@@ -892,7 +893,7 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     errdefer if (!stopped) running.stop();
     try running.awaitOutputs(.up, 15_000);
 
-    const block = deck.lights.deck_block;
+    const block = devices.lights.deck_block;
     var blocks: [board.decks][block.len]u8 = @splat(block.dark);
     const l = &blocks[@backingInt(board.Deck.left)];
     block.set(l, .hot_cue, .{ .red = 21, .green = 30, .blue = 33 });
@@ -942,7 +943,7 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
 
     running.stop();
     stopped = true;
-    try testing.expectEqual(deck.lights.Lines.Set.initMany(&.{ .selector, .browse }), try linesLit());
+    try testing.expectEqual(devices.lights.Lines.Set.initMany(&.{ .selector, .browse }), try linesLit());
     running.made.end();
 }
 
@@ -966,7 +967,7 @@ test "the left deck's knob turned at the erp controller's far end shows its over
     const cy = lock.y + @as(i32, lock.h / 2);
     // held to what the pixel is: the measured line forwards gives it back
     const raw = far.controls.touchRaw(cx, cy);
-    try testing.expectEqual(deck.links.touch.Point{ .x = cx, .y = cy }, deck.links.touch.calibrate(raw[0], raw[1]));
+    try testing.expectEqual(devices.links.touch.Point{ .x = cx, .y = cy }, devices.links.touch.calibrate(raw[0], raw[1]));
     // The panel whole when the finger goes down: a pop's time after the last turn, well
     // before it hides. A machine slowed past that by its host is turned once more first
     var times = (try running.said()).overlays[0].overlay;
@@ -990,8 +991,8 @@ test "the left deck's knob turned at the erp controller's far end shows its over
 }
 
 /// The map's row for a control.
-fn rowOf(control: deck.links.control_map.Control) !deck.links.control_map.Row {
-    for (deck.links.control_map.map) |row| {
+fn rowOf(control: devices.links.control_map.Control) !devices.links.control_map.Row {
+    for (devices.links.control_map.map) |row| {
         if (row.reads == .control and std.meta.eql(row.reads.control, control)) return row;
     }
     return error.TestUnexpectedResult;
@@ -999,7 +1000,7 @@ fn rowOf(control: deck.links.control_map.Control) !deck.links.control_map.Row {
 
 /// The erp controller's reply with one control's key down and nothing else, sent and read
 /// by the thread; with none, the reply at rest.
-fn erpKey(running: *Running, control: ?deck.links.control_map.Control) !void {
+fn erpKey(running: *Running, control: ?devices.links.control_map.Control) !void {
     const row = if (control) |c| try rowOf(c) else null;
     try erpRead(running, replyWith(.erp, row)[0..links.of(.erp).read]);
 }
@@ -1233,9 +1234,9 @@ test "a pointing device plugged while the controls thread runs is opened at the 
         try testing.expectEqual(menus.Menu{ .tab = to }, (try running.said()).menu.?);
     }
     try testing.expectEqual(@as(?Target, rowAt(@backingInt(menus.DeckRow.jog_display))), (try running.said()).focused);
-    try testing.expectEqual(deck.links.jog_display.Mode.simple, (try running.said()).jog_display);
+    try testing.expectEqual(devices.links.jog_display.Mode.simple, (try running.said()).jog_display);
     try click(&running, .primary);
-    try testing.expectEqual(deck.links.jog_display.Mode.artwork, (try running.said()).jog_display);
+    try testing.expectEqual(devices.links.jog_display.Mode.artwork, (try running.said()).jog_display);
 
     // a finger on the same row does the same, the next step round to INFO, and takes the
     // mark away

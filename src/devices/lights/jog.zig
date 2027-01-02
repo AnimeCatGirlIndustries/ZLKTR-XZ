@@ -1,6 +1,6 @@
 //! A jog's lights as its frame carries them: the fields of its header that light something
 //! (xz-linux, xz/docs/mculink/spec/jog.md, "The header"). `links/jog_display.zig` writes them
-//! into the frame's bytes; the lights' value (`root.zig`) says what they are. With them, the
+//! into the frame's bytes; the deck's lights' value (src/deck/lights/root.zig) says what they are. With them, the
 //! deck's SLIP, which the frame says in its header and in its body. The jog's own standby
 //! (header byte 0 bit 7) is not a light and is not here.
 const config = @import("config");

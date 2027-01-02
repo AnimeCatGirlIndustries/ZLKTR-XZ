@@ -1,7 +1,7 @@
 //! What the charting probe says of what it reads: one line a record. A reply's line names
 //! each byte that differs from that link's reply before it, by its place, what it was and
 //! what it is; a link's first reply is said whole. It decodes nothing and knows no control:
-//! a line is what a row of the control map (src/deck/links/control_map.zig) is written from.
+//! a line is what a row of the control map (src/devices/links/control_map.zig) is written from.
 //!
 //! A byte's place is its place in the reply as the kernel's link driver hands it over,
 //! which is the order the control map's offsets are in. The bytes of a reply's check are
@@ -10,10 +10,10 @@
 //! Pure: no I/O, no allocation. A line is made in the caller's buffer.
 const std = @import("std");
 const board = @import("board");
-const deck = @import("deck");
+const devices = @import("devices");
 
 const links = board.links;
-const record = deck.links.record;
+const record = devices.links.record;
 
 /// The longest line: a time, a link's name and a reply's number, then every byte of the
 /// longest reply as changed (its place, what it was, what it is).
@@ -34,7 +34,7 @@ pub const Chart = struct {
         var line: Line = .{ .buf = buf };
         self.head(&line, frame.t_ns, links.of(id).label);
         line.print("reply {d}", .{frame.seq});
-        // a reply is exactly its link's length (links/record.zig) and passed its check, or
+        // a reply is exactly its link's length (src/devices/links/record.zig) and passed its check, or
         // the driver had not queued it; the check is its tail
         const covered = frame.bytes.len -| links.tail_len;
         if (!self.seen[l]) {

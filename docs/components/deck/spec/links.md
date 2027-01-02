@@ -17,19 +17,20 @@ is [controls.md](controls.md), "The jog's reply".
 | Path | Holds |
 |---|---|
 | `src/board/links.zig` | the table of links (`Id`, node, read and write lengths, pacing, label), `check`, `stamp`, `power_switch_byte`, `max_read`, `max_write`, a deck's jog link and a jog link's deck (`jogOf`, `deckOf`) |
-| `src/deck/links/record.zig` | one read of a node as a `Record`: a reply (`Frame`) or the device's `State` |
-| `src/deck/links/Reader.zig` | reading a node: `next`, and what is counted of the reads |
-| `src/deck/links/Link.zig` | a node owned: `open` by its `Use`, `next`, `write`, `close`, the erp controller's state call and what the driver holds of the mute |
-| `src/deck/links/mixer_frame.zig` | the mixer's frame made from its fields (`of`) |
-| `src/deck/links/hex.zig` | a recorded frame or reply written as hexadecimal, as its bytes |
-| `src/deck/links/control_map.zig` | which bytes of the erp controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
-| `src/deck/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
-| `src/deck/lights/` | the lights' value and what each carrier of a light is sent ("The lights module") |
+| `src/devices/links/record.zig` | one read of a node as a `Record`: a reply (`Frame`) or the device's `State` |
+| `src/devices/links/Reader.zig` | reading a node: `next`, and what is counted of the reads |
+| `src/devices/links/Link.zig` | a node owned: `open` by its `Use`, `next`, `write`, `close`, the erp controller's state call and what the driver holds of the mute |
+| `src/devices/links/mixer_frame.zig` | the mixer's frame made from its fields (`of`) |
+| `src/devices/links/hex.zig` | a recorded frame or reply written as hexadecimal, as its bytes |
+| `src/devices/links/control_map.zig` | which bytes of the erp controller's and the mixer's replies are which control (`map`), and the decoder that tells their changes |
+| `src/devices/links/jog_display.zig` | a jog's display frame ([jog-display.md](jog-display.md)) |
+| `src/deck/lights/root.zig` | the lights' value: what each light shows ("The lights module") |
+| `src/devices/lights/` | what carries a light, and how it is given: a jog's header, the erp controller's state and a deck's block of it, the SoC's lines, the panel's backlight |
 | `src/board/lights.zig` | the twelve lights on the SoC's own lines: each one's LED device and its file |
-| `src/deck/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel. The events' layout and codes are `os.input`'s |
-| `src/deck/links/pointer.zig` | a pointing device's input events as reports (`Decoder`, `Report`), and the motion summed between the motions sent on (`Summed`) |
-| `src/deck/links/event_node.zig` | an input device's event node (`Device`, of one of the two kinds above): its descriptor taken once the node is open, read through its kind's decoder, a loss passed over, closed |
-| `src/deck/links/InputDevices.zig` | the touch device and the pointing devices together, for the one thread that reads them on its ring: found by the kernel's device events, a slot each, opened, read and closed; what they say is given the owner through calls of its own ([controls.md](controls.md), "Input devices found") |
+| `src/devices/links/touch.zig` | the touch controller's input events as reports, a report as a pixel of the panel. The events' layout and codes are `os.input`'s |
+| `src/devices/links/pointer.zig` | a pointing device's input events as reports (`Decoder`, `Report`), and the motion summed between the motions sent on (`Summed`) |
+| `src/devices/links/event_node.zig` | an input device's event node (`Device`, of one of the two kinds above): its descriptor taken once the node is open, read through its kind's decoder, a loss passed over, closed |
+| `src/devices/links/InputDevices.zig` | the touch device and the pointing devices together, for the one thread that reads them on its ring: found by the kernel's device events, a slot each, opened, read and closed; what they say is given the owner through calls of its own ([controls.md](controls.md), "Input devices found") |
 | `src/os/input.zig` | the kernel's input interface: a device found by its name; an event's layout and codes; the relative axes a node has and the rule that makes it a pointer; a node's number from a device event's name; a node's path and how it is opened, its clock, the levels of its keys, buttons and absolute axes |
 | `src/os/uring.zig` | a thread's ring: its wait, polls taken back, and an open and a close made by the ring's worker (`openAside`, `closeAside`) |
 | `src/deck/threads/Controls.zig` | the thread that opens the erp controller's and the mixer's links to read and write, each jog's to write, and that owns the input devices (`InputDevices`) and gives the step what they say |
@@ -185,7 +186,7 @@ on and off every quarter second for some 5 s, then on.
 
 Based on the firmware analysis: the controller's own code, which says what each byte of
 the frame drives, and the stock host's builder of the frame, which names each light, agree.
-`src/deck/lights/deck_block.zig` holds the layout and its tests hold these bytes. Every row
+`src/devices/lights/deck_block.zig` holds the layout and its tests hold these bytes. Every row
 is read and none has been looked at on the unit.
 
 A deck's block is 52 bytes, deck 1's at the frame's 0 to 51 and deck 2's at 52 to 103.
@@ -519,11 +520,11 @@ mixer's level in every frame the mixer is written.
 
 | Carrier | What the value says | Where it is written |
 |---|---|---|
-| A jog's frame | `jogAt`: the four key lights by Core's rule, the ring and Vinyl lights, the backlight's gate, the three levels, and the deck's SLIP as its view last said it, which is not the rule's light for SLIP's key (`lights/jog.zig`) | `links/jog_display.zig`, `frame`, header bytes 4 to 7; the deck's SLIP in status byte 17 and byte 82 too |
-| The mixer's frame | `mixerButtons`: the buttons' level | `links/mixer_frame.zig`, `of`, byte 7 bits 4 and 5, in every frame the mixer is written |
-| The erp controller's state | `erpAt`: each deck's block, made by `lights/deck_block.zig` (`of`) from Core's rule: the four pad mode keys and eight pads in colour, and RELOOP, SLIP and REV; the other five key lights and the USB STOP light dark | `lights/Erp.zig`, held by the controls thread: the driver's state call when the state differs from the one it last took, with the mute's release as the machine's owner last had it taken. A state refused is said once and given again at the next tick; a node opened anew is given the state afresh |
-| The panel's backlight | that it may come up, by the word the controls thread publishes (`Controls.Said.panel_lit`) | `lights/Backlight.zig`, held and written by the draw thread, which orders the light with the frames it gives |
-| The SoC's twelve lines | `linesAt`: the lights lit, from what the interface shows (`Lights.surface`, handed in at each tick) | `lights/Lines.zig`, held by the controls thread: a light's LED file, every one once as it comes up and then one that changed |
+| A jog's frame | `jogAt`: the four key lights by Core's rule, the ring and Vinyl lights, the backlight's gate, the three levels, and the deck's SLIP as its view last said it, which is not the rule's light for SLIP's key (`src/devices/lights/jog.zig`) | `src/devices/links/jog_display.zig`, `frame`, header bytes 4 to 7; the deck's SLIP in status byte 17 and byte 82 too |
+| The mixer's frame | `mixerButtons`: the buttons' level | `src/devices/links/mixer_frame.zig`, `of`, byte 7 bits 4 and 5, in every frame the mixer is written |
+| The erp controller's state | `erpAt`: each deck's block, made by `src/devices/lights/deck_block.zig` (`of`) from Core's rule: the four pad mode keys and eight pads in colour, and RELOOP, SLIP and REV; the other five key lights and the USB STOP light dark | `src/devices/lights/Erp.zig`, held by the controls thread: the driver's state call when the state differs from the one it last took, with the mute's release as the machine's owner last had it taken. A state refused is said once and given again at the next tick; a node opened anew is given the state afresh |
+| The panel's backlight | that it may come up, by the word the controls thread publishes (`Controls.Said.panel_lit`) | `src/devices/lights/Backlight.zig`, held and written by the draw thread, which orders the light with the frames it gives |
+| The SoC's twelve lines | `linesAt`: the lights lit, from what the interface shows (`Lights.surface`, handed in at each tick) | `src/devices/lights/Lines.zig`, held by the controls thread: a light's LED file, every one once as it comes up and then one that changed |
 
 The lights come up from when the machine's owner says they may, in the table's order without the
 mixer's, whose level is in its first frame: the erp controller's, the lines, the jogs, the

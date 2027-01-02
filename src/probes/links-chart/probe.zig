@@ -15,12 +15,13 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 const chart = @import("chart.zig");
 const lights = @import("lights.zig");
 
 const linux = std.os.linux;
 const links = board.links;
-const Link = deck.links.Link;
+const Link = devices.links.Link;
 
 /// What is polled: each link by its place, then the input, then the signals.
 const input_tag = links.count;

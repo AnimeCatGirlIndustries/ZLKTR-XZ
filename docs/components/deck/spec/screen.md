@@ -594,7 +594,7 @@ on the overlay while the knob has not caught the value it sets (`overlay.build`)
 
 ### The backlight
 
-The draw thread holds the panel's light (`lights/Backlight.zig`) and raises it when the controls
+The draw thread holds the panel's light (`src/devices/lights/Backlight.zig`) and raises it when the controls
 thread says it may come up (`Controls.Said.panel_lit`), a write a frame at the most, in step with
 the frames it gives. When that is, and what a start that finds the light on or off does, is
 [machine.md](machine.md)'s ("The start", "With the mute open"). The stop leaves it.
@@ -602,7 +602,7 @@ the frames it gives. When that is, and what a start that finds the light on or o
 ## A touch, in order
 
 The controls thread reads the touch screen's device, turns each report into a pixel of the
-panel (`links/touch.zig`, `config.touch`) and gives it to `step`. One touch is tried
+panel (`src/devices/links/touch.zig`, `config.touch`) and gives it to `step`. One touch is tried
 against these in turn; the first that takes it ends it.
 
 | Order | Target | Takes |
@@ -726,5 +726,5 @@ the whole program on the unit closes a row.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (core's `vinyl.Vinyl.choose`). Whether the knob should instead take the time over at its first turn is open.
 - The picture tests assert the blended colours of the emulator's model of the graphics core, not the unit's.
 - On the unit the overlay, the INFO values, the pairing box and the blink are unverified; so is the painter's ring of scrolling rows.
-- MENU, BROWSE, the browse knob's push and its rotation are fields of the control map (`links/control_map.zig`) stated from the firmware analysis, each seen on the unit in a few presses or clicks of one capture.
+- MENU, BROWSE, the browse knob's push and its rotation are fields of the control map (`src/devices/links/control_map.zig`) stated from the firmware analysis, each seen on the unit in a few presses or clicks of one capture.
 - The scene's own tests carry the XDJ-XZ's layout as their data (`layout.for_tests`), beside the program's `config`, which gives the running scene its values: a change to a layout number is made in both, and the tests then say what moved.

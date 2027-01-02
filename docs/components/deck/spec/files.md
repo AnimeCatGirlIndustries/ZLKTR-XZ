@@ -456,7 +456,7 @@ zlktr-core's `audio.picture.Find`, stepped over what has arrived of the file as 
 | Where | a FLAC's `PICTURE` block; an ID3v2 tag at an MP3's start (`APIC`, v2.2's `PIC`); a WAV's `id3 ` or `ID3 ` chunk; an AIFF's `ID3 ` chunk |
 | Which | a front cover over any other, else the first; only a JPEG of at most `config.load.artwork_most` (32 KiB) |
 | Passed over | a tag made with unsynchronisation; a frame whose MIME and description run past its first 256 bytes |
-| Published | the bytes as they lie, in `Shared.artwork[l]` (`of`, `len`, `bytes`): at the lane's `ready` (`len` 0 for none yet), and again when found later. The jog display checks the JPEG's form before it sends it (`links/jog_display.zig`) |
+| Published | the bytes as they lie, in `Shared.artwork[l]` (`of`, `len`, `bytes`): at the lane's `ready` (`len` 0 for none yet), and again when found later. The jog display checks the JPEG's form before it sends it (`src/devices/links/jog_display.zig`) |
 
 ### Waveforms
 

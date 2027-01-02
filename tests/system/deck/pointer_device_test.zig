@@ -6,13 +6,13 @@
 //! machine (tests/machine/far/pointer_test.zig).
 const std = @import("std");
 const os = @import("os");
-const deck = @import("deck");
+const devices = @import("devices");
 
 const linux = std.os.linux;
 const testing = std.testing;
 const input = os.input;
-const pointer = deck.links.pointer;
-const event_node = deck.links.event_node;
+const pointer = devices.links.pointer;
+const event_node = devices.links.event_node;
 const PointerDevice = event_node.Device(pointer);
 
 test "a descriptor that will not take the clock is not taken, and is left open for its owner to close" {

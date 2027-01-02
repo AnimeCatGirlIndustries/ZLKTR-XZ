@@ -5,7 +5,7 @@
 //! `event_node.Device` reads them from the node.
 //!
 //! Pure: no I/O, no allocation. The events' layout and codes are the kernel's (`os.input`);
-//! the numbers are the deck's (../config.zig) and the panel's (`board.panel`).
+//! the numbers are the deck's (src/deck/config.zig) and the panel's (`board.panel`).
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -245,7 +245,7 @@ test "the screen's levels are read from its key and its axes by their codes" {
 }
 
 test "the line puts a place pressed on the unit where it was on the screen, within the fit" {
-    // The one witness kept of the measurement the line was fitted to (../config.zig,
+    // The one witness kept of the measurement the line was fitted to (src/deck/config.zig,
     // `touch`): the raw X and Y read while a finger pressed the middle of a place on the
     // unit's screen, and that place's pixel. It is the one of the five the line fits worst,
     // by 7.8 pixels across and 3.2 down, so it is also the witness of the tolerance: 8

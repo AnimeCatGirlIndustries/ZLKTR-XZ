@@ -5,6 +5,12 @@
 //!
 //!   display   the display's card: found by its driver's name, the panel's mode, the buffers it
 //!             scans out, a flip and its event
+//!   links     the links to the control surface's microcontrollers, and the kernel's input devices:
+//!             each node read and written, and what its bytes say
+//!   lights    what carries a light: the erp controller's state, a jog's frame, the key lights'
+//!             lines, the panel's backlight
+pub const links = @import("links/root.zig");
+pub const lights = @import("lights/root.zig");
 pub const display = struct {
     pub const drm = @import("display/drm.zig");
     pub const kms = struct {
@@ -14,6 +20,8 @@ pub const display = struct {
 };
 
 test {
+    _ = links;
+    _ = lights;
     _ = display.drm;
     _ = display.kms.Card;
     _ = display.kms.uapi;

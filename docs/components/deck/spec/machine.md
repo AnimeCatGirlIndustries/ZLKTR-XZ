@@ -38,7 +38,7 @@ The parts are looked at together on every tick; each is said once when it is rea
 | Part | Ready when | Line, after `machine: ` |
 |---|---|---|
 | The erp controller | a frame carried to it (`MUTE_STATE` bit 1): the driver's own, sent from binding with no release asked, or the state the program gave | `erp controller: a frame carried to it: …` |
-| The mixer | its frame (`links/mixer_frame.zig`: its settings, the startup flag set, no standby asked) written until the driver takes it, and gone out on the wire (its node writable again, `EPOLLOUT`); started with the mute open, both decks' channels off the links too (below). No reply is waited for: the mixer's reply follows its inputs, not our frame | `mixer: its frame gone out` |
+| The mixer | its frame (`src/devices/links/mixer_frame.zig`: its settings, the startup flag set, no standby asked) written until the driver takes it, and gone out on the wire (its node writable again, `EPOLLOUT`); started with the mute open, both decks' channels off the links too (below). No reply is waited for: the mixer's reply follows its inputs, not our frame | `mixer: its frame gone out` |
 | The streams | every deck's report says `running`, its last block silent, and the sound processor's clock taking its frames (the bit and frame clocks are the processor's, the SoC's port answers them, so frames taken are the stream running in fact) | `streams: every deck running silent, …` |
 | The screen | the draw thread has shown a frame (`Draw.Said.frames`). It holds nothing: the screen is not part of the sound | `screen: its first frame shown` |
 
@@ -67,7 +67,7 @@ above, as the loader leaves it at a cold start, is left as it is. With no greate
 read it writes nothing, and the mode lights the panel at the level the file has; a read or a write
 that fails later is said, and tried again at the next frame. Nothing else in the program sets a level but the loss of the
 display, which writes 0: no key, slider or saved setting does. The share is checked on the host
-(`lights/Backlight.zig`); the emulator's display area checks that a light found at its level stays
+(`src/devices/lights/Backlight.zig`); the emulator's display area checks that a light found at its level stays
 there, and that one found off, out or part way stays so with frames shown until the controls say
 it may come up, and then reaches that share without falling
 (`tests/machine/display/thread_test.zig`).

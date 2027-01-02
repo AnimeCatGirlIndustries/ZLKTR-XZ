@@ -5,18 +5,12 @@
 //!
 //!   the rule        Core's (`core.deck.lights`): a deck's lights from its view, its hot cues
 //!                   and a clock; the blinks' times are the configuration's
-//!   jog             a jog's lights as its frame's header carries them, and its deck's SLIP
 //!   the mixer       its buttons' level, a field of its frame
-//!   deck_block      a deck's light block in the erp controller's state: its layout, a
-//!                   colour's counts, and the block a deck's lights make
-//!   Erp             the erp controller's state as its driver last took it: both blocks
-//!                   and the mute's release, given by the controls thread through the
-//!                   driver's state call whenever it differs from the one last taken
-//!   Lines           the twelve key lights on the SoC's own lines, through the kernel's LED
-//!                   class: the keys beside the display and the rotary selector's light,
-//!                   from what the interface shows (`Surface`)
-//!   Backlight       the panel's backlight, through the kernel: written by the draw thread,
-//!                   which orders it with the frames it gives
+//!   the carriers    `devices.lights`: a jog's lights in its frame's header, a deck's block of the
+//!                   erp controller's state and that state as its driver last took it, the
+//!                   twelve key lights from what the interface shows (`Surface`), all written
+//!                   by the controls thread; and the panel's backlight, written by the draw
+//!                   thread, which orders it with the frames it gives
 //!
 //! At a start the lights come up from when the machine's owner says they may, each from where it
 //! was found: none is given anything before its turn. With the mute closed they are all up at
@@ -29,14 +23,12 @@ const std = @import("std");
 const board = @import("board");
 const config = @import("config");
 const core = @import("zlktr_core");
+const devices = @import("devices");
 const engine = @import("../engine/root.zig");
 const Grid = core.model.grid.Grid;
-
-pub const jog = @import("jog.zig");
-pub const deck_block = @import("deck_block.zig");
-pub const Backlight = @import("Backlight.zig");
-pub const Lines = @import("Lines.zig");
-pub const Erp = @import("Erp.zig");
+const jog = devices.lights.jog;
+const deck_block = devices.lights.deck_block;
+const Lines = devices.lights.Lines;
 
 /// A deck's rule: Core's, over the deck's view.
 const Rule = core.deck.lights.Of(engine.deck.View);
@@ -387,12 +379,4 @@ test "the lines: the selector's light lit at rest; QUANTIZE, BROWSE and MENU eac
     try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .menu }), lights.linesAt());
     lights.surface = .{ .quantize = true, .browser = true, .menu = true };
     try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .quantize, .browse, .menu }), lights.linesAt());
-}
-
-test {
-    _ = jog;
-    _ = deck_block;
-    _ = Backlight;
-    _ = Lines;
-    _ = Erp;
 }

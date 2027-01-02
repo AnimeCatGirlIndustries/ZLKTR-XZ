@@ -26,7 +26,7 @@ is built; the levels' settings are rows of step 2, which waits on decisions 2 to
 brightness rows on 16 as well; the levels (step 6) wait on 16. The controls thread's values
 (steps 1 and 3) and the lights' carriers (step 6) wait on none.
 
-The files `threads/Controls.zig`, `control/step.zig`, `links/control_map.zig`,
+The files `threads/Controls.zig`, `control/step.zig`, `src/devices/links/control_map.zig`,
 `threads/Draw.zig` and `threads/screen_model.zig` are also the deck's work's, whose order is
 the [foundation plan](../foundation-plan.md): its section 2 takes a deck's controls and their
 key rules to Core and leaves the step the menu, the browser, the touch screen, the mixer and
@@ -56,7 +56,7 @@ and the touch's reports themselves until step 3 of the plan.
 
 | Source | Node | Read by | Becomes |
 |---|---|---|---|
-| The erp controller's reply (keys, pads, sliders, SHIFT) | `/dev/mcu-erp` | the controls thread, on readiness, at most `config.control.records_a_wake` | controls through `links/control_map.zig`, the file with a reply's bytes (the switch's, the SHIFT keys' and the second key's offsets are `board/links.zig`'s); then `ui.Input.action` |
+| The erp controller's reply (keys, pads, sliders, SHIFT) | `/dev/mcu-erp` | the controls thread, on readiness, at most `config.control.records_a_wake` | controls through `src/devices/links/control_map.zig`, the file with a reply's bytes (the switch's, the SHIFT keys' and the second key's offsets are `board/links.zig`'s); then `ui.Input.action` |
 | The mixer's reply (the browse encoder, LOAD, the mixer's keys) | `/dev/mcu-mixer` | the same | the same |
 | A jog's reply | `/dev/mcu-jog-l`, `-r` | its deck's thread, each audio turn | the deck's own; not the interface's |
 | The touch panel | the input node named by `config.touch` | the controls thread | `ui.Input.touch`, after the panel's settling |

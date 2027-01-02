@@ -9,13 +9,14 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 const bench = @import("bench.zig");
 const tracks = @import("tracks.zig");
 
 const linux = std.os.linux;
 const testing = std.testing;
-const Control = deck.links.control_map.Control;
+const Control = devices.links.control_map.Control;
 const rate = deck.config.arena.rate;
 
 /// The deck program, in the test initramfs for the tests that start one.
@@ -102,7 +103,7 @@ var selector: u16 = 0;
 
 fn mixer(key: ?Control) !void {
     var frame = far.replyOf(.mixer, &.{});
-    for (deck.links.control_map.map) |row| {
+    for (devices.links.control_map.map) |row| {
         if (row.link != .mixer or row.reads != .control) continue;
         if (row.reads.control == .browse) std.mem.writeInt(u16, frame[row.offset..][0..2], selector, .big);
         if (key) |of| if (std.meta.eql(row.reads.control, of)) {

@@ -11,11 +11,12 @@
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 
 const testing = std.testing;
-const touch = deck.links.touch;
-const event_node = deck.links.event_node;
+const touch = devices.links.touch;
+const event_node = devices.links.event_node;
 
 /// The touch controller's device, as the program reads it, and its reports one at a time.
 const Device = struct {

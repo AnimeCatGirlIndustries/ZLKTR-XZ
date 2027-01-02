@@ -10,6 +10,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 
 const rt = deck.core.rt;
 const engine = deck.engine;
@@ -67,7 +68,7 @@ pub const Made = struct {
 /// The mixer's frame as the machine's owner first has it written: no setting changed, its
 /// buttons at the configuration's level.
 pub fn mixerAtRest() [board.links.of(.mixer).write]u8 {
-    return deck.links.mixer_frame.of(.{ .buttons = deck.config.lights.levels.mixer_buttons_less_one });
+    return devices.links.mixer_frame.of(.{ .buttons = deck.config.lights.levels.mixer_buttons_less_one });
 }
 
 /// The touch controller's raw X and Y for a pixel of the panel: the measured line run

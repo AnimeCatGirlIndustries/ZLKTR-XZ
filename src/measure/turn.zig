@@ -16,6 +16,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 
 const arena = deck.arena;
 const engine = deck.engine;
@@ -160,12 +161,12 @@ fn reading(blocks: u32, frames: u32, ranges: u8, slider: i32, what: []const u8) 
     // program: a jog takes its platter's inputs only while it is written frames (xz-linux,
     // jog.md, "No frames at all"), so with none no press of PLAY reaches its deck. Refused
     // as busy, a frame written before still waits to go out, which is a display's frame too
-    var displays: [board.decks]deck.links.Link = undefined;
+    var displays: [board.decks]devices.links.Link = undefined;
     for (std.enums.values(board.Deck), &displays) |which, *d| d.* = .init(board.links.jogOf(which), .write);
     defer for (&displays) |*d| d.close();
     for (std.enums.values(board.Deck), &displays) |which, *d| {
-        var shown: [deck.links.jog_display.frame_len]u8 = undefined;
-        deck.links.jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, which, .simple, (deck.lights.Lights{}).jogAt(which, 0), &shown);
+        var shown: [devices.links.jog_display.frame_len]u8 = undefined;
+        devices.links.jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, which, .simple, (deck.lights.Lights{}).jogAt(which, 0), &shown);
         const wrote = d.open() and switch (d.write(&shown)) {
             .wrote, .busy => true,
             .failed => false,

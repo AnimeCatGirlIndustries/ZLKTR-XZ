@@ -1,5 +1,5 @@
-//! The deck program's own numbers: what the machine is where only this program reads it,
-//! and the choices this program makes. A number the supervisor reads too is the board's
+//! The deck program's own numbers: what the machine is where only this program and the unit's
+//! devices it is made with (src/devices/) read it, and the choices this program makes. A number the supervisor reads too is the board's
 //! (src/board/) and is read from there, never written again here. Each value says where it
 //! is from; a choice says that it is one.
 
@@ -181,7 +181,7 @@ pub const touch = struct {
     /// The greatest pressure the driver reports: the device tree's limit on the touch's
     /// resistance (`ti,max-rt` of the touch controller's node in xz-linux's tree), which
     /// the driver reports less the resistance it read. A report at it is taken for a reading
-    /// with the plates already apart, not a press (links/touch.zig says how that is known,
+    /// with the plates already apart, not a press (`devices.links.touch` says how that is known,
     /// and that the unit has not shown it).
     pub const pressure_max: u16 = 3300;
 };
@@ -238,7 +238,7 @@ pub const deck = struct {
 
     /// A choice: what the jog's display says for each of a deck's tempo ranges (core's
     /// `control.tempo.ranges_ppm`: 6, 10, 16 and 50 parts a hundred), of the four it can say
-    /// (`links/jog_display.zig`'s `Range`: 6, 10, 16 parts a hundred and WIDE). It has no 50,
+    /// (`devices.links.jog_display`'s `Range`: 6, 10, 16 parts a hundred and WIDE). It has no 50,
     /// which is said as WIDE. Not seen at the unit.
     pub const tempo_ranges_jog = .{ .six, .ten, .sixteen, .wide };
 
@@ -351,7 +351,7 @@ pub const deck = struct {
 pub const control = struct {
     /// Each deck's TEMPO slider, the left then the right, measured on one unit: its readings
     /// at its bottom stop, at rest in its centre, at its top stop, a reading larger towards
-    /// the top (src/deck/links/control_map.zig). Two sweeps per slider gave the extrema.
+    /// the top (`devices.links.control_map`). Two sweeps per slider gave the extrema.
     /// The centres are midpoints of readings at rest (left
     /// 8,062 to 8,199; right 7,644 and 7,711). Another unit's will differ.
     pub const sliders = [_]core.control.tempo.Calibration{

@@ -144,8 +144,8 @@ pub fn build(b: *std.Build) void {
 
     // ---- the probes (src/probes/): programs run by hand on the unit, in the probe
     // image alone. Compiled with everything else, so that one cannot rot; installed only when asked
-    const host_chart = program.linksChartModule(b, host_library, host_os, host_board);
-    const deck_chart = program.linksChartModule(b, deck_library, deck_os, deck_board);
+    const host_chart = program.linksChartModule(b, host_library, host_devices, host_os, host_board);
+    const deck_chart = program.linksChartModule(b, deck_library, deck_devices, deck_os, deck_board);
     const deck_chart_program = program.linksChart(b, deck_chart);
     check.dependOn(&program.linksChart(b, host_chart).step);
     check.dependOn(&deck_chart_program.step);
@@ -161,8 +161,9 @@ pub fn build(b: *std.Build) void {
     const native = b.graph.host;
     const native_core = core.module(b, native, .ReleaseSafe);
     // The jog's pure modules on the native host: core's tracker, platter, deck model and
-    // control, and this program's reply, display records, jog view, lights and deck
-    // (src/deck/jog_tests.zig). The same cases remain reachable in the complete Linux suites.
+    // control, this program's reply, jog view, lights and deck (src/deck/jog_tests.zig), and
+    // the display's records and the lights' carriers (src/devices/jog_tests.zig). The same
+    // cases remain reachable in the complete Linux suites.
     // Core's cases are chosen by its namespaces' names, about 150 of them: a summary with far
     // fewer means core renamed one.
     const jog_tests = b.step("test-jog", "Run native jog tests: core's tracker, platter and deck model, the reply, display and deck");
@@ -171,9 +172,14 @@ pub fn build(b: *std.Build) void {
     const native_os = program.os(b, native, .ReleaseSafe);
     const core_jog_filters: []const []const u8 = if (filters.len != 0) filters else &.{ "jog.", "deck.", "control." };
     jog_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = native_core, .filters = core_jog_filters })).step);
-    {
+    const native_devices = program.devices(b, native_core, native_os, native_board, native_config);
+    const jog_parts = [_]struct { root: []const u8, devices: ?*std.Build.Module }{
+        .{ .root = "src/devices/jog_tests.zig", .devices = null },
+        .{ .root = "src/deck/jog_tests.zig", .devices = native_devices },
+    };
+    for (jog_parts) |part| {
         const module = b.createModule(.{
-            .root_source_file = b.path("src/deck/jog_tests.zig"),
+            .root_source_file = b.path(part.root),
             .target = native,
             .optimize = .ReleaseSafe,
         });
@@ -181,10 +187,10 @@ pub fn build(b: *std.Build) void {
         module.addImport("zlktr_core", native_core);
         module.addImport("config", native_config);
         module.addImport("os", native_os);
+        if (part.devices) |module_devices| module.addImport("devices", module_devices);
         jog_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module, .filters = filters })).step);
     }
 
-    const native_devices = program.devices(b, native_core, native_os, native_board, native_config);
     const native_library = program.deckLibrary(b, native_core, native_os, native_board, native_config, native_devices, build_version);
     const jog_replay = program.jogReplay(b, native_library);
     check.dependOn(&jog_replay.step);
@@ -197,7 +203,7 @@ pub fn build(b: *std.Build) void {
 
     // ---- the measuring program (src/measure/): compiled with everything so that it cannot
     // rot, installed only when asked for, and in no root image
-    const deck_measure = program.measure(b, deck_library, deck_os, deck_board);
+    const deck_measure = program.measure(b, deck_library, deck_devices, deck_os, deck_board);
     check.dependOn(&deck_measure.step);
     b.step("measure", "Install the measuring program, built for the deck").dependOn(&b.addInstallArtifact(deck_measure, .{
         .dest_dir = .{ .override = .{ .custom = "measure" } },
@@ -226,7 +232,7 @@ pub fn build(b: *std.Build) void {
     const probe_parts: probe.Parts = .{ .supervisor = deck_supervisor_installed, .chart = deck_chart_program };
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
-    const host_far = program.far(b, host_os, host_board, host_library);
+    const host_far = program.far(b, host_os, host_board, host_library, host_devices);
     const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .devices = host_devices, .deck = host_library, .supervisor = host_supervisor, .far = host_far, .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
@@ -266,7 +272,7 @@ pub fn build(b: *std.Build) void {
 
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
-    const deck_far = program.far(b, deck_os, deck_board, deck_library);
+    const deck_far = program.far(b, deck_os, deck_board, deck_library, deck_devices);
     const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .zlktr_core = deck_core, .devices = deck_devices, .deck = deck_library, .supervisor = deck_supervisor, .far = deck_far, .links_chart = deck_chart }, filters, .deck);
     // the pure tests built for the deck's processor, in an ARMv7 container: what a 32-bit
     // build changes of a pure test is seen without the emulator

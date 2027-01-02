@@ -10,13 +10,14 @@
 const std = @import("std");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 
 const testing = std.testing;
 const links = board.links;
-const Link = deck.links.Link;
-const record = deck.links.record;
-const control_map = deck.links.control_map;
+const Link = devices.links.Link;
+const record = devices.links.record;
+const control_map = devices.links.control_map;
 
 /// How long a reply is waited for: the far end acts when the test runner has read the
 /// console, which is tens of milliseconds.
@@ -159,7 +160,7 @@ test "the left jog's first open, read as its deck reads it and written as its di
     // only with a frame that passes its check, and the driver sends zeros until the first
     // write and the frame last written from then on (xz-linux jog.md, "The transfer")
     const shown = far.seat.unloaded(.left);
-    try testing.expectEqual(deck.links.Link.Wrote.wrote, display.write(&shown));
+    try testing.expectEqual(devices.links.Link.Wrote.wrote, display.write(&shown));
     try testing.expectEqual(@as(u32, 1), display.written);
 
     // each reply the jog would build from that frame: its byte 0 the frame's bits 7, 6, 2

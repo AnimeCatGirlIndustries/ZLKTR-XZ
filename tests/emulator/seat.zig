@@ -16,6 +16,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far.zig");
 
 const testing = std.testing;
@@ -29,9 +30,9 @@ pub const patience_ms = 20_000;
 /// A jog's display's frame with nothing loaded and nothing yet known of its deck, which is
 /// what the controls thread first writes: record 0 with a status that says no track, in the
 /// simple mode, SLIP off. A jog answers with its platter's inputs only once it is written one.
-pub fn unloaded(which: board.Deck) [deck.links.jog_display.frame_len]u8 {
-    var out: [deck.links.jog_display.frame_len]u8 = undefined;
-    deck.links.jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, which, .simple, (deck.lights.Lights{}).jogAt(which, 0), &out);
+pub fn unloaded(which: board.Deck) [devices.links.jog_display.frame_len]u8 {
+    var out: [devices.links.jog_display.frame_len]u8 = undefined;
+    devices.links.jog_display.frame(.{ .number = 0, .body = .{ .status = .{} } }, which, .simple, (deck.lights.Lights{}).jogAt(which, 0), &out);
     return out;
 }
 
@@ -46,7 +47,7 @@ pub fn Seat(comptime Arena: type) type {
         /// The thread runs: started, and not yet stopped and waited for.
         going: bool = false,
         /// The jog's display, written once as the controls thread first writes it.
-        display: deck.links.Link,
+        display: devices.links.Link,
         /// What the deck last said whole: its report, its counts, and from its trace the
         /// platter's state after its last block, and the count and touch of the last reply it read.
         report: engine.Report = undefined,

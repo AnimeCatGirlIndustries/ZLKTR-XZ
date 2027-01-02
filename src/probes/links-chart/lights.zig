@@ -24,22 +24,23 @@
 const std = @import("std");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 
-const jog_display = deck.links.jog_display;
-const mixer_frame = deck.links.mixer_frame;
+const jog_display = devices.links.jog_display;
+const mixer_frame = devices.links.mixer_frame;
 
 /// A deck's light block in the erp controller's frame: its lights by name and its dark,
 /// the lights module's.
-const layout = deck.lights.deck_block;
+const layout = devices.lights.deck_block;
 pub const State = layout.State;
 const lights_len = layout.len;
 pub const rest = layout.rest;
 const Colour = layout.Colour;
-const Keys = deck.lights.jog.Keys;
+const Keys = devices.lights.jog.Keys;
 
 /// A jog's lights, the lights module's: its levels and its four key lights, as its frame's
 /// header carries them.
-const Jog = deck.lights.jog.Jog;
+const Jog = devices.lights.jog.Jog;
 /// A jog at rest: lit, at the program's own levels, with no key light and its deck's SLIP off.
 pub const jog_rest: Jog = .{};
 

@@ -159,7 +159,7 @@ pub const specs = [_]Spec{
     // opened) and stops them with a fade: 5,040 to 6,533 ms at the host's load 11 to 17,
     // over 8 s at 19
     .{ .name = "supervisor-machine", .kind = .machine, .on_deck = .{ .area = .supervisor, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/machine/supervisor/root.zig", .imports = &.{ .os, .board, .supervisor, .far } } } },
-    .{ .name = "links-machine", .kind = .machine, .on_deck = .{ .area = .links, .budget_s = 3 }, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    .{ .name = "links-machine", .kind = .machine, .on_deck = .{ .area = .links, .budget_s = 3 }, .root = .{ .file = .{ .path = "tests/machine/links/root.zig", .imports = &.{ .os, .board, .devices, .far } } } },
     // after links-machine, whose cases are of links nothing has answered on before them. Its
     // budget holds the charting probe's case (1.3 s of waits on the runner and the probe). The
     // controls thread's case waits for the tenth second since the kernel's start, when the
@@ -173,11 +173,11 @@ pub const specs = [_]Spec{
     // about 5 s at the host's load 11 to 15 (seven plugs of a USB device, each found and let go
     // by the kernel, and forty-five things asked of the runner, each waited for on the machine's
     // clock while the runner acts on the host's). Twice the two together
-    .{ .name = "far-machine", .kind = .machine, .on_deck = .{ .area = .far, .budget_s = 70 }, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .deck, .far, .links_chart } } } },
+    .{ .name = "far-machine", .kind = .machine, .on_deck = .{ .area = .far, .budget_s = 70 }, .root = .{ .file = .{ .path = "tests/machine/far/root.zig", .imports = &.{ .os, .board, .devices, .deck, .far, .links_chart } } } },
     // a deck's thread reading its jog, the runner sending the platter's replies: each case
     // waits for what the deck says of them, and two for its jog opened again, tried each
     // second. 7.6 to 11.3 s at the host's load 6 to 8 with two cases more than it has now
-    .{ .name = "far-jog-machine", .kind = .machine, .on_deck = .{ .area = .far, .budget_s = 30 }, .root = .{ .file = .{ .path = "tests/machine/far/jog_root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    .{ .name = "far-jog-machine", .kind = .machine, .on_deck = .{ .area = .far, .budget_s = 30 }, .root = .{ .file = .{ .path = "tests/machine/far/jog_root.zig", .imports = &.{ .os, .board, .devices, .deck, .far } } } },
     // a deck's device on the card, the runner listening at the far end of its links: its
     // cases play sound to the card and sit out held clocks and an underrun, the device's
     // own and a deck's thread's: about 11 s when nothing stalls (the host's load at 4); a
@@ -186,7 +186,7 @@ pub const specs = [_]Spec{
     .{ .name = "deck-machine", .kind = .machine, .on_deck = .{ .area = .deck, .budget_s = 60 }, .root = .{ .file = .{ .path = "tests/machine/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
     // the deck program itself, started and used: a binary of its own, since it takes every
     // device the program does
-    .{ .name = "program-machine", .kind = .machine, .on_deck = .{ .area = .program, .budget_s = 120 }, .root = .{ .file = .{ .path = "tests/machine/drive/program_test.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    .{ .name = "program-machine", .kind = .machine, .on_deck = .{ .area = .program, .budget_s = 120 }, .root = .{ .file = .{ .path = "tests/machine/drive/program_test.zig", .imports = &.{ .os, .board, .devices, .deck, .far } } } },
     // a stick plugged, written, pulled and plugged again by the runner: it waits for the
     // kernel to find the stick each time
     .{ .name = "drive-machine", .kind = .machine, .on_deck = .{ .area = .drive, .budget_s = 200 }, .root = .{ .file = .{ .path = "tests/machine/drive/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
