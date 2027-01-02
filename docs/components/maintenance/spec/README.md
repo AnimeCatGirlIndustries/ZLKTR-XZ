@@ -31,6 +31,7 @@ much of that is planned as well:
 | Inputs | the touch screen; keys on the erp link; the browse encoder with its push, MENU and BACK |
 | The go | given only in this menu. The deck's row says that a stick has releases or that an update is waiting, and starts recovery |
 | Formats | the NAND's, and a USB drive's, which takes a yes of its own that names the drive |
+| A USB drive made ready | formatting and initialising one are done here alone. The running player does neither |
 | A self test | the menu has one: [the self test](#the-self-test) |
 | Several starts | a restart leaves one word for the loader, kept in the processor until the power goes. The loader shows the picture that goes with it and hands the word to the kernel, so an update goes on with no input |
 | The picture when a program goes away | the kernel keeps the last picture, the display's controller and the backlight until the next program's first frame. A restart or a kexec turns the display off |
@@ -142,7 +143,7 @@ kernel, or for a power-off.
 | Says, never does | the step reads no clock, file or device. One performer carries out each effect and hands back what became of it as an input |
 | One tool at a time | the state holds at most one running tool, and no row of the step starts one while it does |
 | No write without a go | a tool that writes is started only from the state that a person's go, or a go found at the start, leads to. The plan shown is the tool's own; the program never works out what will be written |
-| A stop does not tear a write | a stop asked is passed on to the tool, which ends where what it writes is sound (the tools' contract). No input of the menu stops a tool that writes ([the self test](#the-self-test)'s only reads). The unit's switch does, through the supervisor's stop, and the program does when the tool's line has gone stale |
+| A stop does not tear a write | a stop asked is passed on to the tool, which ends where what it writes is sound (the tools' contract). No input of the menu stops a tool that writes the flash. A drive's scan has a stop ([the menu](#the-menu)), and [the self test](#the-self-test)'s read is ended by a person too. The unit's switch does, through the supervisor's stop, and the program does when the tool's line has gone stale |
 | What is not reached is undone | a kernel loaded for a restart that is then not made is taken out again |
 
 ## One instance
@@ -344,21 +345,34 @@ kernel loaded.
 Status (what each region holds, what runs and how it was started). Update (the releases on
 the stick, the plan, the go, the progress, the result; an update that is waiting: go on or
 cancel). Way back (from the saves). Storage (format `config`, `data`; lay the NAND out;
-format a USB drive; let a drive go). Backup (a region to the stick). Self test (what the unit
-itself can check, then its controls and lights with a person). Restart (to the player,
-through the loader, power off).
+format or initialise a USB drive; let a drive go). Backup (a region to the stick). Self test
+(what the unit itself can check, then its controls and lights with a person). Restart (to
+the player, through the loader, power off).
 
 Every row that changes the unit shows what will be done and takes a yes in a box, never
 under the row.
 
 - Laying the NAND out removes the release: its box says that the unit then has no player
   until an update puts one in, and the tools' contract gives the order it is done in.
-- A USB drive's format has no tool yet. Planned with it: the yes names the drive by its
-  socket, its size in bytes, its partition table's signature and its own name, since two
-  sticks of one model share name and size; the tool is given the four and refuses another
-  drive; it refuses the drive that holds a waiting go or an open set of saves unless that is
-  said as well; the file system is exFAT, made by our own code, as the recovery image has no
-  formatter. Its contract goes into the tools' document with the tool.
+- A USB drive is named in its box by its socket, its size in bytes, its partition table's
+  signature and its volume's label, since two sticks of one model share name and size. What
+  `zlktr-drive-state` gave as its `identity` goes with the yes, and each tool that writes the
+  drive refuses another. So a drive pulled between the question and the act is not written.
+- Formatting a USB drive erases it to exFAT (`zlktr-drive-format`). A drive that holds a
+  waiting go or an open set of saves is formatted only when the box said that too. The
+  initialising follows by itself, under the same yes. Both tools' contracts are
+  [ZLKTR-Tools'](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/tree/main/docs),
+  and neither is built.
+- Initialising a drive keeps its files, and is two steps behind one yes. The first makes our
+  folder and the drive's profile file, in seconds. The second scans the drive's audio files
+  and writes the library. It runs here and not in the player: nothing plays here, so nothing
+  competes for the drive, and the player never scans. What they write, and what a drive is
+  whose second step has not ended, is Core's to say
+  ([a drive](https://github.com/AnimeCatGirlIndustries/ZLKTR-Core/blob/main/docs/spec/drive.md)).
+- The scan can take hours. So its screen has a stop, which no tool that writes the flash has.
+  A stop or a pull loses nothing that was done: the same row goes on, and on a drive that is
+  initialised already it brings the library up to date. While the scan counts the files its
+  progress has no total. It holds the unit's lock all the time, so an update waits for it.
 
 ## The self test
 
@@ -459,7 +473,7 @@ was not reached is "not tested".
 | The mixer is written nothing, in this step as in all others ([the inputs](#the-inputs)) | its settings would move. So the mixer section's lights and the channel meters are "not tested", by name |
 | The mixer's own test mode is never asked for | only a reset of the mixer leaves it |
 | Neither a jog nor the mixer is sent its standby request, and a jog's frame is built by the shared layout alone | the request is the kernel's, at a power-off |
-| **Every light is written dark at each way out of the lights' step, a stop included**: the erp's by the state call, each jog's by a frame, and the twelve. On each link the program waits until a frame can be written, writes the dark one, waits until it has gone, and closes; 1 s for all of it, in the ring, so that the beat goes on | a close, a stop or a kill leaves every light as it was last written. A run that was killed in this step cannot do it, so each run writes them dark once at its start, with a display or without. A link whose node is not there is passed over. A jog needs that first frame for its replies too: one that has been sent only zeros gives its old reply again |
+| **Every light is written dark at each way out of the lights' step, a stop included**: the erp's by the state call, each jog's by a frame, and the twelve. On each link the program waits until a frame can be written, writes the dark one, waits until it has gone, and closes; 1 s for all of it, in the ring, so that the beat goes on | a close, a stop or a kill leaves every light as it was last written. A run that was killed in this step cannot do it, so each run writes them dark once at its start, with a display or without. A link whose node is not there is passed over. A jog needs that first frame for its replies too: one that has been sent only zeros gives its old reply again. It is judged from the third reply after that frame: the first two are still old |
 | It does not begin while a tool holds the unit's lock or a go is carried out | its flash check would read what is being written |
 
 `zlktr-state` only reads, so it is the one tool that a person's END, a BACK or a stop ends at
@@ -490,9 +504,10 @@ and not in zlktr-tools, since it knows the unit's controls. The operation has on
 for it, in which no tool that writes can be started.
 
 Its effects, a fixed list: ask the operation for the read of the flash or for that read's
-end; read the links' counters and the devices that are there; set the erp's, the jogs' and the
-twelve lights; write the result; save it to the stick. The operation alone starts and ends a
-tool, so its rule of one tool at a time holds here too.
+end; read the links' counters and the devices that are there; set the erp's, the jogs' and
+the twelve lights; write the result; save it to the stick. Whether the flash's volumes are
+attached is read from `/sys/class/ubi`, as the tool reads it. The operation alone starts and
+ends a tool, so its rule of one tool at a time holds here too.
 
 A failing stick can hold a call for minutes. So the saving has a thread of its own, as the
 display's calls have: it mounts the stick under `/run/stick/`, or takes it where it is mounted
@@ -563,7 +578,8 @@ program.
 | What the lights' steps say is read in the firmware, and none has been looked at: a "not as it says" may be the reading's fault and not the unit's | the probe's walk on the unit ([the unit's checks](../../../unit.md#the-lights)), before the self test judges a light by it |
 | The self test's figures are chosen: 5 s, 2,000, 500 and one in a hundred for a link, 10 s before a jog's, 40 pixels, 2 %, 60 s, 2 s, 1 s | the first run on the unit |
 | Which of the mixer's switches it tells before it is given its start-up flag, which this program never gives | the sitting in [the inputs](#the-inputs) |
-| The USB drive's format has no tool and no contract | the tool, with its contract in the tools' document ([the menu](#the-menu)) |
+| The USB drive's tools are not built. How long a format takes is not measured. The scan is worked out, from readings of one flash drive, at 0.15 to 0.25 s a file: 10 to 17 minutes for 4,000 files, 2 to 3 hours for 44,000 | the tools, then drives on the unit by the owner's word |
+| What the library's code adds to the recovery image. The image with its kernel is 3.9 MB today, in a slot of 10 MiB | the image, when that code exists |
 | A failing release still needs the Mac where no program is given up: its kernel or its supervisor fails, or its program fails more slowly than five times in 60 s. So does every failing release until the word `failed` is in the loader, the kernel and the supervisor | a count of failed starts, which is not built; and the three parts of the word |
 | The loader's part of the word `failed` is in the tools' document's change, which has not landed. The kept picture and the close of the card that makes no commit are the kernel's, read and not seen with this program | that change landed, and the machine's case of a program ended with its picture standing |
 | A unit that updates with no display is dark, and says nothing to a person in front of it | not planned |
