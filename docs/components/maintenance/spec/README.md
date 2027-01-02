@@ -14,7 +14,7 @@ much of that is planned as well:
 |---|---|---|
 | The tools that write the flash, their lock and progress file, the go, the saves, the steps of an update, the word a restart leaves | ZLKTR-UBoot `docs/flash-tool.md` | the adopted design. Its maintenance menu, its progress file and its word for the next start are in a change to that document that has not landed. The renewal of a progress line every 5 s is agreed for it and not written there |
 | The loader's two pictures and the register that holds the word | ZLKTR-UBoot `docs/display.md` | planned |
-| One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | planned; today it says only that devices are handed over as the kernel before left them. The kept picture and the words are in a change there that has not landed |
+| One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | there, in the kernel that `kernel.lock` names. Not run on the unit |
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
 | The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s, a restart with a mode, and what a plan does when its program is given up. Planned: a program in the recovery plan |
 | The menu, the selection, a box for a yes, `back`, a CPU painter | ZLKTR-Core `docs/spec/ui.md` | the menu, the selection and `back`. A box for a yes is proposed there; a CPU painter is in no document of Core's yet |
@@ -223,14 +223,13 @@ for it: by reading, it can wait behind a commit that is inside the backlight's u
 the main thread waits in nothing of the display's.
 
 Why a lost flip is final, read in the kernel's source at ZLKTR-Linux d366c53f and, for the
-close, in its change that keeps the picture, which has not landed; none of it measured: the
-driver's commit waits at most 10 s for the flip, cannot be interrupted while
-it does, and reports success whether the flip came or not, so only the event tells. The next
-commit on that display, a later run's or the kernel's own when it stops the display, then
-waits for the lost flip again, 10 s for each of the CRTC, the connector and the plane it
-touches, and may lose its own. So a run that finds the mark makes no commit. The close of
-the card is no commit: the kernel gives up the program's frame buffers and keeps the
-picture.
+close, in its later change that keeps the picture; none of it measured: the driver's commit
+waits at most 10 s for the flip, cannot be interrupted while it does, and reports success
+whether the flip came or not, so only the event tells. The next commit on that display, a
+later run's or the kernel's own when it stops the display, then waits for the lost flip
+again, 10 s for each of the CRTC, the connector and the plane it touches, and may lose its
+own. So a run that finds the mark makes no commit. The close of the card is no commit: the
+kernel gives up the program's frame buffers and keeps the picture.
 
 So a program whose display is lost ends as any other does, unless its display thread is
 inside the commit at that moment: its end then waits for that call, and a kill is not obeyed
@@ -260,9 +259,9 @@ its box that the screen goes dark before it leaves.
 
 | Input | From | |
 |---|---|---|
-| Touch | the touch controller | needs its driver in the recovery kernel |
+| Touch | the touch controller | |
 | Keys named on the screen | the erp link, opened read-only: an open for writing is what the kernel's driver counts as holding the outputs. The lights are the one exception: [the self test](#the-self-test)'s, and the dark ones each run writes once at its start | for a unit whose touch fails. Which keys, and what each does, is set with the program |
-| The encoder, its push, MENU, BACK | the mixer's link, opened read-only, which needs that link in the recovery kernel | the menu's focus, its yes, and the way back |
+| The encoder, its push, MENU, BACK | the mixer's link, opened read-only | the menu's focus, its yes, and the way back |
 
 With a go found at the start the inputs are opened when the tool has ended. While any tool
 runs the screen shows its progress and no row is taken. In the self test END and BACK end
@@ -540,17 +539,16 @@ own copy goes in the same change. The map needs three things first:
 
 The jogs are not in the map, and are read by their own reply's layout.
 
-### What recovery lacks for it
+### What it cannot test
 
-What the recovery kernel does not drive is "not tested", by name:
+The recovery kernel drives all that the checks above ask for. These are
+"not tested", by name:
 
-| Part | Needs |
+| Part | Why |
 |---|---|
-| The mixer's link, the touch, the USB hub | the change to the recovery kernel that the program itself waits for, which has not landed |
-| The jogs: their links, wheels, touch, keys, lights and displays | the two nodes that its tree turns off; the driver is already built in. Asked for in the same change, and not in it yet. The displays stay "not tested" after that: no step shows a picture on them |
-| The twelve lights on the SoC's lines | the kernel's LED class and its driver for lines. Asked for in the same way |
-| The mixer section's faders, knobs and headphone keys | nothing would do: its controller acts on them itself and does not tell the SoC |
-| The mixer section's switches, its effect's state and the touch strip, which it does tell | to be known to be told before the start-up flag, which this program never gives ([Open](#open)) |
+| The jogs' displays | no step shows a picture on them |
+| The mixer section's faders, knobs and headphone keys | its controller acts on them itself and does not tell the SoC |
+| The mixer section's switches, its effect's state and the touch strip, which it does tell | it is not known that it tells them before the start-up flag, which this program never gives ([Open](#open)) |
 | Sound, in and out | see [Open](#open) |
 
 ## Tests
