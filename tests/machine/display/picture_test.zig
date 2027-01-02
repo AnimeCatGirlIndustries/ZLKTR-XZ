@@ -208,7 +208,7 @@ test "a picture of each thing a list asks for holds what the list says" {
     };
     const made = [1]usize{0b1_1110_1111};
     list.scroll(.{ .x = 500, .y = 100, .w = 20, .h = 8 }, 1, draw.wave.top(4 * draw.wave.one, 100, 104), white, whole);
-    try pictureOf(&display, &list, &.{ no_whole, .{ .window = .{ .key = 1, .first = 0, .columns = &rows, .made = &made } } });
+    try pictureOf(&display, &list, &.{ no_whole, .{ .window = .{ .key = 1, .first = 0, .group = 1, .columns = &rows, .made = &made } } });
     // rows 8 down to 5, from the top: full bars
     for ([_]u16{ 100, 101, 102, 103 }) |y| {
         far.pixel(500, y, rgb[white]);
@@ -229,25 +229,27 @@ test "a picture of each thing a list asks for holds what the list says" {
     try far.caughtUp();
 
     // the same strip as the playhead moves across the end of the display's ring of rows
-    // (it keeps the track's row r at its texel row r modulo 512): rows from 500 alternate a
-    // full bar (even) and silence (odd), all made. Two frames: the playhead's row 505 at the
-    // strip's foot, so rows 512 down to 505 in sight, 512 at texel row 0; then three rows on,
-    // 515 down to 508, of which only the three new were written
+    // (it keeps the track's group g at its texel row g modulo 512), two rows a pixel row, as a
+    // lane has them: groups from 500, rows from 1,000, alternate a full bar (even), in one of
+    // its two rows alone, the first and the second by turns, and silence (odd), all made. Two
+    // frames: the playhead's group 505 at the strip's foot, so groups 512 down to 505 in
+    // sight, 512 at texel row 0; then three on, 515 down to 508, of which only the three new
+    // were written
     list.reset();
     list.fill(screen, black, whole);
-    var striped: [32]draw.wave.Column = undefined;
-    for (&striped, 0..) |*c, i| c.* = column(if ((500 + i) % 2 == 0) 255 else 0, 255);
-    const all_made: [32 / @bitSizeOf(usize)]usize = @splat(std.math.maxInt(usize));
-    const ring_window: draw.wave.Source = .{ .window = .{ .key = 2, .first = 500, .columns = &striped, .made = &all_made } };
+    var striped: [64]draw.wave.Column = undefined;
+    for (&striped, 0..) |*c, i| c.* = column(if (i % 8 == 0 or i % 8 == 5) 255 else 0, 255);
+    const all_made: [64 / @bitSizeOf(usize)]usize = @splat(std.math.maxInt(usize));
+    const ring_window: draw.wave.Source = .{ .window = .{ .key = 2, .first = 1_000, .group = 2, .columns = &striped, .made = &all_made } };
     for ([_]u32{ 505, 508 }) |foot| {
         list.reset();
         list.fill(screen, black, whole);
         list.scroll(.{ .x = 500, .y = 200, .w = 20, .h = 8 }, 1, draw.wave.top(@intCast(foot * draw.wave.one), 200, 207), white, whole);
         try pictureOf(&display, &list, &.{ no_whole, ring_window });
-        // the strip's row k shows the track's row foot + 7 - k: a bar when that is even
+        // the strip's row k shows the track's group foot + 7 - k: a bar when that is even
         for (0..8) |k| {
-            const row = foot + 7 - @as(u32, @intCast(k));
-            far.pixel(510, @intCast(200 + k), if (row % 2 == 0) rgb[white] else rgb[black]);
+            const group = foot + 7 - @as(u32, @intCast(k));
+            far.pixel(510, @intCast(200 + k), if (group % 2 == 0) rgb[white] else rgb[black]);
         }
         try far.caughtUp();
     }

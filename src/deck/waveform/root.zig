@@ -2,7 +2,7 @@
 //! the map: one line a file.
 //!
 //!   overview   the whole track as a fixed count of columns, each its frames' largest sample
-//!   detail     a window of rows around a deck's playhead, a hundredth of a second each
+//!   detail     a window of rows around a deck's playhead, 200 a second
 pub const overview = @import("overview.zig");
 pub const detail = @import("detail.zig");
 

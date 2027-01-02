@@ -446,7 +446,7 @@ fn release(self: *Loader, l: u8) void {
     lane.holds = .none;
     lane.overview.begin(0);
     self.showOverview(l);
-    lane.rows.begin(0, detail.row_frames, 0);
+    lane.rows.begin(0, config.arena.rate, 0);
     lane.rows_changed = false;
     lane.remake_from = null;
     self.showRows(l);
@@ -864,7 +864,7 @@ fn commit(self: *Loader, w: *Work, info: core.audio.Header) void {
     lane.loaded = self.arena.loaded(l);
     lane.overview.begin(frames);
     self.showOverview(l);
-    lane.rows.begin(frames, detail.row_frames, 0);
+    lane.rows.begin(frames, config.arena.rate, 0);
     lane.rows_changed = false;
     lane.remake_from = null;
     self.showRows(l);
@@ -1112,10 +1112,10 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
         // a playhead of another load is not this lane's
         const of = report.view.of orelse continue;
         if (of != lane.loaded) continue;
-        if (lane.rows.follow(report.view.at.frame / detail.row_frames, detail.sight)) {
+        if (lane.rows.follow(detail.rowOf(report.view.at.frame), detail.sight)) {
             // what the window it left still owed is no row of this one's
-            const window_first = lane.rows.first * detail.row_frames;
-            lane.remake_from = if (window_first < lane.frames) window_first / page_frames else null;
+            const window_first = detail.frameOf(lane.rows.first);
+            lane.remake_from = if (window_first < lane.frames) @intCast(window_first / page_frames) else null;
             lane.rows_changed = true;
         }
         lane.playhead_page = report.view.at.frame / page_frames;
@@ -1513,7 +1513,7 @@ fn ask(self: *Loader, w: *Work, what: io.Who.What, asked: Op, read: ?Reads.Ask) 
 fn remakeRows(self: *Loader, until: u64) void {
     for (&self.lane) |*lane| {
         var p = lane.remake_from orelse continue;
-        const window_end = @min(@as(u64, lane.rows.first + config.waveform.detail_rows) * detail.row_frames, lane.frames);
+        const window_end = @min(detail.frameOf(lane.rows.first + config.waveform.detail_rows), lane.frames);
         while (@as(u64, p) * page_frames < window_end) : (p += 1) {
             if (!lane.rows.wants(p)) continue;
             const n = @min(page_frames, lane.frames - p * page_frames);

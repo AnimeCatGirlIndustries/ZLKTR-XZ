@@ -675,14 +675,14 @@ pub const files = struct {
 
 /// What is drawn of a track's audio (src/deck/waveform/).
 pub const waveform = struct {
-    /// Rows of a lane's detail window, each a hundredth of a second: the screen's lane shows
-    /// 119 rows behind the playhead and 305 ahead of it at the most, and the window moves
-    /// when less than an eighth of the other 599 is left on a side. So a row is gained 74
+    /// Rows of a lane's detail window, 200 a second: the screen's lane shows
+    /// 238 rows behind the playhead and 610 ahead of it at the most, and the window moves
+    /// when less than an eighth of the other 1,199 is left on a side. So a row is gained 149
     /// rows or more before the playhead's moving on brings it into sight, 0.74 s at normal
-    /// speed for the disk thread to make it in; and a loop of up to 4.54 s played round finds
-    /// the rows it jumps back to.
-    /// About ten seconds; 4 KiB of columns a lane.
-    pub const detail_rows = 1024;
+    /// speed for the disk thread to make it in; and a loop of up to 4.51 s finds the rows it
+    /// jumps back to, once it has been round: its first jump back may move the window.
+    /// About ten seconds; 8 KiB of columns a lane.
+    pub const detail_rows = 2048;
 };
 
 /// The loader: a track read from a drive into the arena (src/deck/disk/Loader.zig).

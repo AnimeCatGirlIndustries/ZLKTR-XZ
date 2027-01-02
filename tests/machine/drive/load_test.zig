@@ -46,7 +46,7 @@ fn reportAt(of: deck.arena.Loaded, frames: u32, frame: u32) deck.engine.Report {
 const Rows = struct {
     const View = deck.waveform.Detail;
     const count = View.count;
-    const row_frames = deck.waveform.detail.row_frames;
+    const frameOf = deck.waveform.detail.frameOf;
 
     /// Where a window that moved for the playhead at `row` starts: as many of its rows out of
     /// the lane's sight on one side as on the other.
@@ -80,7 +80,7 @@ fn expectRows(view: *const Rows.View, track_rows: u32) !void {
     for (0..Rows.count) |i| {
         const row: u32 = view.first + @as(u32, @intCast(i));
         var peak: f32 = 0;
-        if (row < track_rows) for (row * Rows.row_frames..(row + 1) * Rows.row_frames) |f| {
+        if (row < track_rows) for (@intCast(Rows.frameOf(row))..@intCast(Rows.frameOf(row + 1))) |f| {
             peak = @max(peak, @abs(tracks.levelOf(f)));
         };
         const level: u8 = @intFromFloat(@min(255.0, peak * 256.0));
@@ -388,20 +388,20 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     try testing.expect(resident(arena, ready.loaded, 50));
     try testing.expect(resident(arena, ready.loaded, 86));
 
-    // the detail rows: at page 70's row, 650, the lane shows rows to 955, nearer the end of a
+    // the detail rows: at page 70's row, 1,300, the lane shows rows to 1,910, nearer the end of a
     // window from row 0 than one is left, so it moved as the playhead came there; its rows were
-    // made as the pages were, and those past the track's end, row 800, are made and silent
-    var rows = try awaitRows(shared, left, ready.loaded, Rows.firstMovedTo(650));
-    try expectRows(&rows, 800);
+    // made as the pages were, and those past the track's end, row 1,600, are made and silent
+    var rows = try awaitRows(shared, left, ready.loaded, Rows.firstMovedTo(1_300));
+    try expectRows(&rows, 1_600);
     // the playhead back at the start: the window moves with it, and the rows it gains are made
     // at once from the pages already resident
     running.reports[0].publish(&reportAt(ready.loaded, long_frames, 0));
     rows = try awaitRows(shared, left, ready.loaded, 0);
-    try expectRows(&rows, 800);
-    // and on to row 790
-    running.reports[0].publish(&reportAt(ready.loaded, long_frames, 790 * Rows.row_frames));
-    rows = try awaitRows(shared, left, ready.loaded, Rows.firstMovedTo(790));
-    try expectRows(&rows, 800);
+    try expectRows(&rows, 1_600);
+    // and on to row 1,580
+    running.reports[0].publish(&reportAt(ready.loaded, long_frames, @intCast(Rows.frameOf(1_580))));
+    rows = try awaitRows(shared, left, ready.loaded, Rows.firstMovedTo(1_580));
+    try expectRows(&rows, 1_600);
 
     try bench.takeFile("/run/stick/1/a long tone.wav");
     try bench.stickOut(shared, .usb_1);

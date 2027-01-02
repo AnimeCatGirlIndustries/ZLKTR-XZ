@@ -121,11 +121,11 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     const loud: deck.core.model.waveform.Column = .{ .peak = 255, .low = 0, .mid = 0, .high = 255 };
     var overview: deck.waveform.Overview = .{ .of = first, .filled = deck.core.constants.waveform.overview_columns, .columns = @splat(loud) };
     overviews[left].publish(&overview);
-    // and its rows about the playhead: a window from the track's start, the first 300 rows
-    // made and loud, the rest not made
+    // and its rows about the playhead: a window from the track's start, the first 600 rows,
+    // 300 of the lane's pixel rows, made and loud, the rest not made
     var rows: deck.waveform.Detail = .{ .of = first, .first = 0 };
-    @memset(rows.columns[0..300], loud);
-    for (0..300) |r| rows.made.set(r);
+    @memset(rows.columns[0..600], loud);
+    for (0..600) |r| rows.made.set(r);
     details[left].publish(&rows);
 
     const open_before = descriptorsOpen();
@@ -181,8 +181,8 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
         .{ 130, 58, overview_ink },
         .{ 670, 300, 0x101010 },
         // the left deck's lane, 142 to 397 under the band, time running up: at the playhead's
-        // line (row 360) the track's start; above it rows 1 to 299, made, full bars in the
-        // lane's colour, up to the picture's row 61; rows 300 to 305 above that, not made, the
+        // line (row 360) the track's start; above it 299 pixel rows, made, full bars in the
+        // lane's colour, up to the picture's row 61; the five above that, not made, the
         // faint band; below the line the time before the track, nothing; the line white
         .{ 142, 359, lane_ink },
         .{ 397, 100, lane_ink },
@@ -202,7 +202,7 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     // the deck says its track's fourth hot cue, half way through the track: a tick across
     // the strip half way down it, 2 tall (211 of the strip's 422 rows under its band, the
     // picture's rows 267 and 268), in the hot cues' ink, the overview above and below; and
-    // its line across the lane 50 rows of the track above the playhead's, the picture's row
+    // its line across the lane 50 pixel rows, half a second, above the playhead's, the picture's row
     // 310, the lane's bars above and below
     var marked: engine.report.Points = .{ .of = first };
     marked.hot[3] = 22_050;
@@ -452,16 +452,16 @@ test "the rows a lane shows as not read are counted, and a playhead's window mov
     try os.sched.lockPresentMemory();
     const left = lane.of(.left);
     const loaded: Loaded = .{ .lane = left, .load = 9 };
-    const row_frames = deck.waveform.detail.row_frames;
-    // a minute of track, the playhead at its row 767 and still
-    const at = 767;
+    const detail = deck.waveform.detail;
+    // a minute of track, the playhead at its row 1,534, on the lane's pixel row 767, and still
+    const at = 2 * 767;
     var report = reported(loaded, .stopped, 0);
-    report.view.at = .{ .frame = at * row_frames };
-    report.view.frames = 6_000 * row_frames;
+    report.view.at = .{ .frame = @intCast(detail.frameOf(at)) };
+    report.view.frames = 60 * deck.config.arena.rate;
     reports[0].publish(&report);
     lanes[left].publish(&.{ .held = .{ .ready = .{ .loaded = loaded, .frames = report.view.frames, .name = .cut("TONE.WAV") } } });
     // the window still at the track's first row, every row of it made: the lane's top shows
-    // row 767 + 304, and the window ends before row 1,024
+    // pixel row 767 + 304, and the window ends before 1,024, at two rows each
     var rows: deck.waveform.Detail = .{ .of = loaded, .first = 0, .made = .full };
     details[left].publish(&rows);
     controls.publish(&.{});
@@ -472,8 +472,8 @@ test "the rows a lane shows as not read are counted, and a playhead's window mov
 
     // moved as the loader moves it, its rows made: none
     var window: deck.core.audio.waveform.Detail(deck.waveform.Detail.count, 4_096) = .{};
-    window.begin(report.view.frames, row_frames, 0);
-    try testing.expect(window.follow(at, deck.waveform.detail.sight));
+    window.begin(report.view.frames, deck.config.arena.rate, 0);
+    try testing.expect(window.follow(at, detail.sight));
     rows.first = window.first;
     details[left].publish(&rows);
     try awaitFrames(try frames(), 3);

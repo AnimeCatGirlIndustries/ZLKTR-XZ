@@ -17,11 +17,12 @@ const page_frames = 4096;
 
 /// Room for three seconds of the page form, and for a source of as long.
 const room = 1024 * 1024;
+const form_rate = deck.core.constants.audio_form.rate_hz;
 
 /// The writer, with the deck's own MP3 decoder; and what it works in.
 var writing: audio.form_file.Writing(@FieldType(deck.disk.Decoding, "mp3")) = undefined;
 var plan_room: audio.form_file.Room = undefined;
-var rows: [512]deck.core.model.waveform.Column = undefined;
+var rows: [form.Wave.rows(3 * form_rate)]deck.core.model.waveform.Column = undefined;
 
 /// `source` as a desktop serves it, written into `out`.
 fn converted(source: []const u8, out: []u8) ![]const u8 {

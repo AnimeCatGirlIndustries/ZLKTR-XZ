@@ -469,7 +469,7 @@ zlktr-core's `audio.picture.Find`, stepped over what has arrived of the file as 
 
 | | Overview (core's `audio.waveform.Overview`, published as `waveform/overview.zig`'s) | Detail (core's `audio.waveform.Detail`, published as `waveform/detail.zig`'s) |
 |---|---|---|
-| Covers | the whole track in 1,024 columns | a window of `config.waveform.detail_rows` (1,024) rows of 441 frames, a hundredth of a second |
+| Covers | the whole track in 1,024 columns | a window of `config.waveform.detail_rows` (2,048) rows, 200 a second: 221 or 220 frames each, placed by `waveform.detail.frameOf` and `rowOf` |
 | Published | `of`, `filled` (the unbroken run of finished columns from the start), the columns | `of`, `first` (the track's row the window starts at), which rows are made, the columns |
 | A column | zlktr-core's `Column`: `peak`, the largest absolute sample of either channel, 0 to 255; `low`, `mid`, `high` are 0 | the same |
 | Made | as each page is; a column across pages when each is seen | as each page is; a row across two pages when both are seen; past the track's end silent and made |

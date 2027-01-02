@@ -350,7 +350,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         const rows = self.details[d].of(&self.disk.details[l], &self.missed);
         // the window's key is its load: a made row of one load and one number does not change
         const key: u64 = if (rows.of) |o| @as(u32, @bitCast(o)) + @as(u64, 1) else 0;
-        waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .columns = &rows.columns, .made = &rows.made.masks } };
+        waves[scene.decks.scrollSource(which)] = .{ .window = .{ .key = key, .first = rows.first, .group = scene.decks.lane_group, .columns = &rows.columns, .made = &rows.made.masks } };
         const marks = self.marks[d].of(&self.disk.marks[l], &self.missed);
         shown.* = if (self.reports[d].read(deck.report, &self.missed)) |report| screen_model.deckView(report, lane_says, points, marks, overview.of, rows.of, lit_ns) else .{};
     }

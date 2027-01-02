@@ -84,9 +84,10 @@ A frame's path:
 The atlas is one texture, 1296 by 512, two bytes a texel: a white block 16 wide that fills
 sample, the face's page, then a slot 256 wide for each of the four waveform sources. A
 whole-track slot is written when its columns (told by a hash of them) or its strip's size are
-not what it holds: as a track's columns are made, which may be while it plays, and not once they all are. A scrolling slot is a ring of track rows: a frame
-writes only rows that came into sight or changed, and the slot is forgotten when its
-window's `key` or its width changes, or it held a whole track. The three scan-out buffers are drawn into in turn, so
+not what it holds: as a track's columns are made, which may be while it plays, and not once they all are. A scrolling slot is a ring of the
+track's groups of detail rows, one a pixel row: a frame writes only groups that came into
+sight or changed, and the slot is forgotten when its window's `key`, the rows of a group or
+its width changes, or it held a whole track. The three scan-out buffers are drawn into in turn, so
 the one the panel showed last is left alone a frame more.
 
 The first frame may take 1000 ms (`config.display.first_frame_ms`) before
@@ -304,16 +305,17 @@ Drawn for a deck that holds a track.
 | The out line's height while looping | `config.screen.loop_out_looping` | 2 |
 | The space each side of the lane | `config.screen.lane_margin` | 2 |
 | The line's row under the band | `config.screen.playhead_row` | 304 |
-| The detail window's rows | `config.waveform.detail_rows` | 1024 |
-| Frames in a detail row | `config.arena.rate` / 100 | 441 |
+| The detail window's rows | `config.waveform.detail_rows` | 2048 |
+| Detail rows a pixel row of the lane shows | `scene.decks.lane_group` | 2, which are 441 frames, 10 ms |
 
 The mark is `min(at, frames) * (424 - 2) / frames` rows down the strip. The lane puts the
-playhead's row on the line, time running up: 304 rows (3.04 s) to come above it, 119 rows
-below. The place is `frame * 256 / 441` in 256ths of a row (`decks.placeOf`). The cue's
-tick is `min(cue, frames) * (424 - 2) / frames` rows down the strip, as the mark is; its line
-is as many rows above the playhead's line as the cue is ahead of where the deck is heard,
-below as it is behind, to the nearest row (`decks.rowOf`); the loop's in and out lines the
-same.
+playhead's pixel row on the line, time running up: 304 pixel rows (3.04 s) to come above it,
+119 below. The place is `frame * 256 / 441` in 256ths of a pixel row (`decks.placeOf`), whose
+two detail rows are counted from the track's start; it has the greatest of each of their
+fields. The cue's tick is `min(cue, frames) * (424 - 2) / frames` rows down the strip, as the
+mark is; its line is as many pixel rows above the playhead's line as the cue is ahead of where
+the deck is heard, below as it is behind, to the nearest (`decks.rowOf`); the loop's in and out
+lines the same.
 
 ### Cues and loops
 
