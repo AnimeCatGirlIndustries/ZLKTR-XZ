@@ -9,8 +9,8 @@ The two USB sockets, what is set and kept on a drive, and letting a drive go.
 |---|---|---|---|---|---|
 | Layout: a drive read | The USB 1 and USB 2 sockets | a drive plugged | Built | [the drives][drives] | [disk_test.zig][disk] |
 | Eject: a drive let go in order | The browser | a touch on `EJECT`, on the drive's row | Built | [a touch][touch] | [step.zig][step] |
-| Eject: a drive let go in order | USB1 STOP | kept up for 2 s | Provisional | [the erp controller's reply][erp] | |
-| Eject: a drive let go in order | USB2 STOP | kept up for 2 s | Provisional | [the erp controller's reply][erp] | |
+| Eject: a drive let go in order | USB1 STOP | kept up for 2 s | Proposed | [the erp controller's reply][erp] | |
+| Eject: a drive let go in order | USB2 STOP | kept up for 2 s | Proposed | [the erp controller's reply][erp] | |
 | Eject: a drive pulled | The USB 1 and USB 2 sockets | a drive pulled | Built | [the drives][drives] | [disk_test.zig][disk] |
 | Settings: the menu put up, or taken down | MENU | a press | Built | [the mixer's reply][mixer] | [controls_test.zig][far]; taken down, [step.zig][step] |
 | Settings: along the rows of a tab | The selector | turned, with the menu up | Built | [the mixer's reply][mixer] | [step.zig][step] |
@@ -27,8 +27,8 @@ The two USB sockets, what is set and kept on a drive, and letting a drive go.
 | Settings: what each is | The settings menu | its row's value | Built | [the screen][menu] | [screen_model.zig][rows] |
 | Layout: how a socket's drive stands, and why it was refused | The settings menu | INFO's `USB 1` and `USB 2` | Built | [the screen][menu] | [screen_model.zig][rows] |
 | Eject: whether a drive is there, and may be pulled | The browser | `EJECT`, `EJECTED` or `EMPTY` at the end of its row | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
-| Eject: whether USB 1's drive is in use | USB1 STOP's light | lit while it is mounted, blinking while it is let go | Provisional | [the erp controller's state][erp lights] | |
-| Eject: whether USB 2's drive is in use | USB2 STOP's light | lit while it is mounted, blinking while it is let go | Provisional | [the erp controller's state][erp lights] | |
+| Eject: whether USB 1's drive is in use | USB1 STOP's light | lit while it is in use, blinking while it is let go, dark when it may be pulled | Proposed | [the erp controller's state][erp lights] | |
+| Eject: whether USB 2's drive is in use | USB2 STOP's light | lit while it is in use, blinking while it is let go, dark when it may be pulled | Proposed | [the erp controller's state][erp lights] | |
 
 ## Not on this target
 

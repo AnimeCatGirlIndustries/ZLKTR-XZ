@@ -19,7 +19,7 @@ is not built.
 | spec:library/finding-a-track#close | MENU | a press, with the browser up: the menu takes its place | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:library/finding-a-track#move | The selector | turned, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
 | spec:library/finding-a-track#enter | The selector | pushed, with the browser up | Built | [the mixer's reply][mixer] | [step.zig][step] |
-| spec:library/finding-a-track#what-can-be-done | The selector | pushed on a track | Provisional | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#what-can-be-done | The selector | pushed on a track | Proposed | [the mixer's reply][mixer] | |
 | spec:library/finding-a-track#choose | The browser | a touch on the row | Built | [a touch][touch] | [step.zig][step] |
 | spec:library/finding-a-track#enter | The browser | a touch on `OPEN` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
 | spec:library/finding-a-track#up | The browser | a touch on `UP` | Built | [a touch][touch] | Core's `src/ui/model.zig` |
@@ -29,11 +29,14 @@ is not built.
 | spec:library/finding-a-track#back | BACK | a press | Proposed | [the mixer's reply][mixer] | |
 | spec:library/finding-a-track#to-devices | BACK | kept up for 1 s, with the browser up | Proposed | [the mixer's reply][mixer] | |
 | spec:library/finding-a-track#to-the-decks | SHIFT + BACK | a press with SHIFT down | Proposed | [the mixer's reply][mixer] | |
-| spec:library/finding-a-track#by-text | BROWSE | kept up for 1 s | Provisional | [the mixer's reply][mixer] | |
-| spec:library/finding-a-track#to-a-device | USB1 | a press | Provisional | [the mixer's reply][mixer] | |
-| spec:library/finding-a-track#to-a-device | USB2 | a press | Provisional | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#by-text | BROWSE | kept up for 1 s | Proposed | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-a-device | USB1 | a press | Proposed | [the mixer's reply][mixer] | |
+| spec:library/finding-a-track#to-a-device | USB2 | a press | Proposed | [the mixer's reply][mixer] | |
 | spec:library/finding-a-track#to-a-device | LINK | a press | Proposed | [the mixer's reply][mixer] | |
-| Categories, jumps and a track's details: the details | INFO | a press, on a track | Provisional | [the mixer's reply][mixer] | |
+| Categories, jumps and a track's details: the details | INFO | a press, on a track | Proposed | [the mixer's reply][mixer] | |
+| Categories, jumps and a track's details: a screenful of rows at a time | SHIFT + The selector | turned with SHIFT down, with the browser up | Proposed | [the mixer's reply][mixer] | |
+| Categories, jumps and a track's details: to the cells that narrow the list, and back | TRACK FILTER | a press, with the browser up | Proposed | [the mixer's reply][mixer] | |
+| Categories, jumps and a track's details: what narrows the list, cleared | TRACK FILTER | kept up for 1 s | Proposed | [the mixer's reply][mixer] | |
 | Profiles: a drive's page put up | INFO | a press, on a drive's row | Proposed | [the mixer's reply][mixer] | |
 | Profiles: a drive's page put up | The browser | a touch on `MORE`, on the drive's row | Proposed | [a touch][touch] | |
 | Prepare playlists: a drive's shown | SHIFT + USB1 | a press with SHIFT down | Proposed | [the mixer's reply][mixer] | |
@@ -70,6 +73,10 @@ is not built.
 | spec:library/finding-a-track#shows-device | USB1's light | lit while the browser shows that drive | Proposed | [a line of the SoC][lines] | |
 | spec:library/finding-a-track#shows-device | USB2's light | lit while the browser shows that drive | Proposed | [a line of the SoC][lines] | |
 | Categories, jumps and a track's details: that details are shown | INFO's light | lit | Proposed | [a line of the SoC][lines] | |
+| spec:deck/load#load | LOAD 1's light | lit while the row chosen is a track; else dark | Proposed | [a line of the SoC][lines] | |
+| spec:deck/load#load | LOAD 2's light | lit while the row chosen is a track; else dark | Proposed | [a line of the SoC][lines] | |
+| spec:deck/load#shows-loading | LOAD 1's light | blinks while the left deck loads | Proposed | [a line of the SoC][lines] | |
+| spec:deck/load#shows-loading | LOAD 2's light | blinks while the right deck loads | Proposed | [a line of the SoC][lines] | |
 | Prepare playlists: that one is shown | TAG LIST's light | lit | Proposed | [a line of the SoC][lines] | |
 
 ## Not on this target
@@ -79,8 +86,8 @@ is not built.
 | A track | proposed: the browser shows a file by its name |
 | Lists | proposed: the browser lists folders alone |
 | What a device holds | not built |
-| A rating changed on a player | not built |
-| A playlist made on a player | not built |
+| A rating changed on a player | not in the first release |
+| A playlist made on a player | not in the first release |
 | spec:library/finding-a-track#order | a desktop's: a folder has one order |
 | spec:library/finding-a-track#shows-order | the same |
 | spec:library/finding-a-track#shows-file-place | the same: the path says it |
@@ -99,11 +106,8 @@ is not built.
 
 | Name | What is known | Carried by |
 |---|---|---|
-| TRACK FILTER | a key. What the unit's manual gives it rests on a library this project does not have | [the mixer's reply][mixer] |
-| SHORTCUT | a key. The same | [the mixer's reply][mixer] |
-| The selector's light | lit while the unit's lights are, and says no state | [a line of the SoC][lines] |
-| LOAD 1's light | dark | [a line of the SoC][lines] |
-| LOAD 2's light | dark | [a line of the SoC][lines] |
+| SHORTCUT | a key. It does nothing in the first release | [the mixer's reply][mixer] |
+| The selector's light | lit while the unit's lights are. It says no state, and is to say none | [a line of the SoC][lines] |
 
 ## The target's numbers
 

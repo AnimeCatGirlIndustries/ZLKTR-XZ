@@ -40,16 +40,16 @@ lists the controls, and says what a row's Status is.
 | spec:link/who-talks#shows-messages | a desktop's |
 | Accounts and venues | proposed |
 | Libraries kept alike | proposed |
-| Linked players | not built: LINK is the key of a desktop's folders here |
-| Control mode | not built: the decks' controls play the unit's own decks |
+| Linked players | not in the first release: LINK is the key of a desktop's folders here |
+| Control mode | not in the first release: the decks' controls play the unit's own decks |
 
 ## Undefined
 
 | Name | What is known | Carried by |
 |---|---|---|
-| rekordbox | a key for the library of another maker's program, which this is not | [the mixer's reply][mixer] |
-| rekordbox's light | dark | [a line of the SoC][lines] |
-| MIDI's light | dark. No key that goes with it reaches the program | [a line of the SoC][lines] |
+| rekordbox | a key. It does nothing in the first release | [the mixer's reply][mixer] |
+| rekordbox's light | dark, and stays so | [a line of the SoC][lines] |
+| MIDI's light | dark, and stays so. No key that goes with it reaches the program | [a line of the SoC][lines] |
 
 ## The target's numbers
 

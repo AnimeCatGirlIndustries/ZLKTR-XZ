@@ -26,15 +26,15 @@
 |---|---|
 | spec:system/standby#shows-refused | not built: a refusal is a line in the log alone |
 | spec:system/standby#shows-kept-awake | a desktop's |
-| Auto standby and the screen saver | not built |
-| Recording | not built: REC/WAKE pressed alone does nothing |
-| Language and the touch screen's calibration | not built: one language, and one unit's measured calibration |
+| Auto standby and the screen saver | not built. The screen saver is not in the first release |
+| Recording | not in the first release: REC/WAKE pressed alone does nothing |
+| Language and the touch screen's calibration | not in the first release: one language, and one unit's measured calibration |
 
 ## Undefined
 
 | Name | What is known | Carried by |
 |---|---|---|
-| TRACK MARK | a key that marks a recording, and nothing here records | [the erp controller's reply][erp] |
+| TRACK MARK | a key. It does nothing in the first release: nothing here records | [the erp controller's reply][erp] |
 
 ## The target's numbers
 
