@@ -82,11 +82,7 @@ pub fn spawn(sv: plan.Service, path: [:0]const u8, args: []const [:0]const u8) ?
 pub fn carryOut(report: *const services.Report) void {
     for (0..report.n_lines) |i| log.info("{s}", .{report.line(i)});
     for (report.files[0..report.n_files]) |*file| kernel.write(file.path, file.value());
-    if (report.diagnostic()) |text| {
-        showDiagnostic(text);
-        // what restarts has the loader's picture next
-        if (!report.restarting) darken();
-    }
+    if (report.diagnostic()) |text| showDiagnostic(text);
     if (report.left_out != 0) log.warn("{d} of this turn's lines, writes or diagnostics did not fit its report and were left out", .{report.left_out});
 }
 
@@ -97,7 +93,7 @@ pub fn showDiagnostic(text: []const u8) void {
 
 /// The panel's light put out: the kernel keeps the last picture of a program that is gone, and
 /// one that is not started again would leave a screen that looks alive and answers nothing.
-fn darken() void {
+pub fn darken() void {
     log.info("the panel's light is put out: its program is not started again", .{});
     kernel.write(board.panel.light.path, "0");
 }

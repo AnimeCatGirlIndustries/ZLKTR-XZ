@@ -1,6 +1,6 @@
 //! The unit's devices as its programs reach them: what the deck program opens, reads and
 //! writes, and the planned maintenance program is to. It is made of zlktr-core, the kernel's
-//! calls, the board's numbers and the configuration, and knows nothing of the deck program.
+//! calls, the board's numbers and the configuration, and has none of a deck's state or code.
 //! One line a part.
 //!
 //!   display   the display's card: found by its driver's name, the panel's mode, the buffers it

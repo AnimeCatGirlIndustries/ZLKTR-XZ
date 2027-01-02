@@ -38,6 +38,8 @@ pub const Loop = struct {
     /// ending was said.
     hung_ended: ?u64 = null,
     hung_said: bool = false,
+    /// That the kicks go on for a tool, the hung program still there, was said.
+    hung_tool_said: bool = false,
     /// That the stop waits for a tool was said.
     tool_said: bool = false,
     /// The stop has yet to ask the services that stop at SIGHUP: a shell's end hangs up its
@@ -47,6 +49,10 @@ pub const Loop = struct {
     restarts_given_up: bool = false,
     /// That restart is asked for.
     given_up: bool = false,
+    /// The program given up, where no restart is made of it, leaves the panel's light to be put
+    /// out; and that it stays for a tool was said.
+    light_owed: bool = false,
+    light_said: bool = false,
 
     /// The loop of a plan: its services and its program, none started yet.
     pub fn init(plan: Plan) Loop {
@@ -64,9 +70,16 @@ pub const Loop = struct {
         return l;
     }
 
+    /// Whether the kick turns on a tool: a hung program is still there `kill_wait_ns` after its
+    /// SIGKILL. Only then is it found out before a turn whether a tool is changing the unit.
+    pub fn outlived(l: *const Loop, now: u64) bool {
+        const at = l.hung_ended orelse return false;
+        return l.stop == .running and now -| at >= kill_wait_ns;
+    }
+
     pub const Begin = struct {
         /// Kick the watchdog. False when the kernel did not end the run, or a hung program
-        /// sent SIGKILL has not ended `kill_wait_ns` later.
+        /// sent SIGKILL has not ended `kill_wait_ns` later and no tool is changing the unit.
         kick: bool,
         /// The running program, hung: its beat stalled. It is sent SIGKILL, and started again
         /// as after any failure.
@@ -76,15 +89,16 @@ pub const Loop = struct {
     };
 
     /// The first half of a turn. `beat` is the time of the program's heartbeat, when it has
-    /// one; `exits` are the children reaped since the last turn.
-    pub fn begin(l: *Loop, now: u64, beat: ?u64, exits: []const os.process.Ended, report: *Report) Begin {
+    /// one; `exits` are the children reaped since the last turn; `changing` is whether a tool is
+    /// changing the unit, found out only where `outlived` asks for it.
+    pub fn begin(l: *Loop, now: u64, beat: ?u64, exits: []const os.process.Ended, changing: bool, report: *Report) Begin {
         if (beat) |at| l.watchdog.beat(at);
         // while the program is being stopped its heartbeat means nothing; one that is not
         // running has not hung. Once the kernel has been asked for the end the loop is here
         // only if that call came back: the watchdog is fed no more, and resets the machine
         var kill: ?u32 = null;
         const kick = switch (l.stop) {
-            .running => l.gate(now, &kill, report),
+            .running => l.gate(now, changing, &kill, report),
             .stopping => true,
             .off => false,
         };
@@ -96,9 +110,9 @@ pub const Loop = struct {
         for (exits) |exit| {
             for (l.items[0..l.n]) |*it| if (it.exited(exit, now, switching_off, report)) break;
         }
-        if (l.restarts_given_up and report.diagnostic() != null) {
-            l.given_up = true;
-            report.restarting = true;
+        // what restarts has the loader's picture next, so its light is left
+        if (report.diagnostic() != null) {
+            if (l.restarts_given_up) l.given_up = true else l.light_owed = true;
         }
         var due: [max_supervised]bool = @splat(false);
         // the machine switching off: what exits stays down, and nothing is started
@@ -119,6 +133,9 @@ pub const Loop = struct {
         pids: [max_supervised]u32 = undefined,
         signals: [max_supervised]services.Signal = undefined,
         n_pids: usize = 0,
+        /// Put the panel's light out: the program is given up, and nothing it left on the screen
+        /// answers.
+        darken: bool = false,
         /// The loop sleeps until then, unless a child or the power switch wakes it.
         sleep_until: u64,
 
@@ -129,11 +146,12 @@ pub const Loop = struct {
         }
     };
 
-    /// Whether this turn is a stop's, or begins one: only then is it found out whether a tool is
-    /// changing the unit.
-    pub fn ending(l: *const Loop, switch_off: bool, signaled: ?Ending) bool {
+    /// Whether the turn's second half turns on a tool: it is a stop's, or begins one, or the
+    /// panel's light is to be put out. Only then is it found out whether a tool is changing the
+    /// unit.
+    pub fn looksForTool(l: *const Loop, switch_off: bool, signaled: ?Ending) bool {
         return switch (l.stop) {
-            .running => switch_off or signaled != null or l.given_up,
+            .running => switch_off or signaled != null or l.given_up or l.light_owed,
             .stopping => true,
             .off => false,
         };
@@ -142,7 +160,8 @@ pub const Loop = struct {
     /// The second half of a turn, after what was due has been started. `switch_off` is the
     /// power switch's level; `signaled` is the end PID 1 was asked for by a signal since the
     /// last turn (SIGUSR2 a power-off, SIGTERM a restart), if any; `changing` is whether a
-    /// tool is changing the unit, which a stop waits for.
+    /// tool is changing the unit, which a stop waits for, and the putting out of the panel's light:
+    /// a screen that goes dark during a write asks for the switch.
     pub fn end(l: *Loop, now: u64, switch_off: bool, signaled: ?Ending, changing: bool, report: *Report) End {
         // the switch off is a power-off, whatever a signal asked; a program given up asks last
         const asked: ?Ending = if (switch_off) .power_off else signaled orelse if (l.given_up) .restart else null;
@@ -193,6 +212,15 @@ pub const Loop = struct {
             l.tool_said = true;
             report.say("a tool is changing the unit: the stop waits for it", .{});
         }
+        if (l.light_owed) {
+            if (!changing) {
+                l.light_owed = false;
+                out.darken = true;
+            } else if (!l.light_said) {
+                l.light_said = true;
+                report.say("a tool is changing the unit: the panel's light stays until it has ended", .{});
+            }
+        }
         var next: ?u64 = l.stop.nextDue();
         for (l.items[0..l.n]) |it| switch (it.state) {
             .pending => |at| next = if (next) |n| @min(n, at) else at,
@@ -205,16 +233,25 @@ pub const Loop = struct {
     /// The gate on the watchdog while running. A program whose beat has stalled is hung: it is
     /// sent SIGKILL (into `kill`) and the kicks go on, since the supervisor is well and the
     /// program is started again; one still running `kill_wait_ns` after its SIGKILL has not
-    /// ended, and the kicks stop, said once, so the hardware watchdog resets the machine.
-    fn gate(l: *Loop, now: u64, kill: *?u32, report: *Report) bool {
+    /// ended, and the kicks stop, said once, so the hardware watchdog resets the machine. While a
+    /// tool is changing the unit they go on, since that reset would cut its write.
+    fn gate(l: *Loop, now: u64, changing: bool, kill: *?u32, report: *Report) bool {
         const since = l.programRunningSince() orelse {
             l.hung_ended = null;
             l.hung_said = false;
+            l.hung_tool_said = false;
             return true;
         };
         if (l.watchdog.shouldKick(since, now)) return true;
         if (l.hung_ended) |at| {
             if (now -| at < kill_wait_ns) return true;
+            if (changing) {
+                if (!l.hung_tool_said) {
+                    l.hung_tool_said = true;
+                    report.say("the hung program did not end: watchdog kicked while a tool is changing the unit", .{});
+                }
+                return true;
+            }
             if (!l.hung_said) {
                 l.hung_said = true;
                 report.say("the hung program did not end: watchdog not kicked", .{});
@@ -265,9 +302,9 @@ const Machine = struct {
     /// A tool is changing the unit.
     changing: bool = false,
 
-    fn turn(m: *Machine, now: u64, beat: ?u64, exits: []const os.process.Ended, switch_off: bool) struct { begin: Loop.Begin, end: Loop.End } {
+    fn turn(m: *Machine, now: u64, beat: ?u64, exits: []const os.process.Ended, switch_off: bool) Turned {
         m.report = .{};
-        const begun = m.loop.begin(now, beat, exits, &m.report);
+        const begun = m.loop.begin(now, beat, exits, m.loop.outlived(now) and m.changing, &m.report);
         for (m.loop.items[0..m.loop.n], 0..) |*it, i| {
             if (!begun.due[i]) continue;
             switch (it.launch(.{}, &m.report)) {
@@ -280,9 +317,26 @@ const Machine = struct {
         }
         const signaled = m.signaled;
         m.signaled = null;
-        // as the performer: a tool is looked for only in a stop's turns
-        const changing = m.loop.ending(switch_off, signaled) and m.changing;
+        // as the performer: a tool is looked for only where the turn asks
+        const changing = m.loop.looksForTool(switch_off, signaled) and m.changing;
         return .{ .begin = begun, .end = m.loop.end(now, switch_off, signaled, changing, &m.report) };
+    }
+
+    const Turned = struct { begin: Loop.Begin, end: Loop.End };
+
+    /// The plan's first turn at `from`, then its program failing until it is given up: that turn,
+    /// and its time.
+    fn giveUp(m: *Machine, from: u64) !struct { Turned, u64 } {
+        var at = from;
+        _ = m.turn(at, null, &.{}, false);
+        for (0..5) |_| {
+            const t = m.turn(at, at, &.{.{ .pid = m.pidOf("deck"), .how = .{ .killed = 11 } }}, false);
+            if (m.report.diagnostic() != null) return .{ t, at };
+            try testing.expect(t.end.action == .none and !t.end.darken and !m.loop.given_up);
+            at += 9 * s;
+            _ = m.turn(at, at, &.{}, false);
+        }
+        return error.TestUnexpectedResult;
     }
 
     fn said(m: *const Machine, text: []const u8) bool {
@@ -357,6 +411,33 @@ test "a running program whose heartbeat stalls is ended, the kicks going on; one
     _ = m.turn(t0 + 24 * s, t0 + 12 * s, &.{.{ .pid = m.pidOf("deck"), .how = .{ .exited = 1 } }}, false);
     try testing.expect(m.said("deck failed; restart in 500 ms"));
     try testing.expect(m.turn(t0 + 24 * s + 100 * ms, t0 + 12 * s, &.{}, false).begin.kick);
+}
+
+test "a hung program that does not end while a tool is changing the unit: the kicks go on, said once, and stop at the first turn with no tool at work" {
+    const goes_on = "the hung program did not end: watchdog kicked while a tool is changing the unit";
+    const stops = "the hung program did not end: watchdog not kicked";
+    for ([_]plans.Kind{ .release, .utility }) |kind| {
+        var m: Machine = .{ .loop = .init(plans.of(kind, false)), .changing = true };
+        const t0: u64 = 500 * s;
+        _ = m.turn(t0, null, &.{}, false);
+        // the tool is nothing to a program that beats, nor to one just ended
+        try testing.expect(!m.loop.outlived(t0 + 9 * s));
+        try testing.expect(m.turn(t0 + 11 * s, null, &.{}, false).begin.kill != null);
+        try testing.expect(!m.loop.outlived(t0 + 11 * s + 999 * ms));
+        try testing.expect(m.loop.outlived(t0 + 12 * s));
+        const first = m.turn(t0 + 12 * s, null, &.{}, false);
+        try testing.expect(first.begin.kick and first.begin.kill == null);
+        try testing.expect(m.said(goes_on) and !m.said(stops));
+        try testing.expect(m.turn(t0 + 300 * s, null, &.{}, false).begin.kick);
+        try testing.expect(!m.said(goes_on));
+        m.changing = false;
+        try testing.expect(!m.turn(t0 + 302 * s, null, &.{}, false).begin.kick);
+        try testing.expect(m.said(stops));
+        // one that does end after all is started again, and the next hang is a hang of its own
+        _ = m.turn(t0 + 303 * s, null, &.{.{ .pid = m.pidOf("deck"), .how = .{ .killed = 9 } }}, false);
+        try testing.expect(m.turn(t0 + 304 * s, null, &.{}, false).begin.kick);
+        try testing.expect(!m.loop.outlived(t0 + 400 * s));
+    }
 }
 
 test "a process that exited is started again when its delay is over, and the loop sleeps until then" {
@@ -473,14 +554,14 @@ test "the stop asks each process as its service says: the serial shell by SIGHUP
 test "the serial shell is asked to stop only once no tool is at work: its end would hang up the terminal a tool was started on; the rest are asked at once" {
     var m: Machine = .{ .loop = .init(plans.of(.utility, false)), .changing = true };
     const t0: u64 = 1000 * s;
-    try testing.expect(!m.loop.ending(false, null));
+    try testing.expect(!m.loop.looksForTool(false, null));
     _ = m.turn(t0, null, &.{}, false);
-    try testing.expect(m.loop.ending(true, null) and m.loop.ending(false, .restart));
+    try testing.expect(m.loop.looksForTool(true, null) and m.loop.looksForTool(false, .restart));
     const shell = m.pidOf("getty");
     const told = m.turn(t0 + 5 * s, null, &.{}, true);
     try testing.expectEqual(@as(usize, 4), told.end.n_pids);
     for (told.end.signals[0..told.end.n_pids]) |sig| try testing.expectEqual(services.Signal.term, sig);
-    try testing.expect(m.loop.ending(false, null));
+    try testing.expect(m.loop.looksForTool(false, null));
     try testing.expectEqual(@as(usize, 0), m.turn(t0 + 40 * s, null, &.{}, true).end.n_pids);
     m.changing = false;
     const asked = m.turn(t0 + 41 * s, null, &.{}, true);
@@ -510,21 +591,32 @@ test "recovery has no program: the switch tells its services, and their exits ar
 
 test "the program given up shows the diagnostic, and the machine stays up: the watchdog is kicked" {
     var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
-    var at: u64 = 1000 * s;
-    _ = m.turn(at, null, &.{}, false);
-    var shown = false;
-    for (0..5) |_| {
-        _ = m.turn(at, at, &.{.{ .pid = m.pidOf("deck"), .how = .{ .killed = 11 } }}, false);
-        if (m.report.diagnostic()) |text| {
-            try testing.expectEqualStrings("deck failed repeatedly", text);
-            shown = true;
-            break;
-        }
-        at += 9 * s;
-        _ = m.turn(at, at, &.{}, false);
-    }
-    try testing.expect(shown);
+    _, const at = try m.giveUp(1000 * s);
+    try testing.expectEqualStrings("deck failed repeatedly", m.report.diagnostic().?);
     try testing.expect(m.turn(at + 3600 * s, null, &.{}, false).begin.kick);
+}
+
+test "the program given up and not restarted: the panel's light is put out at once, and with a tool changing the unit at the first turn with none at work" {
+    const stays = "a tool is changing the unit: the panel's light stays until it has ended";
+    for ([_]bool{ false, true }) |changing| {
+        var m: Machine = .{ .loop = .init(plans.of(.utility, false)), .changing = changing };
+        const given_up, const at = try m.giveUp(1000 * s);
+        try testing.expectEqual(!changing, given_up.end.darken);
+        try testing.expectEqual(changing, m.said(stays));
+        const next = m.turn(at + 2 * s, null, &.{}, false);
+        try testing.expect(!next.end.darken and next.begin.kick and !m.said(stays));
+        m.changing = false;
+        try testing.expectEqual(changing, m.turn(at + 4 * s, null, &.{}, false).end.darken);
+        // once, and a tool begun later changes nothing
+        m.changing = true;
+        try testing.expect(!m.turn(at + 6 * s, null, &.{}, false).end.darken);
+        try testing.expect(!m.loop.looksForTool(false, null));
+    }
+    // a restart has the loader's picture next: the light is left
+    var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
+    m.loop.restarts_given_up = true;
+    const given_up, const at = try m.giveUp(1000 * s);
+    try testing.expect(!given_up.end.darken and !m.turn(at + 1 * s, null, &.{}, false).end.darken);
 }
 
 test "the power switch already off at the first turn: everything is started, then told to stop at once, and nothing is started again; their exits the power-off" {
@@ -613,16 +705,8 @@ test "the program given up, where a restart may be made of it: the services are 
         var m: Machine = .{ .loop = .init(plans.of(.release, false)) };
         m.loop.restarts_given_up = true;
         m.changing = true;
-        var at: u64 = 1000 * s;
-        _ = m.turn(at, null, &.{}, false);
-        const given_up = for (0..5) |_| {
-            const t = m.turn(at, at, &.{.{ .pid = m.pidOf("deck"), .how = .{ .killed = 11 } }}, false);
-            if (m.report.diagnostic() != null) break t;
-            try testing.expect(t.end.action == .none and !m.loop.given_up);
-            at += 9 * s;
-            _ = m.turn(at, at, &.{}, false);
-        } else return error.TestUnexpectedResult;
-        try testing.expect(m.report.restarting and m.loop.given_up);
+        const given_up, const at = try m.giveUp(1000 * s);
+        try testing.expect(m.loop.given_up and !given_up.end.darken);
         try testing.expectEqual(Stop.Action.tell, given_up.end.action);
         try testing.expectEqual(@as(usize, 2), given_up.end.n_pids);
         try testing.expect(m.said("the program is given up: what else runs is told to stop, then the machine restarts for maintenance"));

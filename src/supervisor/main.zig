@@ -94,7 +94,8 @@ pub fn main() void {
         const now = os.sys.monotonicNs();
         var report: services.Report = .{};
         var ended: [turn.max_reaped]os.process.Ended = undefined;
-        const begun = machine.begin(now, beats.last(now), turn.reap(&ended), &report);
+        const outlived = machine.outlived(now) and turn.changing(plan.tools_lock, &locks_said);
+        const begun = machine.begin(now, beats.last(now), turn.reap(&ended), outlived, &report);
         if (begun.kick) {
             if (device) |fd| os.watchdog.kick(fd);
         }
@@ -116,9 +117,10 @@ pub fn main() void {
         var last: services.Report = .{};
         const switch_off = turn.switchOff(duties.switch_level);
         const signaled = waking.take();
-        const changing = machine.ending(switch_off, signaled) and turn.changing(plan.tools_lock, &locks_said);
+        const changing = machine.looksForTool(switch_off, signaled) and turn.changing(plan.tools_lock, &locks_said);
         const end = machine.end(now, switch_off, signaled, changing, &last);
         turn.carryOut(&last);
+        if (end.darken) turn.darken();
         turn.signal(end.pids[0..end.n_pids], end.signals[0..end.n_pids]);
         switch (end.action) {
             .finish => |stopped| turn.finish(stopped, machine.given_up, duties.sticks_dir, duties.volumes),

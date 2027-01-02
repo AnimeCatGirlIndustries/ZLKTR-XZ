@@ -272,23 +272,47 @@ fn light() !u32 {
     return std.fmt.parseInt(u32, std.mem.trimEnd(u8, kernel.readText(board.panel.light.path, &text), "\n"), 10);
 }
 
-test "the program given up puts the panel's light out; one that is to be started again, one that is a restart, and a service given up, leave it" {
+test "the program given up puts the panel's light out, once no tool holds the lock; each failure before it, and a service given up, leave it" {
     var text: [16]u8 = undefined;
     const before = kernel.readText(board.panel.light.path, &text);
     defer kernel.write(board.panel.light.path, before);
-    kernel.write(board.panel.light.path, "40");
-    for ([_]struct { bool, bool }{ .{ false, false }, .{ true, true }, .{ true, false } }) |case| {
-        const is_program, const restarting = case;
-        var it: services.Supervised = .{ .service = deck, .is_program = is_program };
+    const lock = "/run/light-test.lock";
+    const fd = os.sys.open(lock, .{ .ACCMODE = .RDWR, .CREAT = true }, 0o600).?;
+    defer os.sys.close(fd);
+    for ([_]struct { bool, bool }{ .{ false, false }, .{ true, false }, .{ true, true } }) |case| {
+        const of_program, const held = case;
+        kernel.write(board.panel.light.path, "40");
+        var l: supervisor.loop.Loop = .init(plan.of(.utility, false));
+        const it = for (l.items[0..l.n]) |*it| {
+            if (it.is_program == of_program) break it;
+        } else unreachable;
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.flock(fd, if (held) lock_ex else lock_un)));
         for (1..6) |exit| {
             it.ran(7, 0);
-            var report: services.Report = .{};
-            try testing.expect(it.exited(.{ .pid = 7, .how = .{ .exited = 1 } }, 1_000 * std.time.ns_per_s, false, &report));
-            report.restarting = restarting and exit == 5;
-            turn.carryOut(&report);
-            try testing.expectEqual(@as(u32, if (is_program and exit == 5 and !restarting) 0 else 40), try light());
+            try oneTurn(&l, lock, &.{.{ .pid = 7, .how = .{ .exited = 1 } }});
+            try testing.expectEqual(@as(u32, if (of_program and !held and exit == 5) 0 else 40), try light());
         }
+        try testing.expect(it.state == .failed);
+        try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.flock(fd, lock_un)));
+        try oneTurn(&l, lock, &.{});
+        try testing.expectEqual(@as(u32, if (of_program) 0 else 40), try light());
     }
+}
+
+/// flock(2): an exclusive lock, and its release.
+const lock_ex = 2;
+const lock_un = 8;
+
+/// A turn of the loop as the supervisor makes it, its starts left out: nothing is run.
+fn oneTurn(l: *supervisor.loop.Loop, lock: [*:0]const u8, exits: []const os.process.Ended) !void {
+    var said = false;
+    var report: services.Report = .{};
+    _ = l.begin(1_000 * std.time.ns_per_s, null, exits, false, &report);
+    const changing = l.looksForTool(false, null) and turn.changing(lock, &said);
+    const end = l.end(1_000 * std.time.ns_per_s, false, null, changing, &report);
+    turn.carryOut(&report);
+    if (end.darken) turn.darken();
+    try testing.expect(!said);
 }
 
 test "what a restart is for is the file's word; the player with no file, or with one that names no mode" {

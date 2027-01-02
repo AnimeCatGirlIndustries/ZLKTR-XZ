@@ -17,7 +17,7 @@ much of that is planned as well:
 | One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | there, in the kernel that `kernel.lock` names. Not run on the unit |
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
 | The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s, a restart with a mode, and what a plan does when its program is given up. Planned: a program in the recovery plan |
-| The menu, the selection, a box for a yes, `back`, a painter that needs no graphics core | ZLKTR-Core `docs/spec/ui.md`, and `docs/spec/draw.md` for the painter | the menu, the selection, `back` and the painter, which this program is to be a caller of. The box is there as "a question", proposed |
+| The menu, the selection, a box for a yes, `back`, a painter that needs no graphics core | ZLKTR-Core `docs/spec/ui.md`, and `docs/spec/draw.md` for the painter | the menu, the selection, `back` and the painter, which this program is to be a caller of. The box is there as "a question", and built in Core; the Core this repository names does not have it yet |
 | The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its tools' contracts are in ZLKTR-Tools |
 
 ## What is decided
@@ -52,8 +52,10 @@ recovery kernel
 - The program writes no flash and has no MTD code. Every change to the unit is a run of one
   of the tools, which it starts and watches.
 - A tool depends on the program for nothing once it is started: it is in a process group
-  of its own, takes the unit's lock itself, and writes its progress to the progress file
-  and to no pipe the program holds, so a program that is stuck cannot stall it.
+  of its own, takes the unit's lock itself, and writes its progress to the progress file.
+  It is given no pipe: its output and its errors go to files under `/run` that are opened
+  before the fork, so a program that is stuck cannot stall it, and one that has ended cannot
+  end it by a write no one reads.
 - A tool is started by an exec straight after the fork, with nothing allocated and no lock
   taken between the two: the display thread may be stuck in a call at that moment, and a
   child that waited for a lock that thread holds would never reach the tool. The program's
@@ -70,20 +72,24 @@ recovery kernel
   what it opened: a number that another process has been given meanwhile is never signalled.
 - A program that fails five times in 60 s is not started again, as any program of a plan.
   In an update that means: a tool that writes finishes, no next step is made, SSH stays, and
-  turning the unit off and on goes on from what the chip holds. At the give-up, also
-  while a tool still writes, the supervisor puts the backlight out and says so in the log
+  turning the unit off and on goes on from what the chip holds. At the give-up the
+  supervisor puts the backlight out and says so in the log
   ([supervisor](../../supervisor/spec/README.md#restarts), "Restarts"), so that the program's
-  last picture does not stand as if it were live. It makes no restart into this same menu.
+  last picture does not stand as if it were live. While a tool still writes it waits with that
+  until the tool has ended, since a screen that goes dark in a write asks a person for the
+  switch. It makes no restart into this same menu.
 - Of what the supervisor's plan ties to a program, the recovery plan takes the program's
-  path, a heartbeat file of its own (`/run/maintenance.heartbeat`), the limit on a heartbeat
-  that every plan has (10 s), the link nodes waited for (the erp's and the mixer's) and the
+  path, the heartbeat file and its limit (`/run/deck.heartbeat`, 10 s: one file whichever
+  program the plan has), the link nodes waited for (the erp's and the mixer's) and the
   `io` group, for the program and its tools. It takes nothing else of what the release plan
   ties to the deck: the NAND's mounts, `/mnt/cache`, the audio interrupt, the check of the
   audio core's isolation, the exit file.
-- The supervisor kicks the watchdog for a tool's sake only inside a stop. The stop waits
-  for a tool that holds the unit's lock, for at most 85 s, and never signals it: the program
-  does ([supervisor](../../supervisor/spec/README.md#how-a-run-ends), "A tool at work").
-  Outside a stop the kicks go by the program's heartbeat and the services as in any plan.
+- The supervisor kicks the watchdog for a tool's sake in two places. A stop waits for a tool
+  that holds the unit's lock, for at most 85 s, and never signals it: the program does
+  ([supervisor](../../supervisor/spec/README.md#how-a-run-ends), "A tool at work"). Outside
+  a stop, a hung program that is still there a second after its kill ends the kicks, but not
+  while a tool holds that lock ([its watchdog](../../supervisor/spec/README.md#the-watchdog)).
+  Else the kicks go by the program's heartbeat as in any plan.
 - A tool that hangs is bounded by the program. A tool is to renew its progress line at
   least every 5 s from its work, never from a timer, so a hung tool's line goes stale: that
   is agreed for the tools' contract, which does not hold it yet. When the line has not
@@ -153,7 +159,7 @@ kernel, or for a power-off.
 | Of what | Kept by |
 |---|---|
 | The player or this program | the plan: one kernel runs, and its plan names one program |
-| The program | the supervisor starts one, and the program holds a lock of its own. A copy started by hand over SSH that finds it taken says so and ends. The supervised copy is the one started with its heartbeat file named, which a copy started by hand is not. Finding the lock taken by such a copy, it beats, waits for the lock, and does nothing else. It never ends there: an end would only be started again |
+| The program | the supervisor starts one, and the program holds a lock of its own. A copy started by hand over SSH that finds it taken says so and ends. The supervised copy is the one whose parent is PID 1: a copy started by hand has a shell for its parent, and never touches the heartbeat file. Finding the lock taken by such a copy, it beats, waits for the lock, and does nothing else. It never ends there: an end would only be started again |
 | A change to the unit | the tools' lock. The program never takes it, and sees it without trying it, as the tools' contract says: a watcher that tried the lock would refuse a real writer for that moment |
 | An update across restarts | the go, at most one on a stick; and one open set of saves for a unit in each place |
 
@@ -240,8 +246,8 @@ meanwhile. What follows is the supervisor's, by
 |---|---|
 | The main thread beats | nothing but the screen is lost |
 | A stop after a lost flip | the program ends in time. The kernel's own stop of the display then waits for the lost commit, up to 30 s, with the watchdog kicked by nobody. The restart or the kexec is late, by that wait or by the watchdog if its time runs out first, and in the mode asked: by the same reading the kernel writes the restart's mode before it stops its devices. That the mode is still there after the watchdog's reset is not measured |
-| The program is killed or fails with its display thread inside the commit | its end waits for the call, at most 10 s by the reading above. Killed for a stale beat, it is still there a second later, and the supervisor withholds the kicks until it has ended. The watchdog's period is longer (60 s from the loader, 128 s after a kexec), so the unit is not restarted. The program is started again, finds the mark and opens no display. A tool that writes goes on |
-| The same with a call that never comes back | the killed program never ends, the kicks are withheld for good and the watchdog restarts the unit. A tool that writes is cut. The tools' order of writes is made for a cut at any point, and the next start goes on from what the chip holds. At a stop such a program is still there after its kill, the stop goes on to the kernel's end, and a loaded kernel is not started: the stop gives the kexec up for a restart through the loader. These are two faults at once, and nothing is added for them |
+| The program is killed or fails with its display thread inside the commit | its end waits for the call, at most 10 s by the reading above. Killed for a stale beat, it is still there a second later, and the supervisor withholds the kicks until it has ended, or goes on with them while a tool writes. The watchdog's period is longer (60 s from the loader, 128 s after a kexec), so the unit is not restarted. The program is started again, finds the mark and opens no display. A tool that writes goes on |
+| The same with a call that never comes back | the killed program never ends. A tool that writes goes on and ends whole, the kicks going on with it. With no tool at work the kicks are withheld for good and the watchdog restarts the unit, and the next start goes on from what the chip holds. At a stop such a program is still there after its kill, the stop goes on to the kernel's end, and a loaded kernel is not started: the stop gives the kexec up for a restart through the loader. These are two faults at once, and nothing is added for them |
 
 A run of the program makes one commit on the display. Every later picture is painted by the
 main thread into memory of the program's own and its changed rows copied into the buffer
@@ -572,7 +578,7 @@ program.
 | How long the panel is dark across a kexec, and what the new kernel's backlight driver does at its probe | the machine's picture, then one look at the unit |
 | The pop at the outputs at a kexec, a restart and a power-off | the kernel's part of the stop made quiet, with its test; the outputs measured on the unit |
 | The restart an update makes into the new loader is today's `recovery-reboot`, which restarts at once with the supervisor's stop not run and refuses while a stick is mounted. So that restart is outside the one stop | a restart with a mode is asked of the supervisor. In an update the tool writes its note and syncs it, then asks; the supervisor runs its one stop, which lets the sticks go, and ends it with the restart and its mode; a stick that something still holds is made read-only, or left mounted with its writes out, and the restart goes on; the note says which step is next. The tool's own restart, and its refusal while a stick is mounted, then go. The supervisor's part is built ([supervisor](../../supervisor/spec/README.md#how-a-run-ends), "How a run ends"); the tool's is to be specified in the tools' document |
-| A tool that hangs while the program is given up, or whose note was not written because the program ended between starting it and noting it, is bounded by nothing: the unit waits for the switch, whose stop has the 85 s | not planned |
+| A tool that hangs while the program is given up or cannot be ended, or whose note was not written because the program ended between starting it and noting it, is bounded by nothing: the unit waits for the switch, whose stop has the 85 s | not planned |
 | A go can still be repeated after a hung step, in three ways. The word `maintenance` is lost with the power, so switching the unit off and on lets the go go on by itself once more. A restart made by the watchdog carries no word. And the loaders the unit holds today know no word: with `kernel_a` closed they start `kernel_b`, where the go goes on | the first is accepted, as a person did it. The third ends with the loader that reads the word. The second stays open |
 | The 5 minutes: a failing stick can hold one read for about 3, worked out from the kernel's limits (30 s a try, up to six tries) | a stick that fails, measured |
 | What the restart with `maintenance` comes to when the hung tool was writing `kernel_b` | the loader's order of sources, in the tools' cases of a cut |
