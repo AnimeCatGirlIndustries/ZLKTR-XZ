@@ -288,8 +288,8 @@ pub const map = [_]Row{
     // binds it
     .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x70 }, .reads = .charted },
     .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x70 }, .reads = .charted },
-    // REV, of that group, bound: the deck's direction and its censor (Core's deck spec,
-    // "Reverse", "Censor")
+    // REV, of that group, bound: the deck's direction and its rev slip (Core's deck
+    // spec, "Reverse", "Rev slip")
     .{ .link = .erp, .offset = 9, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .left } } },
     .{ .link = .erp, .offset = 21, .field = .{ .bits = 0x04 }, .reads = .{ .control = .{ .reverse = .right } } },
     .{ .link = .erp, .offset = 10, .field = .{ .bits = 0x0c }, .reads = .charted },
