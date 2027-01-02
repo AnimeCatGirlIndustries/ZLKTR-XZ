@@ -25,6 +25,7 @@ written in Zig and runs on Linux only.
 | `src/deck/` | the deck program; `src/deck/root.zig` lists its directories, one line each |
 | `src/os/` | the only place system calls are made |
 | `src/board/` | the hardware's facts: cores, priorities, links, USB sockets |
+| `src/devices/` | the unit's devices as its programs reach them; `src/devices/root.zig` lists its parts |
 | `src/measure/`, `src/probes/` | programs run by hand on the unit |
 | `tests/` | tests that need a kernel (`system/`), the emulated machine (`machine/`, `emulator/`), or reference encoders' files (`encoded/`); tests that need neither sit beside their code |
 | `zbuild/`, `build.zig`, `tools/` | the build and its host tools |

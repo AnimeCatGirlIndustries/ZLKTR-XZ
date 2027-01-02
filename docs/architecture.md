@@ -30,11 +30,12 @@ the unit's commands and the flash writers).
 | measure | `src/measure/` | times the deck's hot paths (`measure BLOCKS`, `measure load`). Run by hand on the unit with the deck program stopped; in no image |
 | links-chart | `src/probes/links-chart/` | says which bytes of which link's reply a control moves, and sets the lights as the firmware analysis states them, a step at a time. Run by hand on the unit; in the probe image alone (`zbuild/probe.zig`) |
 
-Two modules are shared. `src/os/` is the kernel as the programs call it: the kernel's own
+Three modules are shared. `src/os/` is the kernel as the programs call it: the kernel's own
 calls, with no C library. A program does not call the kernel itself where `os` has the call.
 `src/board/` holds the unit's facts: what more than one program must agree on (which core is
 whose, the real-time priorities) and what the unit is (the links' table, the USB sockets, the
-key lights, the panel's pixels). The drawing library, a list of draw
+key lights, the panel's pixels). `src/devices/` is the unit's devices as the programs reach
+them, with no deck in it: today the display's card. The drawing library, a list of draw
 commands with no I/O, is zlktr-core's `draw`.
 
 `src/deck/config.zig`, the deck's numbers, is a module of its own (`config`). The screen

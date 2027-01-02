@@ -10,6 +10,7 @@ const std = @import("std");
 const os = @import("os");
 const board = @import("board");
 const deck = @import("deck");
+const devices = @import("devices");
 const far = @import("far");
 const rt = deck.core.rt;
 
@@ -600,7 +601,6 @@ fn leave(to: u32) !void {
 /// The display switched off, as a start of the machine finds it: the kernel leaves it on when a
 /// program ends.
 fn displayOff() !void {
-    const xz = deck.display.xdj_xz;
     // DRM_IOCTL_MODE_SETCRTC's argument: no connector, no buffer and no mode is off
     const Crtc = extern struct {
         connectors: u64 = 0,
@@ -613,10 +613,10 @@ fn displayOff() !void {
         mode_valid: u32 = 0,
         mode: [68]u8 = @splat(0),
     };
-    var card = try xz.kms.Card.open();
+    var card = try devices.display.kms.Card.open();
     defer card.close();
     var off: Crtc = .{ .id = card.crtc_id };
-    try xz.drm.call(card.fd, os.ioctl.number(.read_write, 'd', 0xa2, @sizeOf(Crtc)), &off);
+    try devices.display.drm.call(card.fd, os.ioctl.number(.read_write, 'd', 0xa2, @sizeOf(Crtc)), &off);
 }
 
 test "the light stays with the picture when the program ends, and a start leaves one at its level as it is, before the controls say it may come up and after" {

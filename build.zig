@@ -118,8 +118,11 @@ pub fn build(b: *std.Build) void {
     // the deck's numbers
     const host_config = program.config(b, host_core);
     const deck_config = program.config(b, deck_core);
-    const host_library = program.deckLibrary(b, host_core, host_os, host_board, host_config, build_version);
-    const deck_library = program.deckLibrary(b, deck_core, deck_os, deck_board, deck_config, build_version);
+    // the unit's devices
+    const host_devices = program.devices(b, host_core, host_os, host_board, host_config);
+    const deck_devices = program.devices(b, deck_core, deck_os, deck_board, deck_config);
+    const host_library = program.deckLibrary(b, host_core, host_os, host_board, host_config, host_devices, build_version);
+    const deck_library = program.deckLibrary(b, deck_core, deck_os, deck_board, deck_config, deck_devices, build_version);
 
     // ---- the deck program
     const host_deck = program.deck(b, host_library, host_os, false);
@@ -181,7 +184,8 @@ pub fn build(b: *std.Build) void {
         jog_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module, .filters = filters })).step);
     }
 
-    const native_library = program.deckLibrary(b, native_core, native_os, native_board, native_config, build_version);
+    const native_devices = program.devices(b, native_core, native_os, native_board, native_config);
+    const native_library = program.deckLibrary(b, native_core, native_os, native_board, native_config, native_devices, build_version);
     const jog_replay = program.jogReplay(b, native_library);
     check.dependOn(&jog_replay.step);
     // the replay's own cases, run here and with the pure tests
@@ -223,7 +227,7 @@ pub fn build(b: *std.Build) void {
 
     // ---- the test suites on the host's processor (zbuild/tests.zig, zbuild/container.zig)
     const host_far = program.far(b, host_os, host_board, host_library);
-    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .deck = host_library, .supervisor = host_supervisor, .far = host_far, .links_chart = host_chart }, filters, .host);
+    const host_tests = tests.compile(b, .{ .os = host_os, .board = host_board, .zlktr_core = host_core, .devices = host_devices, .deck = host_library, .supervisor = host_supervisor, .far = host_far, .links_chart = host_chart }, filters, .host);
     const all = b.step("test", "Run the pure and the system tests on the host's processor");
     for (std.enums.values(tests.Kind)) |kind| {
         if (!kind.onHost()) continue;
@@ -263,7 +267,7 @@ pub fn build(b: *std.Build) void {
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
     const deck_far = program.far(b, deck_os, deck_board, deck_library);
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .zlktr_core = deck_core, .deck = deck_library, .supervisor = deck_supervisor, .far = deck_far, .links_chart = deck_chart }, filters, .deck);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .zlktr_core = deck_core, .devices = deck_devices, .deck = deck_library, .supervisor = deck_supervisor, .far = deck_far, .links_chart = deck_chart }, filters, .deck);
     // the pure tests built for the deck's processor, in an ARMv7 container: what a 32-bit
     // build changes of a pure test is seen without the emulator
     const pure_on_deck = b.step("test-pure-deck", "Run the pure tests built for the deck's processor (32-bit), in an ARMv7 container");

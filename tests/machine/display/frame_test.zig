@@ -13,12 +13,13 @@
 const std = @import("std");
 const os = @import("os");
 const deck = @import("deck");
+const devices = @import("devices");
 const flip = @import("flip.zig");
 
 const linux = std.os.linux;
 const testing = std.testing;
 const xz = deck.display.xdj_xz;
-const Card = xz.kms.Card;
+const Card = devices.display.kms.Card;
 const Gpu = xz.etnaviv.Gpu;
 const Stream = xz.vivante.Stream;
 
@@ -49,7 +50,7 @@ test "a frame's path: a stream submitted gives a fence, a flip carrying it is sh
     var handles: [1 + Card.buffer_count]u32 = undefined;
     handles[0] = try gpu.newBuffer(target.bytes());
     for (card.buffers, handles[1..]) |b, *handle| {
-        const exported = xz.drm.exportBuffer(card.fd, b.handle) orelse return error.ExportRefused;
+        const exported = devices.display.drm.exportBuffer(card.fd, b.handle) orelse return error.ExportRefused;
         defer os.sys.close(exported);
         handle.* = try gpu.import(exported);
     }
@@ -92,7 +93,7 @@ test "a frame's path: a stream submitted gives a fence, a flip carrying it is sh
         last = sequence;
         // never before the drawing was done (the event's time is in whole microseconds)
         // and the drawing not before its stream was given
-        const done_ns = xz.drm.doneNs(fence) orelse return error.NotDone;
+        const done_ns = devices.display.drm.doneNs(fence) orelse return error.NotDone;
         try testing.expect(done_ns > given and card.last_flip_ns.? + std.time.ns_per_us > done_ns);
         const after = sequence -% before_flip;
         std.debug.print("flip {d}, its drawing {s}: shown {d} refreshes after it was asked for\n", .{ n, if (drawn) "done" else "given", after });

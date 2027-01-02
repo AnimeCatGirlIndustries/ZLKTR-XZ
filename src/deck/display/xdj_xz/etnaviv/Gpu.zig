@@ -6,7 +6,7 @@
 const std = @import("std");
 const os = @import("os");
 const config = @import("config");
-const drm = @import("../drm.zig");
+const drm = @import("devices").display.drm;
 const uapi = @import("uapi.zig");
 const Stream = @import("../vivante/Stream.zig");
 

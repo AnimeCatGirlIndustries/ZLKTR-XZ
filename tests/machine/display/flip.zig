@@ -8,7 +8,7 @@ const far = @import("far");
 
 const linux = std.os.linux;
 const Display = deck.display.xdj_xz.Display;
-const Card = deck.display.xdj_xz.kms.Card;
+const Card = @import("devices").display.kms.Card;
 
 /// How long one poll of the card waits before the wait's end is looked at again.
 const poll_ms = 100;

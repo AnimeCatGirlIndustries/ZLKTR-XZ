@@ -6,10 +6,10 @@
 //! cores draw and the runner looks at (display_test.zig, picture_test.zig).
 const std = @import("std");
 const board = @import("board");
-const deck = @import("deck");
+const devices = @import("devices");
 
 const testing = std.testing;
-const Card = deck.display.xdj_xz.kms.Card;
+const Card = devices.display.kms.Card;
 
 test "the display's card is found by its driver's name, with the panel's mode and three buffers for it" {
     var card = try Card.open();

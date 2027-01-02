@@ -30,7 +30,8 @@ is in [net.md](net.md).
 | `src/deck/control/menu.zig` | the settings menu's content, the program's: its tabs and their names, each tab's rows, what a touch on a row acts on |
 | core's `src/scene/overlay_times.zig` | when a deck's panel is out, from the controller's two times; read by both |
 | core's `src/scene/cell.zig` | a cell's text and mark: a line across its middle, two lines, the bar along its foot; the overlay, the menu, the pairing box and the browser draw with it |
-| `src/deck/display/xdj_xz/` | the unit's display: `Display.zig`, `Painter.zig`, `kms/Card.zig`, `etnaviv/Gpu.zig`, `vivante/Stream.zig`, `drm.zig` |
+| `src/deck/display/xdj_xz/` | the unit's display: `Display.zig`, `Painter.zig`, `etnaviv/Gpu.zig`, `vivante/Stream.zig` |
+| `src/devices/display/` | the display's card, which the planned maintenance program is to open too: `kms/Card.zig`, `drm.zig` |
 | `src/deck/threads/Draw.zig` | the draw thread |
 | `src/deck/app/info.zig` | INFO's versions and status, and the reads behind them |
 | `src/deck/app/lifecycle.zig` | `gather`: INFO's status made at each beat |
@@ -53,8 +54,8 @@ does is said there, once.
 
 | Part | Does |
 |---|---|
-| `drm.zig` | finds a card by its driver's name; hands a buffer from one card to the other |
-| `kms/Card.zig` | the panel's card (`config.display.driver` `"imx-drm"`): the mode, three scan-out buffers, the mode set, a flip and its event |
+| `src/devices/display/drm.zig` | finds a card by its driver's name; hands a buffer from one card to the other |
+| `src/devices/display/kms/Card.zig` | the panel's card (`config.display.driver` `"imx-drm"`): the mode, three scan-out buffers, the mode set, a flip and its event |
 | `etnaviv/Gpu.zig` | the graphics cores' card (`config.display.gpu_driver` `"etnaviv"`): buffers, a stream submitted for a fence |
 | `vivante/Stream.zig` | the 3D core's command stream: a draw, a run in another colour, the resolve |
 | `Painter.zig` | a list as quads over one texture, one draw for each run of commands in one ink at one cover |

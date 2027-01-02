@@ -2,11 +2,11 @@
 //! card that can no longer be read. The far end is a pipe; the real card is
 //! tests/machine/display/.
 const std = @import("std");
-const deck = @import("deck");
+const devices = @import("devices");
 
 const linux = std.os.linux;
 const testing = std.testing;
-const kms = deck.display.xdj_xz.kms;
+const kms = devices.display.kms;
 const Card = kms.Card;
 
 /// A card read from `fd`, with a flip asked for and nothing else of a device in it.

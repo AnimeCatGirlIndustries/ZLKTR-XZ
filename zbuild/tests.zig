@@ -95,7 +95,7 @@ pub const Area = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, board, zlktr_core, deck, supervisor, far, links_chart };
+pub const Import = enum { os, board, zlktr_core, devices, deck, supervisor, far, links_chart };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -141,6 +141,7 @@ pub const Spec = struct {
 pub const specs = [_]Spec{
     .{ .name = "os", .kind = .pure, .on_deck = null, .root = .{ .module = .os } },
     .{ .name = "board", .kind = .pure, .on_deck = null, .root = .{ .module = .board } },
+    .{ .name = "devices", .kind = .pure, .on_deck = null, .root = .{ .module = .devices } },
     .{ .name = "deck", .kind = .pure, .on_deck = null, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .on_deck = null, .root = .{ .module = .supervisor } },
     // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
@@ -151,7 +152,7 @@ pub const specs = [_]Spec{
     // tests run on, and that is one of origin's runners, not the development machine: there
     // os-system took 587 ms when it took a quarter of that here, and this one was still running
     // at 6 s. So about twice its time there
-    .{ .name = "deck-system", .kind = .system, .on_deck = .{ .area = .deck, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .deck, .far } } } },
+    .{ .name = "deck-system", .kind = .system, .on_deck = .{ .area = .deck, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/system/deck/root.zig", .imports = &.{ .os, .board, .devices, .deck, .far } } } },
     .{ .name = "os-machine", .kind = .machine, .on_deck = .{ .area = .os, .budget_s = 2 }, .root = .{ .file = .{ .path = "tests/machine/os/root.zig", .imports = &.{.os} } } },
     // its turn cases start the deck program four times, and the program starts its
     // threads whole (its memory locked, both decks' devices prepared, the controls' links
@@ -211,7 +212,7 @@ pub const specs = [_]Spec{
     // the display's card on the machine's display unit: found, its mode set
     // its budget: about 1.7 s of its own on a quiet host; it met 5 s twice with the host's
     // load at 25 and another machine running beside it
-    .{ .name = "display-machine", .kind = .machine, .on_deck = .{ .area = .display, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .zlktr_core, .deck, .far } } } },
+    .{ .name = "display-machine", .kind = .machine, .on_deck = .{ .area = .display, .budget_s = 15 }, .root = .{ .file = .{ .path = "tests/machine/display/root.zig", .imports = &.{ .os, .board, .zlktr_core, .devices, .deck, .far } } } },
     // last, and a binary of its own: it arms the watchdog. Were its hand-back to fail, the
     // machine would reset; nothing runs after it whose result that could take
     .{ .name = "os-watchdog", .kind = .machine, .on_deck = .{ .area = .os, .budget_s = 10 }, .root = .{ .file = .{ .path = "tests/machine/os/watchdog_test.zig", .imports = &.{.os} } } },
@@ -237,6 +238,8 @@ pub const Modules = struct {
     board: *std.Build.Module,
     /// zlktr-core, as a test imports it: its drawing library among it.
     zlktr_core: *std.Build.Module,
+    /// The unit's devices (src/devices/).
+    devices: *std.Build.Module,
     deck: *std.Build.Module,
     supervisor: *std.Build.Module,
     /// What a machine test asks of the runner's far ends (tests/emulator/far.zig).
@@ -249,6 +252,7 @@ pub const Modules = struct {
             .os => self.os,
             .board => self.board,
             .zlktr_core => self.zlktr_core,
+            .devices => self.devices,
             .deck => self.deck,
             .supervisor => self.supervisor,
             .far => self.far,

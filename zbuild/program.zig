@@ -58,16 +58,34 @@ pub fn version(b: *std.Build) std.Build.LazyPath {
     return run.captureStdOut(.{ .basename = "build_version.zig" });
 }
 
+/// The unit's devices as its programs reach them (src/devices/), for one target and mode: over
+/// zlktr-core, the kernel's calls, the board's numbers and the configuration, with nothing of
+/// the deck program in it.
+pub fn devices(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, config_module: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/devices/root.zig"),
+        .target = core_module.resolved_target,
+        .optimize = core_module.optimize,
+        .imports = &.{
+            .{ .name = "zlktr_core", .module = core_module },
+            .{ .name = "os", .module = os_module },
+            .{ .name = "board", .module = board_module },
+            .{ .name = "config", .module = config_module },
+        },
+    });
+}
+
 /// The deck program's library for one target and mode: every subsystem, importable by the
 /// program, its tests, the probes and the measurement program. It is made over the kernel's
-/// calls and the board's numbers, the two modules the supervisor is made of too.
+/// calls and the board's numbers, the two modules the supervisor is made of too, and the
+/// unit's devices.
 ///
 /// It is made once per target and shared by every build made from it. What differs between
 /// the deck's two builds (stripped or not) belongs to the executable, never to the library,
 /// so that one library serves both. Zig compiles a program's Zig source once per executable
 /// whatever is shared; what sharing saves is the C the library links. When SQLite and the
 /// Link SDK arrive, each is compiled once per target and not once per build.
-pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, config_module: *std.Build.Module, build_version: std.Build.LazyPath) *std.Build.Module {
+pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *std.Build.Module, board_module: *std.Build.Module, config_module: *std.Build.Module, devices_module: *std.Build.Module, build_version: std.Build.LazyPath) *std.Build.Module {
     const version_module = b.createModule(.{ .root_source_file = build_version, .target = core_module.resolved_target, .optimize = core_module.optimize });
     const library = b.createModule(.{
         .root_source_file = b.path("src/deck/root.zig"),
@@ -79,6 +97,7 @@ pub fn deckLibrary(b: *std.Build, core_module: *std.Build.Module, os_module: *st
             .{ .name = "os", .module = os_module },
             .{ .name = "board", .module = board_module },
             .{ .name = "config", .module = config_module },
+            .{ .name = "devices", .module = devices_module },
             .{ .name = "build_version", .module = version_module },
         },
     });
