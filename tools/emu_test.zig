@@ -12,7 +12,7 @@
 //!   --lock kernel.lock --variant NAME --xzk DIR EMULATOR --runs DIR --initramfs FILE
 //!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
 //!   [--also TEXT...] [--ends restart (--on-again-at TEXT | --switch stays-on) | --ends standby] [--never TEXT...]
-//!   [--line-words TEXT] [--stays SECONDS]
+//!   [--line-words TEXT] [--stays SECONDS] [--sound yes]
 //!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)... [--restarted-says TEXT...]]
 //!
 //! EMULATOR is `--emulator-lock emulator.lock --emulators DIR`: the emulator's command is the
@@ -90,7 +90,11 @@
 //! with no word missing, so that an underrun, which the emulator's machine has whenever it
 //! stands still, breaks a take into stretches and fails nothing by itself. A start without
 //! `--sound` opens no socket and asks the far end for nothing; a test that asks for sound
-//! in one fails the run.
+//! in one fails the run. A first program's start may be given it too: what asks is then a
+//! program of its root that is a test's (the quiet restart's hand).
+//!
+//! In any start a test may have what the deck program lights watched across a restart of
+//! the program, and the display with it (`Quiet`). What moved is said at the run's end.
 //!
 //! With `--picture yes`, a test may ask for the machine's picture, what its display scans
 //! out, and say what colour a pixel of it is to be: the picture is taken over the monitor
@@ -128,9 +132,10 @@
 //! off, and the console is to hold every `--off-says` TEXT after those, in order; and every
 //! `--also` TEXT anywhere (what another process says in its own time). It passes when it
 //! holds them all, having started once, and the power is then off. A `--never` TEXT is one
-//! the console may not hold at all. With `--stays`, the switch goes off only once the machine
-//! has stayed up that many seconds of its own clock after the last `--says` TEXT: one that
-//! starts again in that time, or has said all of `--off-says` by itself, fails.
+//! the console may not hold at all: the run ends at it. With `--stays`, the switch goes off
+//! only once the machine has stayed up that many seconds of its own clock after the last
+//! `--says` TEXT: one that starts again in that time, or has said all of `--off-says` by
+//! itself, fails.
 //!
 //! With `--ssh-key`, the machine is also asked over SSH, as root with that private key, once
 //! every `--says` TEXT has been said and before the switch goes off: each COMMAND is run
@@ -157,7 +162,8 @@
 //! monitor that stopped answering once our program had run, a step never acknowledged, a run directory whose path is too long for the machine's sockets,
 //! the time limit, a binary with no result or another status, a
 //! TEXT the console never held, a machine left on, a marked line that is malformed, a frame a
-//! link was to be sent and was not. The machine is stopped on every way out.
+//! link was to be sent and was not, a light that moved under a watch. The machine is stopped
+//! on every way out.
 //!
 //! Every start is on the emulator's counted clock: the machine's clock moves by the
 //! instructions it runs, and the times this program guards are counted on it (`Guard`,
@@ -887,6 +893,8 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var pointer: Pointer = .{};
     // the machine's picture, as a test asked for it
     var picture: Picture = .{};
+    // what a test watches of the lights across a restart of the program
+    var quiet: Quiet = .{};
     var on_again = false;
     // a start that ends in standby: how far its far end's keys have come
     var keys: enum { rest, shift, both, stood_by, let_go, woken } = .rest;
@@ -901,7 +909,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     var staying: Clock.Since = .{};
     // the machine's starts seen so far
     var starts_seen: usize = 1;
-    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, did_not_stay, limit, gone, bad_mark, no_stick, no_pointer, no_sound, no_picture } = watch: while (true) {
+    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, did_not_stay, limit, gone, bad_mark, no_stick, no_pointer, no_sound, no_picture, no_quiet, never_said } = watch: while (true) {
         try console_log.more(arena, io);
         console = console_log.mended.text.items;
         // a reading counted after this point was asked after what the console holds was said
@@ -1010,9 +1018,27 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
                         break :watch .no_picture;
                     }
                 },
+                .quiet => |asked_of| {
+                    const did = quiet.do(arena, io, monitor, &far, asked_of.name, asked_of.act) catch |e| {
+                        try say.print("test-deck: the machine's monitor did not say how the lines, the backlight and the display stand ({t})\n", .{e});
+                        break :watch .no_monitor;
+                    };
+                    if (did) |why| {
+                        try say.print("test-deck: a test asked for \"{s}{s}\": {s}\n", .{ far_mark, text, why });
+                        break :watch .no_quiet;
+                    }
+                },
             }
         }
+        // while a watch is open, the lines and the backlight are read whenever a far end
+        // has received more: a monitor that does not answer is seen as that below
+        quiet.look(arena, io, monitor, &far) catch {};
         for (never_says) |text| if (std.mem.indexOf(u8, console, text) != null) break :watch .panic;
+        // what the console may not hold fails the start, once its line is whole: nothing
+        // after it is waited for
+        for (args.never) |text| if (std.mem.indexOf(u8, console, text)) |at| {
+            if (std.mem.indexOfScalarPos(u8, console, at, '\n') != null) break :watch .never_said;
+        };
         // the kernel says so once a start of the machine. A second start: how a start that is
         // to end in a restart ends, once everything it was to say has been said; or, in a
         // start whose last question over SSH asks for a restart, the machine on its way
@@ -1164,7 +1190,9 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .limit => try say.print("test-deck: not done after {d} s{s}\n", .{ args.limit, out_by.words() }),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
         .bad_mark => try say.print("test-deck: a test asked the far ends for something that cannot be read: {s}{s}\n", .{ far_mark, bad_mark }),
-        .no_stick, .no_pointer, .no_sound, .no_picture => {},
+        .no_stick, .no_pointer, .no_sound, .no_picture, .no_quiet => {},
+        // said with the console's text, below
+        .never_said => {},
     }
     // a machine that was not there to test: its monitor did not answer, or it ended, or stood
     // still, before the kernel had started its first program
@@ -1230,6 +1258,13 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             passed = false;
             try say.print("test-deck: the 3D core's stand-in refused {d} of what it was asked in a start whose picture was looked at: each is a line \"error ... refused\" in {s}/gpu3d.log\n", .{ count, run_dir });
         };
+    }
+    // what a watch of the lights and the display found moved
+    if (ours_ran) {
+        for (quiet.wrong.items) |why| {
+            passed = false;
+            try say.print("test-deck: {s}\n", .{why});
+        }
     }
     // by this program's own list of what was packed, never by what the machine says it ran:
     // an init that found no tests, or fewer, says `done` and still fails here
@@ -1398,6 +1433,8 @@ const FarEnd = struct {
     lock: Io.Mutex = .init,
     /// Everything the SoC has sent this microcontroller, in order. Under `lock`.
     received: std.ArrayList(u8) = .empty,
+    /// The socket has ended: nothing more comes. Under `lock`.
+    ended: bool = false,
     /// The replies written to its socket since the machine's start.
     replies: u32 = 0,
 
@@ -1448,16 +1485,27 @@ const FarEnd = struct {
         f.stream.close(f.io);
     }
 
+    /// The socket is read only under `lock`, once it says it holds something: so whoever
+    /// holds the lock and finds the socket empty has in `received` everything the machine
+    /// has handed over (`whole`).
     fn receive(f: *FarEnd) void {
+        const fd = f.stream.socket.handle;
         var buf: [1024]u8 = undefined;
-        var reader = f.stream.reader(f.io, &buf);
         // to the socket's end: when the machine goes, or this end is shut
         while (true) {
-            const got = reader.interface.peekGreedy(1) catch return;
+            var fds = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
+            const waited = std.posix.poll(&fds, -1) catch 0;
             f.lock.lockUncancelable(f.io);
-            f.received.appendSlice(std.heap.smp_allocator, got) catch {};
-            f.lock.unlock(f.io);
-            reader.interface.toss(got.len);
+            defer f.lock.unlock(f.io);
+            const got = if (waited == 0) 0 else std.posix.read(fd, &buf) catch |e| switch (e) {
+                error.WouldBlock => continue,
+                else => 0,
+            };
+            if (got == 0) {
+                f.ended = true;
+                return;
+            }
+            f.received.appendSlice(std.heap.smp_allocator, buf[0..got]) catch {};
         }
     }
 
@@ -1466,6 +1514,318 @@ const FarEnd = struct {
         f.lock.lockUncancelable(f.io);
         defer f.lock.unlock(f.io);
         return arena.dupe(u8, f.received.items);
+    }
+
+    /// Everything the machine has handed this socket: taken at a moment the socket holds
+    /// nothing more, so that nothing sent before the call is missing. Null when the socket
+    /// was not once empty in `whole_tries` looks.
+    fn whole(f: *FarEnd, arena: std.mem.Allocator) !?[]const u8 {
+        for (0..whole_tries) |_| {
+            {
+                f.lock.lockUncancelable(f.io);
+                defer f.lock.unlock(f.io);
+                var fds = [_]std.posix.pollfd{.{ .fd = f.stream.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+                if (f.ended or try std.posix.poll(&fds, 0) == 0) return try arena.dupe(u8, f.received.items);
+            }
+            try f.io.sleep(.fromMilliseconds(1), .awake);
+        }
+        return null;
+    }
+
+    const whole_tries = 5_000;
+
+    /// How much has been received so far.
+    fn count(f: *FarEnd) usize {
+        f.lock.lockUncancelable(f.io);
+        defer f.lock.unlock(f.io);
+        return f.received.items.len;
+    }
+};
+
+/// What a restart of the program alone may not move, watched from a test's `quiet NAME from`
+/// to its `quiet NAME end` (tests/emulator/quiet_restart.zig). Each is read where the machine
+/// ends:
+///
+///   the erp controller's frame   every frame its far end received: bytes 0 to 105, the two
+///                                decks' light blocks, the standby light and the key lights'
+///                                level. What follows, the mute's release and the check, may
+///                                move
+///   each jog's frame             every frame its far end received: bytes 4 to 7, its lights
+///                                and their levels
+///   the twelve key lights        the SoC's lines, as the emulator's GPIO blocks hold them
+///   the panel's backlight        the PWM and the enable line, as the emulator holds them,
+///                                and the level the kernel's backlight class holds, which the
+///                                test reads in the machine and says
+///   the display                  the image processing unit, as the emulator holds it: not
+///                                reset, its configuration and channels as they stood,
+///                                scanning out, and more frames ended at each of the test's
+///                                lines than at the one before
+///
+/// `from` keeps what stands, and lights are to stand. At a `still` every one is to be as it
+/// stood, in every frame and reading since the line before. The test says `still` only where
+/// nothing may move while this program looks: with no program running, or with the next one
+/// held before its streams. Each thing that moved is a failure of its own. No time is looked
+/// at.
+///
+/// A far end keeps every frame, so nothing sent over a link is missed. The lines, the
+/// backlight and the image processing unit are the emulator's state when asked: read at each
+/// of the test's lines, and the first two whenever a far end has received more. One that
+/// moved and moved back between two readings is not seen; the image processing unit's
+/// resets are counted by the emulator, and are.
+const Quiet = struct {
+    /// The watch open now.
+    watch: ?Watch = null,
+    /// What was wrong, a line each, said at the run's end.
+    wrong: std.ArrayList([]const u8) = .empty,
+    /// How much the far ends had received at the last reading of the SoC's lights.
+    read_at: usize = 0,
+
+    /// What a test asks. The number is the backlight's level in the kernel's class.
+    const Act = union(enum) {
+        from: u32,
+        still: struct { where: []const u8, level: u32 },
+        end,
+    };
+
+    /// The bytes of a link's frame that are lights, and those of them of which one at least is
+    /// not 0 while the lights stand.
+    const Held = struct { id: links.Id, from: usize, to: usize, lit_from: usize, lit_to: usize };
+
+    /// docs/components/deck/spec/links.md, "Who drives which light", and jog-display.md, "The
+    /// header". The erp frame's byte 105 is a level, not 0 in the dark either, and so are a
+    /// jog's bytes 4 and 5.
+    const held = [_]Held{
+        .{ .id = .erp, .from = 0, .to = 106, .lit_from = 0, .lit_to = 105 },
+        .{ .id = .jog_l, .from = 4, .to = 8, .lit_from = 6, .lit_to = 8 },
+        .{ .id = .jog_r, .from = 4, .to = 8, .lit_from = 6, .lit_to = 8 },
+    };
+
+    /// A line's place among the SoC's GPIO blocks: its block, 4 to 6, and its bit.
+    const Pin = struct { block: u3, bit: u5 };
+
+    /// The twelve key lights' lines in `board.lights.Line`'s order: lines 158 to 165, then
+    /// 112, 114, 115 and 116, a block's lines numbered from 32 times its number less one
+    /// (docs/components/deck/spec/links.md, "Who drives which light"; the kernel tree's
+    /// `gpio-leds`).
+    const line_pins = [board.lights.Line.count]Pin{
+        .{ .block = 5, .bit = 30 }, .{ .block = 5, .bit = 31 }, .{ .block = 6, .bit = 0 },  .{ .block = 6, .bit = 1 },
+        .{ .block = 6, .bit = 2 },  .{ .block = 6, .bit = 3 },  .{ .block = 6, .bit = 4 },  .{ .block = 6, .bit = 5 },
+        .{ .block = 4, .bit = 16 }, .{ .block = 4, .bit = 18 }, .{ .block = 4, .bit = 19 }, .{ .block = 4, .bit = 20 },
+    };
+    /// The backlight's enable line: GPIO5's line 19 (the emulator's docs/interface.md).
+    const backlight_enable: Pin = .{ .block = 5, .bit = 19 };
+
+    /// The data register of GPIO block `block`: the i.MX6's blocks are 0x4000 apart from
+    /// GPIO1's at 0x0209c000. A line driven out reads as it is driven.
+    fn blockAt(block: u3) u32 {
+        return 0x0209c000 + (@as(u32, block) - 1) * 0x4000;
+    }
+
+    /// A property of one of the machine's devices, asked of its monitor.
+    fn property(arena: std.mem.Allocator, io: Io, monitor: []const u8, comptime T: type, comptime path: []const u8, comptime name: []const u8) !T {
+        return Qmp.ask(arena, io, monitor, T, "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"" ++ path ++ "\",\"property\":\"" ++ name ++ "\"}}", Qmp.answer_s);
+    }
+
+    /// The lights the SoC drives itself, as the emulator holds them at one asking.
+    const Soc = struct {
+        /// The lines lit, a bit each in `board.lights.Line`'s order.
+        lines: u12,
+        backlight: Backlight,
+
+        const Backlight = struct { on: bool, sample: u32, period: u32, enable: bool };
+
+        fn read(arena: std.mem.Allocator, io: Io, monitor: []const u8) !Soc {
+            var blocks: [7]u32 = @splat(0);
+            for ([_]u3{ 4, 5, 6 }) |block| {
+                const said = try Qmp.ask(arena, io, monitor, []const u8, try std.fmt.allocPrint(arena, "{{\"execute\":\"human-monitor-command\",\"arguments\":{{\"command-line\":\"xp /1wx 0x{x:0>8}\"}}}}", .{blockAt(block)}), Qmp.answer_s);
+                blocks[block] = try wordOf(said);
+            }
+            var lines: u12 = 0;
+            for (line_pins, 0..) |pin, i| {
+                if (blocks[pin.block] >> pin.bit & 1 != 0) lines |= @as(u12, 1) << @intCast(i);
+            }
+            const pwm = "/machine/pwm1";
+            return .{ .lines = lines, .backlight = .{
+                .on = try property(arena, io, monitor, bool, pwm, "enabled"),
+                .sample = try property(arena, io, monitor, u32, pwm, "sample"),
+                .period = try property(arena, io, monitor, u32, pwm, "period"),
+                .enable = blocks[backlight_enable.block] >> backlight_enable.bit & 1 != 0,
+            } };
+        }
+
+        /// The word in the monitor's answer to `xp /1wx`: `ADDRESS: 0xWORD`.
+        fn wordOf(said: []const u8) !u32 {
+            const at = std.mem.lastIndexOf(u8, said, "0x") orelse return error.NoWord;
+            return std.fmt.parseInt(u32, std.mem.trim(u8, said[at + 2 ..], " \r\n"), 16) catch error.NoWord;
+        }
+
+        /// The lines lit, by name.
+        fn linesText(s: Soc, arena: std.mem.Allocator) ![]const u8 {
+            var text: std.ArrayList(u8) = .empty;
+            for (std.enums.values(board.lights.Line), 0..) |line, i| {
+                if (s.lines >> @intCast(i) & 1 == 0) continue;
+                if (text.items.len != 0) try text.appendSlice(arena, ", ");
+                try text.appendSlice(arena, @tagName(line));
+            }
+            return if (text.items.len == 0) "none lit" else text.items;
+        }
+
+        fn backlightText(s: Soc, arena: std.mem.Allocator) ![]const u8 {
+            const b = s.backlight;
+            return std.fmt.allocPrint(arena, "the PWM {s}, sample {d} of period {d}, the enable line {s}", .{ if (b.on) "on" else "off", b.sample, b.period, if (b.enable) "high" else "low" });
+        }
+    };
+
+    /// The first image processing unit as the emulator holds it at one asking (its
+    /// docs/interface.md, "Over the monitor").
+    const Display = struct {
+        resets: u32,
+        mem_resets: u32,
+        conf: u32,
+        cha_en: u32,
+        scanning: bool,
+        frames: u32,
+
+        fn read(arena: std.mem.Allocator, io: Io, monitor: []const u8) !Display {
+            const ipu = "/machine/ipu1";
+            return .{
+                .resets = try property(arena, io, monitor, u32, ipu, "count-resets"),
+                .mem_resets = try property(arena, io, monitor, u32, ipu, "count-mem-resets"),
+                .conf = try property(arena, io, monitor, u32, ipu, "conf"),
+                .cha_en = try property(arena, io, monitor, u32, ipu, "cha-en"),
+                .scanning = try property(arena, io, monitor, bool, ipu, "scanning"),
+                .frames = try property(arena, io, monitor, u32, ipu, "count-frames"),
+            };
+        }
+    };
+
+    const Watch = struct {
+        name: []const u8,
+        /// Each link's held bytes as they stood, and how many of its frames have been looked
+        /// at.
+        stood: [held.len][]const u8 = undefined,
+        seen: [held.len]usize = undefined,
+        soc: Soc,
+        /// The readings of the SoC's lights since the line before.
+        readings: std.ArrayList(Soc) = .empty,
+        level: u32,
+        display: Display,
+        /// The frames the image processing unit had ended at the line before.
+        frames: u32,
+    };
+
+    /// Do what a test asked. Null when it was done; otherwise why it could not be.
+    fn do(q: *Quiet, arena: std.mem.Allocator, io: Io, monitor: []const u8, far: []FarEnd, name: []const u8, act: Act) !?[]const u8 {
+        if (q.watch) |w| {
+            if (act == .from or !std.mem.eql(u8, w.name, name)) return try std.fmt.allocPrint(arena, "the watch \"{s}\" is open", .{w.name});
+        } else if (act != .from) return "no watch is open";
+        if (act == .end) {
+            q.watch = null;
+            return null;
+        }
+        var received: [held.len][]const u8 = undefined;
+        for (held, &received) |h, *bytes| {
+            const f = &far[@backingInt(h.id)];
+            bytes.* = try f.whole(arena) orelse return try std.fmt.allocPrint(arena, "{s}'s far end was never done receiving", .{f.link.label});
+            if (bytes.len < FarEnd.transfer(f.link)) return try std.fmt.allocPrint(arena, "{s}'s far end has received no frame", .{f.link.label});
+        }
+        const soc = try Soc.read(arena, io, monitor);
+        const display = try Display.read(arena, io, monitor);
+        switch (act) {
+            .from => |level| {
+                var w: Watch = .{ .name = name, .soc = soc, .level = level, .display = display, .frames = display.frames };
+                for (held, received, &w.stood, &w.seen) |h, bytes, *stood, *seen| {
+                    const len = FarEnd.transfer(links.of(h.id));
+                    seen.* = bytes.len / len;
+                    const last = bytes[(seen.* - 1) * len ..][0..len];
+                    stood.* = last[h.from..h.to];
+                    // a watch of lights that are out would see nothing move at a stop
+                    if (std.mem.allEqual(u8, last[h.lit_from..h.lit_to], 0)) try q.fault(arena, "quiet {s}: {s}'s lights were out when the watch began", .{ name, links.of(h.id).label });
+                }
+                if (soc.lines == 0) try q.fault(arena, "quiet {s}: no key light was lit when the watch began", .{name});
+                if (!soc.backlight.on or soc.backlight.sample == 0 or !soc.backlight.enable) try q.fault(arena, "quiet {s}: the backlight was out when the watch began: {s}", .{ name, try soc.backlightText(arena) });
+                if (!display.scanning) try q.fault(arena, "quiet {s}: the display did not scan out when the watch began", .{name});
+                q.watch = w;
+            },
+            .still => |still| {
+                const w = &q.watch.?;
+                for (held, received, w.stood, &w.seen) |h, bytes, stood, *seen| {
+                    const link = links.of(h.id);
+                    const count = bytes.len / FarEnd.transfer(link);
+                    if (movedAt(h, bytes, seen.*, stood)) |i| {
+                        const now = bytes[i * FarEnd.transfer(link) ..][h.from..h.to];
+                        try q.fault(arena, "quiet {s}, still {s}: {s}'s lights moved: {s}, in frame {d} of the {d} since the line before", .{ w.name, still.where, link.label, try differs(arena, h.from, stood, now), i - seen.* + 1, count - seen.* });
+                    }
+                    seen.* = count;
+                }
+                try w.readings.append(arena, soc);
+                for (w.readings.items) |now| if (now.lines != w.soc.lines) {
+                    try q.fault(arena, "quiet {s}, still {s}: the key lights moved: {s} stood, then {s}", .{ w.name, still.where, try w.soc.linesText(arena), try now.linesText(arena) });
+                    break;
+                };
+                for (w.readings.items) |now| if (!std.meta.eql(now.backlight, w.soc.backlight)) {
+                    try q.fault(arena, "quiet {s}, still {s}: the backlight moved: {s}; then {s}", .{ w.name, still.where, try w.soc.backlightText(arena), try now.backlightText(arena) });
+                    break;
+                };
+                w.readings.clearRetainingCapacity();
+                if (still.level != w.level) try q.fault(arena, "quiet {s}, still {s}: the backlight's level in the kernel's class was {d} and is {d}", .{ w.name, still.where, w.level, still.level });
+                try q.judgeDisplay(arena, w.name, still.where, w.display, w.frames, display);
+                w.frames = display.frames;
+            },
+            .end => unreachable,
+        }
+        return null;
+    }
+
+    fn fault(q: *Quiet, arena: std.mem.Allocator, comptime format: []const u8, args: anytype) !void {
+        try q.wrong.append(arena, try std.fmt.allocPrint(arena, format, args));
+    }
+
+    /// What is wrong with the display at a `still`, each thing a line of its own.
+    fn judgeDisplay(q: *Quiet, arena: std.mem.Allocator, name: []const u8, where: []const u8, stood: Display, frames: u32, now: Display) !void {
+        for ([_]struct { []const u8, u32, u32 }{
+            .{ "count-resets", stood.resets, now.resets },
+            .{ "count-mem-resets", stood.mem_resets, now.mem_resets },
+            .{ "conf", stood.conf, now.conf },
+            .{ "cha-en", stood.cha_en, now.cha_en },
+        }) |c| {
+            if (c[1] != c[2]) try q.fault(arena, "quiet {s}, still {s}: the image processing unit's {s} was 0x{x} and is 0x{x}", .{ name, where, c[0], c[1], c[2] });
+        }
+        if (!now.scanning) try q.fault(arena, "quiet {s}, still {s}: the image processing unit does not scan out", .{ name, where });
+        if (now.frames <= frames) try q.fault(arena, "quiet {s}, still {s}: the image processing unit ended no frame since the line before", .{ name, where });
+    }
+
+    /// A reading of the SoC's lights when a far end has received more since the last: taken at
+    /// what the machine sends, not at a beat of this program's.
+    fn look(q: *Quiet, arena: std.mem.Allocator, io: Io, monitor: []const u8, far: []FarEnd) !void {
+        const w = if (q.watch) |*open| open else return;
+        var received: usize = 0;
+        for (far) |*f| received += f.count();
+        if (received == q.read_at) return;
+        q.read_at = received;
+        try w.readings.append(arena, try Soc.read(arena, io, monitor));
+    }
+
+    /// The first frame from `first` on whose held bytes are not as they stood.
+    fn movedAt(h: Held, bytes: []const u8, first: usize, stood: []const u8) ?usize {
+        const len = FarEnd.transfer(links.of(h.id));
+        for (first..bytes.len / len) |i| if (!std.mem.eql(u8, bytes[i * len ..][h.from..h.to], stood)) return i;
+        return null;
+    }
+
+    /// The bytes of `now` that are not as in `was`, each with both values, the first `most`
+    /// of them written out. `from` is the number of the first.
+    fn differs(arena: std.mem.Allocator, from: usize, was: []const u8, now: []const u8) ![]const u8 {
+        const most = 12;
+        var text: std.ArrayList(u8) = .empty;
+        var n: usize = 0;
+        for (was, now, from..) |a, b, i| {
+            if (a == b) continue;
+            n += 1;
+            if (n <= most) try text.appendSlice(arena, try std.fmt.allocPrint(arena, "{s}byte {d} {x:0>2} to {x:0>2}", .{ if (n == 1) "" else ", ", i, a, b }));
+        }
+        if (n > most) try text.appendSlice(arena, try std.fmt.allocPrint(arena, " and {d} more", .{n - most}));
+        return text.items;
     }
 };
 
@@ -1557,6 +1917,15 @@ fn erpReply(says: struct { on: bool = true, shift: bool = false, second: bool = 
 ///                                    wants was shown; before the first there is none
 ///   zlktr-far: pixel X Y RRGGBB      the run fails unless the pixel at X, Y of the last
 ///                                    picture taken is that colour
+///   zlktr-far: quiet NAME from LEVEL a watch of what the program lights, and of the
+///                                    display, begins (`Quiet`). LEVEL, here and below, is
+///                                    the backlight's level as the kernel's backlight class
+///                                    holds it, which the test reads in the machine
+///   zlktr-far: quiet NAME still WORD LEVEL
+///                                    the run fails unless all of it is as it stood, and was
+///                                    since the line before. Said only where nothing may
+///                                    move while it is looked at
+///   zlktr-far: quiet NAME end        the watch ends
 ///
 /// A line that begins with the mark and is anything else fails the run: a test that asked
 /// for something this program did not do has shown nothing.
@@ -1569,6 +1938,7 @@ const Mark = union(enum) {
     stick: struct { port: u8, act: Stick.Act },
     sound: struct { link: u1, act: Sound.Act },
     picture: Picture.Act,
+    quiet: struct { name: []const u8, act: Quiet.Act },
 
     const Frame = struct { link: links.Id, bytes: []const u8 };
     const Touch = union(enum) { at: struct { x: u16, y: u16, ohms: u32 }, up };
@@ -1638,6 +2008,21 @@ const Mark = union(enum) {
         if (std.mem.eql(u8, verb, "picture")) {
             if (words.next() != null) return error.Malformed;
             return .{ .picture = .take };
+        }
+        if (std.mem.eql(u8, verb, "quiet")) {
+            const name = words.next() orelse return error.Malformed;
+            const what = words.next() orelse return error.Malformed;
+            const act: Quiet.Act = if (std.mem.eql(u8, what, "from"))
+                .{ .from = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32)) }
+            else if (std.mem.eql(u8, what, "still")) still: {
+                const where = words.next() orelse return error.Malformed;
+                break :still .{ .still = .{ .where = try arena.dupe(u8, where), .level = try number(u32, words.next() orelse return error.Malformed, std.math.maxInt(u32)) } };
+            } else if (std.mem.eql(u8, what, "end"))
+                .end
+            else
+                return error.Malformed;
+            if (name.len == 0 or words.next() != null) return error.Malformed;
+            return .{ .quiet = .{ .name = try arena.dupe(u8, name), .act = act } };
         }
         if (std.mem.eql(u8, verb, "pixel")) {
             const x = try number(u16, words.next() orelse return error.Malformed, std.math.maxInt(u16));
@@ -3035,8 +3420,6 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     // a stick is its image, and what checks it, together; and only in a start of tests
     if ((args.stick.len != 0) != (args.stick_tools.len != 0) or (args.stick.len != 0) != (args.stick_container.len != 0)) return error.Usage;
     if (args.stick.len != 0 and args.names.len == 0) return error.Usage;
-    // the sound far end is a test's to ask: only in a start of tests
-    if (args.sound and args.names.len == 0) return error.Usage;
     // and so is the machine's picture
     if (args.picture and args.names.len == 0) return error.Usage;
     // a restart is a first program's start: told when the switch comes back on, or asked by
@@ -3782,7 +4165,7 @@ test "what a test asks of the sound path: a link's clock held and let run, a tak
     }) |text| try testing.expectError(error.Malformed, Mark.parse(arena, text));
 }
 
-test "the sound far end is a start of tests' alone, and asked for by its one word" {
+test "the sound far end is asked for by its one word, in either kind of start" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -3790,7 +4173,78 @@ test "the sound far end is a start of tests' alone, and asked for by its one wor
     try testing.expectEqual(true, (try parse(arena, &(first ++ [_][]const u8{ "--sound", "yes", "--area", "far", "far-machine" })))[0].sound);
     try testing.expectEqual(false, (try parse(arena, &(first ++ [_][]const u8{ "--area", "far", "far-machine" })))[0].sound);
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--sound", "no", "--area", "far", "far-machine" })));
-    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--sound", "yes", "--area", "boot", "--says", "x" })));
+    try testing.expectEqual(true, (try parse(arena, &(first ++ [_][]const u8{ "--sound", "yes", "--area", "restart", "--says", "x" })))[0].sound);
+}
+
+test "what a test asks of a watch of the lights: its name, where it begins and where nothing may have moved, each with the backlight's level, and its end" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const from = (try Mark.parse(arena, "quiet kill from 1184")).quiet;
+    try testing.expectEqualStrings("kill", from.name);
+    try testing.expectEqual(@as(u32, 1184), from.act.from);
+    const still = (try Mark.parse(arena, "quiet kill still ended 0")).quiet.act.still;
+    try testing.expectEqualStrings("ended", still.where);
+    try testing.expectEqual(@as(u32, 0), still.level);
+    try testing.expectEqual(Quiet.Act.end, (try Mark.parse(arena, "quiet stop end")).quiet.act);
+    for ([_][]const u8{ "quiet", "quiet kill", "quiet kill from", "quiet kill still ended", "quiet kill still 7", "quiet kill from now 7", "quiet kill end 7", "quiet kill since 7", "quiet kill from -1", "quiet  from 7" }) |text| {
+        try testing.expectError(error.Malformed, Mark.parse(arena, text));
+    }
+}
+
+test "the twelve key lights' lines are the kernel tree's, and the monitor's word for a block is read" {
+    // lines 158 to 165, then 112, 114, 115 and 116: a block's lines from 32 times its number less one
+    const numbers = [board.lights.Line.count]u16{ 158, 159, 160, 161, 162, 163, 164, 165, 112, 114, 115, 116 };
+    for (Quiet.line_pins, numbers) |pin, n| try testing.expectEqual(n, (@as(u16, pin.block) - 1) * 32 + pin.bit);
+    try testing.expectEqual(@as(u32, 0x020a8000), Quiet.blockAt(4));
+    try testing.expectEqual(@as(u32, 0x020ac000), Quiet.blockAt(5));
+    try testing.expectEqual(@as(u32, 0x020b0000), Quiet.blockAt(6));
+    try testing.expectEqual(@as(u32, 0x00080000), try Quiet.Soc.wordOf("00000000020ac000: 0x00080000\r\n"));
+    try testing.expectError(error.NoWord, Quiet.Soc.wordOf("Cannot access memory\r\n"));
+}
+
+test "the display across a restart: each thing that moved is a failure of its own, and so is a line at which no frame was ended" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const stood: Quiet.Display = .{ .resets = 1, .mem_resets = 2, .conf = 0x660, .cha_en = 0x00800000, .scanning = true, .frames = 100 };
+    var kept = stood;
+    kept.frames = 140;
+    var quiet: Quiet = .{};
+    try quiet.judgeDisplay(arena, "kill", "idle", stood, 100, kept);
+    try testing.expectEqual(@as(usize, 0), quiet.wrong.items.len);
+    // no more frames than at the line before
+    try quiet.judgeDisplay(arena, "kill", "idle", stood, 140, kept);
+    try testing.expectEqual(@as(usize, 1), quiet.wrong.items.len);
+    quiet.wrong.clearRetainingCapacity();
+    // let go: everything of it moved, and it ended no frame
+    try quiet.judgeDisplay(arena, "stop", "ended", stood, 141, .{ .resets = 2, .mem_resets = 4, .conf = 0, .cha_en = 0, .scanning = false, .frames = 141 });
+    try testing.expectEqual(@as(usize, 6), quiet.wrong.items.len);
+    try testing.expectEqualStrings("quiet stop, still ended: the image processing unit's cha-en was 0x800000 and is 0x0", quiet.wrong.items[3]);
+}
+
+test "a link's lights have moved when any frame since the line before differs in the bytes held, whatever stands at the end; the bytes around them are not looked at" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    for (Quiet.held) |h| {
+        const len = FarEnd.transfer(links.of(h.id));
+        const bytes = try arena.alloc(u8, 4 * len);
+        @memset(bytes, 0x11);
+        const stood = bytes[h.from..h.to];
+        // every byte that is not a light's, in the second frame
+        @memset(bytes[len..][0..h.from], 0x22);
+        @memset(bytes[len..][h.to..len], 0x22);
+        try testing.expectEqual(@as(?usize, null), Quiet.movedAt(h, bytes, 0, stood));
+        // the first light's byte, and then the last's, in the third frame alone
+        for ([_]usize{ h.from, h.to - 1 }) |i| {
+            bytes[2 * len + i] = 0;
+            try testing.expectEqual(@as(?usize, 2), Quiet.movedAt(h, bytes, 0, stood));
+            try testing.expectEqual(@as(?usize, null), Quiet.movedAt(h, bytes, 3, stood));
+            try testing.expectEqualStrings(try std.fmt.allocPrint(arena, "byte {d} 11 to 00", .{i}), try Quiet.differs(arena, h.from, stood, bytes[2 * len ..][h.from..h.to]));
+            bytes[2 * len + i] = 0x11;
+        }
+    }
 }
 
 /// Frames as a link is sent them, numbered from `first`: a tone of `cycles` a frame at

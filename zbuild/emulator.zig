@@ -2,7 +2,7 @@
 //! 32-bit ARM system on our own kernel. Run only when asked for (zig build test-deck): it
 //! takes tens of seconds.
 //!
-//! Thirteen starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
+//! Fourteen starts of the machine (docs/unit.md lists them), each on the kernel kernel.lock
 //! names and an initramfs made here. The tests' start is also given a stick's image when
 //! an area that has one (zbuild/tests.zig, `Area.sticks`) is run
 //! (zbuild/stick.zig), which the runner plugs and pulls as a test asks. tools/emu_test.zig starts each, one after the other, reads its console and stops
@@ -42,10 +42,17 @@
 //!               SHIFT held and the second key pressed at the far end, the program asking
 //!               the supervisor for the power-off, the erp controller taking the supply
 //!               with its switch on, and the second key alone starting the machine again
-//!               and a fourth, a restart into a loaded kernel: a stand-in
+//!               and a fourth, the quiet restart: the same root with a hand at the machine
+//!               (tests/emulator/quiet_restart.zig, where the plan has the console's shell)
+//!               that ends the deck program alone, by SIGKILL and then by SIGTERM, with the
+//!               supervisor starting it again; the runner watches, at the machine's ends,
+//!               that nothing the program lights and nothing of the display moves while no
+//!               program runs and while the next one waits for its streams
+//!               (tools/emu_test.zig, `Quiet`)
+//!               and a fifth, a restart into a loaded kernel: a stand-in
 //!               (tests/emulator/standin_kexec.zig) whose tool still holds the tools' lock
 //!               when the restart is asked
-//!               and a fifth, the restart asked with a mode: the second's stand-in writes the
+//!               and a sixth, the restart asked with a mode: the second's stand-in writes the
 //!               mode first, and the kernel restarts with its word
 //!               and two of the release's plan with no program to run, so that it is given up:
 //!               the kernel's line has the words that a loader which reads them gives, and not
@@ -237,6 +244,20 @@ const standby_off_says = [_][]const u8{
 /// And what the deck program says of it in its own time, before or after the supervisor's
 /// line: the two are two processes' lines.
 const standby_also = "standby: the supervisor asked for the power-off";
+
+/// What the quiet restart's start says while the switch is on: the boot's, the deck program
+/// running, and its hand (tests/emulator/quiet_restart.zig) through both restarts of the
+/// program, the one by SIGKILL and the one by SIGTERM. What the lights did meanwhile is not
+/// on the console: the runner reads it at the far ends and says it at the run's end.
+const quiet_says = boot_says ++ [_][]const u8{
+    "running: the mute open",
+    "quiet: kill: restarted",
+    "quiet: stop: restarted",
+    "quiet: done",
+};
+
+/// What its hand says of a restart it could not see through, which ends the start and fails it.
+const quiet_never = "quiet: gave up";
 
 /// When the restart's far end moves the switch back on: as soon as the supervisor has told
 /// the program to stop.
@@ -548,10 +569,18 @@ const first_program_s = 60;
 /// The hung start's limit: its first program's, with the beat's 10 s stall and the stop's 13 s
 /// deadline on top.
 const hung_s = 90;
+/// The quiet restart's limit: its first program's, and for each of its two restarts the
+/// supervisor's delay, the second a new program waits before it says its streams do not
+/// run, and the program's start again.
+const quiet_s = 120;
 
 /// What a run on the emulator is made of.
 pub const Suite = struct {
     os: *std.Build.Module,
+    /// The board's numbers and what a machine test asks of the far ends
+    /// (tests/emulator/far.zig), for the deck: what the quiet restart's hand is made of.
+    board: *std.Build.Module,
+    far: *std.Build.Module,
     /// Every test binary built for the deck, in the catalog's order: those that run there are
     /// taken, and the pure ones are the container's.
     tests: []const catalog.Compiled,
@@ -577,6 +606,9 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     const standin_kexec = program(b, "deck", "tests/emulator/standin_kexec.zig", s.os);
     standin_kexec.root_module.addImport("zlktr_tools", b.dependency("zlktr_tools", .{}).module("zlktr_tools"));
     const standin_hung = program(b, "deck", "tests/emulator/standin_hung.zig", s.os);
+    const quiet_hand = program(b, "getty", "tests/emulator/quiet_restart.zig", s.os);
+    quiet_hand.root_module.addImport("board", s.board);
+    quiet_hand.root_module.addImport("far", s.far);
     compile_step.dependOn(&s.deck.step);
     const runner = runnerProgram(b);
     const whole = s.areas.count() == std.enums.values(catalog.Area).len and s.filters.len == 0;
@@ -688,6 +720,23 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         for (standby_off_says) |text| run.addArgs(&.{ "--off-says", text });
         run.addArgs(&.{ "--also", switch_says[0] });
         run.addArgs(&.{ "--also", standby_also });
+    }
+
+    // the quiet restart: the deck program itself under the supervisor, and where the plan has
+    // the console's shell a hand that ends the program alone, twice; the runner is at the
+    // far end of the sound path too, whose clocks the hand has it hold
+    const pack_quiet = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
+    const quiet_initramfs = pack_quiet.addOutputFileArg("quiet.cpio");
+    pack_quiet.addPrefixedArtifactArg("init=", s.supervisor);
+    pack_quiet.addPrefixedArtifactArg("usr/bin/deck=", s.deck);
+    pack_quiet.addPrefixedArtifactArg("sbin/getty=", quiet_hand);
+    if (s.areas.contains(.restart)) {
+        start(b, run, &groups, utility, quiet_initramfs, quiet_s, "the area restart, the quiet restart");
+        run.addArgs(&.{ "--area", "restart", "--sound", "yes" });
+        for (quiet_says) |text| run.addArgs(&.{ "--says", text });
+        for (boot_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        run.addArgs(&.{ "--also", switch_says[0] });
+        run.addArgs(&.{ "--never", quiet_never });
     }
 
     // the restart asked by a signal: its stand-in mounts under the sticks' directory and sends
@@ -819,6 +868,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     compile_step.dependOn(&pack_mode.step);
     compile_step.dependOn(&pack_given_up.step);
     compile_step.dependOn(&pack_kexec.step);
+    compile_step.dependOn(&pack_quiet.step);
     compile_step.dependOn(&pack_hung.step);
     compile_step.dependOn(&runner.step);
 }

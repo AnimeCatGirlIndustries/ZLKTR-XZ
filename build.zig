@@ -262,7 +262,8 @@ pub fn build(b: *std.Build) void {
 
     // ---- the same tests built for the deck, on the emulator's machine (zbuild/emulator.zig)
     const area_names = b.option([]const []const u8, "test-area", "Run on the emulator only the binaries of this area (" ++ tests.Area.all_names ++ "); as many as wanted") orelse &.{};
-    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .zlktr_core = deck_core, .deck = deck_library, .supervisor = deck_supervisor, .far = program.far(b, deck_os, deck_board, deck_library), .links_chart = deck_chart }, filters, .deck);
+    const deck_far = program.far(b, deck_os, deck_board, deck_library);
+    const deck_tests = tests.compile(b, .{ .os = deck_os, .board = deck_board, .zlktr_core = deck_core, .deck = deck_library, .supervisor = deck_supervisor, .far = deck_far, .links_chart = deck_chart }, filters, .deck);
     // the pure tests built for the deck's processor, in an ARMv7 container: what a 32-bit
     // build changes of a pure test is seen without the emulator
     const pure_on_deck = b.step("test-pure-deck", "Run the pure tests built for the deck's processor (32-bit), in an ARMv7 container");
@@ -271,7 +272,7 @@ pub fn build(b: *std.Build) void {
     const on_deck = b.step("test-deck", "Run the system and machine tests, built for the deck, on the emulator's machine");
     const on_deck_compile = b.step("test-deck-compile", "Compile every test for the deck, and the emulator's test initramfs");
     if (tests.Area.chosen(area_names)) |areas| {
-        emulator.suite(b, .{ .os = deck_os, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .recovery = recovery_parts, .areas = areas, .filters = filters }, on_deck, on_deck_compile);
+        emulator.suite(b, .{ .os = deck_os, .board = deck_board, .far = deck_far, .tests = deck_tests, .supervisor = deck_supervisor_installed, .deck = deck_release, .recovery = recovery_parts, .areas = areas, .filters = filters }, on_deck, on_deck_compile);
     } else {
         // an area there is none of: nothing is run for it, and nothing is built as if it were asked for
         const no_area = b.addFail("-Dtest-area names no area; the areas are " ++ tests.Area.all_names);

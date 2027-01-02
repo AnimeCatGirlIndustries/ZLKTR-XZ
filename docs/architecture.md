@@ -441,22 +441,23 @@ the kernel is the deck's and a call's arguments are 32 bits wide. A machine test
 (`tests/machine/<area>/`) needs the whole machine and runs on the emulator only. The catalog is
 `zbuild/tests.zig`. `zig build test` also runs the build tools' own tests and checks the decoders
 against files made by reference encoders. `zig build test-deck` runs on ZLKTR-Emulation's
-32-bit machine, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is thirteen starts of the
+32-bit machine, each start on its counted clock ([unit.md](unit.md#the-emulator)). The whole set is fourteen starts of the
 machine, one after another:
 
 1. The tests: every system and machine test binary, run by an init that ends any still running at its budget.
 2. The boot with a deck program that hangs: started again, then ended at the stop's deadline.
 3. The restart by the switch: the power switch moved back on while the program stops.
 4. The restart from standby by the key, with the deck program.
-5. The restart by SIGTERM, the switch never moved.
-6. The restart asked for maintenance: the mode's word taken by the supervisor and given to the kernel.
-7. The release's plan with no program to run: given up, and the machine restarted with the word `failed`.
-8. The same started with that word: no restart, the panel's light put out and the machine up until its switch goes off.
-9. The restart into a loaded kernel, a tool still changing the unit when it is asked for.
-10. The root: the utility root image with the deck program, an address by DHCP, questions asked over SSH and a switch-off.
-11. The recovery: the recovery root image on the kernel's `recovery` variant.
-12. The release's volumes laid out, on the `recovery` variant.
-13. The release: the system volume as the root, on the kernel's `release` variant.
+5. The quiet restart: the deck program alone ended and started again, its lights and the display watched.
+6. The restart by SIGTERM, the switch never moved.
+7. The restart asked for maintenance: the mode's word taken by the supervisor and given to the kernel.
+8. The release's plan with no program to run: given up, and the machine restarted with the word `failed`.
+9. The same started with that word: no restart, the panel's light put out and the machine up until its switch goes off.
+10. The restart into a loaded kernel, a tool still changing the unit when it is asked for.
+11. The root: the utility root image with the deck program, an address by DHCP, questions asked over SSH and a switch-off.
+12. The recovery: the recovery root image on the kernel's `recovery` variant.
+13. The release's volumes laid out, on the `recovery` variant.
+14. The release: the system volume as the root, on the kernel's `release` variant.
 
 `-Dtest-area` narrows a run to named areas and `-Dtest-filter` to named cases. The emulator
 is not the unit: the links' microcontrollers are a test's own frames, the graphics core

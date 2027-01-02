@@ -67,6 +67,29 @@ pub fn touchUp() void {
     say("touch up", .{});
 }
 
+/// A restart of the program is about to be made: from here the runner watches what the
+/// program lights, and the display (tools/emu_test.zig, `Quiet`). `name` is the restart's, one
+/// word. Said while the program runs and its lights stand; returns once the runner holds what
+/// stands. `level`, here and below, is the backlight's level as the kernel's backlight class
+/// holds it now, which the runner cannot read at the machine's edge.
+pub fn quietFrom(name: []const u8, level: u32) !void {
+    say("quiet {s} from {d}", .{ name, level });
+    try caughtUp();
+}
+
+/// The run fails unless nothing the watch holds has moved since `quietFrom`. `at` is one word
+/// for where the restart has got to. Said only where nothing may move while the runner looks.
+pub fn quietStill(name: []const u8, at: []const u8, level: u32) !void {
+    say("quiet {s} still {s} {d}", .{ name, at, level });
+    try caughtUp();
+}
+
+/// The watch ends: what the next program lights from here on is its own.
+pub fn quietEnd(name: []const u8) !void {
+    say("quiet {s} end", .{name});
+    try caughtUp();
+}
+
 /// The hub's port a socket is on, as the runner's lines name it: 1 or 2, the last part of
 /// the kernel's name for the socket (`1-1.2`). The panel's USB 1 is the hub's port 2
 /// (`board.usb`).
