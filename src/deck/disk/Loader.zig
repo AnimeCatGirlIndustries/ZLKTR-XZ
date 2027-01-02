@@ -1633,6 +1633,46 @@ test "a load whose last page is made once its drive has left ends with its track
     try testing.expectEqual(core.sinc.Loop{ .in = 0, .out = page_frames - arena_module.read.reach }, said.there.?.runs[0]);
 }
 
+var overviews_seen: [lanes]rt.Published(waveform.Overview) = undefined;
+var artworks_seen: [lanes]rt.Published(lane_module.Artwork) = undefined;
+
+test "a load's picture is published before its lane is told ready" {
+    const last = config.load.ready_pages - 1;
+    const loader = ofOnePage(.{
+        .lane = 0,
+        .asked_ns = 0,
+        .source = .{ .drive = .usb_1 },
+        .next_page = last,
+        .end_page = last + 2,
+        .info = .{ .pcm = .{ .audio_offset = 0, .audio_bytes = 0, .frames = 0, .rate = config.arena.rate, .depth = .s16, .order = .little } },
+        .making = .{ .page = last, .from = .{ .stored = &.{} }, .ticket = null },
+    });
+    const lane = &loader.lane[0];
+    lane.holds = .filling;
+    lane.pages = last + 2;
+    lane.frames = (last + 2) * page_frames;
+    lane.overview.begin(lane.frames);
+    lane.rows.begin(lane.frames, config.arena.rate, 0);
+    overviews_seen = @splat(.{});
+    loader.overviews = &overviews_seen;
+    artworks_seen = @splat(.{});
+    loader.artworks = &artworks_seen;
+    // what the lane says is laid in the picture's own bytes, which are zeros: a picture
+    // published after it would leave nothing said
+    loader.work[0].art = .{ .bytes = @splat(0) };
+    const Slots = [lanes]rt.Published(Said);
+    comptime std.debug.assert(@sizeOf(Slots) + @alignOf(Slots) <= config.load.artwork_most);
+    const slots: *Slots = @ptrFromInt(std.mem.alignForward(usize, @intFromPtr(&artworks_seen[0].value.bytes), @alignOf(Slots)));
+    slots.* = @splat(.{});
+    loader.said = slots;
+
+    loader.makePages(&loader.work[0], 0);
+    var said: Said = undefined;
+    try testing.expect(slots[0].read(&said) != null);
+    try testing.expectEqual(lane.loaded, said.held.ready.loaded);
+    try testing.expect(artworks_seen[0].generation() != 0);
+}
+
 test "a refill whose pages are made and whose window is full of what follows the audio is over as any refill is, and its lane may have another" {
     const full = window_seen.len;
     const loader = ofOnePage(.{
