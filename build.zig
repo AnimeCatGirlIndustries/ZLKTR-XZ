@@ -1,5 +1,5 @@
-//! Every program for the XDJ-XZ: the deck program, the supervisor and the recovery image's
-//! two tools, each under src/<program>/. Targets and steps only; how each program is put together is
+//! Every program for the XDJ-XZ: the deck program, the supervisor, each under
+//! src/<program>/, and the recovery image's tools, which are the unit's tools' package's. Targets and steps only; how each program is put together is
 //! zbuild/program.zig, the machines are zbuild/target.zig, zlktr-core is found by
 //! zbuild/core.zig, and the tests are the catalog in zbuild/tests.zig.
 //!
@@ -10,7 +10,7 @@
 //!   zig build fmt             zig fmt --check over the sources
 //!   zig build run -- ARGS     the deck program on this machine (Linux)
 //!   zig build deck            the deck program's two builds, installed
-//!   zig build tools           the supervisor and the recovery image's two tools, installed
+//!   zig build tools           the supervisor and the recovery image's tools, installed
 //!   zig build probes          the probes, built for the deck, installed: run by hand on the
 //!                             unit, in no image but the probe image
 //!   zig build measure         the measuring program, for the deck, installed: run by hand

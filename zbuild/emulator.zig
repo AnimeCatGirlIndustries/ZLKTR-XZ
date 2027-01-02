@@ -518,8 +518,8 @@ fn recoveryAsks(b: *std.Build) []const Asked {
         .{ .command = "mtd-block-write --version; mtd-block-write 2>&1; echo $?", .says = "mtd-block-write v1\nArguments\n1" },
         .{ .command = "recovery-reboot; echo $?; recovery-reboot primary; echo $?; recovery-reboot normal secondary; echo $?", .says = "2\n2\n2" },
         // the kernel slot of a blank chip: read as empty, copied out as nothing, and no kernel
-        // taken from it
-        .{ .command = "zlktr-state kernel_a 2>/dev/null | awk '{ print (index($0, \"\\\"sha256\\\":\\\"" ++ empty_sha256 ++ "\\\"\") > 0) }'; zlktr-backup kernel_a 2>/dev/null >/tmp/copy && sha256sum < /tmp/copy; zlktr-load --slot a 2>/dev/null; echo $?; cat /sys/kernel/kexec_loaded", .says = "1\n" ++ empty_sha256 ++ "  -\n1\n0" },
+        // taken from it, for what was read there
+        .{ .command = "zlktr-state kernel_a 2>/dev/null | awk '{ print (index($0, \"\\\"sha256\\\":\\\"" ++ empty_sha256 ++ "\\\"\") > 0) }'; zlktr-backup kernel_a 2>/dev/null >/tmp/copy && sha256sum < /tmp/copy; zlktr-load --slot a 2>/tmp/said; echo $?; tail -n 1 /tmp/said | awk '{ print (index($0, \"\\\"reason\\\":\\\"it is no whole image\\\"\") > 0) }'; cat /sys/kernel/kexec_loaded", .says = "1\n" ++ empty_sha256 ++ "  -\n1\n1\n0" },
         // the write, and what is refused
         .{ .command = block_written, .says = "written" },
         .{ .command = block_refused, .says = "InvalidLength\n1\nInvalidGeometry\n1\nInvalidGeometry\n1\nunchanged" },

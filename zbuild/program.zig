@@ -2,7 +2,7 @@
 //! in build.zig asks here, so each program has one description of how it is built.
 //!
 //! The programs are data: the deck program, which is a library module and a `main` over it,
-//! the system tools, each a single root file, and the recovery image's two tools, which are
+//! the system tools, each a single root file, and the recovery image's tools, which are
 //! the unit's tools' package's. A probe or the measurement program goes in
 //! as an entry made from the deck's library (`src/probes/<name>/`, `src/measure/`).
 const std = @import("std");
