@@ -76,6 +76,11 @@ pub const Said = struct {
     dropped: u32 = 0,
     /// Reads of what a deck or a lane publishes that met a write: last frame's was drawn.
     missed: u32 = 0,
+    /// Rows of the tracks the last frame made showed in the lanes as not read yet, and the
+    /// frames that showed any: a track coming in has them, one whose drive has gone may keep
+    /// them, and a deck that plays on in one that is in memory has none.
+    unread: u16 = 0,
+    unread_frames: u32 = 0,
     /// The parts of a frame, each the longest yet: the display's (`Display.Times`).
     times: Display.Times = .{},
     /// The panel's refresh, in microseconds: 0 until the display is open.
@@ -197,6 +202,8 @@ display: Display = undefined,
 shown: u32 = 0,
 dropped: u32 = 0,
 missed: u32 = 0,
+unread: u16 = 0,
+unread_frames: u32 = 0,
 
 /// Make the thread's value, in place. Nothing runs until `start`.
 pub fn init(self: *Draw, shared: *Shared, decks: [board.decks]FromDeck, of_disk: Disk, controls: *rt.Published(Controls.Said), of_info: Info, pairing: ?*rt.Published(scene.pairing.Pairing)) void {
@@ -352,6 +359,11 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
     const at: scene.screen.Frame = .{ .lit_ns = lit_ns, .refresh = scene.screen.refreshOf(self.last_shown, self.display.periodNs(), lit_ns) };
     scene.screen.build(list, &decks, open, browsing, pairing, &says.overlays, says.cursor, at);
     self.dropped +%= list.dropped;
+    self.unread = 0;
+    for (list.items()) |c| if (c.op == .wave_up) {
+        self.unread += draw.wave.unread(c.place(), c.rect.h, waves[c.source].window);
+    };
+    self.unread_frames +%= @intFromBool(self.unread != 0);
 }
 
 /// Why the thread is not drawing, in words, for whoever says so, once it has ended.
@@ -419,6 +431,8 @@ fn publish(self: *Draw, display: *const Display) void {
         .late = self.pace.late,
         .dropped = self.dropped,
         .missed = self.missed,
+        .unread = self.unread,
+        .unread_frames = self.unread_frames,
         .times = display.times,
         .refresh_us = @intCast(display.periodNs() / std.time.ns_per_us),
     });

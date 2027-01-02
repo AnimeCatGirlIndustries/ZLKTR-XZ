@@ -24,7 +24,7 @@ def stats(transfers, **wrong):
 
 def counts(written, *changes):
     """The deck program's file, both outputs `written` frames in; each change is a text and what stands for it."""
-    text = f"draw frames {written // 128} late 0 dropped 0\n" + "".join(f"deck-{n} phase running written {written} {TROUBLE}\n" for n in (1, 2))
+    text = f"draw frames {written // 128} unread 9 late 0 dropped 0\n" + "".join(f"deck-{n} phase running written {written} {TROUBLE}\n" for n in (1, 2))
     for was, now in changes:
         assert was in text, was
         text = text.replace(was, now)

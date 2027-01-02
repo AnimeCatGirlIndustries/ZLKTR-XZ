@@ -555,10 +555,9 @@ fn sayDrawn(last: *Draw.Said) void {
     if (draw_shared.said.read(&now) == null) return;
     if (!now.toSay(last.*)) return;
     last.* = now;
-    log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, reads missed {d}, commands dropped {d}; the longest: shown to the next begun {d} us, painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us, waveform rows written in a frame {d}", .{
-        now.frames,         now.repeated,       now.late,            now.missed,          now.dropped,
-        now.times.begun_us, now.times.paint_us, now.times.submit_us, now.times.commit_us, now.times.shown_us,
-        now.times.rows,
+    log.info("draw: frames {d}, refreshes repeated {d}, periods late {d}, reads missed {d}, commands dropped {d}, frames with rows not read {d}; the longest: shown to the next begun {d} us, painting {d} us, submit {d} us, commit {d} us, commit to shown {d} us, waveform rows written in a frame {d}", .{
+        now.frames,         now.repeated,       now.late,            now.missed,          now.dropped,        now.unread_frames,
+        now.times.begun_us, now.times.paint_us, now.times.submit_us, now.times.commit_us, now.times.shown_us, now.times.rows,
     });
 }
 

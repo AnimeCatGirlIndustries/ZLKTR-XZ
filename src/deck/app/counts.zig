@@ -6,12 +6,13 @@
 //! Three lines, the screen's once its thread has said something; every count since the
 //! program's start but `written`, which starts again with its stream:
 //!
-//!     draw frames N late N dropped N
+//!     draw frames N unread N late N dropped N
 //!     deck-1 phase PHASE written N underruns N suspensions N no-room N over-budget N starved N
 //!     deck-2 ...
 //!
 //! PHASE is `engine.report.Phase`'s name. `written` is the frames written to the device, which
-//! holds `Output.buffer_frames` at the most: going up by more than that, it is playing.
+//! holds `Output.buffer_frames` at the most: going up by more than that, it is playing. `unread`
+//! is the frames that showed a row of a track as not read yet (`Draw.Said.unread_frames`).
 const std = @import("std");
 const os = @import("os");
 const board = @import("board");
@@ -81,7 +82,7 @@ const text_max = 512;
 
 fn format(buf: *[text_max]u8, of: *const [board.decks]Output, screen: ?*const Draw.Said) []const u8 {
     var w: std.Io.Writer = .fixed(buf);
-    if (screen) |s| w.print("draw frames {d} late {d} dropped {d}\n", .{ s.frames, s.late, s.dropped }) catch unreachable;
+    if (screen) |s| w.print("draw frames {d} unread {d} late {d} dropped {d}\n", .{ s.frames, s.unread_frames, s.late, s.dropped }) catch unreachable;
     for (std.enums.values(board.Deck), of) |which, *output| {
         const c = &output.counts;
         w.print("{s} phase {t} written {d} underruns {d} suspensions {d} no-room {d} over-budget {d} starved {d}\n", .{
@@ -100,15 +101,15 @@ test "the file is the screen's line, once it has said something, and a line a de
         .{},
     };
     try testing.expectEqualStrings(
-        \\draw frames 620 late 6 dropped 7
+        \\draw frames 620 unread 48 late 6 dropped 7
         \\deck-1 phase running written 4608 underruns 1 suspensions 2 no-room 3 over-budget 4 starved 5
         \\deck-2 phase opened written 0 underruns 0 suspensions 0 no-room 0 over-budget 0 starved 0
         \\
-    , format(&buf, &of, &.{ .frames = 620, .late = 6, .dropped = 7 }));
+    , format(&buf, &of, &.{ .frames = 620, .unread_frames = 48, .late = 6, .dropped = 7 }));
 
     try testing.expect(std.mem.startsWith(u8, format(&buf, &of, null), "deck-1 "));
 
     const most = std.math.maxInt(u32);
     const longest: Output = .{ .phase = .suspended, .written = std.math.maxInt(u64), .counts = .{ .underruns = most, .suspensions = most, .no_room = most, .over_budget = most, .starved = most } };
-    _ = format(&buf, &@splat(longest), &.{ .frames = most, .late = most, .dropped = most });
+    _ = format(&buf, &@splat(longest), &.{ .frames = most, .unread_frames = most, .late = most, .dropped = most });
 }

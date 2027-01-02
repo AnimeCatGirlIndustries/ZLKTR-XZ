@@ -435,6 +435,53 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     try testing.expect(times.begun_us < drawn.refresh_us);
 }
 
+test "the rows a lane shows as not read are counted, and a playhead's window moved as the loader moves it leaves none" {
+    try os.sched.lockPresentMemory();
+    const left = lane.of(.left);
+    const loaded: Loaded = .{ .lane = left, .load = 9 };
+    const row_frames = deck.waveform.detail.row_frames;
+    // a minute of track, the playhead at its row 767 and still
+    const at = 767;
+    var report = reported(loaded, .stopped, 0);
+    report.view.at = .{ .frame = at * row_frames };
+    report.view.frames = 6_000 * row_frames;
+    reports[0].publish(&report);
+    lanes[left].publish(&.{ .held = .{ .ready = .{ .loaded = loaded, .frames = report.view.frames, .name = .cut("TONE.WAV") } } });
+    // the window still at the track's first row, every row of it made: the lane's top shows
+    // row 767 + 304, and the window ends before row 1,024
+    var rows: deck.waveform.Detail = .{ .of = loaded, .first = 0, .made = .full };
+    details[left].publish(&rows);
+    controls.publish(&.{});
+    try begin();
+    defer end();
+    try awaitFrames(try frames(), 3);
+    try testing.expectEqual(@as(u16, 767 + 304 - 1_023), try unread());
+
+    // moved as the loader moves it, its rows made: none
+    var window: deck.core.audio.waveform.Detail(deck.waveform.Detail.count, 4_096) = .{};
+    window.begin(report.view.frames, row_frames, 0);
+    try testing.expect(window.follow(at, deck.waveform.detail.sight));
+    rows.first = window.first;
+    details[left].publish(&rows);
+    try awaitFrames(try frames(), 3);
+    try testing.expectEqual(@as(u16, 0), try unread());
+    // and the frames that showed any are counted no further
+    var before: Draw.Said = undefined;
+    try far.readWhole(&shared.said, &before);
+    try testing.expect(before.unread_frames != 0);
+    try awaitFrames(before.frames, 3);
+    var after: Draw.Said = undefined;
+    try far.readWhole(&shared.said, &after);
+    try testing.expectEqual(before.unread_frames, after.unread_frames);
+}
+
+/// The rows the last frame made showed as not read.
+fn unread() !u16 {
+    var said: Draw.Said = undefined;
+    try far.readWhole(&shared.said, &said);
+    return said.unread;
+}
+
 /// The case's thread, made anew over what is published.
 fn make() void {
     thread.init(&shared, .{ .{ .report = &reports[0], .points = &points[0] }, .{ .report = &reports[1], .points = &points[1] } }, .{ .lanes = &lanes, .marks = &marks, .overviews = &overviews, .details = &details, .browser = &browser, .peer = &peer }, &controls, .{ .versions = &versions, .status = &status }, &pairing);

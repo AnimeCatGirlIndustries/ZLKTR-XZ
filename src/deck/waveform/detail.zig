@@ -7,11 +7,19 @@ const std = @import("std");
 const core = @import("zlktr_core");
 const config = @import("config");
 const arena = @import("../arena/root.zig");
+const scene = @import("../screen.zig").scene;
 
 const Column = core.model.waveform.Column;
 
 /// Frames of the arena in a row: a hundredth of a second at its rate, whatever the file's.
 pub const row_frames: u32 = core.model.waveform.detailRowFrames(config.arena.rate).?;
+
+/// The rows a lane shows beside its playhead's: what the window is moved to hold.
+pub const sight: core.audio.waveform.Sight = .{ .behind = scene.decks.rows_behind, .ahead = scene.decks.rows_ahead };
+
+comptime {
+    std.debug.assert(sight.behind + 1 + sight.ahead < config.waveform.detail_rows);
+}
 
 /// What is published of a lane's window: one value, so its rows and the load they are of
 /// are never of two loads. `config.waveform.detail_rows` rows.

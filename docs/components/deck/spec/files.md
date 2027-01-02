@@ -466,7 +466,7 @@ zlktr-core's `audio.picture.Find`, stepped over what has arrived of the file as 
 | Published | `of`, `filled` (the unbroken run of finished columns from the start), the columns | `of`, `first` (the track's row the window starts at), which rows are made, the columns |
 | A column | zlktr-core's `Column`: `peak`, the largest absolute sample of either channel, 0 to 255; `low`, `mid`, `high` are 0 | the same |
 | Made | as each page is; a column across pages when each is seen | as each page is; a row across two pages when both are seen; past the track's end silent and made |
-| Follows | | the deck's playhead, from its report when the report is of this load: when it leaves the window's middle half the window moves to have it at its middle, keeping the rows both hold. The rows gained are made from the resident pages (`arena.read.run`) within the turn's budget, before the load's pages. Published once a turn when changed |
+| Follows | | the deck's playhead, from its report when the report is of this load: the window moves before a row the lane shows is outside it, when less than an eighth of the rows out of sight is left on a side, to have half of them on each (`waveform.detail.sight`, Core's `Detail.follow`), keeping the rows both hold. The rows gained are made from the resident pages (`arena.read.run`) within the turn's budget, before the load's pages. Published once a turn when changed |
 
 ## The peer
 

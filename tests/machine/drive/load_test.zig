@@ -47,6 +47,13 @@ const Rows = struct {
     const View = deck.waveform.Detail;
     const count = View.count;
     const row_frames = deck.waveform.detail.row_frames;
+
+    /// Where a window that moved for the playhead at `row` starts: as many of its rows out of
+    /// the lane's sight on one side as on the other.
+    fn firstMovedTo(row: u32) u32 {
+        const sight = deck.waveform.detail.sight;
+        return row - sight.behind - (count - sight.behind - 1 - sight.ahead) / 2;
+    }
 };
 
 /// Wait until a lane's detail window is of this load, starts at `first` and has every row
@@ -367,19 +374,19 @@ test "a track is made from its start whatever its deck's playhead: moved far int
     try testing.expect(resident(arena, ready.loaded, 50));
     try testing.expect(resident(arena, ready.loaded, 86));
 
-    // the detail rows: page 70's row, 650, is in the middle half of the window from row 0,
-    // which stayed; its rows were made as the pages were, and those past the track's end,
-    // row 800, are made and silent
-    var rows = try awaitRows(shared, left, ready.loaded, 0);
+    // the detail rows: at page 70's row, 650, the lane shows rows to 955, nearer the end of a
+    // window from row 0 than one is left, so it moved as the playhead came there; its rows were
+    // made as the pages were, and those past the track's end, row 800, are made and silent
+    var rows = try awaitRows(shared, left, ready.loaded, Rows.firstMovedTo(650));
     try expectRows(&rows, 800);
-    // the playhead at row 790: the window moves to have it at its middle, and the rows it
-    // gains are made at once from the pages already resident
-    running.reports[0].publish(&reportAt(ready.loaded, long_frames, 790 * Rows.row_frames));
-    rows = try awaitRows(shared, left, ready.loaded, 790 - Rows.count / 2);
-    try expectRows(&rows, 800);
-    // and back at the start
+    // the playhead back at the start: the window moves with it, and the rows it gains are made
+    // at once from the pages already resident
     running.reports[0].publish(&reportAt(ready.loaded, long_frames, 0));
     rows = try awaitRows(shared, left, ready.loaded, 0);
+    try expectRows(&rows, 800);
+    // and on to row 790
+    running.reports[0].publish(&reportAt(ready.loaded, long_frames, 790 * Rows.row_frames));
+    rows = try awaitRows(shared, left, ready.loaded, Rows.firstMovedTo(790));
     try expectRows(&rows, 800);
 
     try bench.takeFile("/run/stick/1/a long tone.wav");

@@ -131,8 +131,10 @@ before any frame was shown, the clock now. Each deck is drawn where it is heard 
 time (`engine.Report.heardFrame`, which the jog's display shows too), not at its next block.
 
 The thread publishes `Draw.Said`: `frames`, `repeated`, `late`, `dropped`,
-`missed`, the longest `times` of a frame's parts and `refresh_us`. The program logs it
-as one `draw:` line when `repeated`, `late` or `dropped` moved or a longest time grew, and
+`missed`, `unread` (the rows the last frame's lanes showed as not read yet) and
+`unread_frames` (the frames that showed any), the longest `times` of a frame's parts and
+`refresh_us`. The program logs it as one `draw:` line when `repeated`, `late` or `dropped`
+moved or a longest time grew, and
 for `missed` alone only once 64 more are counted since the last line
 (`config.heartbeat.draw_missed_said`): a read that meets a write is expected, one every
 10 to 90 s measured on the unit. So the log's `reads missed` may be up to 63 behind the
@@ -596,7 +598,7 @@ against these in turn; the first that takes it ends it.
 | A stream submitted, flipped, shown once it is drawn; a flip asked for with the drawing done shown at the next refresh | `tests/machine/display/frame_test.zig` | machine |
 | The display whole with the scene's frame; asked what was shown with nothing to say, it does not wait | `tests/machine/display/display_test.zig` | machine |
 | The picture of each thing a list asks for | `tests/machine/display/picture_test.zig` | machine |
-| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box, a pointing device's cursor at the place said and none when none is said); a stop at any place in a refresh, with no frame left on its way, nothing of the display held and the light as it was; a light found off staying off until the controls say it may come up; the display lost while it is shown, the light put out; each frame begun before the refresh after the last was shown | `tests/machine/display/thread_test.zig` | machine |
+| The draw thread: the picture follows what is published (decks, what a deck's pads do as its report says, a deck's hot cue and stored loop and no other load's, a beat of its file's grid, overlay, menu, browser, pairing box, a pointing device's cursor at the place said and none when none is said); a stop at any place in a refresh, with no frame left on its way, nothing of the display held and the light as it was; a light found off staying off until the controls say it may come up; the display lost while it is shown, the light put out; each frame begun before the refresh after the last was shown; the rows in sight shown as not read counted: 48 with the window still at the track's first row and the playhead 7.67 s in, none with the window moved as the loader moves it | `tests/machine/display/thread_test.zig` | machine |
 | INFO's reads of the kernel | `tests/machine/deck/info_test.zig` | machine |
 | INFO's address as the interface's addresses change: none, link-local, then a lease, the lease lost, and a lease that came before the link-local address; the kernel's word of every change heard by a watch, each route's by itself. The interface is set by rtnetlink to the states the image's scripts leave; the scripts themselves are asked of the root image's start | `tests/machine/deck/address_test.zig` | machine |
 | MENU, BROWSE, the knob and a touch through the controls thread to `Controls.Said` | `tests/machine/far/controls_test.zig` | machine |

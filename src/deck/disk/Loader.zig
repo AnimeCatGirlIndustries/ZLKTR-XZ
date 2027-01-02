@@ -1101,7 +1101,7 @@ pub fn playheads(self: *Loader, reports: *const [board.decks]?*rt.Published(engi
         // a playhead of another load is not this lane's
         const of = report.view.of orelse continue;
         if (of != lane.loaded) continue;
-        if (lane.rows.follow(report.view.at.frame / detail.row_frames)) {
+        if (lane.rows.follow(report.view.at.frame / detail.row_frames, detail.sight)) {
             // what the window it left still owed is no row of this one's
             const window_first = lane.rows.first * detail.row_frames;
             lane.remake_from = if (window_first < lane.frames) window_first / page_frames else null;
