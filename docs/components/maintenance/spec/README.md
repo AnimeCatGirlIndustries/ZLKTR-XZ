@@ -17,8 +17,8 @@ much of that is planned as well:
 | One kernel starting the other, what each device is left as, the picture kept when a program goes away, the restart's words | ZLKTR-Linux `xz/docs/kernel/spec/README.md` | there, in the kernel that `kernel.lock` names. Not run on the unit |
 | The mixer's replies | ZLKTR-Linux `xz/docs/mculink/spec/mixer.md` | see [the inputs](#the-inputs) |
 | The stop and its wait for a tool that holds the unit's lock, a restart with a mode, what a plan does when its program is given up, a program in the recovery plan | [supervisor](../../supervisor/spec/README.md) | the stop with its wait for a tool, the watchdog's gate and the heartbeat's limit of 10 s, a restart with a mode, and what a plan does when its program is given up. Planned: a program in the recovery plan |
-| The menu, the selection, a box for a yes, `back`, a CPU painter | ZLKTR-Core `docs/spec/ui.md` | the menu, the selection and `back`. A box for a yes is proposed there; a CPU painter is in no document of Core's yet |
-| The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its tools' contracts are in ZLKTR-Tools |
+| The menu, the selection, a box for a yes, `back`, a painter that needs no graphics core | ZLKTR-Core `docs/spec/ui.md`, and `docs/spec/draw.md` for the painter | the menu, the selection, `back` and the painter, which this program is to be a caller of. The box is there as "a question", proposed |
+| The image it is part of | [recovery](../../recovery/spec/README.md) | the image; its two tools' contracts are in ZLKTR-Tools |
 
 ## What is decided
 
@@ -119,7 +119,7 @@ kexec: `/run` is memory and lasts that long.
 
 | Layer | Holds | Where | Lives |
 |---|---|---|---|
-| The interface | what is on the screen: the menu's tab and focus, a box, the progress | Core's `ui` parts | memory |
+| The interface | what is on the screen: the menu's tab and the selection, a box, the progress | Core's `ui` parts | memory |
 | The operation | what the unit is doing: idle, reading the chip, a plan shown and waiting for the go, a tool running, a restart owed, done, refused, stopped, busy with another's work, in the self test, leaving | a pure step in zlktr-tools: `step(state, input) -> effects` | memory, lost at every start |
 | The sequence across starts | which step is next | nothing of the program's: worked out at every start from what the chip holds, the go on the stick, the word on the command line and the restart's note in the saves | the chip, the stick |
 
@@ -261,7 +261,7 @@ its box that the screen goes dark before it leaves.
 |---|---|---|
 | Touch | the touch controller | |
 | Keys named on the screen | the erp link, opened read-only: an open for writing is what the kernel's driver counts as holding the outputs. The lights are the one exception: [the self test](#the-self-test)'s, and the dark ones each run writes once at its start | for a unit whose touch fails. Which keys, and what each does, is set with the program |
-| The encoder, its push, MENU, BACK | the mixer's link, opened read-only | the menu's focus, its yes, and the way back |
+| The encoder, its push, MENU, BACK | the mixer's link, opened read-only | the selection, its yes, and the way back |
 
 With a go found at the start the inputs are opened when the tool has ended. While any tool
 runs the screen shows its progress and no row is taken. In the self test END and BACK end
