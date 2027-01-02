@@ -311,7 +311,6 @@ emulator (the area `deck`). The areas a change here needs are in `AGENTS.md`.
 | One peer | The first desktop in the list with a key; nothing chooses among several, and no endpoint is entered by hand |
 | No deck to deck | A deck is kept as a peer of kind `deck` and never connected to: nothing pairs outward |
 | The deck as a holder of plays | For another deck playing this deck's stick to have its play counted here, three things are missing before `played`: the tree's `lib/` and `ctl` served from the disk thread's files (a request answered pending by the network thread and completed by the disk thread), a deck connecting to a deck, and a library's write on the deck. Core's plan has it as its own step (P3b) |
-| A play's ask is not shown against a real holder | The far ends in the tests are core's server machine with a `ctl` of the test's. No desktop serves `ctl` yet: against one that does not, the open is refused and the play forgotten |
 | A holder that says `busy` for long holds the plays behind it | Plays of one device are asked in order, one at a time, and the wait after `busy` is the same every time |
 | The tree is `device` alone | `state`, `events`, `ctl` and `lib/` of core's tree are not served |
 | A unit with an address and no serial has no uid | The supervisor's record says `missing no-serial` for it, though the uid needs the address alone: the record's to change |
