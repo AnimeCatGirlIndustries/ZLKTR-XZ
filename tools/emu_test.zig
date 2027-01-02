@@ -3095,6 +3095,10 @@ test "the command line is one start or several: binaries each of the area named 
     try testing.expectEqualStrings("a", two[1].says[0]);
 }
 
+test {
+    _ = tree_line;
+}
+
 test "a command line that does not say what it covers, or whose area a binary is of, or that is two kinds of start, is refused" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

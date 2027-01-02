@@ -170,8 +170,8 @@ const given_up_restart_says = given_up_says ++ [_][]const u8{
     "supervisor: restart: for failed, through the loader",
     "reboot: Restarting system with command 'failed'",
 };
-/// How long that machine is to stay up, in seconds of its clock: past the longest delay before a
-/// process is started again, 4 s, so that one tried again would be seen.
+/// How long that machine is to stay up, in seconds of its clock: past the supervisor's longest
+/// delay, 4 s, so that a restart asked after one comes within it.
 const given_up_stays_s = 10;
 const given_up_again_says = given_up_says ++ [_][]const u8{
     "supervisor: the panel's light is put out: its program is not started again",
