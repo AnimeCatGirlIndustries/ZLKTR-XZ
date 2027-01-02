@@ -157,9 +157,12 @@ pub const Input = union(enum) {
     warm_start,
     /// The disk thread's ring took the play asked for this deck's load.
     play_asked: board.Deck,
-    /// The touch screen: a finger at a pixel of the panel, or lifted, and when it was read
-    /// (the monotonic clock).
+    /// The touch screen: a finger at a pixel of the panel, or lifted, and when, by the
+    /// kernel's stamp on the monotonic clock.
     touch: struct { at: ?touch.Point, t_ns: u64 },
+    /// The touch screen's device has gone: a finger that was down is there no more, and a
+    /// press of it not yet made is not made.
+    touch_gone,
     /// The settings read from a drive's `deck.conf`, as the disk thread published them.
     preferences: disk.preferences.Preferences,
     /// The file list, as published by the disk thread; the page generation scopes selection.
@@ -415,6 +418,10 @@ pub fn step(state: *State, input: Input) Effects {
             state.touching = t.at != null;
             // a press acts at its settled place; any other report only keeps up what it covers
             if (pressed) |at| touched(state, at, .press, now, &effects) else if (t.at) |at| touched(state, at, .move, now, &effects);
+        },
+        .touch_gone => {
+            state.press = .{};
+            state.touching = false;
         },
         .listing => |page| ui.listed(&state.model, summary(page)),
         .pairing => |p| {
@@ -1458,6 +1465,24 @@ test "a finger held still gives one report: its press is made on the tick once t
     _ = step(&state, tickAt(1_000 + 10 * config.control.touch_settle_ms));
     _ = step(&state, lifted(t0 + 20 * config.control.touch_settle_ms * std.time.ns_per_ms));
     try testing.expectEqual(scrolled, menuShown(&state).?);
+}
+
+test "a finger down as the touch screen's device goes presses nothing, by the time or by the next touch, which starts afresh" {
+    var state: State = .{};
+    menuOn(&state, .deck);
+    const info_tab = targets.tabBox(@backingInt(menus.Tab.info));
+    const t0: u64 = 1_000 * std.time.ns_per_ms;
+    try expectNothing(step(&state, touchAt(info_tab.x + 5, info_tab.y + 5, t0)));
+    try expectNothing(step(&state, .touch_gone));
+    _ = step(&state, tickAt(1_000 + config.control.touch_settle_ms));
+    try testing.expectEqual(menus.Tab.deck, menuShown(&state).?.tab);
+    // the device back: a lift is of no touch, and a touch is settled by its own reports
+    _ = step(&state, lifted(2 * t0));
+    for (0..config.control.touch_settle) |n| {
+        try testing.expectEqual(menus.Tab.deck, menuShown(&state).?.tab);
+        _ = step(&state, touchAt(info_tab.x + 5, info_tab.y + 5, 3 * t0 + n));
+    }
+    try testing.expectEqual(menus.Tab.info, menuShown(&state).?.tab);
 }
 
 /// A pointing device's input at `ns`.

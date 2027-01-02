@@ -557,15 +557,17 @@ fn read(self: *Controls, i: usize) void {
     self.publish();
 }
 
-/// A report of the touch screen, as a pixel of the panel or a lift, to the step, timed as it
-/// is read (`InputDevices`).
-pub fn touched(self: *Controls, report: touch_input.Report) void {
+/// The touch screen's reports, each as a pixel of the panel or a lift, to the step, with the
+/// kernel's time of it (`InputDevices`).
+pub fn touched(self: *Controls, reports: []const touch_input.Report) void {
     self.given +%= 1;
-    const at: ?touch_input.Point = switch (report) {
-        .held => |h| touch_input.calibrate(h.x, h.y),
-        .lifted => null,
-    };
-    self.feed(.{ .touch = .{ .at = at, .t_ns = os.sys.monotonicNs() } });
+    for (reports) |report| self.feed(.{ .touch = .{
+        .at = switch (report.finger) {
+            .held => |h| touch_input.calibrate(h.x, h.y),
+            .lifted => null,
+        },
+        .t_ns = report.at_ns,
+    } });
 }
 
 /// An input device is open (`InputDevices`): the step is told that a pointing device is there
@@ -575,17 +577,21 @@ pub fn came(self: *Controls, device: InputDevices.Kind, others: u8) void {
     if (device == .pointer and others == 0) self.point(.{ .device = true }, os.sys.monotonicNs());
 }
 
-/// An input device has gone (`InputDevices`). A pointing device's going is the step's after
-/// the motion still summed: it lets go what was held, which is no click. While another is
-/// open the step is told at once that a device is there: which of them held a button the
-/// step does not keep.
+/// An input device has gone (`InputDevices`): the step lets go what it held, which is no
+/// click and no press. A pointing device's going is the step's after the motion still summed.
+/// While another is open the step is told at once that a device is there: which of them held
+/// a button the step does not keep.
 pub fn went(self: *Controls, device: InputDevices.Kind, others: u8) void {
     self.given +%= 1;
-    if (device != .pointer) return;
-    const now = os.sys.monotonicNs();
-    self.sendMotion(now);
-    self.point(.{ .device = false }, now);
-    if (others != 0) self.point(.{ .device = true }, now);
+    switch (device) {
+        .touch => self.feed(.touch_gone),
+        .pointer => {
+            const now = os.sys.monotonicNs();
+            self.sendMotion(now);
+            self.point(.{ .device = false }, now);
+            if (others != 0) self.point(.{ .device = true }, now);
+        },
+    }
 }
 
 /// An input of a pointing device given the step, and counted.
@@ -648,13 +654,13 @@ fn takenByMachine(self: *Controls, change: control_map.Change) bool {
 /// One input to the step, and what it says carried out: the one way anything this thread
 /// reads becomes something done.
 pub fn feed(self: *Controls, input: step.Input) void {
-    // what an input makes a deck's event of happened when the input did: a control's change
-    // and a touch at the time they were read at, a pointing device's at its own, the rest now
+    // what an input makes a deck's event of happened when the input did: a control's change at
+    // the time it was read at, a touch and a pointing device's at the kernel's, the rest now
     const ns = switch (input) {
         .control => |change| change.t_ns,
         .touch => |t| t.t_ns,
         .pointer => |p| p.t_ns,
-        .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .warm_start, .play_asked => os.sys.monotonicNs(),
+        .decks, .preferences, .listing, .pairing, .browse_refused, .mixer_answers, .warm_start, .play_asked, .touch_gone => os.sys.monotonicNs(),
     };
     // a control or a touch acts on the selection as the motion read before it leaves it
     switch (input) {

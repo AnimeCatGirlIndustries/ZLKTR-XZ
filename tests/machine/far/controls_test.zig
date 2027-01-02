@@ -782,7 +782,7 @@ test "MENU and BROWSE at the mixer open their screens; selector and pressure-bea
     var mixer = far.replyOf(.mixer, &.{.{ 21, 1 }});
     far.reply(.mixer, &mixer);
     try awaitSelection(&running, 1);
-    try testing.expect((try running.said()).touch);
+    try awaitTouch(&running);
     const target = deck.scene.targets.browserRow(2);
     const raw = far.controls.touchRaw(target.x + @as(i32, target.w / 2), target.y + @as(i32, target.h / 2));
     far.touch(raw[0], raw[1], 300);
@@ -939,7 +939,7 @@ test "the left deck's knob turned at the erp controller's far end shows its over
     while ((try running.said()).overlays[0].overlay.adjusted_ns == 0) try wait.again(2);
     try testing.expectEqual(deck.core.control.vinyl.Knob.brake, (try running.said()).overlays[0].knob);
     // the emulator's machine has the touch controller: the thread says its device is open
-    try testing.expect((try running.said()).touch);
+    try awaitTouch(&running);
 
     const lock = targets.box(.left, .lock);
     const cx = lock.x + @as(i32, lock.w / 2);
@@ -1093,6 +1093,13 @@ fn rowAt(n: u8) Target {
     return .{ .kind = .menu_row, .index = n };
 }
 
+/// The thread's word that the touch screen's device is open, waited for: the ring's worker
+/// opens it, after the thread has begun.
+fn awaitTouch(running: *Running) !void {
+    const wait: far.Wait = .within(15_000);
+    while (!(try running.said()).touch) try wait.again(2);
+}
+
 /// What the thread says once it says `count` pointing devices open, waited for.
 fn awaitPointers(running: *Running, count: u8) !Controls.Said {
     const wait: far.Wait = .within(15_000);
@@ -1155,10 +1162,10 @@ test "a pointing device plugged while the controls thread runs is opened at the 
         running.end();
     }
     // none is in: none open and no mark; the touch screen's device was found at the start
+    try awaitTouch(&running);
     var said = try running.said();
     try testing.expectEqual(@as(u8, 0), said.pointers);
     try testing.expectEqual(@as(?Target, null), said.focused);
-    try testing.expect(said.touch);
 
     // plugged: opened at the kernel's event, and still no mark
     far.pointer.plug();

@@ -2,6 +2,7 @@
 //! input device: one event at a time, a report ending at each SYN_REPORT. The input layer
 //! leaves out a value equal to the last one sent for its code, so the last X, Y and pressure
 //! are kept here. A report is put on the panel's pixels by the measured line.
+//! `event_node.Device` reads them from the node.
 //!
 //! Pure: no I/O, no allocation. The events' layout and codes are the kernel's (`os.input`);
 //! the numbers are the deck's (../config.zig) and the panel's (`board.panel`).
@@ -12,19 +13,40 @@ const config = @import("config");
 
 const input = os.input;
 
-/// One report: the finger at raw X and Y, or lifted.
-pub const Report = union(enum) {
-    held: struct { x: u16, y: u16 },
-    lifted,
+/// One report: when, in nanoseconds of the node's clock, and the finger at raw X and Y, or
+/// lifted.
+pub const Report = struct {
+    at_ns: u64,
+    finger: Finger,
+
+    pub const Finger = union(enum) {
+        held: struct { x: u16, y: u16 },
+        lifted,
+    };
 };
 
 pub const Decoder = struct {
+    /// How the screen stands (`event_node.Device`): touched or not, and where and how hard.
+    pub const Levels = struct { touching: bool, x: u16, y: u16, pressure: u16 };
+    pub const axes = [_]u16{ input.ABS_X, input.ABS_Y, input.ABS_PRESSURE };
+
+    pub fn levelsOf(keys: *const input.Keys, at: *const [axes.len]i32) Levels {
+        return .{ .touching = keys.isSet(input.BTN_TOUCH), .x = raw(at[0]), .y = raw(at[1]), .pressure = raw(at[2]) };
+    }
+
     x: u16 = 0,
     y: u16 = 0,
     pressure: u16 = 0,
     touching: bool = false,
     /// A report was given while touching, so a lift is worth telling.
     told: bool = false,
+
+    /// A decoder for a node just opened, the screen standing so: where the last touch was,
+    /// which the input layer leaves out of the next one that is there too. A finger found on
+    /// the screen is no touch until it has been lifted and is down again.
+    pub fn start(levels_at_open: Levels) Decoder {
+        return .{ .x = levels_at_open.x, .y = levels_at_open.y, .pressure = levels_at_open.pressure };
+    }
 
     /// One event; a report at its SYN_REPORT, or nothing. A report at the greatest pressure
     /// is no report: it is what the driver gives when it reads the plates already apart, as
@@ -36,6 +58,10 @@ pub const Decoder = struct {
     /// emulator's model of the controller gives through the kernel's own driver
     /// (tests/machine/far/touch_test.zig). It has not been seen on the unit: nobody has
     /// recorded the unit's events around a release.
+    ///
+    /// The kernel lifts a finger by itself as it takes the device away, and ends that report
+    /// with a SYN_REPORT of 1 (`pointer.Decoder.feed`): it was lifted by no hand, and is not
+    /// told. The read that finds the device gone says what became of it.
     pub fn feed(self: *Decoder, e: input.Event) ?Report {
         switch (e.type) {
             input.EV_ABS => switch (e.code) {
@@ -48,19 +74,33 @@ pub const Decoder = struct {
                 self.touching = e.value != 0;
             },
             input.EV_SYN => if (e.code == input.SYN_REPORT) {
-                if (self.touching) {
-                    if (self.pressure >= config.touch.pressure_max) return null;
-                    self.told = true;
-                    return .{ .held = .{ .x = self.x, .y = self.y } };
-                }
-                if (self.told) {
-                    self.told = false;
-                    return .lifted;
-                }
+                if (!self.touching and e.value != 0) return null;
+                return self.stands(e.ns());
             },
             else => {},
         }
         return null;
+    }
+
+    /// Events were lost: each of them said how one thing stood, which the levels say again.
+    pub fn dropped(_: *Decoder) void {}
+
+    /// How the screen stands at `at_ns`, as read from the node after a loss.
+    pub fn levels(self: *Decoder, read: Levels, at_ns: u64) ?Report {
+        self.* = .{ .x = read.x, .y = read.y, .pressure = read.pressure, .touching = read.touching, .told = self.told };
+        return self.stands(at_ns);
+    }
+
+    /// A finger where it is, or its lift once, or nothing to tell.
+    fn stands(self: *Decoder, at_ns: u64) ?Report {
+        if (self.touching) {
+            if (self.pressure >= config.touch.pressure_max) return null;
+            self.told = true;
+            return .{ .at_ns = at_ns, .finger = .{ .held = .{ .x = self.x, .y = self.y } } };
+        }
+        if (!self.told) return null;
+        self.told = false;
+        return .{ .at_ns = at_ns, .finger = .lifted };
     }
 
     fn raw(v: i32) u16 {
@@ -93,13 +133,13 @@ test "a press, reports that carry only what changed, and a lift" {
     _ = d.feed(ev(input.EV_ABS, input.ABS_X, 3855));
     _ = d.feed(ev(input.EV_ABS, input.ABS_Y, 327));
     _ = d.feed(ev(input.EV_ABS, input.ABS_PRESSURE, 900));
-    try testing.expectEqual(Report{ .held = .{ .x = 3855, .y = 327 } }, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
+    try testing.expectEqual(Report{ .at_ns = 0, .finger = .{ .held = .{ .x = 3855, .y = 327 } } }, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
     // the input layer leaves out what did not change: Y and the pressure stand
     _ = d.feed(ev(input.EV_ABS, input.ABS_X, 3860));
-    try testing.expectEqual(Report{ .held = .{ .x = 3860, .y = 327 } }, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
+    try testing.expectEqual(Report{ .at_ns = 0, .finger = .{ .held = .{ .x = 3860, .y = 327 } } }, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
     _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 0));
     _ = d.feed(ev(input.EV_ABS, input.ABS_PRESSURE, 0));
-    try testing.expectEqual(Report.lifted, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
+    try testing.expectEqual(Report{ .at_ns = 0, .finger = .lifted }, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
     // nothing more to tell until the next press
     try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)) == null);
 }
@@ -120,7 +160,7 @@ test "a report at the greatest pressure is not a point: not at a release, not as
     try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)) == null);
     _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 0));
     _ = d.feed(ev(input.EV_ABS, input.ABS_PRESSURE, 0));
-    try testing.expectEqual(Report.lifted, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
+    try testing.expectEqual(Report{ .at_ns = 0, .finger = .lifted }, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
     // a touch too light to read, seen only as it ends: nothing at all
     _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 1));
     _ = d.feed(ev(input.EV_ABS, input.ABS_PRESSURE, max));
@@ -128,6 +168,56 @@ test "a report at the greatest pressure is not a point: not at a release, not as
     _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 0));
     _ = d.feed(ev(input.EV_ABS, input.ABS_PRESSURE, 0));
     try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)) == null);
+}
+
+test "a report's time is the kernel's stamp of its end" {
+    var d: Decoder = .{};
+    _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 1));
+    const end: input.Event = .{ .sec = 3, .usec = 25, .type = input.EV_SYN, .code = input.SYN_REPORT, .value = 0 };
+    try testing.expectEqual(@as(u64, 3_000_025_000), d.feed(end).?.at_ns);
+}
+
+test "a finger lost in a loss is where the levels say: lifted once, or held at a place no event gave" {
+    var d: Decoder = .{};
+    _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 1));
+    _ = d.feed(ev(input.EV_ABS, input.ABS_X, 2000));
+    try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)) != null);
+    d.dropped();
+    const up: Decoder.Levels = .{ .touching = false, .x = 2000, .y = 0, .pressure = 0 };
+    try testing.expectEqual(Report{ .at_ns = 7, .finger = .lifted }, d.levels(up, 7).?);
+    try testing.expectEqual(@as(?Report, null), d.levels(up, 8));
+    // down again in the loss, elsewhere, and its next event gives only what then changes
+    try testing.expectEqual(Report{ .at_ns = 9, .finger = .{ .held = .{ .x = 900, .y = 800 } } }, d.levels(.{ .touching = true, .x = 900, .y = 800, .pressure = 700 }, 9).?);
+    _ = d.feed(ev(input.EV_ABS, input.ABS_Y, 810));
+    try testing.expectEqual(Report{ .at_ns = 0, .finger = .{ .held = .{ .x = 900, .y = 810 } } }, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
+    // and levels read as the plates part are no place
+    try testing.expectEqual(@as(?Report, null), d.levels(.{ .touching = true, .x = 5, .y = 5, .pressure = config.touch.pressure_max }, 10));
+}
+
+test "a finger on the screen as the node is opened is no touch until it is down again; the place of the last touch stands for what the input layer leaves out" {
+    var d: Decoder = .start(.{ .touching = true, .x = 1500, .y = 600, .pressure = 900 });
+    _ = d.feed(ev(input.EV_ABS, input.ABS_X, 1510));
+    try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)) == null);
+    _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 0));
+    try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)) == null);
+    _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 1));
+    try testing.expectEqual(Report{ .at_ns = 0, .finger = .{ .held = .{ .x = 1510, .y = 600 } } }, d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)).?);
+}
+
+test "a finger the kernel lifts as it takes the device away is not told" {
+    var d: Decoder = .{};
+    _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 1));
+    try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 0)) != null);
+    _ = d.feed(ev(input.EV_KEY, input.BTN_TOUCH, 0));
+    try testing.expect(d.feed(ev(input.EV_SYN, input.SYN_REPORT, 1)) == null);
+}
+
+test "the screen's levels are read from its key and its axes by their codes" {
+    var keys: input.Keys = .empty;
+    keys.set(input.BTN_LEFT);
+    try testing.expectEqual(Decoder.Levels{ .touching = false, .x = 7, .y = 8, .pressure = 9 }, Decoder.levelsOf(&keys, &.{ 7, 8, 9 }));
+    keys.set(input.BTN_TOUCH);
+    try testing.expect(Decoder.levelsOf(&keys, &.{ 0, 0, 0 }).touching);
 }
 
 test "the line puts a place pressed on the unit where it was on the screen, within the fit" {
