@@ -37,7 +37,7 @@ written in Zig and runs on Linux only.
 | For | Read |
 |---|---|
 | How the pieces fit and how the main mechanisms work | [docs/architecture.md](docs/architecture.md) |
-| What a component does, and what of it is unbuilt, guessed or wrong | its spec under [docs/components/](docs/components/) (the [deck's](docs/components/deck/spec/), the [supervisor's](docs/components/supervisor/spec/README.md), the [recovery image's](docs/components/recovery/spec/README.md)) |
+| What a component does, and what of it is unbuilt, guessed or wrong | its spec under [docs/components/](docs/components/) (the [deck's](docs/components/deck/spec/), the [supervisor's](docs/components/supervisor/spec/README.md), the [recovery image's](docs/components/recovery/spec/README.md), the planned [maintenance program's](docs/components/maintenance/spec/README.md)) |
 | Current features, gaps and validation needs | [docs/board.md](docs/board.md) |
 | Running something on the unit or the emulator, the flash root, the jog's trace | [docs/unit.md](docs/unit.md) |
 | The rules for changing this tree | [AGENTS.md](AGENTS.md) |
