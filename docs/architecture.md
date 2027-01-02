@@ -26,7 +26,7 @@ the unit's commands and the flash writers).
 |---|---|---|
 | supervisor | `src/supervisor/` | PID 1. It mounts, sets the machine up, starts and restarts the services and the deck program, kicks the hardware watchdog, and stops the machine. It allocates nothing. Of this project's modules it imports only `os` and `board` |
 | deck | `src/deck/` | one process: the two decks' sound, the control surface, the screen, the drives and the network. It reads no arguments |
-| mtd-block-write, recovery-reboot | `src/recovery/` | the recovery image's two tools: one raw erase block of a NAND partition written, and a restart asked of the kernel with a word. Only in the recovery root image |
+| mtd-block-write, recovery-reboot | the package `zlktr_tools` ([ZLKTR-Tools](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools)) | the recovery image's two tools: one raw erase block of a NAND partition written, and a restart asked of the kernel with a word. Only in the recovery root image |
 | measure | `src/measure/` | times the deck's hot paths (`measure BLOCKS`, `measure load`). Run by hand on the unit with the deck program stopped; in no image |
 | links-chart | `src/probes/links-chart/` | says which bytes of which link's reply a control moves, and sets the lights as the firmware analysis states them, a step at a time. Run by hand on the unit; in the probe image alone (`zbuild/probe.zig`) |
 
@@ -400,7 +400,7 @@ checks on.
 |---|---|---|
 | The utility root | `zbuild/root.zig` | a gzip-compressed cpio archive a kernel boots as its root in RAM. It holds the supervisor as `/init`, the deck program, BusyBox, an SSH server and kexec. The packages are Alpine's, each pinned by version and SHA-256. SSH is by key only; the keys' file is never tracked |
 | The system volume | `zbuild/system.zig` | a UBIFS image of the utility root's tree, for the flash root: no `/init`, every mount point the supervisor needs, and a real `/dev/console`. No release userland exists yet, so it holds what the utility image holds |
-| The recovery root | `zbuild/recovery.zig` | the root for the kernel's `recovery` variant, from which every write to the unit's flash is made: the supervisor's recovery plan, SSH, the flash tools of mtd-utils, kexec, and the two tools of `src/recovery/` |
+| The recovery root | `zbuild/recovery.zig` | the root for the kernel's `recovery` variant, from which every write to the unit's flash is made: the supervisor's recovery plan, SSH, the flash tools of mtd-utils, kexec, and ZLKTR-Tools' two programs |
 
 `zbuild/flash.zig` holds the flash layout once: pages of 2 KiB, erase blocks of 128 KiB, one
 UBI partition from 25 MiB to 255 MiB, and its volumes `system` (64 MiB), `config` (8 MiB)

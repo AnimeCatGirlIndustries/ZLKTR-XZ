@@ -1,25 +1,22 @@
 # recovery
 
-The recovery root image and its two tools. Every write to the unit's flash is made from a
+The recovery root image. Every write to the unit's flash is made from a
 unit booted into recovery: the kernel's `recovery` variant with this image as its root in
 RAM. The controller's software (another project) logs in over SSH and runs the writers
-there. This spec is what the image holds and what the two tools of ours do; what is written
+there. This spec is what the image holds; what is written
 to the flash, in which order, and whether it then reads back as it should, is the
 controller's.
 
-The tools allocate nothing, call the kernel through `src/os/` and no C library, and are
-Linux only.
+Two of its programs are the unit's own tools, from
+[ZLKTR-Tools](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools) at the commit `build.zig.zon` names:
+[mtd-block-write](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/mtd-block-write.md) and
+[recovery-reboot](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools/blob/main/docs/recovery-reboot.md). Their forms,
+words, statuses and own tests are there.
 
 ## Where it is
 
 | File | Holds |
 |---|---|
-| `src/recovery/block.zig` | what `mtd-block-write` decides: its arguments, the device and place accepted, a raw block's length and pages. Pure |
-| `src/recovery/mtd_block_write.zig` | the program: the file read, the device asked, the block erased and its pages programmed |
-| `src/recovery/restart.zig` | what `recovery-reboot` decides: its word, and whether the machine may be restarted so. Pure |
-| `src/recovery/recovery_reboot.zig` | the program: the kernel's files read, the restart asked |
-| `src/os/mtd.zig` | the kernel's MTD calls and structures: a device's geometry, a block's bad mark, an erase, a page programmed raw |
-| `src/os/power.zig` | `restartNamed`: `reboot(2)` with a word |
 | `zbuild/recovery.zig` | the image's one description: its packages by version and SHA-256, what is kept of them, BusyBox's tools that have a name, ours, and the tools its manifest names |
 | `zbuild/root.zig`, `tools/root_image.zig` | how a description is made into an image, checked, given its manifest and published: shared with the utility root |
 
@@ -42,8 +39,8 @@ itself (its command line names no partition for it), so the flash is free for a 
 | In the image | From | Why |
 |---|---|---|
 | `/sbin/supervisor`, `/init` linked to it, `/usr/share/deck/udhcpc.script`, `zcip.script` | this build | the first program and the network's scripts, as in every root |
-| `/sbin/mtd-block-write` | this build (`src/recovery/`) | one raw erase block written: the loader's copies, whose layout the kernel's error correction cannot make |
-| `/sbin/recovery-reboot` | this build (`src/recovery/`) | the restart into the loader's second copy |
+| `/sbin/mtd-block-write` | ZLKTR-Tools | one raw erase block written: a loader package's blocks, and the ROM's control blocks, whose layout the kernel's error correction cannot make |
+| `/sbin/recovery-reboot` | ZLKTR-Tools | the restart into the loader's second copy |
 | `/bin/busybox` and a link for each tool named in `zbuild/recovery.zig` | `busybox` | the shell; what the supervisor's plan starts (`udhcpc`, `zcip`, `getty`, `sh`) and its scripts run (`ip`); the ends of a run (`reboot`, `poweroff`); what the controller calls (`sh`, `awk`, `cat`, `chmod`, `df`, `echo`, `head`, `kill`, `ls`, `mkdir`, `mv`, `nohup`, `pidof`, `printf`, `readlink`, `rm`, `sleep`, `test`, `true`, `umount`, `uname`, `sha256sum`, `dd`, `sync`, `reboot`); and for a person at the shell `dmesg`, `ps`, `mount`, `cp`, `ln`, `tail`, `top`, `free`, `find`, `hexdump`, `ping`, `touch` |
 | `busybox nanddump` | `busybox`, with no link | a block read raw with its spare bytes (`-n -o`), as the controller reads one back. BusyBox's `-o` puts the spare bytes in and mtd-utils' leaves them out, so each is called its own way |
 | `/usr/sbin/dropbear` | `dropbear` | SSH |
@@ -71,92 +68,10 @@ The manifest has what the utility root's has (`image`, `sha256`, `bytes`, `commi
 | `kernel_variant` | `recovery` |
 | `tools` | every tool: `command` (how it is called: its name, or `busybox nanddump`), `path` (its file in the image), and for a packaged one its `package` and that package's `version`; for the two of ours, `sha256` and `bytes` of the file as the build put it in |
 
-## mtd-block-write
-
-```
-mtd-block-write DEVICE OFFSET FILE
-mtd-block-write --version
-```
-
-It writes one raw erase block of a NAND partition and nothing else. DEVICE is the
-partition's MTD character device. OFFSET is where the block starts, in bytes from the
-partition's start: decimal, or with `0x`, `0o` or `0b` before it. FILE holds the block as it
-is to lie on the chip: every page in order, its data then its spare bytes, the error
-correction and the spare bytes made by the caller.
-
-In this order, the first thing that fails ending it there:
-
-| | Step | Fails with |
-|---|---|---|
-| 1 | The arguments are read | `Arguments`, `InvalidCharacter`, `Overflow` |
-| 2 | FILE is read whole. It must be shorter than 256 KiB | `InputOpen`, `InputRead`, `InputTooLarge` |
-| 3 | DEVICE is opened for reading and writing | `DeviceOpen` |
-| 4 | The device is asked its geometry | `MtdIoctl` |
-| 5 | The device must be NAND (SLC or MLC) and writable; its erase block, page and spare sizes none of them 0; its erase block whole pages; OFFSET a multiple of the erase block; the block whole inside the device | `InvalidGeometry` |
-| 6 | FILE must be exactly the block's pages, each with its spare bytes: on the unit's chip 64 pages of 2,048 and 64, 135,168 bytes | `InvalidLength` |
-| 7 | The block must not be marked bad | `MtdIoctl` when the kernel does not say; `BadBlock` |
-| 8 | The block is erased | `MtdIoctl` |
-| 9 | Each page in order is programmed raw, data and spare bytes as given. A page that is all `0xff` is left as the erase made it | `MtdIoctl` |
-
-Nothing is erased before step 8. A failure at step 8 or 9 leaves the block as far as it
-got: no block is marked bad, nothing is written elsewhere in its place, nothing is tried
-again, and nothing is erased a second time.
-
-| | |
-|---|---|
-| Written, the block as FILE has it | nothing said; status 0 |
-| Not written, or not all of it | the one word above and a line end, on standard error; status 1 |
-| `--version`, alone | `mtd-block-write v1` and a line end, on standard output; status 0 |
-
-The form, the words and the two statuses are published: the controller calls it as
-`/sbin/mtd-block-write /dev/mtdN OFFSET FILE` and refuses a writer whose `--version` says
-anything else. `--version` with a word after it is `Arguments`, status 1. The word
-`NotLinux` is retired, never said, since no build of this one is for another system.
-
-## recovery-reboot
-
-```
-recovery-reboot normal
-recovery-reboot secondary
-```
-
-It asks the kernel to restart the machine with that word (`reboot(2)`, `RESTART2`). The
-kernel's reboot-mode driver writes the word's value where the boot ROM reads it, when the
-kernel's tree gives the word one: the tree names `secondary` alone, which has the ROM start
-the second of the loader's two copies. `normal` has no value, and nothing is written for
-it.
-
-The restart is the kernel's, at once: what was written is put on its devices (`sync`), and
-nothing is stopped first, the supervisor's stop not run. So it restarts only when all of
-these hold:
-
-- the kernel's command line (`/proc/cmdline`) has the whole word `recovery`
-- for `secondary`: the driver's list of words
-  (`/sys/class/reboot-mode/syscon-reboot-mode/reboot_modes`) has the whole word `secondary`
-- every file system in `/proc/mounts` is of a kind that holds nothing on a device:
-  `rootfs`, `ramfs`, `tmpfs`, `devtmpfs`, `proc`, `sysfs`, `devpts`, `cgroup2`, `pstore` (its records in RAM the kernel reserves), `debugfs`,
-  `tracefs`, `configfs`
-
-Each of the three files must be shorter than 8 KiB, or it is not judged.
-
-| | |
-|---|---|
-| The machine restarts | it does not come back, and says nothing |
-| The argument is not one of the two words, alone | nothing said; status 2 |
-| One of the conditions does not hold, a file could not be read whole, or the kernel refused the restart | nothing said; status 1 |
-
-The form and the statuses are published: the controller runs
-`/sbin/recovery-reboot secondary` from a script it stages.
-
 ## Tests
 
 | Kind | Where | Checks |
 |---|---|---|
-| Pure | `src/recovery/block.zig` | the two forms of the arguments and what is neither; a writable NAND's block accepted at an erase block's start, with its pages and raw length; the unit's geometry giving 135,168 bytes; each refusal of a place, a device and a length, the geometry judged before the length; a page as its data and spare bytes at its place, and a page that is all `0xff` not programmed |
-| Pure | `src/recovery/restart.zig` | the two words and what is neither; RAM-only mounts told from a volume of the flash, a stick and a line that is no mount; each condition of a restart |
-| Pure | `src/os/cmdline.zig` | a word counted only whole, on the command line and in `reboot_modes` alike |
-| As it compiles | `src/os/mtd.zig` | the three structures' sizes and offsets, and the four request numbers, as the kernel has them |
-| System | `tests/system/os/mtd_test.zig` | a descriptor that is no MTD device answers none of the four calls |
 | The build's own (run by `zig build test`) | `tools/root_image.zig`, `tools/newc.zig`, `tools/emu_test.zig` | what an image was made of read from the manifest step's arguments, and what is not whole refused; two archivers' archives of one tree made one archive, inode numbers given in order with a hard link's kept, and what is not a whole newc archive refused; a gzip stream with no time or name, the same at every making, reading back whole; a start's variant, and a restart on its way, read from the runner's arguments |
 | The emulator, `recovery` (start) | `zbuild/emulator.zig` | the image on the `recovery` variant of the kernel in `kernel.lock`. The supervisor from `/init` on a command line with `recovery`; `udhcpc`, `zcip`, `dropbear` and the console's shell running, no deck program run or there; the watchdog open; an address by DHCP; exactly the plan's mounts and nothing of the flash; a UBI control device and nothing attached; the `ubi` partition formatted, attached, its three volumes made at the layout's sizes (`zbuild/flash.zig`), the first written by a volume update and read back, and detached; `/tmp` with room; `/sys/firmware/fdt`; `reboot_modes` holding `secondary`; the flash's seven partitions by name through `mtdinfo`, and `ubi` from 25 MiB for 230 MiB; each partition's ten sysfs attributes the controller reads, and the chip's geometry with no bad block; root's path; every BusyBox tool of the description linked and BusyBox's; every mtd-utils program at its path saying its name and version 2.2.1; `busybox nanddump` being BusyBox's while `nanddump` is mtd-utils'; `kexec`; `mtd-block-write --version` and its refusal of no arguments; `recovery-reboot`'s status 2 for what is not its form. Then the write: one raw erase block made on the machine (one page left erased), written by `mtd-block-write` to the second block of `bb1`, read back by `busybox nanddump -n -o --bb=padbad` with the same SHA-256, the blocks on either side unchanged. Then the refusals: a file one byte short (`InvalidLength`), an offset one page into a block and the block past the partition's end (`InvalidGeometry`), each status 1, the written block unchanged after them. Last, `recovery-reboot secondary`: the kernel says it restarts with that word, the machine starts again, the supervisor's loop opens; then the switch goes off and the supervisor asks for the power-off |
 
@@ -167,13 +82,10 @@ because nothing of ours or of the loader's reads it.
 
 | | |
 |---|---|
-| Not on the unit | The image has not been booted on the unit, and the controller's own writers have not run against it anywhere: the start runs the commands the controller's code shows, not the controller |
+| With these programs, not on the unit | The unit holds an earlier image (root 94b8ecc7, with the same two programs built here), in its second kernel slot. This one, with ZLKTR-Tools' build of them, has run on the emulator only |
 | mtd-utils' raw tools | `flash_erase`, `nandwrite` and `nanddump` were each run once by hand on the emulator's blank chip and did their work; no start runs them beyond their `--version`. The UBI tools are run by the start, on a blank chip only: not over a partition already laid out, and not over the stock software's contents |
-| A failed erase or program | No test here makes the kernel refuse an erase or a page: that the write stops there, with nothing tried again, is read from the program (`mtd_block_write.zig`, `run`). The boot loader's project runs it: its recovery suite's power-cut and write-failure cases for both loader copies and both kernel slots go through this `mtd-block-write` on the emulator (`../xz-uboot`) |
-| A bad block | `BadBlock` is not reached by any test: the emulator's chip has none |
-| `recovery-reboot`'s refusals | Outside recovery, with something of a device mounted, or with no `secondary` in the kernel's list: checked by the pure tests alone |
+| A failed erase or program | No test here makes the kernel refuse an erase or a page: that the write stops there, with nothing tried again, is read from the program (ZLKTR-Tools, `src/bin/mtd_block_write.zig`, `run`). The boot loader's project runs it: its recovery suite's power-cut and write-failure cases for both loader copies and both kernel slots go through this `mtd-block-write` on the emulator (`../xz-uboot`) |
 | What `secondary` starts | This project's emulator start runs no boot ROM, so which loader copy a `secondary` restart starts is not shown here. The boot loader's project shows it: its loader-install cases run this `recovery-reboot secondary` from the boot ROM's captured reset, and the ROM starts the second copy. Not shown on the unit |
-| `normal` clears nothing | `normal` writes nothing, so a selector left by an earlier `secondary` restart is as it was; what clears it is the boot ROM's or the loader's, and is not known here |
 | `reboot_modes` ends in a NUL | The kernel's file holds `secondary`, a line end and a byte 0. Both the tool and the controller split it at white space and are not troubled; it is the kernel's to look at |
 | The manifest's two hashes | `sha256` of `/sbin/mtd-block-write` and `/sbin/recovery-reboot` is of the files the build gave the container, which installs them unchanged; the build does not unpack the image to hold it to them. Checked once by hand |
 | The size limit is the utility root's | 32 MiB; the image is under 2 MiB. The slot a recovery image lies in on the unit holds 10 MiB, kernel and tree with it; no limit of this build is derived from that |

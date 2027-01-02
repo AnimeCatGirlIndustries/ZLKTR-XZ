@@ -23,7 +23,6 @@ written in Zig and runs on Linux only.
 |---|---|
 | `src/supervisor/` | the supervisor: brings the machine up, starts and restarts the deck program, feeds the watchdog, stops the machine |
 | `src/deck/` | the deck program; `src/deck/root.zig` lists its directories, one line each |
-| `src/recovery/` | the two tools the recovery image carries for writing the unit's flash |
 | `src/os/` | the only place system calls are made |
 | `src/board/` | the hardware's facts: cores, priorities, links, USB sockets |
 | `src/measure/`, `src/probes/` | programs run by hand on the unit |
@@ -54,12 +53,16 @@ builds with, and its hash; the first build fetches it. To take another Core comm
 zig fetch --save=zlktr_core git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Core#COMMIT
 ```
 
+The unit's own tools, which the recovery image carries, are a package of
+[ZLKTR-Tools](https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools) taken the
+same way, as `zlktr_tools`.
+
 To build against a Core checkout while changing both, pass `--fork=../zlktr-core` to
 `zig build`, from this component's root. Zig 0.17.1 keeps a fork's place as an earlier
 build spelt it, so a build of a program with a fork started in another directory, or
 given `--build-file`, would compile whatever lies there: it stops and says so. The steps that make an image for a unit
-(`root`, `recovery-root`, `system-volume`) refuse a forked Core unless `-Dcore-unpinned`
-is passed for a trial.
+(`root`, `recovery-root`, `system-volume`) refuse a forked Core or forked tools
+unless `-Dcore-unpinned` is passed for a trial.
 
 For local iteration start with the affected boundary. `test-jog` runs natively
 every pure module between a jog's reply and what its deck plays and shows:

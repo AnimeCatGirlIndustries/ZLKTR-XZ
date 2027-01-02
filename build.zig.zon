@@ -10,6 +10,11 @@
             .url = "git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Core#9f773b35747db1976eae0685677ada49d5c81705",
             .hash = "zlktr_core-0.0.0-fb14OBb6JwD0qZ1v6OZlvNu-g3pAelDr1gqXOfEV6cEY",
         },
+        // the unit's own tools, for the recovery image: taken as core is, at one commit
+        .zlktr_tools = .{
+            .url = "git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Tools#fdfc6ec4dc5a5f87c7c29a9627acc5af1240cd5b",
+            .hash = "zlktr_tools-0.0.0-cVvFhQGvAAC5bDMTZrB-GorWZljBHZBheM286e4W3QrD",
+        },
     },
     .paths = .{
         "build.zig",

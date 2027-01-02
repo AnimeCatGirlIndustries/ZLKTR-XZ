@@ -95,7 +95,7 @@ pub const Area = enum {
 };
 
 /// The modules a test can be made of or import, by the name a test imports them by.
-pub const Import = enum { os, board, zlktr_core, deck, supervisor, recovery, far, links_chart };
+pub const Import = enum { os, board, zlktr_core, deck, supervisor, far, links_chart };
 
 pub const Root = union(enum) {
     /// A module's own tests: the module is the test's root.
@@ -142,8 +142,6 @@ pub const specs = [_]Spec{
     .{ .name = "board", .kind = .pure, .on_deck = null, .root = .{ .module = .board } },
     .{ .name = "deck", .kind = .pure, .on_deck = null, .root = .{ .module = .deck } },
     .{ .name = "supervisor", .kind = .pure, .on_deck = null, .root = .{ .module = .supervisor } },
-    // what the recovery image's two tools decide (src/recovery/)
-    .{ .name = "recovery", .kind = .pure, .on_deck = null, .root = .{ .module = .recovery } },
     // the charting probe's lines (src/probes/links-chart/): of the links' area, whose replies it says
     .{ .name = "links-chart", .kind = .pure, .on_deck = null, .root = .{ .module = .links_chart } },
     .{ .name = "os-system", .kind = .system, .on_deck = .{ .area = .os, .budget_s = 2 }, .root = .{ .file = .{ .path = "tests/system/os/root.zig", .imports = &.{.os} } } },
@@ -235,8 +233,6 @@ pub const Modules = struct {
     zlktr_core: *std.Build.Module,
     deck: *std.Build.Module,
     supervisor: *std.Build.Module,
-    /// What the recovery image's tools decide (src/recovery/).
-    recovery: *std.Build.Module,
     /// What a machine test asks of the runner's far ends (tests/emulator/far.zig).
     far: *std.Build.Module,
     /// The charting probe (src/probes/links-chart/).
@@ -249,7 +245,6 @@ pub const Modules = struct {
             .zlktr_core => self.zlktr_core,
             .deck => self.deck,
             .supervisor => self.supervisor,
-            .recovery => self.recovery,
             .far => self.far,
             .links_chart => self.links_chart,
         };

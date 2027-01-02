@@ -15,9 +15,7 @@
 //!   cmdline     the kernel's command line: a word on it, a key's value
 //!   mount       a file system put in its place and taken out; what is mounted where
 //!   process     a child started; a child that ended taken in
-//!   power       the machine turned off, restarted, restarted with a word for what starts next
-//!   mtd         a raw flash partition: its geometry, a block's bad mark, its erase, a page
-//!               programmed raw
+//!   power       the machine turned off, restarted
 //!   signals     the handled signals as a descriptor
 //!   watchdog    the hardware watchdog: armed by its opening, kicked
 //!   net         an interface brought up and found, the sockets, the kernel's word that the
@@ -37,7 +35,6 @@ pub const cmdline = @import("cmdline.zig");
 pub const mount = @import("mount.zig");
 pub const process = @import("process.zig");
 pub const power = @import("power.zig");
-pub const mtd = @import("mtd.zig");
 pub const signals = @import("signals.zig");
 pub const watchdog = @import("watchdog.zig");
 pub const net = @import("net.zig");
@@ -58,7 +55,6 @@ test {
     _ = mount;
     _ = process;
     _ = power;
-    _ = mtd;
     _ = signals;
     _ = watchdog;
     _ = net;

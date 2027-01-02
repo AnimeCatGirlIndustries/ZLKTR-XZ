@@ -18,15 +18,28 @@
 //! `zig-pkg/` is taken as fetched, and the commit in the URL is read only by `zig fetch`.
 //! The commit moves by `zig fetch --save` alone; a build from a clean checkout, as the
 //! checks on GitHub are, is what shows a commit and a hash that do not agree.
+//!
+//! The unit's own tools (zlktr_tools) are a package taken the same way, and their programs are
+//! in the recovery image: what is made for a unit is refused of a fork of them too.
 const std = @import("std");
 
-const named: struct { url: []const u8, hash: []const u8 } = blk: {
-    const dependency = @import("../build.zig.zon").dependencies.zlktr_core;
-    break :blk .{ .url = dependency.url, .hash = dependency.hash };
+const Named = struct {
+    name: []const u8,
+    hash: []const u8,
+    /// The commit build.zig.zon names: the text after `#` in the package's URL.
+    commit: []const u8,
+
+    fn of(comptime name: []const u8) Named {
+        const dependency = @field(@import("../build.zig.zon").dependencies, name);
+        return .{ .name = name, .hash = dependency.hash, .commit = dependency.url[std.mem.indexOfScalar(u8, dependency.url, '#').? + 1 ..] };
+    }
 };
 
-/// The commit of core build.zig.zon names: the text after `#` in its URL.
-pub const commit: []const u8 = named.url[std.mem.indexOfScalar(u8, named.url, '#').? + 1 ..];
+const named: Named = .of("zlktr_core");
+const tools: Named = .of("zlktr_tools");
+
+/// The commit of core build.zig.zon names.
+pub const commit = named.commit;
 
 /// Shell for a step given `locate`'s three arguments: sets `root`, this component's
 /// directory, `core_dir`, the directory of the core the build compiles, and `forked`, each
@@ -58,7 +71,7 @@ pub fn locate(b: *std.Build, run: *std.Build.Step.Run) void {
     run.addArg(named.hash);
 }
 
-/// A step that fails, each time it is made, unless the core compiled is the fetched commit:
+/// A step that fails, each time it is made, unless the core and the tools compiled are the fetched commits:
 /// what a unit's image is written and published after, whatever configuration Zig kept.
 pub fn pinned(b: *std.Build) *std.Build.Step {
     const run = b.addSystemCommand(&.{
@@ -68,37 +81,46 @@ pub fn pinned(b: *std.Build) *std.Build.Step {
             \\    echo "refused: this step makes an image for a unit, and core is the fork at $core_dir, not commit $0 of build.zig.zon. Build without --fork, or pass -Dcore-unpinned for a trial" >&2
             \\    exit 1
             \\fi
+            \\tools_dir=$(cd "$4" 2>/dev/null && pwd -P) || tools_dir=$4
+            \\if [ "$tools_dir" != "$root/zig-pkg/$5" ]; then
+            \\    echo "refused: this step makes an image for a unit, and zlktr_tools is at $tools_dir, not commit $6 of build.zig.zon. Build without --fork, or pass -Dcore-unpinned for a trial" >&2
+            \\    exit 1
+            \\fi
         ,
         commit,
     });
     locate(b, run);
-    run.setName("core is the commit build.zig.zon names");
+    run.addDirectoryArg(b.dependency(tools.name, .{}).path("."));
+    run.addArgs(&.{ tools.hash, tools.commit });
+    run.setName("core and the tools are the commits build.zig.zon names");
     run.has_side_effects = true;
     return &run.step;
 }
 
-/// The core given with `--fork`, or null where the build compiles the commit, as the
-/// configuration has it. The fetched package is the directory `zig-pkg/HASH` of this
+/// The checkout of a package given with `--fork`, or null where the build compiles the
+/// commit, as the configuration has it. The fetched package is the directory `zig-pkg/HASH` of this
 /// build; any other is a fork.
-pub fn fork(b: *std.Build) ?*std.Build.Dependency {
+fn fork(b: *std.Build, comptime package_named: Named) ?*std.Build.Dependency {
     const io = b.graph.io;
-    const dependency = b.dependency("zlktr_core", .{});
+    const dependency = b.dependency(package_named.name, .{});
     var fetched_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     var given_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const fetched = fetched_buffer[0 .. b.root.root_dir.handle.realPathFile(io, b.pathJoin(&.{ "zig-pkg", named.hash }), &fetched_buffer) catch return dependency];
+    const fetched = fetched_buffer[0 .. b.root.root_dir.handle.realPathFile(io, b.pathJoin(&.{ "zig-pkg", package_named.hash }), &fetched_buffer) catch return dependency];
     const given = given_buffer[0 .. dependency.builder.root.root_dir.handle.realPath(io, &given_buffer) catch return dependency];
     return if (std.mem.eql(u8, given, fetched)) null else dependency;
 }
 
-/// Where core is a fork and `trial` is not given: the step that says so and fails, which a
+/// Where core or the tools are a fork and `trial` is not given: the step that says so and fails, which a
 /// step that makes something for a unit is then made of alone, so that nothing of the image
 /// is begun. Null otherwise. `pinned` holds the same where the configuration is not to be
 /// believed.
 pub fn refused(b: *std.Build, trial: bool) ?*std.Build.Step {
-    const forked = fork(b) orelse return null;
     if (trial) return null;
-    const directory = forked.builder.root.root_dir.path orelse ".";
-    return &b.addFail(b.fmt("refused: this step makes an image for a unit, and core is the fork at {s}, not commit {s} of build.zig.zon. Build without --fork, or pass -Dcore-unpinned for a trial; the build's version names the core it was made of", .{ directory, commit })).step;
+    inline for (.{ named, tools }) |each| if (fork(b, each)) |forked| {
+        const directory = forked.builder.root.root_dir.path orelse ".";
+        return &b.addFail(b.fmt("refused: this step makes an image for a unit, and {s} is the fork at {s}, not commit {s} of build.zig.zon. Build without --fork, or pass -Dcore-unpinned for a trial; the build's version names the core it was made of", .{ each.name, directory, each.commit })).step;
+    };
+    return null;
 }
 
 fn package(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Dependency {

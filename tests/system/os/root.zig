@@ -7,6 +7,5 @@ test {
     _ = @import("futex_test.zig");
     _ = @import("process_test.zig");
     _ = @import("file_test.zig");
-    _ = @import("mtd_test.zig");
     _ = @import("uring_test.zig");
 }

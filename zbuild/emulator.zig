@@ -449,7 +449,7 @@ fn recoveryAsks(b: *std.Build) []const Asked {
         .{ .command = recovery.busybox_nanddump ++ " --help 2>&1 | awk 'NR == 1 { print $1 } $1 == \"Usage:\" { print $2, $3 }'", .says = "BusyBox\nnanddump [-no]" },
         // kexec runs, and the kernel has it
         .{ .command = "kexec --version | awk '{ print $1 }'; cat /sys/kernel/kexec_loaded", .says = "kexec-tools\n0" },
-        // our two: the writer says its version, and each refuses what is not its form
+        // the unit's tools' two: the writer says its version, and each refuses what is not its form
         .{ .command = "/" ++ recovery.block_write_path ++ " --version; mtd-block-write 2>&1; echo $?", .says = "mtd-block-write v1\nArguments\n1" },
         .{ .command = "/" ++ recovery.reboot_path ++ "; echo $?; recovery-reboot primary; echo $?; recovery-reboot normal secondary; echo $?", .says = "2\n2\n2" },
         // the write, and what is refused

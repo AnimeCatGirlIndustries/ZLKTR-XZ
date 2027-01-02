@@ -22,10 +22,12 @@
 //!   every root's userland        zbuild/root.zig: BusyBox's shell and tools, the SSH
 //!                                server, kexec (the controller starts the next kernel from
 //!                                this one with it, as from the utility root)
-//!   mtd-block-write              ours (src/recovery/): one raw erase block written, for the
-//!                                loader's copies, which the kernel's own error correction
+//!   mtd-block-write              of the unit's tools (zlktr_tools): one raw erase block
+//!                                written, for a loader package's blocks and the ROM's
+//!                                control blocks, which the kernel's own error correction
 //!                                cannot lay out
-//!   recovery-reboot              ours: the restart into the loader's second copy
+//!   recovery-reboot              of the unit's tools: the restart into the loader's second
+//!                                copy
 //!   mtd-utils' programs          `tools`, below: a partition laid out for UBI, its volumes
 //!                                made and written, a partition erased, written and read
 //!                                through the kernel's error correction, the table shown
@@ -111,11 +113,11 @@ pub const applets = root.applets ++ controller_calls;
 /// own way of calling it.
 pub const busybox_nanddump = "busybox nanddump";
 
-/// Our two programs' paths in the image.
+/// The unit's tools' two programs' paths in the image.
 pub const block_write_path = "sbin/mtd-block-write";
 pub const reboot_path = "sbin/recovery-reboot";
 
-/// Every tool of the image as its manifest names it: ours, the packaged programs, kexec,
+/// Every tool of the image as its manifest names it: the unit's tools, the packaged programs, kexec,
 /// BusyBox's `nanddump` by BusyBox's name, and every tool of BusyBox's that has a name.
 pub const tools = ours_tools ++ packaged_tools ++ applet_tools;
 
@@ -169,7 +171,7 @@ comptime {
     };
 }
 
-/// What the image is made from: the supervisor and our two tools, built for the deck.
+/// What the image is made from: the supervisor and the unit's two tools, built for the deck.
 pub const Parts = struct {
     supervisor: *std.Build.Step.Compile,
     block_write: *std.Build.Step.Compile,
