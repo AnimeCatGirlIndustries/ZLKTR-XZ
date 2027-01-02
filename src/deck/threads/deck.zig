@@ -15,8 +15,8 @@
 //!      suspended, `config.audio.retry_ms`
 //!   2  the clock; whether a stop is asked; the turn the phase names
 //!   3  what the deck learns (spec/deck.md, "The deck's thread's turn"): the track its lane
-//!      holds, and the track's marks as its file had them, each one copy when the loader has
-//!      published it anew; up to
+//!      holds, what there is of one that can no longer be read, and the track's marks as its
+//!      file had them, each one copy when the loader has published it anew; up to
 //!      `config.deck.jog.records_a_turn` records read from its own jog's node, never
 //!      waiting, each into its tracker and its edges applied; up to
 //!      `config.deck.commands_a_turn` events taken from its ring; each in its own order

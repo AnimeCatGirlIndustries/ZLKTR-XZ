@@ -58,6 +58,16 @@ const Running = struct {
     /// What the disk thread does for a track: every page of a 1 kHz tone placed in lane 0,
     /// and the lane said to hold it, which the deck then does.
     fn load(self: *Running) void {
+        self.lane.publish(&.{ .held = .{ .ready = self.place(track_frames / page_frames) } });
+    }
+
+    /// As `load`, of a track whose drive was pulled with its first `pages` read.
+    fn loadGone(self: *Running, pages: u32) void {
+        const track = self.place(pages);
+        self.lane.publish(&.{ .held = .{ .gone = track }, .there = arena.read.there(Small, &self.cache, 0, track.frames, 0) });
+    }
+
+    fn place(self: *Running, pages: u32) deck.disk.lane.Track {
         var cycle: [tone_period][2]i32 = undefined;
         for (&cycle, 0..) |*f, n| {
             const value: i32 = @intFromFloat(@round(far.tone.level * @sin(2 * std.math.pi * tone_hertz * @as(f64, @floatFromInt(n)) / rate)));
@@ -65,14 +75,14 @@ const Running = struct {
         }
         var page: u32 = 0;
         var frames: [page_frames][2]i32 = undefined;
-        std.debug.assert(self.cache.reserve(0, track_frames / page_frames) == .reserved);
-        while (page < track_frames / page_frames) : (page += 1) {
+        std.debug.assert(self.cache.reserve(0, pages) == .reserved);
+        while (page < pages) : (page += 1) {
             for (&frames, 0..) |*f, i| f.* = cycle[(@as(usize, page) * page_frames + i) % tone_period];
             const ticket = self.cache.take(0, page).fresh;
             arena.sample.store(self.cache.bytes(ticket).?, &frames);
             std.debug.assert(self.cache.publish(ticket) == .done);
         }
-        self.lane.publish(&.{ .held = .{ .ready = .{ .loaded = self.cache.loaded(0), .frames = track_frames, .name = .cut("a tone") } } });
+        return .{ .loaded = self.cache.loaded(0), .frames = track_frames, .name = .cut("a tone") };
     }
 };
 
@@ -165,6 +175,43 @@ test "a track in the arena, loaded and played, is heard at its pitch; the tempo 
     try testing.expectEqual(@as(u32, 1), d.counts.stops);
     try testing.expectEqual(@as(u32, 0), d.counts.starved);
     try testing.expectEqual(@as(u32, 0), d.counts.clipped);
+}
+
+fn looping(d: *const Seat) bool {
+    return d.report.view.loop.state == .looping;
+}
+
+fn heardFrames(d: *const Seat, from: u64, frames: u64) bool {
+    return d.report.written >= from + frames;
+}
+
+test "a track whose drive was pulled with its first pages read: the deck plays it, loops the last of them by itself and is heard going on, with no frame asked for that is not there" {
+    var running_deck: Running = undefined;
+    const d = try running_deck.begin(.left);
+    defer d.end();
+    // a little longer than the loop a deck makes of a track with no beats, which is 2 s: a
+    // whole count of the tone's cycles, so that the tone goes on through its seam
+    const loop_frames = 2 * rate;
+    comptime std.debug.assert(loop_frames % tone_period == 0);
+    const pages = loop_frames / page_frames + 4;
+    running_deck.loadGone(pages);
+    // faster than its own speed, where a block reads past its last place
+    try d.tempo(80_000);
+    try d.play();
+    try d.until(looping, .{}, "that it looped");
+    const out = pages * page_frames - arena.read.reach;
+    try testing.expectEqual(out - loop_frames, d.report.view.loop.in);
+    try testing.expectEqual(out, d.report.view.loop.out);
+    // round it once more
+    try d.until(heardFrames, .{ d.report.written, loop_frames }, "that it went round its loop");
+    try far.soundTake(.left);
+    try d.cleanRun(clean_frames, .playing);
+    try testing.expect(d.report.view.at.frame >= out - loop_frames and d.report.view.at.frame < out);
+    try far.soundTone(.left, judged_frames, heard(80_000));
+    d.end();
+    try testing.expectEqual(os.Thread.State{ .ended = .requested }, d.thread.thread.current());
+    try testing.expectEqual(@as(u32, 0), d.counts.starved);
+    try testing.expectEqual(@as(u32, 1), d.counts.starts);
 }
 
 test "a link whose clock is held: the deck says it is suspended and holds its place; the clock back, it runs and plays on" {

@@ -77,8 +77,8 @@ pub const reach = core.sinc.Kernel(core.sinc.shape.shared).reach_max;
 /// runs of its pages that are resident, each `margin` frames short of an end that is not the
 /// track's, so that no block of a deck inside one reads a frame that is not there. The run
 /// of page `near`, where the deck is, first, and of more runs than are said the rest in the
-/// track's order. Null for a track that is whole. The lane's writer's: one look at each of the
-/// track's pages.
+/// track's order. Null for a track that is whole. The lane's writer's: two looks at
+/// each of the track's pages, one at each of a track's that is whole.
 pub fn there(comptime A: type, arena: *const A, l: u8, frames: u32, near: u32) ?core.deck.model.There {
     return thereWithin(A, arena, l, frames, near, reach);
 }

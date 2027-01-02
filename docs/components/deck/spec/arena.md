@@ -79,7 +79,7 @@ Safe from any number of threads at once. One attempt; never waits.
 | Call | Does |
 |---|---|
 | `read.run(A, arena, load, first, out)` | fills `out` with the frames of a loaded track from frame `first`, as `f32`, across however many pages they lie in. Returns how many were not resident: those are silence. All of them when the load is over |
-| `read.there(A, arena, lane, frames, near)` | the runs of a track that are resident, when no more of it will come, each `read.reach` frames short of an end that is not the track's; that of page `near` first. Null for a track that is whole. The disk thread's alone: it looks at each of the track's pages once ([files.md](files.md)) |
+| `read.there(A, arena, lane, frames, near)` | the runs of a track that are resident, when no more of it will come, each `read.reach` frames short of an end that is not the track's; that of page `near` first. Null for a track that is whole. The disk thread's alone: it looks at each of the track's pages twice, or once when the track is whole ([files.md](files.md)) |
 | `read.pageFrames(A)`, `read.pagesOf(A, frames)` | the frames a page holds, a power of two; the most pages a run lies in |
 | `begin(lane, track_page)` | begins a read of one page: the lane's entry, then the page's generation. Null when the lane holds none or the page is not readable |
 | `contents(reading)` | the page's memory as volatile bytes, to copy from. What is copied is the page's contents only when `end` says so |

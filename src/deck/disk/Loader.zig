@@ -1418,7 +1418,7 @@ fn request(self: *Loader, w: *Work) !bool {
                 self.marks_out.marks = .{};
                 self.showMarks(w);
             }
-            self.endLoad(w);
+            if (load.refill) self.refilled(w) else self.finished(w);
         } else if (load.stalled) {
             // the window full of bytes a page needs, and no page made of them: no read could
             // change that
@@ -1565,8 +1565,77 @@ fn tell(self: *Loader, l: u8) void {
 
 const testing = std.testing;
 
-/// Too large for a stack; the places' loads alone are set and looked at.
+/// Too large for a stack; what a case does not set is not looked at.
 var loader_seen: Loader = undefined;
+var arena_seen: Arena = undefined;
+var said_seen: [lanes]rt.Published(Said) = undefined;
+var drives_seen: [sockets]volume.Drive = undefined;
+/// A load's window, of the least that is given back to the kernel.
+var window_seen: [std.heap.page_size_min]u8 align(std.heap.page_size_min) = undefined;
+
+/// A loader whose first lane plays a track of two pages from USB 1's drive, one of them
+/// resident, with a load of it in the lane's first place.
+fn ofOnePage(load: Load) *Loader {
+    const loader = &loader_seen;
+    arena_seen.init(@as([*]u8, @ptrCast(&window_seen))[0..Arena.memory_bytes]);
+    std.debug.assert(arena_seen.reserve(0, 2) == .reserved);
+    std.debug.assert(arena_seen.publish(arena_seen.take(0, 0).fresh) == .done);
+    said_seen = @splat(.{});
+    drives_seen = @splat(.{});
+    drives_seen[@backingInt(board.usb.Socket.usb_1)].state = .{ .present = volume.Name.of("sda1").? };
+    loader.arena = &arena_seen;
+    loader.said = &said_seen;
+    loader.drives = &drives_seen;
+    loader.closes = @splat(null);
+    loader.lane = @splat(.{});
+    loader.lane[0] = .{ .holds = .ready, .held = .{ .chosen = .{ .source = .{ .drive = .usb_1 }, .path = .{} }, .peer_epoch = 0 }, .frames = 2 * page_frames, .pages = 2, .loaded = arena_seen.loaded(0) };
+    for (&loader.work) |*w| w.load = null;
+    loader.work[0].region = &window_seen;
+    loader.work[0].load = load;
+    return loader;
+}
+
+fn saidOf(l: u8) !Said {
+    var said: Said = undefined;
+    try testing.expect(said_seen[l].read(&said) != null);
+    return said;
+}
+
+test "a load whose last page is made once its drive has left ends with its track gone, and what there is of it said; with the drive there its track is as it was" {
+    const load: Load = .{ .lane = 0, .asked_ns = 0, .source = .{ .drive = .usb_1 } };
+    var loader = ofOnePage(load);
+    loader.finished(&loader.work[0]);
+    try testing.expectEqual(.ready, loader.lane[0].holds);
+    try testing.expectEqual(0, said_seen[0].generation());
+
+    loader = ofOnePage(load);
+    drives_seen[@backingInt(board.usb.Socket.usb_1)].state = .absent;
+    loader.finished(&loader.work[0]);
+    try testing.expectEqual(null, loader.work[0].load);
+    const said = try saidOf(0);
+    try testing.expectEqual(loader.lane[0].loaded, said.held.gone.loaded);
+    try testing.expectEqual(@as(u8, 1), said.there.?.count);
+    try testing.expectEqual(core.sinc.Loop{ .in = 0, .out = page_frames - arena_module.read.reach }, said.there.?.runs[0]);
+}
+
+test "a refill whose pages are made and whose window is full of what follows the audio is over as any refill is, and its lane may have another" {
+    const full = window_seen.len;
+    const loader = ofOnePage(.{
+        .lane = 0,
+        .asked_ns = 0,
+        .source = .{ .drive = .usb_1 },
+        .refill = true,
+        .file = .{ .slot = 0, .generation = 0 },
+        .file_bytes = 2 * full,
+        .reads = .{ .arrived = full, .asked = full, .end = 2 * full },
+        .info = .{ .pcm = .{ .audio_offset = 0, .audio_bytes = 0, .frames = 0, .rate = config.arena.rate, .depth = .s16, .order = .little } },
+    });
+    loader.lane[0].refill = .running;
+    try testing.expect(!try loader.request(&loader.work[0]));
+    try testing.expectEqual(null, loader.work[0].load);
+    try testing.expectEqual(.waiting, loader.lane[0].refill);
+    try testing.expectEqual(.ready, loader.lane[0].holds);
+}
 
 test "a socket's drive is being read from when a load of it is begun, its file not yet open, until its reading stops or its last op is back, with pages still to make or not" {
     const loader = &loader_seen;

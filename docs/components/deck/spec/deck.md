@@ -103,17 +103,17 @@ in the program keeps which track a deck has: another reader takes it from the de
 | none | a track | `unload` |
 | none | none | nothing |
 
-When a lane says its track `gone` and that it is not whole, the deck is sent what there is of it
-(`Event.remains`) in the same turn, after the load if there is one, and again when that changes.
-It then loops by itself at the end of what there is (core's `docs/spec/deck.md`, "A track that
-can no longer be read"). It is not traced: a trace holds no runs of
-frames, so a replay of a turn after it may differ.
-
 Both are applied before the turn's jog records and ring events, whatever their times: a press
 learnt in the turn a track is taken in acts on that track. Both are traced, so a replay makes
 them again. A lane is `gone` only after it was `ready`: a load that fails before it can be
 played is `refused`, and its lane holds none. A load asked, under way or refused moves no deck: it plays on what
 its lane holds.
+
+When a lane says its track `gone` and that it is not whole, the deck is sent what there is of it
+(`Event.remains`) in the same turn, after the load if there is one, and again with each word of
+the lane while it is so: the same runs again change nothing. It then loops by itself at the end
+of what there is (core's `docs/spec/deck.md`, "A track that can no longer be read"). It is not
+traced: a trace holds no runs of frames, so a replay of a turn after it may differ.
 
 **The track's marks.** The track's marks are the deck's own, kept beside the deck for
 their size (`threads/deck.zig`, `Track.marks`): core's `model.marks.Marks`, the track's
@@ -129,7 +129,7 @@ thread hands them to every event and writes nothing in them itself.
 
 ## A deck's state
 
-`deck.Deck`, at most 240 bytes, held by the deck's thread alone; the jog tracker and the
+`deck.Deck`, at most 264 bytes, held by the deck's thread alone; the jog tracker and the
 track's marks are held beside it, not in it. Others read the report.
 
 | Part | Is |

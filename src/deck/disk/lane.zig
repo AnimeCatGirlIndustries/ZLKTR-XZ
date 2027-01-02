@@ -68,7 +68,8 @@ pub const Said = struct {
 pub const There = core.deck.model.There;
 
 comptime {
-    // small enough to copy whole when it has changed
+    // small enough to copy whole, by the deck's thread when it has changed and by the controls'
+    // at each of its looks
     std.debug.assert(@sizeOf(Said) <= 384);
 }
 
