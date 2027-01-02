@@ -936,9 +936,15 @@ fn answered(self: *Disk, all: *Files, answer: Mounter.Answer) !void {
         .mounted => |mounted| {
             const s = @backingInt(mounted.socket);
             self.asked[s] = false;
-            self.roots[s] = mounted.root;
-            self.keeper.read_only[s] = mounted.read_only;
-            try self.apply(all, mounted.socket, self.drives[s].on(.{ .mounted = mounted.root != null }));
+            try self.apply(all, mounted.socket, self.drives[s].on(switch (mounted.of) {
+                .made => |made| made: {
+                    self.roots[s] = made.root;
+                    self.keeper.read_only[s] = made.read_only;
+                    break :made .{ .mounted = true };
+                },
+                .not => .{ .mounted = false },
+                .left => .left_mounted,
+            }));
         },
         .unmounted => |unmounted| {
             const s = @backingInt(unmounted.socket);

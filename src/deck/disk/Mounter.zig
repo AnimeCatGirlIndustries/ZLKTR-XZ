@@ -45,13 +45,23 @@ pub const Request = union(enum) {
 pub const Answer = union(enum) {
     /// How many of what a program before left mounted would not be unmounted.
     swept: u8,
-    /// The drive's root directory, open: the asker's to give to `files` and to close before
-    /// the unmount. Null when it was not mounted. `read_only`: its device takes no writes.
-    mounted: struct { socket: Socket, root: ?i32, read_only: bool },
+    mounted: struct { socket: Socket, of: Mounted },
     /// Whether it is unmounted: false when the kernel refused to the end of the tries.
     unmounted: struct { socket: Socket, made: bool },
     /// What came of a list: the bytes of entries written, or the kernel's error, negated.
     listed: struct { id: core.files.flights.Id, result: i32 },
+};
+
+/// What came of a mount.
+pub const Mounted = union(enum) {
+    /// The drive's root directory, open: the asker's to give to `files` and to close before
+    /// the unmount. `read_only`: its device takes no writes.
+    made: struct { root: i32, read_only: bool },
+    /// Nothing is mounted there.
+    not,
+    /// It is mounted and cannot be used: its root does not open, or a program before left it
+    /// there, and the unmount was refused.
+    left,
 };
 
 /// What can wait at once: a request a socket, the sweep, and a list or two. One more is
@@ -74,10 +84,10 @@ answered: i32,
 thread: Thread = .init(.{ .name = name, .cpu = board.cores.program, .class = .default, .stack_bytes = config.disk.helper_stack_bytes }),
 
 comptime {
-    // a request and an answer are small: a name, its plugging and a socket; a descriptor
-    // and a socket
+    // a request and an answer are small: a name, its plugging and a socket; what came of a
+    // mount, its descriptor and a socket
     std.debug.assert(@sizeOf(Request) <= 48);
-    std.debug.assert(@sizeOf(Answer) <= 16);
+    std.debug.assert(@sizeOf(Answer) <= 20);
 }
 
 /// Make the helper, in place: its thread is given this value's address. Nothing runs
@@ -131,11 +141,7 @@ fn body(self: *Mounter, thread: *Thread) Thread.Ended {
         }
         const given: Answer = switch (request) {
             .sweep => sweep(),
-            .mount => |m| mounted: {
-                var read_only = false;
-                const root = mount(m.socket, &m.name, &read_only);
-                break :mounted .{ .mounted = .{ .socket = m.socket, .root = root, .read_only = read_only } };
-            },
+            .mount => |m| .{ .mounted = .{ .socket = m.socket, .of = mount(m.socket, &m.name) } },
             .unmount => |asked| .{ .unmounted = .{ .socket = asked.socket, .made = unmount(dirOf(asked.socket), asked.gone) } },
             .list => |l| .{ .listed = .{ .id = l.id, .result = switch (files.dir.list(l.fd, l.into[0..l.len])) {
                 .listed => |n| @intCast(n),
@@ -159,8 +165,11 @@ pub fn dirOf(socket: Socket) [:0]const u8 {
 }
 
 /// Mount a socket's drive to be read and written, and for reading alone where its device takes
-/// no writes, a stick with its switch set: the kernel refuses the first mount for that alone.
-fn mount(socket: Socket, device_name: *const volume.Name, read_only: *bool) ?i32 {
+/// no writes, a stick with its switch set: the kernel refuses the first mount for that alone. It
+/// answers that the device is busy where that is mounted there already, which the sweep then
+/// could not undo, and where something else holds it: said to be left in either case, since a
+/// drive that is not in use said to be costs nothing.
+fn mount(socket: Socket, device_name: *const volume.Name) Mounted {
     const dir = dirOf(socket);
     os.mount.makeDirs(dir);
     var device_buf: [5 + volume.Name.max + 1]u8 = undefined;
@@ -173,16 +182,14 @@ fn mount(socket: Socket, device_name: *const volume.Name, read_only: *bool) ?i32
     }
     if (mounted != .SUCCESS) {
         log.warn("{s} is not mounted at {s}: {t}", .{ device, dir, mounted });
-        return null;
+        return if (mounted == .BUSY) .left else .not;
     }
     const root = os.sys.open(dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0) orelse {
         log.warn("{s} is mounted at {s} and its root cannot be opened: unmounted again", .{ device, dir });
-        _ = unmount(dir, false);
-        return null;
+        return if (unmount(dir, false)) .not else .left;
     };
-    read_only.* = flags.read_only;
     log.info("{s} is mounted at {s}{s}", .{ device, dir, if (flags.read_only) ", for reading alone: it is write-protected" else "" });
-    return root;
+    return .{ .made = .{ .root = root, .read_only = flags.read_only } };
 }
 
 /// Unmount what is mounted at `dir`, asked again while the kernel answers that it is busy:

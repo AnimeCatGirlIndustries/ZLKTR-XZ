@@ -13,7 +13,8 @@
 //!              is asked of it; when nothing of it is in flight and none of its files is
 //!              open it is unmounted
 //!   ejected    let go as asked, and still in its socket: it may be pulled
-//!   stuck      it would not unmount: its mount point is still taken
+//!   stuck      it would not unmount: its mount point is still taken. Tried again once it is
+//!              pulled, and before the next stick is looked at
 //!
 //! One path, whenever a stick comes: every block device that appears in the socket, a disk
 //! and each of its partitions, at the program's start or later, is an `added` and is asked
@@ -105,6 +106,9 @@ pub const Event = union(enum) {
     checked: struct { name: Name, holds: ?drive.Holds },
     /// The mount asked for was made, or was not.
     mounted: bool,
+    /// In place of `mounted`: its mount cannot be used and was not undone either, so it is
+    /// mounted still.
+    left_mounted,
     /// Nothing of the drive is in flight and none of its files is open.
     quiet,
     /// The unmount asked for was made, or was refused to the end of its tries.
@@ -168,6 +172,7 @@ pub const Drive = struct {
             .removed => |name| self.removed(name, &effects),
             .checked => |answer| self.checked(answer.name, answer.holds, &effects),
             .mounted => |made| self.mounted(made, &effects),
+            .left_mounted => self.leftMounted(&effects),
             .quiet => self.quiet(&effects),
             .unmounted => |made| self.unmounted(made),
             .eject => self.letGo(.ejected, &effects),
@@ -185,11 +190,12 @@ pub const Drive = struct {
 
     fn added(self: *Drive, name: Name, effects: *Effects) void {
         switch (self.state) {
-            // a stick that would not unmount is tried again before its socket is used
-            .stuck => |held| {
+            // a stick that would not unmount is tried again before its socket is used by
+            // another. A device of its own plugging is it, or beside it: it is in its socket
+            // still, and its mount may be in use
+            .stuck => |held| if (name.plug == 0 or name.plug != held.plug) {
                 self.wait(name, effects);
-                self.state = .{ .leaving = .{ .name = held, .why = .pulled, .unmounting = true } };
-                effects.add(.{ .unmount = .{ .gone = true } });
+                self.unmountGone(held, effects);
             },
             // pulled while its mount was being made: what appears now is the next stick's,
             // and waits until the mount is known and undone
@@ -203,7 +209,9 @@ pub const Drive = struct {
     fn removed(self: *Drive, name: Name, effects: *Effects) void {
         self.forget(name);
         switch (self.state) {
-            .absent, .stuck => {},
+            .absent => {},
+            // pulled: what holds it busy keeps nothing of a stick that is gone
+            .stuck => |held| if (held.eql(name)) self.unmountGone(held, effects),
             .checking => |held| if (held.eql(name)) {
                 self.state = .absent;
             },
@@ -267,6 +275,20 @@ pub const Drive = struct {
         }
         self.state = .{ .present = held.name };
         effects.add(.attach);
+    }
+
+    fn leftMounted(self: *Drive, effects: *Effects) void {
+        const held = switch (self.state) {
+            .mounting => |held| held,
+            else => return,
+        };
+        if (held.then_leave == .pulled) self.unmountGone(held.name, effects) else self.state = .{ .stuck = held.name };
+    }
+
+    /// The unmount of a stick that is gone: nothing of it is left to wait for.
+    fn unmountGone(self: *Drive, name: Name, effects: *Effects) void {
+        self.state = .{ .leaving = .{ .name = name, .why = .pulled, .unmounting = true } };
+        effects.add(.{ .unmount = .{ .gone = true } });
     }
 
     fn letGo(self: *Drive, why: Why, effects: *Effects) void {
@@ -360,10 +382,9 @@ pub const Drive = struct {
         }
         const takes = switch (after.state) {
             .absent, .refused, .checking, .leaving => true,
-            .present, .ejected => false,
+            // one that would not unmount and was pulled unseen is leaving by now
+            .present, .ejected, .stuck => false,
             .mounting => |held| held.then_leave == .pulled,
-            // pulled unseen, what is there now is another stick's: the unmount is tried again
-            .stuck => |name| !among(there, name),
         };
         if (takes) for (there) |name| {
             var have: [known_most]Name = undefined;
@@ -552,6 +573,52 @@ test "exFAT the kernel will not mount is refused, and nothing is asked for it" {
     _ = d.on(.{ .checked = .{ .name = sda1, .holds = .exfat } });
     try expectEffects(&.{}, d.on(.{ .mounted = false }));
     try testing.expectEqual(Refusal.not_mounted, d.state.refused.why);
+}
+
+test "a mount that cannot be used and would not be undone is a stick that would not unmount, tried again once it is pulled, or at once where it was pulled meanwhile" {
+    for ([_]bool{ false, true }) |pulled| {
+        var d: Drive = .{};
+        _ = d.on(.{ .added = sda1 });
+        _ = d.on(.{ .checked = .{ .name = sda1, .holds = .exfat } });
+        if (pulled) _ = d.on(.{ .removed = sda1 });
+        const got = d.on(.left_mounted);
+        if (!pulled) {
+            try expectEffects(&.{}, got);
+            try testing.expectEqualStrings("sda1", d.state.stuck.slice());
+        }
+        try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, if (pulled) got else d.on(.{ .removed = sda1 }));
+        try expectEffects(&.{}, d.on(.{ .unmounted = true }));
+        try testing.expect(d.state == .absent);
+    }
+}
+
+test "a stick ejected that would not unmount, then pulled: the unmount is made again, gone, and its socket is empty" {
+    var d = try presentDrive();
+    _ = d.on(.eject);
+    _ = d.on(.quiet);
+    _ = d.on(.{ .unmounted = false });
+    try testing.expectEqualStrings("sda1", d.state.stuck.slice());
+    // its disk, which was never the drive, going first is not it
+    try expectEffects(&.{}, d.on(.{ .removed = sda }));
+    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(.{ .removed = sda1 }));
+    try expectEffects(&.{}, d.on(.{ .unmounted = true }));
+    try testing.expect(d.state == .absent);
+}
+
+test "a device of a stuck stick's own plugging, said again or beside it, leaves it mounted; one of another plugging has the unmount tried again" {
+    var d: Drive = .{};
+    _ = d.on(.{ .added = sda1.at(7) });
+    _ = d.on(.{ .checked = .{ .name = sda1.at(7), .holds = .exfat } });
+    _ = d.on(.{ .mounted = true });
+    _ = d.on(.eject);
+    _ = d.on(.quiet);
+    _ = d.on(.{ .unmounted = false });
+    for ([_]Name{ sda.at(7), sda1.at(7), sda2.at(7) }) |own| {
+        try expectEffects(&.{}, d.on(.{ .added = own }));
+        try testing.expectEqualStrings("sda1", d.state.stuck.slice());
+    }
+    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(.{ .added = sdb1.at(8) }));
+    try expectEffects(&.{.{ .check = sdb1.at(8) }}, d.on(.{ .unmounted = true }));
 }
 
 test "an answer for a device since gone is not another's" {
@@ -747,13 +814,14 @@ test "events lost: a stick that would not unmount and is still in is not taken f
     // still in, its disk and another partition beside it: nothing is told, so the unmount
     // is not tried again as for a pulled stick
     try expectEvents(&.{}, d.afresh(&.{ sda, sda1, sda2 }, &events));
-    // pulled unseen and another stick in: its devices are added, and the first tries the
-    // unmount again before the socket is used, as at a plug that was heard
+    // pulled unseen and another stick in: the removal tries the unmount again, and the other
+    // stick's device waits for it, as where both were heard
     const sdb = Name.of("sdb").?;
     const told = d.afresh(&.{sdb}, &events);
     try expectEvents(&.{ .{ .removed = sda1 }, .{ .added = sdb } }, told);
-    try expectEffects(&.{}, d.on(told[0]));
-    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(told[1]));
+    try expectEffects(&.{.{ .unmount = .{ .gone = true } }}, d.on(told[0]));
+    try expectEffects(&.{}, d.on(told[1]));
+    try expectEffects(&.{.{ .check = sdb }}, d.on(.{ .unmounted = true }));
 }
 
 test "a stick that would not unmount, four devices waiting: a fifth is overlooked and the unmount tried again, and the oldest that waits is next" {

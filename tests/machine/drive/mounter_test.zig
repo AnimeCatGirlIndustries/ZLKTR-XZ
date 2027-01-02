@@ -26,7 +26,7 @@ fn awaitAnswer(mounter: *Mounter) !Mounter.Answer {
     return error.TestUnexpectedResult;
 }
 
-test "the helper mounts a stick for its socket and hands over its root; an unmount with a file held is refused to the end of its tries, and made once it is closed; a gone stick's still held is detached" {
+test "the helper mounts a stick for its socket and hands over its root, and says of one mounted there already that it is left; an unmount with a file held is refused to the end of its tries, and made once it is closed; a gone stick's still held is detached" {
     const socket: Socket = .usb_1;
     const events = try os.uevent.open(null);
     defer os.sys.close(events);
@@ -40,7 +40,13 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
     try testing.expect(mounter.ask(.{ .mount = .{ .socket = socket, .name = name } }));
     const mounted = (try awaitAnswer(&mounter)).mounted;
     try testing.expectEqual(socket, mounted.socket);
-    const root = mounted.root.?;
+    const root = mounted.of.made.root;
+    try testing.expect(far.mounted("/run/stick/1"));
+
+    // asked again while it is mounted there, as where a program before left it: said to be left,
+    // and not that nothing is mounted
+    try testing.expect(mounter.ask(.{ .mount = .{ .socket = socket, .name = name } }));
+    try testing.expect((try awaitAnswer(&mounter)).mounted.of == .left);
     try testing.expect(far.mounted("/run/stick/1"));
 
     // the root handed over is the drive's: a file made under it is on the stick
@@ -75,7 +81,7 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
     // the kernel lets the drive go when it is closed
     try testing.expect(mounter.ask(.{ .mount = .{ .socket = socket, .name = name } }));
     const again = (try awaitAnswer(&mounter)).mounted;
-    const again_root = again.root.?;
+    const again_root = again.of.made.root;
     const still = linux.openat(again_root, "by-the-helper", .{ .ACCMODE = .WRONLY }, 0);
     try testing.expect(!os.sys.failed(still));
     const still_held: i32 = @intCast(still);
@@ -91,7 +97,7 @@ test "the helper mounts a stick for its socket and hands over its root; an unmou
     far.stickClean(socket);
 }
 
-test "what a program before left mounted under the sticks' directory is swept; a block device that will not mount is answered with no root" {
+test "what a program before left mounted under the sticks' directory is swept; a block device that will not mount is answered as not mounted" {
     const socket: Socket = .usb_2;
     const events = try os.uevent.open(null);
     defer os.sys.close(events);
@@ -112,11 +118,11 @@ test "what a program before left mounted under the sticks' directory is swept; a
     try testing.expect(!far.mounted("/run/stick/2"));
 
     // the disk itself holds a partition table, not a file system: the kernel will not
-    // mount it, and the answer has no root
+    // mount it, and the answer says so
     const disk = bench.Name.of(name.slice()[0 .. name.slice().len - 1]).?;
     try testing.expect(mounter.ask(.{ .mount = .{ .socket = socket, .name = disk } }));
     const not_mounted = (try awaitAnswer(&mounter)).mounted;
-    try testing.expectEqual(@as(?i32, null), not_mounted.root);
+    try testing.expect(not_mounted.of == .not);
     try testing.expect(!far.mounted("/run/stick/2"));
 
     try bench.pulled(events, socket, &name);

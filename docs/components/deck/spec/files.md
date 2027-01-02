@@ -178,7 +178,7 @@ nothing wakes it on a timer.
 | Asked | Does | Answers |
 |---|---|---|
 | `sweep` | unmounts whatever `/proc/mounts` lists under `board.usb.sticks_dir` (`/run/stick/`) | `swept`: how many would not unmount, which are logged and left |
-| `mount { socket, name }` | makes `/run/stick/1` (USB 1) or `/run/stick/2`, mounts `/dev/<name>` there as `exfat` with `nosuid`, `nodev`, `noexec`, `noatime`, opens its root. Refused `EROFS`, which the kernel gives where the device says it takes no writes (a stick with its switch set), it is mounted again for reading alone | `mounted { socket, root, read_only }`: the root's descriptor, or none; and whether it is for reading alone |
+| `mount { socket, name }` | makes `/run/stick/1` (USB 1) or `/run/stick/2`, mounts `/dev/<name>` there as `exfat` with `nosuid`, `nodev`, `noexec`, `noatime`, opens its root. Refused `EROFS`, which the kernel gives where the device says it takes no writes (a stick with its switch set), it is mounted again for reading alone | `mounted { socket, of }`: `made`, with the root's descriptor and whether it is for reading alone; `not`; or `left`, mounted there and not to be used: its root does not open and the unmount was refused, or the kernel says the device is busy, as where it is mounted there already by a program before that the sweep could not undo |
 | `unmount socket` | unmounts it, again every `config.disk.unmount_again_ms` (5) while the kernel says busy, for `config.disk.unmount_within_ms` (1,000) at most: the kernel lets go of a file closed through a ring a moment after the close completes, and gives no event when it has. An unmount made after its first try is logged with its count of tries, to show whether the retry is needed at all. Nothing mounted there is the same end. Its stick pulled (the unmount `gone`), a drive still busy at the end is detached (`os.mount.detach`, lazily): its mount point is free at once and the kernel lets the device go when a read still held on it fails, since nothing written can reach a stick that is gone. An eject or a stop is never detached: the drive is said to be let go only once it is truly unmounted | `unmounted { socket, made }` |
 | `list { id, fd, into }` | the next entries of the directory `fd` into the op's own buffer (`files/dir.zig`) | `listed { id, result }`: the bytes of entries written, or the kernel's error |
 
@@ -194,11 +194,11 @@ says effects (`check`, `mount`, `attach`, `detach`, `unmount`, `overlook`).
 | `absent` | nothing known of | a block device added: `checking` |
 | `checking` | its first sector is being read | exFAT: `mounting`. Else `refused` (`not_exfat`, `unreadable`, the log saying what its read gave). Removed: `absent` |
 | `refused` | not a drive | the next device waiting, or added: `checking`. Removed: `absent` |
-| `mounting` | being mounted | mounted: `present`. Not mounted: `refused` (`not_mounted`). Pulled or stopping meanwhile: unmounted as soon as the mount is known |
+| `mounting` | being mounted | mounted: `present`. Not mounted: `refused` (`not_mounted`). Left mounted: `stuck`. Pulled or stopping meanwhile: unmounted as soon as the mount is known |
 | `present` | its files may be asked for | pulled, ejected, stopping: `leaving` |
 | `leaving` | nothing more is asked of it | once `quiet`: unmounted (`gone` when it was pulled, so that a busy drive is detached), then `absent` (pulled) or `ejected`. An unmount refused to the end: `stuck`, which a pulled stick no longer comes to |
 | `ejected` | let go, still in its socket | removed: `absent` |
-| `stuck` | it would not unmount | the next device added: the unmount again, before the new one is looked at |
+| `stuck` | it would not unmount | removed, or a device added that is not of its own plugging: the unmount again, `gone`, before another is looked at |
 
 | Rule | |
 |---|---|
