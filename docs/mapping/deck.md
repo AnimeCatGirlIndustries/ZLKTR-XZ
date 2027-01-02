@@ -118,8 +118,13 @@ it stands, and Core's `src/deck/model.zig` holds what the deck then does.
 | spec:deck/tempo#tempo-reset | TEMPO RESET | a press | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | spec:deck/tempo#tempo-lock | SHIFT + TEMPO RESET | a press with SHIFT down | Built | [the erp controller's reply][erp] | [step.zig][step] |
 | Key lock: on or off | MASTER TEMPO | a press | Proposed | [the erp controller's reply][erp] | |
-| Sync and the master deck: this deck follows | BEAT SYNC | a press | Proposed | [the erp controller's reply][erp] | |
-| Sync and the master deck: this deck is followed | MASTER | a press | Proposed | [the erp controller's reply][erp] | |
+| spec:deck/sync#sync-switch | BEAT SYNC | a press, and no more kept up | Proposed | [the erp controller's reply][erp] | |
+| spec:deck/sync#take-master | MASTER | a press | Proposed | [the erp controller's reply][erp] | |
+| spec:deck/sync#choose-clock | The selector | `Follow` turned to, in the menu that a touch on the sync card opens | Proposed | [the mixer's reply][mixer], [a touch][touch] | |
+| spec:deck/sync#choose-join | The selector | `Join by` turned to, in the menu that a touch on the sync card opens | Proposed | [the mixer's reply][mixer], [a touch][touch] | |
+| spec:deck/sync#choose-slide | The selector | `Slide over` turned to, in the menu that a touch on the sync card opens | Proposed | [the mixer's reply][mixer], [a touch][touch] | |
+| spec:deck/sync#global-tempo | The selector | `Global tempo` turned, in the menu that a touch on the sync card opens | Proposed | [the mixer's reply][mixer], [a touch][touch] | |
+| spec:deck/sync#global-tap | The selector | `Tap` pushed, a push a tap, in the menu that a touch on the sync card opens | Proposed | [the mixer's reply][mixer], [a touch][touch] | |
 
 ## Indications
 
@@ -152,8 +157,9 @@ What each blink's time is, is in [the numbers](#the-targets-numbers).
 | spec:deck/tempo#shows-own-speed | TEMPO RESET's light | lit | Built | [the erp controller's state][erp lights] | [lights/root.zig][lights] |
 | The time shown: the end of a track warned | The jog's ring | blinks in the last 30 s, unless a setting has that off; else lit | Built | [the jog's frame][who] | [lights/root.zig][lights] |
 | Key lock: whether it is on | MASTER TEMPO's light | lit | Proposed | [the erp controller's state][erp lights] | |
-| Sync and the master deck: whether this deck follows | BEAT SYNC's light | lit | Proposed | [the erp controller's state][erp lights] | |
-| Sync and the master deck: whether this deck is followed | MASTER's light | lit | Proposed | [the erp controller's state][erp lights] | |
+| spec:deck/sync#shows-sync | BEAT SYNC's light | lit while the deck's sync is on, with a clock to follow or none | Proposed | [the erp controller's state][erp lights] | |
+| spec:deck/sync#shows-start-waits | PLAY/PAUSE's light | as on a deck that plays | Proposed | [the erp controller's state][erp lights] | |
+| spec:deck/sync#shows-master | MASTER's light | lit on the master deck | Proposed | [the erp controller's state][erp lights] | |
 | The jog's second way: which way is chosen | The jog's VINYL light | as JOG MODE's | Proposed | [the jog's frame][who] | |
 | The jog's second way: which way is chosen | JOG MODE's light | lit in the first | Proposed | [the erp controller's state][erp lights] | |
 
@@ -191,6 +197,19 @@ What each blink's time is, is in [the numbers](#the-targets-numbers).
 | spec:deck/brake-start-lift#shows-set | A deck's panel | a bar under the time the knob sets; while it is not caught, where the knob stands, blinking in the time's place. For 1.5 s after the knob's last turn or the last touch | Built | [the screen][panel] | Core's `src/scene/overlay.zig`; the 1.5 s, its `overlay_times.zig` |
 | spec:deck/brake-start-lift#shows-preset | A deck's panel | a bar under the preset | Built | [the screen][panel] | Core's `src/scene/overlay.zig` |
 | spec:deck/brake-start-lift#shows-times-locked | A deck's panel | a bar under `LOCK`, the rest dark, the flank block too | Built | [the screen][panel] | Core's `src/scene/overlay.zig` |
+| spec:deck/sync#shows-sync | The decks | the sign of a link on the track's card | Proposed | the design's decks.md | |
+| spec:deck/sync#shows-no-clock | The decks | the same sign broken, and `No clock` while the deck plays | Proposed | the design's decks.md | |
+| spec:deck/sync#shows-no-beats | The decks | `No grid` on the track's card, and `No beat grid` once, as BEAT SYNC is turned on | Proposed | the design's decks.md | |
+| spec:deck/sync#shows-clock | The decks | the clock's name and its tempo on the sync card | Proposed | the design's decks.md | |
+| spec:deck/sync#shows-join | The decks | a sign on the sync card, and the sync's menu | Proposed | the design's decks.md | |
+| spec:deck/sync#shows-refused | The decks | a short word on that deck, for MASTER: `Load a track first` on an empty deck, `No beat grid` on a track without beats, `No beat grid yet` while they are still to come, `Start the deck first` on a stopped one | Proposed | the design's decks.md | |
+| spec:deck/sync#shows-master | The decks | the master deck's name on the sync card, in `quiet` with the broken link while it does not play | Proposed | the design's decks.md | |
+| spec:deck/sync#shows-start-waits | The decks | as a deck that plays | Proposed | the design's decks.md | |
+| spec:deck/sync#shows-tempo-to-come | The decks | the tempo and its change, in their places, moving as the clock's do | Proposed | the design's decks.md | |
+| spec:deck/beat-pulse#shows-place | The decks | the ring in the transport, the present segment lit | Proposed | the design's decks.md | |
+| spec:deck/beat-pulse#shows-one | The decks | the ring's first segment in a colour of its own: whole where the one was said, else its outer quarter | Proposed | the design's decks.md | |
+| spec:deck/beat-pulse#shows-groups | The decks | a tick outside the ring at each group | Proposed | the design's decks.md | |
+| spec:deck/beat-pulse#shows-none | The decks | the ring not cut, and faint | Proposed | the design's decks.md | |
 
 A refusal with no row here is proposed as a short word on its deck too, by the conventions'
 `refused-is-shown`.
