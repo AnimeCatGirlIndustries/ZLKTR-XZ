@@ -66,7 +66,7 @@ among `/dev/dri/card0` to `card7` (`config.display.max_cards` 8).
 | `Display.limits` | Value | Source |
 |---|---:|---|
 | `commands` | 435 | `Painter.max_commands`, the scene's list's own (`scene.screen.List.commands`) |
-| `glyphs` | 1553 | `Painter.max_glyphs`, the same list's (`scene.screen.List.glyphs`) |
+| `glyphs` | 1523 | `Painter.max_glyphs`, the same list's (`scene.screen.List.glyphs`) |
 | `wave_sources` | 4 | `Painter.wave_sources` |
 
 The painter's two limits are the scene's list's, so a part the scene gains is room the painter has. A list larger than `commands` or `glyphs` fails the build (`Display.submit`). A palette is held to 16 inks (`Display.inks_most`), a face's page to 256 by 144 (`Painter.page_w`, `page_h`), a waveform's slot to 256 by 512 (`Painter.wave_w`, `wave_h`): the painter's own sizes, not stated to the program.
@@ -329,7 +329,7 @@ place):
 | The band's third line | the deck's tempo in beats a minute, as "The ground, the side columns and the bands" says; this a tempo alone gives too |
 
 The frame's worst list, with eight hot cues, eight stored loops and 53 beats a deck in
-sight and the selection's mark, is 435 commands and 1,553 glyphs at this layout:
+sight and the selection's mark, is 435 commands and 1,523 glyphs at this layout:
 the list's size, and the painter's.
 The covers, the 8 rows and the two inks (`hot` `#AB47BC`, `beat` `#B0BEC5`) are core's
 `scene` defaults. User-selectable point colours require more palette entries. One ink
@@ -345,7 +345,8 @@ One a deck, in its side column, drawn in every frame (`targets.opener`, `overlay
 
 It is a `cell` with six lines of text: `BRAKE`, its time, `START`, its time, `LIFT`, its
 time, as last set: a deck's instant start, which makes its start take no time, is not shown here. A time is seconds to two places (`0.70 S`) or `INSTANT` at 0
-(`overlay.valueText`). While the deck's settings are locked the `background` ink is laid
+(`overlay.valueText`). The text stands 4 in from the block's top, its left and its foot, and 4 lie between a
+time and the next label (`config.screen.overlay_block_pad`, `overlay_block_gap`). While the deck's settings are locked the `background` ink is laid
 over it at `config.screen.overlay_dark` (176). A touch anywhere on it shows the deck's
 panel or keeps it up, locked or not.
 
@@ -423,7 +424,7 @@ Between the side columns under the bands: x 120, y 56, 560 by 424 (`targets.menu
 | Part | Place |
 |---|---|
 | The tabs | five cells (`config.screen.menu_tabs`) 102 by 40 at y 64, named by the program (`control/menu.zig` `tab_names`): `DECK` x 128, `MIXER` x 238, `SYSTEM` x 348, `INFO` x 458, `NETWORK` x 568; a bar 2 tall in `chosen` along the foot of the one shown |
-| The rows | fifteen at once (`targets.rows_fit`), from y 112, x 128, 544 wide; a label 96 wide (12 characters, `config.screen.menu_label_chars`), a value 448 wide (56 characters) |
+| The rows | fifteen at once (`targets.rows_fit`), from y 112, x 128, 544 wide. Its text stands a character in from each end: a label from x 136, 96 wide (12 characters, `config.screen.menu_label_chars`), a value from x 232, 432 wide (54 characters) |
 
 | Control | Does |
 |---|---|
@@ -698,7 +699,7 @@ the whole program on the unit closes a row.
 - The face's strokes are a pixel wide; check it on the panel.
 - `BEAT` and the four beat fractions are drawn dim, hit-tested and discarded: no setting is bound to them.
 - A waveform is one ink: a bar as wide as the peak, brighter with the high band. The low and mid bands are not drawn.
-- An INFO value over 56 characters is cut: none of the values is longer (the longest, the loader's version with a build marked `-dirty`, is 33).
+- A menu's value over 54 characters is cut. None the program says of itself is longer; a name it is given (the server's, the last desktop's) may be.
 - The browser's path line draws the path's first 64 characters: a deep folder's own name is cut off.
 - The overlay's layout and greys, `overlay_pop_ms` (150), `blink_frames` (15) and the three presets' values are choices; verify them on the panel.
 - After a preset is touched the knob sets nothing until it reaches or passes the preset's value, a value at either end being reached within `config.control.knob_dead_band` (8 readings) of that stop (core's `vinyl.Vinyl.choose`). Whether the knob should instead take the time over at its first turn is open.

@@ -330,19 +330,19 @@ test "the draw thread: in place with its first frame shown, each frame begun bef
     });
     // SYSTEM's PAIR: a pairing publication with no snapshot yet (a start pending or failed)
     // says NOT SERVING in dim ink, not WITH THE DESKTOP in the label's. The value's first
-    // glyph's top-left stroke: the value starts at x 224 (the label's 12 characters of 8 from
-    // x 128), row 0's text at y 116, a glyph's strokes from its third row
+    // glyph's top-left stroke: the value starts at x 232 (the label's 12 characters of 8 from
+    // x 136, a character in from the row's end), row 0's text at y 116, a glyph's strokes from its third row
     said.menu = .{ .tab = .system };
     controls.publish(&said);
-    try pictured(3, &.{.{ 224, 118, 0x686868 }});
+    try pictured(3, &.{.{ 232, 118, 0x686868 }});
     pairing.publish(&.{});
-    try pictured(3, &.{.{ 224, 118, label }});
+    try pictured(3, &.{.{ 232, 118, label }});
     // MIXER's EQ CURVE, its fifth row: EQUALIZER in the label's ink, the E's top stroke, one
     // in from where the value starts, on the third row of its text 4 under the row's top
     said.menu = .{ .tab = .mixer };
     controls.publish(&said);
     const eq = deck.scene.targets.rowBox(@backingInt(deck.control.menu.MixerRow.eq_curve));
-    const value_x: u16 = @intCast(@as(i32, eq.x) + deck.config.screen.menu_label_chars * deck.scene.face.advance + 1);
+    const value_x: u16 = @intCast(@as(i32, eq.x) + (1 + deck.config.screen.menu_label_chars) * deck.scene.face.advance + 1);
     const value_y: u16 = @intCast(@as(i32, eq.y) + 6);
     try pictured(3, &.{.{ value_x, value_y, label }});
     var file_page: deck.disk.browser.View = .{ .generation = 7, .state = .ready, .place = .peer, .path = .cut("DESKTOP/library/audio"), .count = 2 };

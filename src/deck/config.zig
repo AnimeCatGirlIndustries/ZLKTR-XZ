@@ -61,7 +61,7 @@ pub const screen = struct {
     /// A choice: the flank block's space round its text, and between one time's two lines
     /// and the next's.
     pub const overlay_block_pad = 4;
-    pub const overlay_block_gap = 8;
+    pub const overlay_block_gap = 4;
 
     /// The settings menu, between the side columns under the decks' bands
     /// (docs/components/deck/spec/screen.md, "The settings menu"). Each a choice: a tab's
@@ -70,9 +70,10 @@ pub const screen = struct {
     pub const menu_tab = 40;
     pub const menu_row = 24;
     pub const menu_pad = 8;
-    /// A choice: the characters a row's label has, its value the rest of the row: the longest
-    /// label (TEMPERATURE, BOOT LOADER) and a space, which leaves a value 56 characters, more
-    /// than the longest (the loader's version with its build, 33).
+    /// A choice: the characters a row's label has, its value the rest of the row but for a
+    /// character at each of its ends: the longest label (TEMPERATURE, BOOT LOADER) and a
+    /// space, which leaves a value 54 characters, more than the longest the program says of
+    /// itself (`screen_model.zig`, its test of them).
     pub const menu_label_chars = 12;
     /// A choice: the menu's tabs, side by side along its top, each a touch target's width at
     /// the least; the program's menu has as many.

@@ -498,6 +498,31 @@ test "what each row says of the hardware and the network, and dim where nothing 
     try testing.expectEqualStrings("-1.2 C", value(.temperature, &versions, &s, null, &buf).text.?);
 }
 
+test "the longest the program says in each row is whole in the value's room; a name given it may be cut" {
+    const room = scene.menu.value_chars;
+    try testing.expectEqual(54, room);
+    // wider than the room, so that a value past it is seen whole and not as it was cut
+    var buf: [2 * room]u8 = undefined;
+    const most = std.math.maxInt(u32);
+    var longest = versions;
+    longest.loader = .cut("2026.10-xdj-xz-00042-g386283b6f1-dirty");
+    longest.loader_build = .cut("386283b6-dirty");
+    var s: info.Status = .{ .outputs_open = false, .refresh_us = 1, .repeated = most, .temperature_mc = -48_250 };
+    s.replies = @splat(most);
+    // five figures of a jog's four counts, more than a second has of any
+    s.jogs = @splat(.{ .replies = 10_000, .drawn = 10_000, .opens = 10_001, .gaps = 10_000 });
+    s.sound = @splat(.{ .phase = .suspended, .underruns = most });
+    s.drives = @splat(.{ .refused = .{ .name = volume.Name.of("sda12").?, .why = .not_mounted } });
+    s.network = .{ .name = .cut("eth0"), .state = .up, .speed_mbps = 10_000, .address = @splat(255) };
+    for (std.enums.values(InfoRow)) |row| {
+        const text = value(row, &longest, &s, null, &buf).text orelse continue;
+        testing.expect(text.len <= room) catch |e| {
+            std.debug.print("{s}: {d} characters: {s}\n", .{ @tagName(row), text.len, text });
+            return e;
+        };
+    }
+}
+
 test "INFO says how a socket's drive stands, and its device's name" {
     var buf: [64]u8 = undefined;
     const name = volume.Name.of("sda1").?;
