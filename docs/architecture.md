@@ -361,7 +361,7 @@ its start. A program that is not running has not hung, so the kicks go on.
 
 **Restarts** (`services.zig`, `backoff.zig`). An exit with status 0 is a stop that was asked:
 the process starts again after 500 ms and nothing is counted. Any other end is a failure.
-The delay doubles from 500 ms and is held to 8 s. The fifth failure within 60 s gives the
+The delay doubles from 500 ms, 4 s at the longest. The fifth failure within 60 s gives the
 process up: it is not started again. When it is the program of the release that is given up,
 the machine restarts into the maintenance program; where no such restart can be made, and in
 every other plan, the panel's light is put out and the machine stays up.
@@ -392,8 +392,8 @@ is busy is made read-only. One held open for writing is left mounted, already wr
 The supervisor's spec still marks the flash root as proposed. It has been shown only on the
 emulator: [board.md](board.md) records a release kernel there booting the volume, with the
 supervisor as its first program, mounting both volumes and letting them go at a switch-off.
-None of it has run on the unit, and this project's own test runner has no start for a
-release kernel.
+This project's own start of a release kernel (`zbuild/emulator.zig`) asks the same of the volume
+made here. None of it has run on the unit.
 
 ## 8. The images, the build and the tests
 
@@ -449,10 +449,10 @@ machine, one after another:
 3. The restart by the switch: the power switch moved back on while the program stops.
 4. The restart from standby by the key, with the deck program.
 5. The restart by SIGTERM, the switch never moved.
-6. The restart into a loaded kernel, a tool still changing the unit when it is asked for.
-7. The restart asked for maintenance: the mode's word taken by the supervisor and by the kernel.
-8. The release's plan with no program to run: given up, and the machine restarted with the word `failed`.
-9. The same started with that word: no restart, the panel's light out and the machine up.
+6. The restart asked for maintenance: the mode's word taken by the supervisor and given to the kernel.
+7. The release's plan with no program to run: given up, and the machine restarted with the word `failed`.
+8. The same started with that word: no restart, the panel's light put out and the machine up until its switch goes off.
+9. The restart into a loaded kernel, a tool still changing the unit when it is asked for.
 10. The root: the utility root image with the deck program, an address by DHCP, questions asked over SSH and a switch-off.
 11. The recovery: the recovery root image on the kernel's `recovery` variant.
 12. The release's volumes laid out, on the `recovery` variant.

@@ -14,8 +14,8 @@ else the host runs: read `zlktr-emu status` (the command is
 `$ZLKTR_BUILD_DIR/emulator/TAG/.venv/bin/zlktr-emu`), which lists the machines that run, and
 choose how many. The whole set is thirteen starts:
 the system and machine test binaries; the boot with a program that hangs; the restart by the
-switch, standby and the key's start, the restart by SIGTERM, the restart into a loaded kernel, the restart asked for
-maintenance, and the release's program given up, twice: restarted for it, and not again; the root image; the recovery
+switch, standby and the key's start, the restart by SIGTERM, the restart asked for
+maintenance, the release's program given up, twice: restarted for it, and not again; and the restart into a loaded kernel; the root image; the recovery
 root image, on the kernel's `recovery` variant; and the release's two, its volumes laid out on the
 `recovery` variant and its boot on the `release` variant. The others are on the `utility`
 variant. An area named alone is its own start or starts: `program`, `drive`, `files`, `stream` and
@@ -78,6 +78,9 @@ in one run:
 | `restart` | 3.7 s | 7.4 s | 60 s |
 | `restart`, standby and the key's start | 3.7 s | 18.9 s | 60 s |
 | `restart`, asked by SIGTERM | 3.7 s | 7.5 s | 60 s |
+| `restart`, asked for maintenance (in a run of the area alone) | 3.7 s | 7.8 s | 60 s |
+| `restart`, the program given up (in a run of the area alone) | 3.7 s | 14.2 s | 60 s |
+| `restart`, the program given up again, 10 s of it staying up (in a run of the area alone) | 3.6 s | 21.8 s | 60 s |
 | `restart`, into a loaded kernel (in a run of the area alone) | 3.6 s | 9.2 s | 60 s |
 | `root` | 3.8 s | 33.1 s | 120 s |
 | `recovery` | 2.0 s | 20.8 s | 180 s |
@@ -91,6 +94,8 @@ that run took 1.5 to 2.5 s of the host's time for each of the machine's, the hun
 the most:
 the host's time from the machine's appearing to its being done (the emulator's starting it
 is not in it), over the machine's clock at its last reading.
+The three rows of a mode and a given-up program were read on 2027-01-02, emulator v20270102-1,
+kernel 2296342ff70d.
 Why the round is bounded is in the umbrella's `DEVELOPMENT.md` ("Emulator time", the
 paragraph "The counted boot's spread, measured").
 

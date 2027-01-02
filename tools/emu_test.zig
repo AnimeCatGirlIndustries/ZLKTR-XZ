@@ -12,6 +12,7 @@
 //!   --lock kernel.lock --variant NAME --xzk DIR EMULATOR --runs DIR --initramfs FILE
 //!   --limit SECONDS --covers TEXT --area AREA --says TEXT... [--off-says TEXT...]
 //!   [--also TEXT...] [--ends restart (--on-again-at TEXT | --switch stays-on) | --ends standby] [--never TEXT...]
+//!   [--line-words TEXT] [--stays SECONDS]
 //!   [--ssh-key FILE ((--ssh | --ssh-tty) COMMAND --ssh-says TEXT)... [--restarted-says TEXT...]]
 //!
 //! EMULATOR is `--emulator-lock emulator.lock --emulators DIR`: the emulator's command is the
@@ -24,6 +25,9 @@
 //! `/chosen/bootargs` is the command line.
 //! `--limit` is how long the machine may take from its start to the last thing it is to say:
 //! for the tests, the boot and every binary's budget (zbuild/tests.zig).
+//! `--line-words` starts the kernel with TEXT at the end of its command line and the word `dev`
+//! left out of it, in a copy of the tree made in the run directory (tools/tree_line.zig): what
+//! a loader that reads the restart words gives a release without that word.
 //! `--covers` is what the start is of all there is to run, said in its pass line: a run
 //! narrowed to some areas or some cases never reads as the whole set. `--area` is the area
 //! (zbuild/tests.zig) of the names after it, or of the start: a failure names the command
@@ -109,7 +113,8 @@
 //! back on when the console holds the `--on-again-at` TEXT, and the kernel, asked to power
 //! off with the switch on, restarts the machine. With `--switch stays-on` instead, the power
 //! switch is never moved: the first program itself asks for the restart (the supervisor sent
-//! SIGTERM), every TEXT is a `--says` TEXT said before it, and there is no `--off-says`. A
+//! SIGTERM, or its program given up), every TEXT is a `--says` TEXT said before it, and
+//! there is no `--off-says`.
 //! With `--ends standby` the power switch is never moved either: once every `--says` TEXT is
 //! said, the far end holds a deck's SHIFT and presses the second key, the console is to hold
 //! every `--off-says` TEXT, and the erp controller is to take the supply with its switch
@@ -123,7 +128,9 @@
 //! off, and the console is to hold every `--off-says` TEXT after those, in order; and every
 //! `--also` TEXT anywhere (what another process says in its own time). It passes when it
 //! holds them all, having started once, and the power is then off. A `--never` TEXT is one
-//! the console may not hold at all.
+//! the console may not hold at all. With `--stays`, the switch goes off only once the machine
+//! has stayed up that many seconds of its own clock after the last `--says` TEXT: one that
+//! starts again in that time, or has said all of `--off-says` by itself, fails.
 //!
 //! With `--ssh-key`, the machine is also asked over SSH, as root with that private key, once
 //! every `--says` TEXT has been said and before the switch goes off: each COMMAND is run
@@ -167,6 +174,7 @@
 //! and names its console log.
 const std = @import("std");
 const board = @import("board");
+const tree_line = @import("tree_line.zig");
 const Io = std.Io;
 
 const links = board.links;
@@ -443,6 +451,12 @@ const Args = struct {
     /// The kernel's line as it starts the first program, by which the runner knows its own
     /// part has begun.
     first_program: []const u8 = first_program,
+    /// Words put at the end of the kernel's line, `dev` left out of it; none, and the line is
+    /// the tree's.
+    line_words: []const u8 = "",
+    /// Seconds of the machine's clock it is to stay up after the last thing it is to say,
+    /// before its switch goes off.
+    stays: u32 = 0,
     /// Seconds the machine may take from its start to the last thing it is to say.
     limit: u32 = 0,
     /// What this start is of all there is to run, for its pass line.
@@ -739,13 +753,24 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             return 1;
         };
     };
+    // the tree the machine is given: the variant's, or a copy of it with its line changed
+    var tree = try std.fs.path.join(arena, &.{ kernel_dir, tree_file });
+    if (args.line_words.len != 0) {
+        const whole = try cwd.readFileAlloc(io, tree, arena, .unlimited);
+        const its_own = tree_line.changed(arena, whole, "dev", args.line_words) catch |e| {
+            try say.print("test-deck: the kernel's line in {s} cannot be changed ({t})\n", .{ tree, e });
+            return 1;
+        };
+        tree = try std.fs.path.join(arena, &.{ run_dir, tree_file });
+        try cwd.writeFile(io, .{ .sub_path = tree, .data = its_own });
+    }
     const asked = Io.Timestamp.now(io, .awake);
     var direct: std.ArrayList([]const u8) = .empty;
     try direct.appendSlice(arena, &.{
         zlktr_emu,        "direct",
         "--run",          run_dir,
         "--kernel",       try std.fs.path.join(arena, &.{ kernel_dir, kernel_file }),
-        "--dtb",          try std.fs.path.join(arena, &.{ kernel_dir, tree_file }),
+        "--dtb",          tree,
         // the mixer's and the jogs' ready lines held after each frame
         "--link-hold-us", args.link_hold_us,
     });
@@ -872,9 +897,11 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
     // what is to be said before the switch goes off: with a restart on the way, the lines
     // of the second start too
     const before_off = in_order[0 .. args.says.len + args.restarted_says.len];
+    // the time a machine that is to stay up has done so
+    var staying: Clock.Since = .{};
     // the machine's starts seen so far
     var starts_seen: usize = 1;
-    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, limit, gone, bad_mark, no_stick, no_pointer, no_sound, no_picture } = watch: while (true) {
+    const outcome: enum { off, restarted, no_end, no_monitor, panic, reset, did_not_stay, limit, gone, bad_mark, no_stick, no_pointer, no_sound, no_picture } = watch: while (true) {
         try console_log.more(arena, io);
         console = console_log.mended.text.items;
         // a reading counted after this point was asked after what the console holds was said
@@ -1024,7 +1051,15 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
             }
             // where the last question asked for a restart, the switch stays on until the
             // machine is back and has said what it is to say then
-            const to_go_off = args.restarted_says.len == 0 or missingOf(console, before_off, &.{}) == null;
+            const all_said = args.restarted_says.len == 0 or missingOf(console, before_off, &.{}) == null;
+            // a machine that is to stay up is given its time first, and may not have ended by then
+            if (args.stays != 0 and done_at == null) {
+                if (missingOf(console, in_order, &.{}) == null) break .did_not_stay;
+                staying.markOnce(clock.count);
+                staying.take(&clock);
+            }
+            const stayed = args.stays == 0 or (staying.elapsed(&clock) orelse 0) >= @as(u64, args.stays) * std.time.ns_per_s;
+            const to_go_off = all_said and stayed;
             // The switch goes off, and stays off: the kernel sends the controller its last
             // frame until the supply goes, and the controller lets it go only while its
             // reply has the switch off. Then the machine is asked whether its erp
@@ -1125,6 +1160,7 @@ fn run(arena: std.mem.Allocator, io: Io, args: Args, facts: *Facts, say: *std.Io
         .no_monitor => {},
         .panic => try say.print("test-deck: the kernel panicked\n", .{}),
         .reset => try say.print("test-deck: the machine reset and started again\n", .{}),
+        .did_not_stay => try say.print("test-deck: the machine ended by itself, its switch on, within the {d} s it was to stay up\n", .{args.stays}),
         .limit => try say.print("test-deck: not done after {d} s{s}\n", .{ args.limit, out_by.words() }),
         .gone => try say.print("test-deck: the machine stopped before the tests were done\n", .{}),
         .bad_mark => try say.print("test-deck: a test asked the far ends for something that cannot be read: {s}{s}\n", .{ far_mark, bad_mark }),
@@ -2914,6 +2950,10 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
             args.nand = value;
         } else if (std.mem.eql(u8, arg, "--nand-blank")) {
             args.nand_blank = try std.fmt.parseInt(u64, value, 10);
+        } else if (std.mem.eql(u8, arg, "--line-words")) {
+            args.line_words = value;
+        } else if (std.mem.eql(u8, arg, "--stays")) {
+            args.stays = try std.fmt.parseInt(u32, value, 10);
         } else if (std.mem.eql(u8, arg, "--first-program")) {
             args.first_program = value;
         } else if (std.mem.eql(u8, arg, "--covers")) {
@@ -3005,6 +3045,8 @@ fn parseStart(arena: std.mem.Allocator, argv: []const []const u8) !Args {
     if (args.on_again_at.len != 0 and (args.ends != .restart or args.switch_stays_on)) return error.Usage;
     if (args.ends == .restart and args.on_again_at.len == 0 and !args.switch_stays_on) return error.Usage;
     if (args.switch_stays_on and (args.ends != .restart or args.off_says.len != 0)) return error.Usage;
+    // staying up is a first program's, and what it says at its switch tells the two apart
+    if (args.stays != 0 and (args.ends != .shutdown or args.off_says.len == 0)) return error.Usage;
     return args;
 }
 
@@ -3089,6 +3131,12 @@ test "a command line that does not say what it covers, or whose area a binary is
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--switch", "stays-on", "--on-again-at", "a" })));
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--switch", "stays-on", "--off-says", "b" })));
     try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--ends", "restart", "--switch", "off" })));
+    // one that is to stay up ends at its switch, with something to say there
+    const stays = try parse(arena, &(first ++ [_][]const u8{ "--stays", "10", "--off-says", "b", "--line-words", "x=1" }));
+    try testing.expectEqual(@as(u32, 10), stays[0].stays);
+    try testing.expectEqualStrings("x=1", stays[0].line_words);
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--stays", "10" })));
+    try testing.expectError(error.Usage, parse(arena, &(first ++ [_][]const u8{ "--stays", "10", "--ends", "restart", "--switch", "stays-on" })));
 }
 
 test "what a machine is asked over SSH: a key, and each command with what it is to write; never without both" {

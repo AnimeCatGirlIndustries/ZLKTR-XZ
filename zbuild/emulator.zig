@@ -48,9 +48,9 @@
 //!               and a fifth, the restart asked with a mode: the second's stand-in writes the
 //!               mode first, and the kernel restarts with its word
 //!               and two of the release's plan with no program to run, so that it is given up:
-//!               a stand-in for the loader (tests/emulator/standin_loader.zig) puts the words a
-//!               loader that reads them gives on the kernel's line. The machine restarts with
-//!               the word `failed`, once: started with that word it stays up, its screen dark
+//!               the kernel's line has the words that a loader which reads them gives, and not
+//!               `dev` (the runner's `--line-words`). The machine restarts with
+//!               the word `failed`, once: started with that word it stays up, its light put out
 //!
 //!   the root    the utility root image (zbuild/root.zig) as the machine's initramfs, as the
 //!               unit boots it: the supervisor from /init with everything its plan starts
@@ -81,7 +81,8 @@
 //!               supervisor from it, which mounts `config` and `data`, runs the deck program,
 //!               and lets the two volumes go at the switch. The release kernel's command line
 //!               has `dev` (the owner's, while the deck is developed), so the supervisor
-//!               runs the utility plan: the release plan itself is not booted
+//!               runs the utility plan: of the release's own plan only the program given up is
+//!               booted, above
 //!
 //! The recovery's starts boot the kernel's `recovery` variant, the release's second its
 //! `release` variant, and every other start its `utility` variant.
@@ -146,7 +147,8 @@ const asked_restart_says = [_][]const u8{
 };
 
 /// What the restart asked with a mode says in place of a restart for the player: the mode's word
-/// taken by the supervisor and by the kernel, which keeps it through the reset for the loader.
+/// taken by the supervisor and given to the kernel. A kernel with no value for the word would say
+/// its line too, and the supervisor that it has none, so that is what the start may not say.
 const mode_restart_says = asked_restart_says ++ [_][]const u8{
     "supervisor: restart: for maintenance, through the loader",
     "reboot: Restarting system with command 'maintenance'",
@@ -155,7 +157,6 @@ const mode_restart_says = asked_restart_says ++ [_][]const u8{
 /// What the release's plan says with no program to run: five failures within the minute, each
 /// after its delay, and the program given up.
 const given_up_says = [_][]const u8{
-    "standin: the loader's words are on the line",
     "supervisor: the loop wakes on child exits and the power switch's key",
     "supervisor: deck exited with status 127",
     "supervisor: deck failed; restart in 500 ms",
@@ -169,6 +170,9 @@ const given_up_restart_says = given_up_says ++ [_][]const u8{
     "supervisor: restart: for failed, through the loader",
     "reboot: Restarting system with command 'failed'",
 };
+/// How long that machine is to stay up, in seconds of its clock: past the longest delay before a
+/// process is started again, 4 s, so that one tried again would be seen.
+const given_up_stays_s = 10;
 const given_up_again_says = given_up_says ++ [_][]const u8{
     "supervisor: the panel's light is put out: its program is not started again",
 };
@@ -346,7 +350,7 @@ const recovery_restarted_says = [_][]const u8{
 
 /// What it says once the power switch has gone off: with no program to stop, the stop is
 /// its end at once (docs/components/supervisor/spec/README.md, "How a run ends").
-const recovery_off_says = [_][]const u8{
+const power_off_says = [_][]const u8{
     "supervisor: stopped: the kernel is asked to power off",
     "supervisor: the kernel is asked for the power_off now",
 };
@@ -562,7 +566,6 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     const init = program(b, "init", "tests/emulator/init.zig", s.os);
     const standin = program(b, "deck", "tests/emulator/standin_deck.zig", s.os);
     const standin_restart = program(b, "deck", "tests/emulator/standin_restart.zig", s.os);
-    const standin_loader = program(b, "init", "tests/emulator/standin_loader.zig", s.os);
     const standin_kexec = program(b, "deck", "tests/emulator/standin_kexec.zig", s.os);
     standin_kexec.root_module.addImport("zlktr_tools", b.dependency("zlktr_tools", .{}).module("zlktr_tools"));
     const standin_hung = program(b, "deck", "tests/emulator/standin_hung.zig", s.os);
@@ -701,32 +704,26 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         start(b, run, &groups, utility, mode_initramfs, first_program_s, "the area restart, asked for maintenance");
         run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--switch", "stays-on" });
         for (mode_restart_says) |text| run.addArgs(&.{ "--says", text });
+        run.addArgs(&.{ "--never", "this kernel has no word for" });
     }
 
-    // the release's plan with no program to run, started by a loader that reads the words: first
-    // as ever, then as the restart that the first asks for
-    const given_up = [_]struct { words: []const u8, name: []const u8, covers: []const u8 }{
-        .{ .words = "zlktr.copy=1", .name = "given-up.cpio", .covers = "the area restart, the program given up" },
-        .{ .words = "zlktr.copy=1 zlktr.start=failed", .name = "given-up-again.cpio", .covers = "the area restart, the program given up again" },
-    };
-    for (given_up, 0..) |of, i| {
-        const pack_given_up = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
-        const initramfs = pack_given_up.addOutputFileArg(of.name);
-        pack_given_up.addPrefixedArtifactArg("init=", standin_loader);
-        pack_given_up.addPrefixedArtifactArg("sbin/supervisor=", s.supervisor);
-        pack_given_up.addArg(b.fmt("loader.words:={s}\n", .{of.words}));
-        compile_step.dependOn(&pack_given_up.step);
-        if (!s.areas.contains(.restart)) continue;
-        start(b, run, &groups, utility, initramfs, first_program_s, of.covers);
-        if (i == 0) {
-            run.addArgs(&.{ "--area", "restart", "--ends", "restart", "--switch", "stays-on" });
-            for (given_up_restart_says) |text| run.addArgs(&.{ "--says", text });
-        } else {
-            run.addArgs(&.{ "--area", "restart" });
-            for (given_up_again_says) |text| run.addArgs(&.{ "--says", text });
-            for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
-            run.addArgs(&.{ "--never", "reboot: Restarting system" });
-        }
+    // the release's plan with no program to run, on the line of a loader that reads the words:
+    // first as ever, then as the restart that the first asks for. Each start of the release's
+    // plan has none of the utility plan's services
+    const pack_given_up = b.addRunArtifact(tool(b, "initramfs", "tools/initramfs.zig"));
+    const given_up_initramfs = pack_given_up.addOutputFileArg("given-up.cpio");
+    pack_given_up.addPrefixedArtifactArg("init=", s.supervisor);
+    if (s.areas.contains(.restart)) {
+        start(b, run, &groups, utility, given_up_initramfs, first_program_s, "the area restart, the program given up");
+        run.addArgs(&.{ "--area", "restart", "--line-words", "zlktr.copy=1", "--ends", "restart", "--switch", "stays-on" });
+        for (given_up_restart_says) |text| run.addArgs(&.{ "--says", text });
+        for ([_][]const u8{ "supervisor: dropbear", "this kernel has no word for" }) |text| run.addArgs(&.{ "--never", text });
+
+        start(b, run, &groups, utility, given_up_initramfs, first_program_s, "the area restart, the program given up again");
+        run.addArgs(&.{ "--area", "restart", "--line-words", "zlktr.copy=1 zlktr.start=failed", "--stays", b.fmt("{d}", .{given_up_stays_s}) });
+        for (given_up_again_says) |text| run.addArgs(&.{ "--says", text });
+        for (power_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for ([_][]const u8{ "supervisor: dropbear", "reboot: Restarting system", "write /sys/class/backlight" }) |text| run.addArgs(&.{ "--never", text });
     }
 
     // the restart into a loaded kernel, with a tool that still changes the unit at the stop
@@ -768,7 +765,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         run.addArgs(&.{ "--area", "recovery" });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
         for (recovery_restarted_says) |text| run.addArgs(&.{ "--restarted-says", text });
-        for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (power_off_says) |text| run.addArgs(&.{ "--off-says", text });
         for (switch_says) |text| run.addArgs(&.{ "--also", text });
         for (root_never) |text| run.addArgs(&.{ "--never", text });
         run.addArg("--ssh-key");
@@ -786,7 +783,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
         start(b, run, &groups, recovery.kernel_variant, layout, recovery_s, "the area release, its volumes laid out");
         run.addArgs(&.{ "--area", "release", "--nand", releaseChip(b), "--nand-blank", b.fmt("{d}", .{flash.chip_file_bytes}) });
         for (root_says) |text| run.addArgs(&.{ "--says", text });
-        for (recovery_off_says) |text| run.addArgs(&.{ "--off-says", text });
+        for (power_off_says) |text| run.addArgs(&.{ "--off-says", text });
         for (switch_says) |text| run.addArgs(&.{ "--also", text });
         for (root_never) |text| run.addArgs(&.{ "--never", text });
         run.addArg("--ssh-key");
@@ -812,6 +809,7 @@ pub fn suite(b: *std.Build, s: Suite, run_step: *std.Build.Step, compile_step: *
     compile_step.dependOn(&pack_restart.step);
     compile_step.dependOn(&pack_asked.step);
     compile_step.dependOn(&pack_mode.step);
+    compile_step.dependOn(&pack_given_up.step);
     compile_step.dependOn(&pack_kexec.step);
     compile_step.dependOn(&pack_hung.step);
     compile_step.dependOn(&runner.step);

@@ -49,9 +49,9 @@ pub fn ofRestart(given_up: bool, asked: Mode) Mode {
 }
 
 /// Whether the kernel writes a value for this mode, by its list of the words it knows
-/// (`reboot_modes`: words between white space, a byte 0 after the last).
+/// (`reboot_modes`: words between white space).
 pub fn known(mode: Mode, list: []const u8) bool {
-    var words = std.mem.tokenizeAny(u8, list, " \t\n\x00");
+    var words = std.mem.tokenizeAny(u8, list, " \t\n");
     while (words.next()) |one| if (std.mem.eql(u8, one, mode.word())) return true;
     return false;
 }
@@ -65,10 +65,10 @@ test "a mode is one of the words and nothing else" {
 }
 
 test "a mode is known by its whole word in the kernel's list" {
-    try testing.expect(known(.secondary, "secondary\n\x00"));
-    try testing.expect(!known(.maintenance, "secondary\n\x00"));
+    try testing.expect(known(.secondary, "secondary\n"));
+    try testing.expect(!known(.maintenance, "secondary\n"));
     try testing.expect(!known(.maintenance, "normal secondary-maintenance\n"));
-    try testing.expect(known(.maintenance, "normal maintenance update failed secondary\n\x00"));
+    try testing.expect(known(.maintenance, "normal maintenance update failed secondary\n"));
     try testing.expect(!known(.normal, ""));
 }
 
@@ -80,10 +80,10 @@ test "a restart is for its asker's mode, and for maintenance when the program wa
 }
 
 test "a player given up may restart into maintenance once, where the loader and the kernel have the word" {
-    const words = "normal maintenance update failed\n\x00";
+    const words = "normal maintenance update failed\n";
     try testing.expect(mayFail("console=ttymxc0 zlktr.copy=1", words));
     try testing.expect(mayFail("zlktr.copy=1 zlktr.start=maintenance", words));
     try testing.expect(!mayFail("zlktr.copy=1 zlktr.start=failed", words));
     try testing.expect(!mayFail("console=ttymxc0", words));
-    try testing.expect(!mayFail("zlktr.copy=1", "secondary\n\x00"));
+    try testing.expect(!mayFail("zlktr.copy=1", "secondary\n"));
 }
