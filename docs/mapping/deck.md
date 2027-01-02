@@ -144,13 +144,13 @@ What each blink's time is, is in [the numbers](#the-targets-numbers).
 | spec:deck/reverse-rev-slip#shows-reverse | REV's light | lit | Built | [the erp controller's state][shows] | [lights/root.zig][lights] |
 | spec:deck/reverse-rev-slip#shows-rev-slip | REV's light | lit | Built | [the erp controller's state][shows] | Core's `src/deck/lights.zig` |
 | spec:deck/pads#shows-mode | The pad mode keys' lights | the chosen one full, the others dim: HOT CUE white, BEAT LOOP orange, SLIP LOOP blue, BEAT JUMP red | Built | [the erp controller's state][shows] | [deck_block.zig][block] |
-| spec:deck/hot-cue#shows-set | The pads' lights | white, in HOT CUE; out in the other three modes | Built | [the erp controller's state][shows] | [deck_block.zig][block]; out, Core's `src/deck/lights.zig` |
+| spec:deck/hot-cue#shows-set | The pads' lights | white, in HOT CUE; in the other three modes no hot cue is shown | Built | [the erp controller's state][shows] | [deck_block.zig][block]; out, Core's `src/deck/lights.zig` |
 | Hot cues kept with a track: those a load put on the deck | The pads' lights | as any hot cue set | Built | [the erp controller's state][shows] | Core's `src/deck/lights.zig` |
 | spec:deck/quantize#shows-on | DECK QUANTIZE's light | lit | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
 | spec:deck/quantize#shows-on | DECK QUANTIZE's light | blinks while it is on for one deck alone | Proposed | [a line of the SoC][lines] | |
-| spec:deck/pads#shows-pads-loop | The pads' lights | the pad whose loop plays blinks, in BEAT LOOP and SLIP LOOP; the rest out. In BEAT JUMP all stay out | Proposed | [the erp controller's state][shows] | |
-| spec:deck/tempo#shows-own-speed | TEMPO RESET's light | lit | Proposed | [the erp controller's state][erp lights] | |
-| The time shown: the end of a track warned | The jog's ring | blinks in the last 30 s, unless a setting has that off; else lit | Proposed | [the jog's frame][who] | |
+| spec:deck/pads#shows-pads-loop | The pads' lights | the pad whose loop plays blinks, in BEAT LOOP and SLIP LOOP; the rest out. In BEAT JUMP all stay out | Built | [the erp controller's state][shows] | Core's `src/deck/lights.zig` |
+| spec:deck/tempo#shows-own-speed | TEMPO RESET's light | lit | Built | [the erp controller's state][erp lights] | [lights/root.zig][lights] |
+| The time shown: the end of a track warned | The jog's ring | blinks in the last 30 s, unless a setting has that off; else lit | Built | [the jog's frame][who] | [lights/root.zig][lights] |
 | Key lock: whether it is on | MASTER TEMPO's light | lit | Proposed | [the erp controller's state][erp lights] | |
 | Sync and the master deck: whether this deck follows | BEAT SYNC's light | lit | Proposed | [the erp controller's state][erp lights] | |
 | Sync and the master deck: whether this deck is followed | MASTER's light | lit | Proposed | [the erp controller's state][erp lights] | |
@@ -260,12 +260,13 @@ chooses: what each mode shows is not stated, and is learned by looking.
 | The longest brake, start or lift of VINYL SPEED ADJUST | 5,000 | ms |
 | PLAY/PAUSE's blink on the cue point and stopped elsewhere, lit and then out | 500 | ms |
 | CUE's blink stopped elsewhere, lit and then out | 250 | ms |
-| LOOP IN's blink with a loop started, a cue marked or a track loading, lit and then out | 300 | ms |
+| LOOP IN's blink with a loop started, a cue marked or a track loading, and LOAD's with a track loading, lit and then out | 300 | ms |
 | The blink of a loop that plays, lit and then out | 500 | ms |
 | How long LOOP IN blinks after a cue is marked | 1,500 | ms |
 | How often SLIP's light is turned over with instant start on | 1,000 | ms |
 | SLIP's blink while the deck is away and no beat passes there, lit and then out | 250 | ms |
 | How long it is turned over each time | 100 | ms |
+| The blink of the jog's ring while a track runs out, lit and then out | 400 | ms |
 
 [jog]: ../components/deck/spec/controls.md#the-jogs-reply
 [erp]: ../components/deck/spec/links.md#read-36-bytes

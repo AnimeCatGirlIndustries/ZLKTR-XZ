@@ -55,7 +55,35 @@ pub const Drive = struct {
     state: volume.State = .absent,
     /// Of a drive that is present; `yes` of any other.
     saving: preferences.Saving = .yes,
+    /// It is present, its eject was asked, and what is owed to it is being written.
+    ejecting: bool = false,
+
+    /// Whether it may be pulled: what the light beside its socket says. One whose eject was
+    /// asked is being let go from then, its last writes among it.
+    pub fn use(self: *const Drive) core.browser.Use {
+        return if (self.ejecting) .letting_go else std.meta.activeTag(self.state).use();
+    }
 };
+
+test "a socket's drive may be pulled by its state, and one present whose eject was asked is being let go" {
+    const of = volume.Name.of("sda1").?;
+    const Use = core.browser.Use;
+    for ([_]struct { volume.State, Use }{
+        .{ .absent, .free },
+        .{ .{ .checking = of }, .in_use },
+        .{ .{ .refused = .{ .name = of, .why = .not_exfat } }, .free },
+        .{ .{ .mounting = .{ .name = of } }, .in_use },
+        .{ .{ .present = of }, .in_use },
+        .{ .{ .leaving = .{ .name = of, .why = .ejected } }, .letting_go },
+        .{ .{ .ejected = of }, .free },
+        .{ .{ .stuck = of }, .in_use },
+    }) |case| {
+        const drive_said: Drive = .{ .state = case[0] };
+        try std.testing.expectEqual(case[1], drive_said.use());
+    }
+    const asked: Drive = .{ .state = .{ .present = of }, .ejecting = true };
+    try std.testing.expectEqual(Use.letting_go, asked.use());
+}
 
 /// What every other thread reaches of the disk thread. Placed once, by the program's start.
 pub const Shared = struct {
@@ -433,6 +461,7 @@ fn dispatchRequest(self: *Disk, asked: asking.Request) void {
         },
         .eject => |r| if (self.drives[@backingInt(r.socket)].state == .present) {
             self.ejecting[@backingInt(r.socket)] = true;
+            self.say(r.socket);
             // what is owed is written now, not after its wait
             self.keeper.hurry(r.socket);
         },
@@ -882,11 +911,12 @@ fn apply(self: *Disk, all: *Files, socket: Socket, effects: volume.Effects) !voi
     }
 }
 
-/// Publish a socket's drive: its state, and whether its settings are saved to it.
+/// Publish a socket's drive: its state, whether its settings are saved to it, and whether its
+/// eject waits for that.
 fn say(self: *Disk, socket: Socket) void {
     const s = @backingInt(socket);
     self.saving_said[s] = self.saving(socket);
-    self.shared.drive[s].publish(&.{ .state = self.drives[s].state, .saving = self.saving_said[s] });
+    self.shared.drive[s].publish(&.{ .state = self.drives[s].state, .saving = self.saving_said[s], .ejecting = self.ejecting[s] and self.drives[s].state == .present });
 }
 
 fn saving(self: *const Disk, socket: Socket) preferences.Saving {

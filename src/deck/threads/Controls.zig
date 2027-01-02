@@ -44,6 +44,7 @@ const Loaded = @import("../arena/root.zig").Loaded;
 const Thread = os.Thread;
 const engine = @import("../engine/root.zig");
 const loader = @import("../disk/root.zig");
+const Drive = @import("Disk.zig").Drive;
 const network = @import("../net/root.zig");
 const devices = @import("devices");
 const step = @import("../control/step.zig");
@@ -99,6 +100,8 @@ pub const Disk = struct {
     /// Each lane's marks as the loader read them: their grid gives a jog its track's tempo.
     marks: *[lanes]core.rt.Published(loader.lane.Marks),
     browser: *core.rt.Published(loader.browser.View),
+    /// Each socket's drive: what its USB STOP light says.
+    drives: *[board.usb.sockets]core.rt.Published(Drive),
 };
 
 pub const Net = struct {
@@ -121,6 +124,8 @@ pub const Said = struct {
     browser: ?targets.Browser = null,
     /// What the jogs' displays show.
     jog_display: devices.links.jog_display.Mode = .simple,
+    /// The jogs' rings say that a track runs out.
+    end_warning: bool = true,
     /// The mixer's settings, as the step holds them: MIXER's rows. Where the master attenuator
     /// stands is not known while `attenuator_left`.
     mixer: devices.links.mixer_frame.Settings = .{},
@@ -346,6 +351,10 @@ published_changed: u32 = 0,
 /// The generation of the disk thread's settings last given to the step.
 read_seen: u32 = 0,
 browser_seen: u32 = 0,
+/// Where the page last given to the step is: null for the first, whose rows are the sources.
+browsed: ?loader.browser.Source = null,
+/// The generation of each socket's drive last taken by the lights.
+drives_seen: [board.usb.sockets]u32 = @splat(0),
 /// The pointing devices' motion summed since the last motion given the step: all of them
 /// together, since they move one selection.
 motion: pointer_input.Summed = .{},
@@ -411,6 +420,9 @@ fn run(self: *Controls, thread: *Thread) !void {
         if (thread.stopAsked()) {
             if (self.owner.state == .starting or self.owner.state == .running) self.runMachine(.{ .stop_asked = os.sys.monotonicNs() / std.time.ns_per_ms });
             if (self.owner.state == .off) {
+                // the disk thread is stopped after this one, and may be writing to a drive yet
+                self.lights.last = true;
+                self.showLights();
                 log.info("stopping: the links let go", .{});
                 break;
             }
@@ -757,19 +769,44 @@ fn onTick(self: *Controls) void {
 /// written when what it is to show differs from what it last took: the erp controller's state,
 /// and the twelve lines.
 fn showLights(self: *Controls) void {
-    self.lights.surface = .{ .quantize = self.state.kept.quantize, .browser = step.browserShown(&self.state) != null, .menu = step.menuShown(&self.state) != null };
+    const now_ms = os.sys.monotonicNs() / std.time.ns_per_ms;
+    const browsing = step.browserShown(&self.state) != null;
+    self.lights.surface = .{
+        .quantize = self.state.kept.quantize,
+        .browser = browsing,
+        .menu = step.menuShown(&self.state) != null,
+        .drive = if (browsing) if (self.browsed) |source| switch (source) {
+            .drive => |socket| socket,
+            .peer => null,
+        } else null else null,
+    };
+    for (self.disk.drives, &self.drives_seen, std.enums.values(board.usb.Socket)) |*drive, *seen, socket| {
+        var said: Drive = undefined;
+        if (drive.news(seen, &said) == .read) self.lights.seenDrive(socket, said.use(), now_ms);
+    }
     const erp = &self.links[@backingInt(board.links.Id.erp)];
-    // a node not open is given nothing; once it opens, the state as it then stands
-    if (self.lights.risenOf(.erp) != 0 and erp.isOpen()) _ = self.erp.show(erp, self.erpLights());
-    self.lines.show(self.lights.linesAt(), board.lights.Line.count * @as(usize, self.lights.risenOf(.lines)) / deck_lights.rise_ticks);
+    // a node not open is given nothing; once it opens, the state as it then stands. Before the
+    // lights' turn that is what the driver holds, and it is given none, unless a drive's light is
+    // to be lit in it
+    if (erp.isOpen()) {
+        const blocks = self.erpLights(now_ms);
+        if (self.lights.risenOf(.erp) != 0 or !self.erp.holds(erp, &blocks)) _ = self.erp.show(erp, blocks);
+    }
+    self.lines.show(self.lights.linesAt(now_ms), board.lights.Line.count * @as(usize, self.lights.risenOf(.lines)) / deck_lights.rise_ticks);
 }
 
-/// Each deck's block of the erp controller's state as it is to stand now: on its way, while the
-/// lights come up, from what the driver was found to hold. Its node is open.
-fn erpLights(self: *Controls) devices.lights.Erp.Blocks {
-    var blocks = self.lights.erpAt(os.sys.monotonicNs() / std.time.ns_per_ms);
+/// Each deck's block of the erp controller's state as it is to stand at `now_ms`: on its way, while
+/// the lights come up, from what the driver was found to hold. The light of a drive that is not to
+/// be pulled waits for no turn: the disk thread mounts a drive well before the lights come up. Its
+/// node is open.
+fn erpLights(self: *Controls, now_ms: u64) devices.lights.Erp.Blocks {
+    var blocks = self.lights.erpAt(now_ms);
     const found = self.erp.foundBlocks(&self.links[@backingInt(board.links.Id.erp)]);
-    for (&blocks, found) |*to, *from| to.* = devices.lights.deck_block.between(from, to, self.lights.risenOf(.erp), deck_lights.rise_ticks);
+    for (&blocks, found) |*to, *from| {
+        const held = devices.lights.deck_block.usbStopLit(to);
+        to.* = devices.lights.deck_block.between(from, to, self.lights.risenOf(.erp), deck_lights.rise_ticks);
+        if (held) devices.lights.deck_block.setUsbStop(to, true);
+    }
     return blocks;
 }
 
@@ -779,7 +816,10 @@ fn erpLights(self: *Controls) devices.lights.Erp.Blocks {
 pub fn look(self: *Controls) void {
     for (std.enums.values(board.Deck)) |deck| self.recover(deck);
     var page: loader.browser.View = undefined;
-    if (self.disk.browser.news(&self.browser_seen, &page) == .read) self.feed(.{ .listing = &page });
+    if (self.disk.browser.news(&self.browser_seen, &page) == .read) {
+        self.browsed = page.place;
+        self.feed(.{ .listing = &page });
+    }
     if (self.net) |n| {
         var p: network.pairing.Pairing = undefined;
         if (n.pairing.read(&p) != null) self.feed(.{ .pairing = p });
@@ -826,6 +866,7 @@ pub fn look(self: *Controls) void {
 /// cannot be read whole this time leaves the view as it was.
 pub fn viewJogs(self: *Controls, now_ns: u64) void {
     const now_ms = now_ns / std.time.ns_per_ms;
+    const chosen = step.trackChosen(&self.state);
     for (self.decks, &self.jogs, std.enums.values(board.Deck)) |deck, *jog_of, which| {
         // the track's grid, its file's, taken when the lane's marks have been published anew
         if (self.disk.marks[loader.lane.of(which)].news(&jog_of.marks_seen, &self.marks_read) == .read) {
@@ -845,13 +886,20 @@ pub fn viewJogs(self: *Controls, now_ns: u64) void {
         const known = jog_of.deck.of != null and std.meta.eql(jog_of.grid_of, jog_of.deck.of);
         const grid = if (known) &jog_of.grid else null;
         if (reported) jog_of.view = jog_view.of(report, grid, now_ns);
-        // the lights take the deck as it is seen at this tick, its lane's loading, and the
-        // hot cues of the track it holds: another load's points are none of this track's
+        // the lights take the deck as it is seen at this tick, its lane's loading, whether a
+        // track is chosen in the browser, and the hot cues of the track it holds: another
+        // load's points are none of this track's
         var hot: deck_lights.Hot = @splat(false);
         if (jog_of.deck.of != null and std.meta.eql(jog_of.hot_of, jog_of.deck.of)) {
             for (&hot, jog_of.hot) |*set, at| set.* = at != null;
         }
-        self.lights.seen(which, &jog_of.deck, .{ .hot = hot, .grid = grid, .loading = jog_of.loading }, now_ms);
+        self.lights.seen(which, &jog_of.deck, .{
+            .hot = hot,
+            .grid = grid,
+            .loading = jog_of.loading,
+            .chosen = chosen,
+            .end_warning = self.state.end_warning,
+        }, now_ms);
         jog_of.budget = if (self.lights.risenOf(.jogs) != 0) config.control.jog_frames_a_tick else 0;
         // the strip, made again only when the overview has moved and is whole
         if (self.disk.overviews[loader.lane.of(which)].news(&jog_of.overview_seen, &self.overview_read) == .read) {
@@ -1027,7 +1075,7 @@ fn outputs(self: *Controls) void {
     const erp = &self.links[@backingInt(board.links.Id.erp)];
     // a call not made, for a node not open or a driver that refuses, leaves the release as
     // it stood: the lights shown later carry none the owner has not had taken
-    if (!erp.isOpen() or !self.erp.ask(erp, self.erpLights())) return self.runMachine(.outputs_refused);
+    if (!erp.isOpen() or !self.erp.ask(erp, self.erpLights(os.sys.monotonicNs() / std.time.ns_per_ms))) return self.runMachine(.outputs_refused);
     log.info("the running state taken: the mute's release asked ({d} ms)", .{(os.sys.monotonicNs() - began) / std.time.ns_per_ms});
     self.runMachine(.outputs_done);
 }
@@ -1056,6 +1104,7 @@ pub fn publish(self: *Controls) void {
         .menu = step.menuShown(&self.state),
         .browser = step.browserShown(&self.state),
         .jog_display = self.state.jog_display,
+        .end_warning = self.state.end_warning,
         .mixer = self.state.mixer,
         .attenuator_left = self.state.attenuator_left,
         .outputs = if (self.owner.outputsOpen()) .up else .down,

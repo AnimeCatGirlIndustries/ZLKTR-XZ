@@ -27,8 +27,8 @@ The two USB sockets, what is set and kept on a drive, and letting a drive go.
 | Settings: what each is | The settings menu | its row's value | Built | [the screen][menu] | [screen_model.zig][rows] |
 | Layout: how a socket's drive stands, and why it was refused | The settings menu | INFO's `USB 1` and `USB 2` | Built | [the screen][menu] | [screen_model.zig][rows] |
 | Eject: whether a drive is there, and may be pulled | The browser | `EJECT`, `EJECTED` or `EMPTY` at the end of its row | Built | [the screen][browser] | Core's `src/scene/browser.zig` |
-| Eject: whether USB 1's drive is in use | USB1 STOP's light | lit while it is in use, blinking while it is let go, dark when it may be pulled | Proposed | [the erp controller's state][erp lights] | |
-| Eject: whether USB 2's drive is in use | USB2 STOP's light | lit while it is in use, blinking while it is let go, dark when it may be pulled | Proposed | [the erp controller's state][erp lights] | |
+| Eject: whether USB 1's drive is in use | USB1 STOP's light | lit while it is in use, blinking while it is let go, dark when it may be pulled | Built | [the erp controller's state][erp lights] | [lights/root.zig][lights] |
+| Eject: whether USB 2's drive is in use | USB2 STOP's light | lit while it is in use, blinking while it is let go, dark when it may be pulled | Built | [the erp controller's state][erp lights] | [lights/root.zig][lights] |
 
 ## Not on this target
 
@@ -46,6 +46,7 @@ None.
 | Name | Value | Unit |
 |---|---|---|
 | How long after the last change the settings are written | 5,000 | ms |
+| The blink of a USB STOP light while its drive is let go, lit and then out | 250 | ms |
 
 [drives]: ../components/deck/spec/library.md#managing-a-drive
 [erp]: ../components/deck/spec/links.md#read-36-bytes

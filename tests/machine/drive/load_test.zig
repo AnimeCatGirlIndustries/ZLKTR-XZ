@@ -202,7 +202,7 @@ test "a file at 48,000 Hz is converted as it is loaded: its length is in the are
     _ = try bench.awaitState(shared, .usb_2, .absent);
 }
 
-test "a drive ejected with a change owed it while a slow load reads it: the change is saved, and the load is let go unfinished, not waited for" {
+test "a drive ejected with a change owed it while a slow load reads it: it is said to be let go while the change is saved, and the load is let go unfinished, not waited for" {
     var held: deck.core.rt.Published(deck.disk.preferences.Preferences) = .{};
     held.publish(&.{});
     var running: bench.Running = undefined;
@@ -222,6 +222,10 @@ test "a drive ejected with a change owed it while a slow load reads it: the chan
     changed.deck[1].times.brake_ms = 700;
     held.publish(&changed);
     try ask(shared, .{ .eject = .{ .socket = .usb_1 } });
+    // while the change is written the drive is said to be present and being let go: the slow
+    // stick holds the save for as long as the load's reads before it take
+    const saving: far.Wait = .within(15_000);
+    while (!(try bench.awaitDrive(shared, .usb_1, .present)).ejecting) try saving.again(1);
     _ = try bench.awaitState(shared, .usb_1, .ejected);
     _ = try awaitLane(shared, left, .gone);
     try testing.expect(!resident(running.arena(), ready.loaded, (long_frames - 1) / 4096));

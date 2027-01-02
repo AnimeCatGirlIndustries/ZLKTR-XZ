@@ -500,6 +500,9 @@ pub const lights = struct {
         pub const ending_ms = 400;
     };
 
+    /// A USB STOP light while its drive is let go: on and then off, each this long. A choice.
+    pub const letting_go_ms = 250;
+
     /// A choice: how long each group of lights takes to come up at a start with the mute open, in
     /// milliseconds: slow enough that what they draw from the supply does not step. Read by the
     /// controls thread in its ticks, and by the draw thread for the panel's.

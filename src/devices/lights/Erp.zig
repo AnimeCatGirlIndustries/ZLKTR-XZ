@@ -48,10 +48,17 @@ pub fn ask(self: *Erp, link: anytype, lights: Blocks) bool {
     return true;
 }
 
+/// Whether the driver already holds these lights: as it last took them, or, given none yet, as it
+/// was found.
+pub fn holds(self: *Erp, link: anytype, lights: *const Blocks) bool {
+    return std.meta.eql(if (self.taken) |taken| taken.lights else self.foundBlocks(link).*, lights.*);
+}
+
 /// The node was opened anew: the driver holds no state of a program's, so the next is given
-/// whatever was taken before.
+/// whatever was taken before, and what it is found to hold is asked again.
 pub fn forget(self: *Erp) void {
     self.taken = null;
+    self.found = null;
 }
 
 fn give(self: *Erp, link: anytype, lights: Blocks, release: bool) bool {
@@ -75,6 +82,11 @@ const Driver = struct {
     given: [8]State = undefined,
     len: usize = 0,
     refuse: bool = false,
+    held: ?State = null,
+
+    fn erpHeld(self: *const Driver) ?State {
+        return self.held;
+    }
 
     fn erpSet(self: *Driver, state: *const State) std.os.linux.E {
         self.given[self.len] = state.*;
@@ -105,6 +117,20 @@ test "a state is given once while it stands, again when a light changes, and aga
     try testing.expect(erp.show(&driver, lit));
     try testing.expectEqual(3, driver.len);
     try testing.expectEqual(driver.given[1], driver.given[2]);
+}
+
+test "what the driver holds: what it was found with until it takes a state, that state then, and what it is found with again once its node is opened anew" {
+    var driver: Driver = .{ .held = .{ .lights = lit, .mute_off = 0, .standby_light = 0 } };
+    var erp: Erp = .{};
+    try testing.expect(erp.holds(&driver, &lit));
+    try testing.expect(!erp.holds(&driver, &dark));
+    try testing.expect(erp.show(&driver, dark));
+    try testing.expect(erp.holds(&driver, &dark));
+    try testing.expect(!erp.holds(&driver, &lit));
+    erp.forget();
+    driver.held = null;
+    try testing.expect(erp.holds(&driver, &dark));
+    try testing.expect(!erp.holds(&driver, &lit));
 }
 
 test "the release asked goes with the lights from then, and an ask already taken calls nothing" {

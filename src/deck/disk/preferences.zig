@@ -55,12 +55,14 @@ const Fault = core.files.op.Fault;
 const File = core.files.op.File;
 
 /// What the controller holds of the settings: each deck's four (core's `control.vinyl.Kept`),
-/// and the jogs' display, the mixer's settings and QUANTIZE, one for the machine. Plain, no
+/// and the jogs' display and rings, the mixer's settings and QUANTIZE, one for the machine. Plain, no
 /// rules: the controller's step makes them.
 pub const Preferences = struct {
     deck: [board.decks]Kept = @splat((core.control.Vinyl{}).kept()),
     /// What both jogs' displays show; simple by default.
     jog_display: jog_display.Mode = .simple,
+    /// A jog's ring blinks while its deck's track runs out.
+    end_warning: bool = true,
     /// The mixer's settings, written in its frame.
     mixer: mixer_frame.Settings = .{},
     /// Where the master attenuator stands is not known, and what `mixer` has of it says nothing:
@@ -78,6 +80,7 @@ pub const Preferences = struct {
         var out: Table.Values = .defaults();
         for (self.deck, 0..) |d, i| d.into(Table, &out, i);
         out.set(row.jog_display, null, stored(self.jog_display));
+        out.set(row.end_warning, null, stored(self.end_warning));
         out.set(row.quantize, null, stored(self.quantize));
         inline for (mixer_settings) |name| out.set(mixerRow(name), null, stored(@field(self.mixer, name)));
         for (self.tempo_range, 0..) |range, i| out.set(row.tempo_range, i, range);
@@ -89,6 +92,7 @@ pub const Preferences = struct {
         var out: Preferences = .{};
         for (&out.deck, 0..) |*d, i| d.* = .of(Table, from, i);
         out.jog_display = held(jog_display.Mode, from.v[row.jog_display][0]);
+        out.end_warning = held(bool, from.v[row.end_warning][0]);
         out.quantize = held(bool, from.v[row.quantize][0]);
         inline for (mixer_settings) |name| @field(out.mixer, name) = held(@FieldType(mixer_frame.Settings, name), from.v[mixerRow(name)][0]);
         // the table takes no index past its options, which are core's ranges
@@ -100,6 +104,7 @@ pub const Preferences = struct {
 /// The fields' rows in the table. A mixer setting's is `mixer.` and its field's name.
 const row = struct {
     const jog_display = Table.find("jog.display").?;
+    const end_warning = Table.find("jog.end_warning").?;
     const quantize = Table.find("quantize").?;
     const tempo_range = Table.find(core.control.tempo.range_name).?;
 };
@@ -124,6 +129,7 @@ fn held(comptime T: type, v: u32) T {
 comptime {
     const defaults: Preferences = .{};
     one(row.jog_display, defaults.jog_display);
+    one(row.end_warning, defaults.end_warning);
     one(row.quantize, defaults.quantize);
     // every mixer setting of the table is a field of the frame's, and each field has its row
     for (mixer_settings) |name| one(mixerRow(name), @field(defaults.mixer, name));
@@ -553,6 +559,7 @@ test "every setting, each away from its default, is its own line of deck.conf an
             .{ .times = .{ .brake_ms = 1500, .start_ms = 50, .lift_ms = 400 }, .locked = true },
         },
         .jog_display = .artwork,
+        .end_warning = false,
         .mixer = .{ .channel_fader_curve = .curve1, .crossfader_curve = .curve3, .master_attenuator = .minus12db, .booth_attenuator = .minus6db, .eq_curve = .isolator, .master_eq = .master_out_and_booth, .peak_limiter = false },
         .quantize = false,
         .tempo_range = .{ 3, 0 },
@@ -575,6 +582,7 @@ test "every setting, each away from its default, is its own line of deck.conf an
         \\deck2.vinyl.lift_ms = 400
         \\vinyl.locked = on
         \\jog.display = artwork
+        \\jog.end_warning = off
         \\mixer.channel_fader_curve = curve1
         \\mixer.crossfader_curve = curve3
         \\mixer.master_attenuator = -12db
@@ -598,6 +606,7 @@ test "every setting, each away from its default, is its own line of deck.conf an
     }
     try expectOneLine(.{ .quantize = false }, "quantize = off\n");
     try expectOneLine(.{ .jog_display = .info }, "jog.display = info\n");
+    try expectOneLine(.{ .end_warning = false }, "jog.end_warning = off\n");
     const plain = (Preferences{}).values();
     try testing.expectEqualStrings("", Codec.write(&plain, &defaults, "", &out).?);
 }

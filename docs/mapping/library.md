@@ -70,13 +70,13 @@ A pointing device and a keyboard are plugged into a USB socket.
 | Views and the selection: where the selection is | A deck's panel | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
 | Views and the selection: where the selection is | The pairing box | a mark round it | Built | [the screen][mark] | Core's `src/scene/screen.zig` |
 | Views and the selection: where the selection is | The question box | a mark round it | Proposed | the design's elements.md | |
-| spec:library/finding-a-track#shows-device | USB1's light | lit while the browser shows that drive | Proposed | [a line of the SoC][lines] | |
-| spec:library/finding-a-track#shows-device | USB2's light | lit while the browser shows that drive | Proposed | [a line of the SoC][lines] | |
+| spec:library/finding-a-track#shows-device | USB1's light | lit while the browser shows that drive | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
+| spec:library/finding-a-track#shows-device | USB2's light | lit while the browser shows that drive | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
 | Categories, jumps and a track's details: that details are shown | INFO's light | lit | Proposed | [a line of the SoC][lines] | |
-| spec:deck/load#shows-can-load | LOAD 1's light | lit while the row chosen is a track; else dark | Proposed | [a line of the SoC][lines] | |
-| spec:deck/load#shows-can-load | LOAD 2's light | lit while the row chosen is a track; else dark | Proposed | [a line of the SoC][lines] | |
-| spec:deck/load#shows-loading | LOAD 1's light | blinks while the left deck loads | Proposed | [a line of the SoC][lines] | |
-| spec:deck/load#shows-loading | LOAD 2's light | blinks while the right deck loads | Proposed | [a line of the SoC][lines] | |
+| spec:deck/load#shows-can-load | LOAD 1's light | lit while the row chosen is a track; else dark | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
+| spec:deck/load#shows-can-load | LOAD 2's light | lit while the row chosen is a track; else dark | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
+| spec:deck/load#shows-loading | LOAD 1's light | blinks while the left deck loads | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
+| spec:deck/load#shows-loading | LOAD 2's light | blinks while the right deck loads | Built | [a line of the SoC][lines] | [lights/root.zig][lights] |
 | Prepare playlists: that one is shown | TAG LIST's light | lit | Proposed | [a line of the SoC][lines] | |
 
 ## Not on this target

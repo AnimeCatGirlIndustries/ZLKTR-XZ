@@ -120,7 +120,7 @@ the one in use. A read that meets a write leaves the copy in use as it is and co
 | each lane's `waveform.Detail` | the disk thread | every frame |
 | each deck's `engine.report.Points`: its hot cues, its stored loops, the beats of the loop it plays | the deck's thread, when they change | every frame |
 | each lane's `lane.Marks`: its file's grid (about 3 KiB) | the disk thread, once a load | every frame |
-| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `focused`, `jog_display`, `mixer`, `panel_lit`, `attenuator_left` | the controls thread | every frame, before the decks are made |
+| `Controls.Said`: each deck's `overlay.PanelView` (its core `Vinyl`, the overlay's times, `knob`), `menu`, `browser`, `focused`, `jog_display`, `end_warning`, `mixer`, `panel_lit`, `attenuator_left` | the controls thread | every frame, before the decks are made |
 | `info.Status` | the main thread, each beat (`config.heartbeat.period_ms` 1000) | every frame while the menu is open |
 | the peer's `Outgoing` | the disk thread | every frame while the menu is open |
 | the listing, `disk.browser.View` | the disk thread | every frame while the browser is open (a page may be published again under one of its own generations, so the publication's is the one that counts) |
@@ -462,6 +462,7 @@ A key found already down at a link's first reply is not a press.
 | Tab | Row | Label | Value | A touch |
 |---|---:|---|---|---|
 | DECK | 0 | `JOG DISPLAY` (a cell) | `INFO`, `SIMPLE` or `ARTWORK` | steps to the next of the three, kept on a drive ([jog-display.md](jog-display.md)) |
+| DECK | 1 | `END WARNING` (a cell) | `ON` or `OFF`; `ON` by default | the other value, kept on a drive: whether a jog's ring blinks while its track runs out ([links.md](links.md), "The lights module") |
 | MIXER | 0 | `CH FADER` (a cell) | `CURVE 1`, `CURVE 2` or `CURVE 3`; `CURVE 2` by default | steps to the next of its values, round to the first, kept on a drive and written in the mixer's frame ([links.md](links.md), "The mixer's settings"); each of MIXER's rows alike |
 | MIXER | 1 | `CROSSFADER` (a cell) | `CURVE 1`, `CURVE 2` or `CURVE 3`; `CURVE 2` by default | as row 0 |
 | MIXER | 2 | `MASTER ATT` (a cell) | `0DB`, `-6DB` or `-12DB`; `0DB` by default; `AS LEFT` while where it stands is a program's before this one and not known ([machine.md](machine.md), "With the mute open") | as row 0; from `AS LEFT` to `0DB` |

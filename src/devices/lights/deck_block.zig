@@ -14,8 +14,8 @@
 //!
 //! `of` is the block a deck's lights make, by Core's rule (`core.deck.lights`): a colour of
 //! the rule's is red, green and blue of 255, and `counts` makes of it the controller's own
-//! counts for these lights. The USB STOP light is no deck's and is left dark. The charting
-//! probe sets lights by these names too.
+//! counts for these lights. The USB STOP light is no deck's: `setUsbStop` sets it in the block
+//! made. The charting probe sets lights by these names too.
 const std = @import("std");
 const core = @import("zlktr_core");
 const Link = @import("../links/Link.zig");
@@ -92,6 +92,10 @@ pub fn setKey(block: *[len]u8, key: Key, lit: bool) void {
 
 pub fn setUsbStop(block: *[len]u8, lit: bool) void {
     block[usb_stop_at] = @intFromBool(lit);
+}
+
+pub fn usbStopLit(block: *const [len]u8) bool {
+    return block[usb_stop_at] & 1 != 0;
 }
 
 /// A deck's lights dark, as the link driver sends them while no program has set any.
@@ -205,6 +209,7 @@ pub fn of(lit: core.deck.lights.Lights) [len]u8 {
     setKey(&block, .reloop, lit.reloop);
     setKey(&block, .slip, lit.slip);
     setKey(&block, .reverse, lit.reverse);
+    setKey(&block, .tempo_reset, lit.tempo_reset);
     return block;
 }
 

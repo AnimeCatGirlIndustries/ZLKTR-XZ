@@ -7,9 +7,10 @@
 //!                   and a clock; the blinks' times are the configuration's
 //!   the mixer       its buttons' level, a field of its frame
 //!   the carriers    `devices.lights`: a jog's lights in its frame's header, a deck's block of the
-//!                   erp controller's state and that state as its driver last took it, the
-//!                   twelve key lights from what the interface shows (`Surface`), all written
-//!                   by the controls thread; and the panel's backlight, written by the draw
+//!                   erp controller's state, which carries a socket's USB STOP light too, and
+//!                   that state as its driver last took it, the twelve key lights from what
+//!                   the interface shows (`Surface`) and the decks' LOAD, all written by the
+//!                   controls thread; and the panel's backlight, written by the draw
 //!                   thread, which orders it with the frames it gives
 //!
 //! At a start the lights come up from when the machine's owner says they may, each from where it
@@ -26,6 +27,7 @@ const core = @import("zlktr_core");
 const devices = @import("devices");
 const engine = @import("../engine/root.zig");
 const Grid = core.model.grid.Grid;
+const Socket = board.usb.Socket;
 const jog = devices.lights.jog;
 const deck_block = devices.lights.deck_block;
 const Lines = devices.lights.Lines;
@@ -60,7 +62,13 @@ const Surface = struct {
     browser: bool = false,
     /// The settings menu is open.
     menu: bool = false,
+    /// The drive whose folder the open browser shows.
+    drive: ?Socket = null,
 };
+
+/// What a socket's drive is to whoever would pull it, and since when, on the clock `seenDrive`
+/// is given. Until the disk thread has said, as with no drive.
+const Pull = struct { use: core.browser.Use = .free, since_ms: u64 = 0 };
 
 /// The carriers of the lights, in the order a start with the mute open brings them up.
 pub const Carrier = enum(u8) {
@@ -86,10 +94,16 @@ pub const Lights = struct {
     rules: [board.decks]Rule.State = @splat(.{}),
     levels: Levels = .{},
     surface: Surface = .{},
+    drives: [board.usb.sockets]Pull = @splat(.{}),
     /// The ticks the lights have been coming up for.
     risen: u16 = 0,
     /// The blinks' times each light is read at: the configuration's.
     blinks: core.deck.lights.Times = times,
+    letting_go_ms: u64 = config.lights.letting_go_ms,
+    /// What is shown now is the last this program shows: it stands once the links are let go. The
+    /// light of a drive still being let go is then left lit, and not at whichever half its blink
+    /// was in: the disk thread may be writing to it yet.
+    last: bool = false,
 
     /// A tick more of the lights' coming up; `at_once` all of it.
     pub fn rise(self: *Lights, at_once: bool) void {
@@ -108,12 +122,21 @@ pub const Lights = struct {
         rule.* = rule.seen(view, about, now_ms);
     }
 
-    /// What the deck's jog is sent at `now_ms`. Its deck's SLIP is the rule's own record of
-    /// the view last seen: the frame carries it as it is, not as the rule lights SLIP's key.
+    /// Whether a socket's drive may be pulled, as it is seen at `now_ms`.
+    pub fn seenDrive(self: *Lights, socket: Socket, use: core.browser.Use, now_ms: u64) void {
+        const drive = &self.drives[@backingInt(socket)];
+        if (drive.use != use) drive.* = .{ .use = use, .since_ms = now_ms };
+    }
+
+    /// What the deck's jog is sent at `now_ms`, its ring's level 0 while the rule has it dark.
+    /// Its deck's SLIP is the rule's own record of the view last seen: the frame carries it as
+    /// it is, not as the rule lights SLIP's key.
     pub fn jogAt(self: *const Lights, deck: board.Deck, now_ms: u64) jog.Jog {
         const rule = &self.rules[@backingInt(deck)];
         const lit = rule.at(self.blinks, now_ms);
-        return .{ .keys = .{ .play = lit.play, .cue = lit.cue, .loop_in = lit.loop_in, .loop_out = lit.loop_out }, .slip = rule.slip_on, .levels = self.levels.jog };
+        var levels = self.levels.jog;
+        if (!lit.ring) levels.ring = 0;
+        return .{ .keys = .{ .play = lit.play, .cue = lit.cue, .loop_in = lit.loop_in, .loop_out = lit.loop_out }, .slip = rule.slip_on, .levels = levels };
     }
 
     /// The mixer's buttons' level, as its frame carries it.
@@ -122,21 +145,38 @@ pub const Lights = struct {
     }
 
     /// Each deck's light block of the erp controller's state at `now_ms`: the deck's lights
-    /// by its rule, and its USB STOP light dark.
+    /// by its rule, and the USB STOP light the block carries, the left's USB 1's and the
+    /// right's USB 2's: lit while that drive is not to be pulled, blinking while it is let go,
+    /// lit first and left lit at the last, and dark when it may be pulled or there is none.
     pub fn erpAt(self: *const Lights, now_ms: u64) [board.decks][deck_block.len]u8 {
         var blocks: [board.decks][deck_block.len]u8 = undefined;
-        for (&blocks, &self.rules) |*block, *rule| block.* = deck_block.of(rule.at(self.blinks, now_ms));
+        for (&blocks, &self.rules, &self.drives) |*block, *rule, *drive| {
+            block.* = deck_block.of(rule.at(self.blinks, now_ms));
+            deck_block.setUsbStop(block, switch (drive.use) {
+                .in_use => true,
+                .letting_go => self.last or (now_ms -| drive.since_ms) / self.letting_go_ms % 2 == 0,
+                .free => false,
+            });
+        }
         return blocks;
     }
 
-    /// The lights on the SoC's lines that are lit: QUANTIZE while it is on, BROWSE while the
-    /// browser is open, MENU while the menu is, and the rotary selector's always. The
-    /// other eight are dark: nothing says yet what they show.
-    pub fn linesAt(self: *const Lights) Lines.Set {
+    /// The lights on the SoC's lines that are lit at `now_ms`: QUANTIZE while it is on, BROWSE
+    /// while the browser is open, USB 1 or USB 2 while it shows that drive, MENU while the menu
+    /// is open, each deck's LOAD by its rule, and the rotary selector's always. The other four
+    /// are dark: nothing says yet what they show.
+    pub fn linesAt(self: *const Lights, now_ms: u64) Lines.Set {
         var lit: Lines.Set = .initOne(.selector);
         if (self.surface.quantize) lit.insert(.quantize);
         if (self.surface.browser) lit.insert(.browse);
         if (self.surface.menu) lit.insert(.menu);
+        if (self.surface.drive) |socket| lit.insert(switch (socket) {
+            .usb_1 => .usb_1,
+            .usb_2 => .usb_2,
+        });
+        for (&self.rules, [board.decks]board.lights.Line{ .load_1, .load_2 }) |*rule, line| {
+            if (rule.at(self.blinks, now_ms).load) lit.insert(line);
+        }
         return lit;
     }
 };
@@ -250,7 +290,8 @@ test "a deck's states in order, its jog's byte 6 written out at each: each patte
 
 test "each jog is sent its own deck's lights, with the levels" {
     var lights: Lights = .{ .levels = .{ .jog = .{ .buttons = 3, .display = 4, .ring = 1 } }, .blinks = odd };
-    const playing: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1000, .transport = .playing };
+    // a minute and more to its end
+    const playing: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 90 * config.arena.rate, .transport = .playing };
     lights.seen(.left, &playing, .{}, 1_000);
     try testing.expectEqual(jog.Jog{ .keys = .{ .play = true, .cue = true, .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.left, 1_500));
     try testing.expectEqual(jog.Jog{ .keys = .{ .loop_in = true, .loop_out = true }, .levels = lights.levels.jog }, lights.jogAt(.right, 1_500));
@@ -322,13 +363,14 @@ test "the levels sent are the configuration's" {
     try testing.expectEqual(@as(u2, config.lights.levels.mixer_buttons_less_one), lights.mixerButtons());
 }
 
-test "each deck's block of the erp controller's state is its own deck's lights: a mode key chosen, a hot cue's pad, SLIP, REV and a loop's RELOOP; the USB STOP light dark" {
+test "each deck's block of the erp controller's state is its own deck's lights: a mode key chosen, a hot cue's pad, SLIP, REV, TEMPO RESET and a loop's RELOOP" {
     var lights: Lights = .{ .blinks = odd };
     var hot = no_hot;
     hot[2] = true;
     const left: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1_000_000, .transport = .playing, .slip_on = true, .loop = .{ .state = .set, .in = 100, .out = 200 } };
     lights.seen(.left, &left, .{ .hot = hot }, 1_000);
-    const right: engine.deck.View = .{ .of = .{ .lane = 1, .load = 2 }, .frames = 1_000_000, .reverse = true, .pads = .beat_jump };
+    // off its own tempo: no TEMPO RESET
+    const right: engine.deck.View = .{ .of = .{ .lane = 1, .load = 2 }, .frames = 1_000_000, .tempo = -20_000, .reverse = true, .pads = .beat_jump };
     // hot cues handed in with another mode chosen light no pad
     lights.seen(.right, &right, .{ .hot = hot }, 1_000);
     const blocks = lights.erpAt(1_500);
@@ -341,6 +383,7 @@ test "each deck's block of the erp controller's state is its own deck's lights: 
     deck_block.set(&want_left, .pad_3, .{ .red = 21, .green = 30, .blue = 33 });
     deck_block.setKey(&want_left, .reloop, true);
     deck_block.setKey(&want_left, .slip, true);
+    deck_block.setKey(&want_left, .tempo_reset, true);
     try testing.expectEqual(want_left, blocks[@backingInt(board.Deck.left)]);
 
     var want_right = deck_block.dark;
@@ -361,7 +404,7 @@ test "each deck's block of the erp controller's state is its own deck's lights: 
 
 test "a loop played round blinks RELOOP in the deck's block at the loop's own time" {
     var lights: Lights = .{ .blinks = odd };
-    const looping: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1_000_000, .transport = .playing, .loop = .{ .state = .looping, .in = 100, .out = 200 } };
+    const looping: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 1_000_000, .tempo = 10_000, .transport = .playing, .loop = .{ .state = .looping, .in = 100, .out = 200 } };
     lights.seen(.left, &looping, .{}, 2_000);
     const reloop = 0x01;
     try testing.expectEqual(@as(u8, reloop), lights.erpAt(2_000)[0][deck_block.keys_at]);
@@ -369,15 +412,73 @@ test "a loop played round blinks RELOOP in the deck's block at the loop's own ti
     try testing.expectEqual(@as(u8, reloop), lights.erpAt(2_000 + 2 * odd.looping_ms)[0][deck_block.keys_at]);
 }
 
-test "the lines: the selector's light lit at rest; QUANTIZE, BROWSE and MENU each with what it says, and no other light" {
-    var lights: Lights = .{};
-    try testing.expectEqual(Lines.Set.initOne(.selector), lights.linesAt());
+test "a drive's USB STOP light, USB 1's in the left block and USB 2's in the right: lit while it is not to be pulled, blinking from when it is let go and left lit at the last, dark when it may be pulled; a deck moves neither" {
+    var lights: Lights = .{ .blinks = odd, .letting_go_ms = 230 };
+    const stop = struct {
+        fn lit(of: *const Lights, now_ms: u64) [board.decks]bool {
+            var out: [board.decks]bool = undefined;
+            for (&out, &of.erpAt(now_ms)) |*one, *block| one.* = deck_block.usbStopLit(block);
+            return out;
+        }
+    }.lit;
+    try testing.expectEqual([2]bool{ false, false }, stop(&lights, 500));
+    lights.seenDrive(.usb_1, .in_use, 1_000);
+    try testing.expectEqual([2]bool{ true, false }, stop(&lights, 9_000));
+    lights.seenDrive(.usb_2, .in_use, 9_000);
+    try testing.expectEqual([2]bool{ true, true }, stop(&lights, 9_100));
+    // let go from 10,000 and seen so again at each tick: the blink is counted from the first
+    for ([_]u64{ 10_000, 10_100, 10_229 }) |now| {
+        lights.seenDrive(.usb_1, .letting_go, now);
+        try testing.expectEqual([2]bool{ true, true }, stop(&lights, now));
+    }
+    lights.seenDrive(.usb_1, .letting_go, 10_230);
+    try testing.expectEqual([2]bool{ false, true }, stop(&lights, 10_230));
+    try testing.expectEqual([2]bool{ true, true }, stop(&lights, 10_460));
+    // the last that is shown: lit in either half of the blink, and a drive that may be pulled dark
+    lights.last = true;
+    for ([_]u64{ 10_230, 10_460 }) |now| try testing.expectEqual([2]bool{ true, true }, stop(&lights, now));
+    lights.seenDrive(.usb_2, .free, 10_460);
+    try testing.expectEqual([2]bool{ true, false }, stop(&lights, 10_230));
+    lights.seenDrive(.usb_2, .in_use, 10_460);
+    lights.last = false;
+    lights.seenDrive(.usb_1, .free, 10_470);
+    lights.seen(.left, &.{}, .{ .loading = true }, 10_470);
+    try testing.expectEqual([2]bool{ false, true }, stop(&lights, 10_470));
+}
+
+test "a jog's ring: at its level, and dark by turns while its own deck's track runs out; lit through with the warning off" {
+    var lights: Lights = .{ .blinks = odd };
+    const level = lights.levels.jog.ring;
+    try testing.expect(level != 0);
+    const late: engine.deck.View = .{ .of = .{ .lane = 0, .load = 1 }, .frames = 10 * config.arena.rate, .transport = .playing };
+    lights.seen(.left, &late, .{}, 1_000);
+    for ([_]struct { u64, u4 }{ .{ 1_000, level }, .{ 1_369, level }, .{ 1_370, 0 }, .{ 1_740, level } }) |one| {
+        try testing.expectEqual(one[1], lights.jogAt(.left, one[0]).levels.ring);
+        try testing.expectEqual(level, lights.jogAt(.right, one[0]).levels.ring);
+    }
+    lights.seen(.left, &late, .{ .end_warning = false }, 2_000);
+    try testing.expectEqual(level, lights.jogAt(.left, 2_370).levels.ring);
+}
+
+test "the lines: the selector's light lit at rest; QUANTIZE, BROWSE, MENU, each drive's key and each deck's LOAD with what it says, and no other light" {
+    var lights: Lights = .{ .blinks = odd };
+    try testing.expectEqual(Lines.Set.initOne(.selector), lights.linesAt(0));
     lights.surface = .{ .quantize = true };
-    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .quantize }), lights.linesAt());
+    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .quantize }), lights.linesAt(0));
     lights.surface = .{ .browser = true };
-    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .browse }), lights.linesAt());
+    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .browse }), lights.linesAt(0));
     lights.surface = .{ .menu = true };
-    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .menu }), lights.linesAt());
+    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .menu }), lights.linesAt(0));
+    lights.surface = .{ .browser = true, .drive = .usb_1 };
+    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .browse, .usb_1 }), lights.linesAt(0));
+    lights.surface.drive = .usb_2;
+    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .browse, .usb_2 }), lights.linesAt(0));
     lights.surface = .{ .quantize = true, .browser = true, .menu = true };
-    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .quantize, .browse, .menu }), lights.linesAt());
+    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .quantize, .browse, .menu }), lights.linesAt(0));
+    // a track chosen for both, and the right deck loading: its own LOAD blinks
+    lights.surface = .{};
+    lights.seen(.left, &.{}, .{ .chosen = true }, 1_000);
+    lights.seen(.right, &.{}, .{ .chosen = true, .loading = true }, 1_000);
+    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .load_1, .load_2 }), lights.linesAt(1_000));
+    try testing.expectEqual(Lines.Set.initMany(&.{ .selector, .load_1 }), lights.linesAt(1_000 + odd.loop_in_ms));
 }

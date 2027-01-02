@@ -29,6 +29,7 @@ pub const Made = struct {
     artworks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Artwork) = @splat(.{}),
     marks: [deck.arena.Deck.lanes]rt.Published(deck.disk.lane.Marks) = @splat(.{}),
     browser: rt.Published(deck.disk.browser.View) = .{},
+    drives: [board.usb.sockets]rt.Published(deck.threads.Disk.Drive) = @splat(.{}),
     disk_wake: i32 = undefined,
     shared: Controls.Shared = undefined,
     /// The draw thread's state as the machine reads it: no draw thread runs, so no frame is
@@ -47,7 +48,7 @@ pub const Made = struct {
         self.disk_wake = os.sys.eventfd() orelse return error.TestUnexpectedResult;
         var decks: [board.decks]Controls.Deck = undefined;
         for (&decks, self.decks, &self.rings, &self.told, &self.reports, &self.points) |*d, given, *ring, *told, *report, *points| d.* = given orelse .{ .commands = ring, .told = told, .report = report, .points = points };
-        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .marks = &self.marks, .browser = &self.browser }, self.drawn orelse &self.screen);
+        self.controls.init(&self.shared, decks, .{ .requests = &self.requests, .wake = self.disk_wake, .lanes = &self.lanes, .read = &self.read, .overviews = &self.overviews, .artworks = &self.artworks, .marks = &self.marks, .browser = &self.browser, .drives = &self.drives }, self.drawn orelse &self.screen);
     }
 
     /// The thread started as the program starts it, and in its place; stopped again if it

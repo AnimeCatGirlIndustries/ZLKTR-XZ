@@ -360,6 +360,7 @@ fn frame(self: *Draw, list: *scene.screen.List, waves: *[scene.decks.sources]dra
         .status = self.status.of(self.of_info.status, &self.missed),
         .pairing = pairing,
         .jog_display = says.jog_display,
+        .end_warning = says.end_warning,
         .mixer = says.mixer,
         .attenuator_left = says.attenuator_left,
         .connection = self.connection.of(self.disk.peer, &self.missed),

@@ -53,9 +53,9 @@ pub const InfoRow = enum(u8) {
 /// machine, each a row a touch steps to its next value.
 pub const MixerRow = std.meta.FieldEnum(mixer_frame.Settings);
 
-/// DECK's rows, top to bottom: the jogs' display's mode, one for the machine: a setting of
-/// the menu's, SIMPLE by default.
-pub const DeckRow = enum(u8) { jog_display };
+/// DECK's rows, top to bottom, each a setting one for the machine: the jogs' displays' mode, and
+/// whether a jog's ring blinks while its track runs out.
+pub const DeckRow = enum(u8) { jog_display, end_warning };
 
 /// SYSTEM's rows, top to bottom.
 pub const SystemRow = enum(u8) { pair };
@@ -73,9 +73,9 @@ pub fn rows(t: Tab) u8 {
     };
 }
 
-/// What a press on a row of the menu acts on: DECK's JOG DISPLAY row, SYSTEM's PAIR row,
+/// What a press on a row of the menu acts on: each of DECK's rows, SYSTEM's PAIR row,
 /// NETWORK's FILES row, and each of MIXER's rows.
-const MenuPart = union(enum) { pair, jog_display, files, mixer: MixerRow };
+const MenuPart = union(enum) { pair, jog_display, end_warning, files, mixer: MixerRow };
 
 /// What a press on row `n` of the tab `t` acts on: none on a row that does nothing.
 pub fn partOf(t: Tab, n: u8) ?MenuPart {
@@ -83,6 +83,7 @@ pub fn partOf(t: Tab, n: u8) ?MenuPart {
     return switch (t) {
         .deck => switch (@as(DeckRow, @fromBackingInt(@intCast(n)))) {
             .jog_display => .jog_display,
+            .end_warning => .end_warning,
         },
         .system => switch (@as(SystemRow, @fromBackingInt(@intCast(n)))) {
             .pair => .pair,
@@ -95,7 +96,7 @@ pub fn partOf(t: Tab, n: u8) ?MenuPart {
 
 const testing = std.testing;
 
-test "SYSTEM's PAIR row and DECK's JOG DISPLAY row are each its tab's first; MIXER's each its row; NETWORK's FILES alone of its rows; INFO's none" {
+test "SYSTEM's PAIR row is its tab's first; DECK's and MIXER's each its row; NETWORK's FILES alone of its rows; INFO's none" {
     try testing.expectEqual(@as(?MenuPart, .pair), partOf(.system, 0));
     try testing.expectEqual(@as(?MenuPart, null), partOf(.system, 1));
     try testing.expectEqual(@as(?MenuPart, null), partOf(.info, 0));
@@ -104,7 +105,8 @@ test "SYSTEM's PAIR row and DECK's JOG DISPLAY row are each its tab's first; MIX
     try testing.expectEqual(@as(?MenuPart, .{ .mixer = .peak_limiter }), partOf(.mixer, last));
     try testing.expectEqual(@as(?MenuPart, null), partOf(.mixer, last + 1));
     try testing.expectEqual(@as(?MenuPart, .jog_display), partOf(.deck, 0));
-    try testing.expectEqual(@as(?MenuPart, null), partOf(.deck, 1));
+    try testing.expectEqual(@as(?MenuPart, .end_warning), partOf(.deck, 1));
+    try testing.expectEqual(@as(?MenuPart, null), partOf(.deck, 2));
     try testing.expectEqual(@as(?MenuPart, .files), partOf(.network, @backingInt(NetworkRow.files)));
     try testing.expectEqual(@as(?MenuPart, null), partOf(.network, 0));
 }

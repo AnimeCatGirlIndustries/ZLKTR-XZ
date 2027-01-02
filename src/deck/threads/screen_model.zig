@@ -88,6 +88,8 @@ const Sources = struct {
     pairing: ?*const scene.pairing.Pairing = null,
     /// The jogs' display's mode, as the controller publishes it: DECK's JOG DISPLAY row.
     jog_display: jog_display.Mode = .simple,
+    /// The jogs' rings say that a track runs out: DECK's END WARNING row.
+    end_warning: bool = true,
     /// The mixer's settings, as the controller publishes them: MIXER's rows.
     mixer: mixer_frame.Settings = .{},
     /// Where the master attenuator stands is not known: as a program before left it.
@@ -114,8 +116,9 @@ pub fn menuRows(tab: menus.Tab, from: Sources, into: *Rows) []const Row {
 fn rowOf(tab: menus.Tab, i: usize, from: Sources, buf: []u8) Row {
     return switch (tab) {
         .deck => switch (@as(menus.DeckRow, @fromBackingInt(@intCast(i)))) {
-            // JOG DISPLAY, a row to touch: the jogs' display's mode as the controller holds it
+            // each a row to touch: its setting as the controller holds it
             .jog_display => .{ .label = "JOG DISPLAY", .value = words(from.jog_display), .touch = true },
+            .end_warning => .{ .label = "END WARNING", .value = words(from.end_warning), .touch = true },
         },
         // the mixer's settings, each a row to touch: its value as the controller holds it
         .mixer => mixer: {
@@ -624,7 +627,7 @@ test "MIXER: the mixer's seven settings, each a row to touch, saying the value t
     for (want, left, 0..) |w, row, i| try testing.expectEqualStrings(if (i == 2) "AS LEFT" else w[1], row.value.?);
 }
 
-test "SYSTEM's PAIR and DECK's JOG DISPLAY: rows to touch, saying what they do or hold" {
+test "SYSTEM's PAIR and DECK's two: rows to touch, saying what they do or hold" {
     var rows: Rows = .{};
     const pair = menuRows(.system, .{ .versions = &versions, .status = &.{}, .pairing = &.{} }, &rows)[0];
     try testing.expectEqualStrings("PAIR", pair.label);
@@ -637,6 +640,12 @@ test "SYSTEM's PAIR and DECK's JOG DISPLAY: rows to touch, saying what they do o
     try testing.expectEqualStrings("JOG DISPLAY", jog.label);
     try testing.expectEqualStrings("ARTWORK", jog.value.?);
     try testing.expect(jog.touch);
+    for ([_]bool{ true, false }, [_][]const u8{ "ON", "OFF" }) |on, said| {
+        const warning = menuRows(.deck, .{ .versions = &versions, .status = &.{}, .end_warning = on }, &rows)[1];
+        try testing.expectEqualStrings("END WARNING", warning.label);
+        try testing.expectEqualStrings(said, warning.value.?);
+        try testing.expect(warning.touch);
+    }
 }
 
 test "a deck's grid is its lane's file's when the marks are of the report's load; what its pads do is its report's, its SLIP and its QUANTIZE too" {

@@ -155,7 +155,7 @@ thread and read by any thread with one attempt.
 
 | Field | Is |
 |---|---|
-| `drive[socket]` | `Drive`: its `volume.State`; and of a drive that is present `saving`, of the settings' saves to it: `yes`, none has failed, which is said too of a drive the settings are not kept on; `failed`; `full`, failed for want of room; or `read_only`, it takes no writes. A failure is said until a save there is made or the drive goes, whatever is changed or tried meanwhile. A cut save that could not be finished is one only once a hand has changed something: its copy holds the settings whole. A stick pulled during a save may be said to have failed for the moment before it is said to be gone |
+| `drive[socket]` | `Drive`: its `volume.State`; of a drive that is present `ejecting`, that its eject was asked and waits for the settings' last save; and `saving`, of the settings' saves to it: `yes`, none has failed, which is said too of a drive the settings are not kept on; `failed`; `full`, failed for want of room; or `read_only`, it takes no writes. A failure is said until a save there is made or the drive goes, whatever is changed or tried meanwhile. A cut save that could not be finished is one only once a hand has changed something: its copy holds the settings whole. A stick pulled during a save may be said to have failed for the moment before it is said to be gone |
 | `lane[l]`, `overview[l]`, `detail[l]`, `artwork[l]` | `lane.Said`, `waveform.Overview`, `waveform.Detail`, `lane.Artwork`; `l` is `lane.of(deck)` |
 | `requests` | the ring of `Request`: the controls thread alone pushes, then signals `wake` |
 | `report[deck]` | where each deck publishes its `engine.Report`; set by the program |
@@ -514,6 +514,7 @@ such text a file of the defaults is empty.
 | `vinyl.lift_ms` | a deck's, 0 to 5,000 | 100 |
 | `vinyl.locked` | a deck's | off |
 | `jog.display` | one for the machine: `info`, `simple`, `artwork` | `simple` |
+| `jog.end_warning` | one for the machine: a jog's ring blinks while its deck's track runs out ([links.md](links.md), "The lights module") | on |
 | `mixer.channel_fader_curve`, `mixer.crossfader_curve` | one for the machine: `curve1`, `curve2`, `curve3` | `curve2` |
 | `mixer.master_attenuator`, `mixer.booth_attenuator` | one for the machine: `0db`, `-6db`, `-12db` | `0db` |
 | `mixer.eq_curve` | one for the machine: `equalizer`, `isolator` | `equalizer` |

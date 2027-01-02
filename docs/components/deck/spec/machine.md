@@ -121,7 +121,9 @@ left at −6 or −12 dB.
 
 The lights rise and do not step because what they draw comes from the same source as the
 amplifiers' supply. They move from where they were found: after a program's own restart the
-driver still holds the last program's lights, and nothing goes dark first. The time of the rise
+driver still holds the last program's lights, and nothing goes dark first. One light does not
+wait for them: the USB STOP light of a drive that is not to be pulled
+([links.md](links.md), "The lights module"). The time of the rise
 is a choice; no reading at the unit says how slow is slow enough.
 
 With the mute closed, as at a cold start, none of this is needed: the channels stay on the

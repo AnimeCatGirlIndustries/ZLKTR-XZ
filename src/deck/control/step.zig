@@ -62,6 +62,9 @@ pub const State = struct {
     /// What the jogs' displays show, one for the machine: a setting of the menu's, kept on a
     /// drive, SIMPLE by default (the owner's; spec/jog-display.md, "The display mode").
     jog_display: jog_display.Mode = .simple,
+    /// A jog's ring blinks while its deck's track runs out: a setting of the menu's, one for the
+    /// machine.
+    end_warning: bool = true,
     /// The mixer's settings, one for the machine: MIXER's rows, written in the mixer's frame.
     mixer: mixer_frame.Settings = .{},
     /// Where the master attenuator stands is a program's before this one, and not known here:
@@ -461,8 +464,8 @@ pub fn step(state: *State, input: Input) Effects {
         },
         // A drive's settings, applied only if no hand has changed anything since the start
         // (else what is held stands, and the disk thread writes it over the file): each
-        // deck's times and lock, the knob catching up to them; the jogs' display, the mixer's
-        // settings, QUANTIZE and each deck's tempo range. Not a hand's change.
+        // deck's times and lock, the knob catching up to them; the jogs' display and rings,
+        // the mixer's settings, QUANTIZE and each deck's tempo range. Not a hand's change.
         .preferences => |read| {
             if (state.changed != 0) {
                 // no hand has said where the attenuator stands: the drive's word is the first
@@ -474,6 +477,7 @@ pub fn step(state: *State, input: Input) Effects {
                 return effects;
             }
             state.jog_display = read.jog_display;
+            state.end_warning = read.end_warning;
             state.mixer = read.mixer;
             state.attenuator_left = false;
             for (&state.controls, read.deck, std.enums.values(board.Deck)) |*d, kept, deck| {
@@ -507,6 +511,11 @@ pub fn browserShown(state: *const State) ?targets.Browser {
     const browser = &state.model.browser;
     if (state.model.over != .browser) return null;
     return .{ .generation = browser.listing.generation, .selected = browser.selected, .scroll = browser.scroll, .pending = browser.pending };
+}
+
+/// Whether what LOAD would load is a track: the chosen row of the browser, while it is shown.
+pub fn trackChosen(state: *const State) bool {
+    return state.model.over == .browser and state.model.browser.file() != null;
 }
 
 /// When a deck's panel last began to show and was last adjusted: the screen's.
@@ -591,12 +600,16 @@ fn pressedPart(state: *State, deck: board.Deck, part: targets.Part, effects: *Ef
 }
 
 /// A row of the menu's tab pressed: PAIR asks for a code while the network thread serves,
-/// JOG DISPLAY and MIXER's rows step their setting, and FILES puts up the browser.
+/// DECK's and MIXER's rows step their setting, and FILES puts up the browser.
 fn pressedRow(state: *State, tab: menus.Tab, row: u8, effects: *Effects) void {
     switch (menus.partOf(tab, row) orelse return) {
         .pair => if (state.serving) effects.add(.{ .net = .pair }),
         .jog_display => {
             state.jog_display = nextOf(state.jog_display);
+            state.changed +%= 1;
+        },
+        .end_warning => {
+            state.end_warning = !state.end_warning;
             state.changed +%= 1;
         },
         .files => ui.browsed(&state.model),
@@ -718,7 +731,7 @@ fn timesSent(effects: *Effects, deck: board.Deck, was: core.control.vinyl.Times,
 /// The settings kept on a drive, as the disk thread is given them: what the controls hold,
 /// and the decks' own as their reports say it.
 pub fn preferences(state: *const State) disk.preferences.Preferences {
-    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .mixer = state.mixer, .attenuator_left = state.attenuator_left, .quantize = state.kept.quantize, .tempo_range = state.kept.tempo_range };
+    var out: disk.preferences.Preferences = .{ .jog_display = state.jog_display, .end_warning = state.end_warning, .mixer = state.mixer, .attenuator_left = state.attenuator_left, .quantize = state.kept.quantize, .tempo_range = state.kept.tempo_range };
     for (&out.deck, state.controls) |*vinyl, d| vinyl.* = d.vinyl.kept();
     return out;
 }
@@ -1000,6 +1013,39 @@ fn expectDisk(request: disk.Request, effects: Effects) !void {
 }
 
 const chosen_row: disk.browser.Selection = .{ .generation = 41, .row = 0 };
+
+test "a track is chosen, which LOAD's lights say, on just the rows LOAD loads: a file of a folder, in the browser shown, with no page awaited" {
+    var state: State = .{};
+    const expectSame = struct {
+        fn f(s: *const State, want: bool) !void {
+            try testing.expectEqual(want, trackChosen(s));
+            var tried = s.*;
+            try testing.expectEqual(want, step(&tried, changed(.{ .load = .left }, 1)).slice().len != 0);
+        }
+    }.f;
+    var page = listedPage(41);
+    page.rows[1].what = .folder;
+    _ = step(&state, .{ .listing = &page });
+    try expectSame(&state, false);
+    _ = step(&state, changed(.browse_open, 1));
+    try expectSame(&state, true);
+    _ = step(&state, level(.browse, 0));
+    _ = step(&state, changed(.browse, 1));
+    try expectSame(&state, false);
+    _ = step(&state, changed(.browse, 0));
+    try expectSame(&state, true);
+    // the next page asked for and not come
+    page.after = true;
+    _ = step(&state, .{ .listing = &page });
+    const next = targets.browserButton(.next);
+    _ = tap(&state, touchAt(next.x + 5, next.y + 5, 1));
+    try testing.expect(browserShown(&state).?.pending);
+    try expectSame(&state, false);
+    // the sources: a drive is not a track
+    const first = firstPage(42, .{ .drives = @splat(.present) });
+    _ = step(&state, .{ .listing = &first });
+    try expectSame(&state, false);
+}
 
 test "LOAD pressed with the browser closed opens it on the source last used and asks nothing; with it open, a load of the chosen file" {
     var state: State = .{};
@@ -1346,6 +1392,7 @@ test "a drive's settings are applied while no hand has changed anything: each de
     read.deck[0] = .{ .times = .{ .brake_ms = 1_000, .start_ms = 500, .lift_ms = 300 }, .locked = true };
     read.deck[1] = (core.control.Vinyl{}).kept();
     read.jog_display = .artwork;
+    read.end_warning = false;
     read.tempo_range = .{ 0, 3 };
     // the right deck's times are its own already: only the left is sent its three; each is
     // sent QUANTIZE and its own tempo range as they were kept
@@ -1620,6 +1667,19 @@ test "a keyboard's keys: F1 opens the menu as its key does, an arrow moves the s
     const was = state.mixer;
     _ = step(&state, keyOf(.enter, .{}, 6));
     try testing.expect(state.mixer.master_attenuator != was.master_attenuator);
+}
+
+test "DECK's END WARNING row turns the rings' warning off and on again, each a hand's change that is kept" {
+    var state: State = .{};
+    menuOn(&state, .deck);
+    const row = targets.rowBox(@backingInt(menus.DeckRow.end_warning));
+    for ([_]bool{ false, true }, 1..) |on, n| {
+        try expectNothing(tap(&state, touchAt(row.x + 5, row.y + 5, 10 * n)));
+        _ = step(&state, lifted(10 * n + 1));
+        try testing.expectEqual(on, state.end_warning);
+        try testing.expectEqual(on, preferences(&state).end_warning);
+        try testing.expectEqual(@as(u32, @intCast(n)), state.changed);
+    }
 }
 
 test "the secondary button goes through the menu's tabs, and the primary on MIXER's row steps its setting as a touch there does, a hand's change" {

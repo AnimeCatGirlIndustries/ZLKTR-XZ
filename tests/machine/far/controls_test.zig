@@ -342,7 +342,7 @@ test "the program started again with the mute open: the mixer's settings are tho
     try testing.expect(!now.attenuator_left);
 }
 
-test "the program started again with the mute open: both decks' channels are off the links before a stream is told to begin and back once each runs; no light moves and the release is not asked before that; then the lights come up" {
+test "the program started again with the mute open: both decks' channels are off the links before a stream is told to begin and back once each runs; no light moves and the release is not asked before that, but for the light of a drive that is not to be pulled; then the lights come up" {
     var given: devices.lights.Erp.Blocks = undefined;
     {
         // with a drive's settings read, every default, which the mixer then holds
@@ -362,9 +362,14 @@ test "the program started again with the mute open: both decks' channels are off
         // each deck done, its SLIP on to the last
         slipping.phase = .done;
         for (&before.made.reports) |*published| published.publish(&slipping);
+        // USB 1's drive is being let go as it stops, in the second half of its light's blink, the
+        // dark one: the light is left lit
+        before.made.drives[@backingInt(board.usb.Socket.usb_1)].publish(&.{ .state = .{ .leaving = .{ .name = deck.disk.volume.Name.of("sda1").?, .why = .ejected } } });
+        far.sleepMs(deck.config.lights.letting_go_ms + 50);
         before.made.controls.stop();
         before.made.end();
         given = before.made.controls.erp.taken.?.lights;
+        try testing.expect(devices.lights.deck_block.usbStopLit(&given[@backingInt(board.Deck.left)]));
     }
     // its stop left every light: the driver holds the state it was last given, the release alone
     // taken back
@@ -397,12 +402,20 @@ test "the program started again with the mute open: both decks' channels are off
     try testing.expectEqual([board.links.count]u32{ 0, 1, 0, 0 }, writtenInOrder(held));
     try testing.expect(!held.panel_lit);
     try testing.expectEqual(devices.lights.Lines.Set.initOne(.selector), try linesLit());
+    // USB 2's drive is mounted meanwhile: its light alone is lit, at once, and the release is
+    // not asked with it
+    running.made.drives[@backingInt(board.usb.Socket.usb_2)].publish(&.{ .state = .{ .present = deck.disk.volume.Name.of("sdb1").? } });
+    try running.written(.erp, 1);
+    devices.lights.deck_block.setUsbStop(&given[@backingInt(board.Deck.right)], true);
+    far.sleepMs(50);
+    far.sent(.erp, &far.erpFrame(&given, 0, false));
+    try testing.expectEqual([board.links.count]u32{ 1, 1, 0, 0 }, writtenInOrder(try running.said()));
     // both run silent: the channels go back, and that change ends before a light comes up
     report.phase = .running;
     for (&running.made.reports) |*published| published.publish(&report);
     try running.written(.mixer, 2);
     try mixerHolds(.{ .buttons = deck.config.lights.levels.mixer_buttons_less_one });
-    try running.written(.erp, 1);
+    try running.written(.erp, 2);
     try awaitLines(.initMany(&.{ .selector, .quantize }));
     try running.written(.jog_l, 1);
     while (!(try running.said()).panel_lit) try wait.again(5);
@@ -698,7 +711,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     // the head of a baseline JPEG of 240 x 240, YCbCr 4:2:0, then a few bytes of scan and its
     // end. The jog never decodes it; what is judged is that its bytes are what was sent
     const load: deck.arena.Loaded = .{ .lane = 0, .load = 7 };
-    running.made.reports[@backingInt(board.Deck.left)].publish(&playingOf(load, 30));
+    running.made.reports[@backingInt(board.Deck.left)].publish(&playingOf(load, 60));
     const head = [_]u8{
         0xff, 0xd8, 0xff, 0xc0, 0x00, 17, 8, 0x00, 240,  0x00, 240,  3, 1,    0x22, 0,    2,    0x11, 1,    3,    0x11, 1,
         0xff, 0xda, 0x00, 0x0c, 3,    1,  0, 2,    0x11, 3,    0x11, 0, 0x3f, 0,    0x12, 0x34, 0x56, 0xff, 0xd9,
@@ -711,7 +724,7 @@ test "a deck whose loaded file holds a picture of the jog's form has its jog sen
     // the records the sender gives with that picture, the first taken (its number 1), up to
     // and with its one fragment, in the default mode
     const jd = devices.links.jog_display;
-    const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .playing, .playhead = 0, .length = 30_000, .cue = 0 } } };
+    const shown: jd.View = .{ .track = .{ .loaded = .{ .id = @bitCast(load), .transport = .playing, .playhead = 0, .length = 60_000, .cue = 0 } } };
     const picture: jd.Picture = .{ .of = @bitCast(load), .serial = 1, .jpeg = &head };
     try testing.expect(jd.pictureFits(picture.jpeg));
     var sender: jd.Sender = .{};
@@ -886,9 +899,11 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     // the right deck is lit by it
     points.of = .{ .lane = deck.disk.lane.of(.right), .load = 3 };
     running.made.points[@backingInt(board.Deck.right)].publish(&points);
-    var page: deck.disk.browser.View = .{ .generation = 17, .state = .ready, .place = .peer, .count = 1 };
+    var page: deck.disk.browser.View = .{ .generation = 17, .state = .ready, .place = .{ .drive = .usb_2 }, .count = 1 };
     page.rows[0] = .{ .name = .cut("track.wav"), .what = .file };
     running.made.browser.publish(&page);
+    const stick = deck.disk.volume.Name.of("sdb1").?;
+    running.made.drives[@backingInt(board.usb.Socket.usb_2)].publish(&.{ .state = .{ .present = stick } });
     try running.begin();
     var stopped = false;
     errdefer if (!stopped) running.stop();
@@ -903,12 +918,16 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
     block.set(l, .beat_jump, .{ .red = 6, .dim = true });
     block.set(l, .pad_3, .{ .red = 21, .green = 30, .blue = 33 });
     block.setKey(l, .slip, true);
+    block.setKey(l, .tempo_reset, true);
     const r = &blocks[@backingInt(board.Deck.right)];
     block.set(r, .hot_cue, .{ .red = 21, .green = 30, .blue = 33 });
     block.set(r, .beat_loop, .{ .red = 5, .green = 3, .dim = true });
     block.set(r, .slip_loop, .{ .blue = 18, .dim = true });
     block.set(r, .beat_jump, .{ .red = 6, .dim = true });
     block.setKey(r, .reverse, true);
+    block.setKey(r, .tempo_reset, true);
+    // USB 2's drive is mounted: its USB STOP light, in the right deck's block
+    block.setUsbStop(r, true);
     // the state stands, so the driver sends it at every transfer
     far.sleepMs(50);
     far.sent(.erp, &far.erpFrame(&blocks, 0, true));
@@ -929,22 +948,29 @@ test "the lights the program sets beyond the jogs': each deck's block of the erp
         };
     }
     try testing.expectEqual(given + 1, try erpGiven(&running));
+    // the drive let go, which may be pulled then: that light out, and nothing else moves
+    running.made.drives[@backingInt(board.usb.Socket.usb_2)].publish(&.{ .state = .{ .ejected = stick } });
+    block.setUsbStop(r, false);
+    while ((try running.said()).written[@backingInt(links.Id.erp)] == given + 1) try wait.again(2);
+    far.sleepMs(50);
+    far.sent(.erp, &far.erpFrame(&blocks, 0, true));
 
     // the lines: the selector's light and QUANTIZE, which the left deck says is on; MENU
-    // with the menu open; BROWSE in its place once the browser is
+    // with the menu open; BROWSE in its place once the browser is, with the key of the drive it
+    // shows, and LOAD's two for the track chosen in it
     try awaitLines(.initMany(&.{ .selector, .quantize }));
     try press(&running, try rowOf(.menu), &menuOpened, .left);
     try awaitLines(.initMany(&.{ .selector, .quantize, .menu }));
     try press(&running, try rowOf(.browse_open), &browserOpened, .left);
-    try awaitLines(.initMany(&.{ .selector, .quantize, .browse }));
+    try awaitLines(.initMany(&.{ .selector, .quantize, .browse, .usb_2, .load_1, .load_2 }));
     // QUANTIZE turned off, as the left deck then says: its line out
     playing.view.quantize = false;
     running.made.reports[@backingInt(board.Deck.left)].publish(&playing);
-    try awaitLines(.initMany(&.{ .selector, .browse }));
+    try awaitLines(.initMany(&.{ .selector, .browse, .usb_2, .load_1, .load_2 }));
 
     running.stop();
     stopped = true;
-    try testing.expectEqual(devices.lights.Lines.Set.initMany(&.{ .selector, .browse }), try linesLit());
+    try testing.expectEqual(devices.lights.Lines.Set.initMany(&.{ .selector, .browse, .usb_2, .load_1, .load_2 }), try linesLit());
     running.made.end();
 }
 
